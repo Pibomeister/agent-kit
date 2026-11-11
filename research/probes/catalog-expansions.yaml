@@ -60,7 +60,7 @@ protocols:
 
 roles:
   baseline: 29
-  catalog: 39
+  catalog: 40
   expansions:
     - ids: [learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout]
       reason: >-
@@ -88,6 +88,12 @@ roles:
         Doc-review needs a naive-reader seat that restates the document and flags unparaphrasable
         sections and undefined project terms. Off by default, shadow-capable (phase 1b, GS-004h).
       commits: [f53aaad1]
+    - ids: [code-review/generalist]
+      reason: >-
+        A green-class change is reviewed at single depth by one reviewer seat holding a five-point
+        charter: conventions, project rules, likely defects, reuse and correctness against the
+        ticket. The single-depth review needs a role prompt of its own.
+      commits: [96649795]
 
 references:
   baseline: 4
