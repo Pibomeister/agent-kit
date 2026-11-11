@@ -421,8 +421,9 @@ local_sources:
     lines: 22
     license: MIT
     copyright: "Copyright (c) 2026 Eduardo Picazo"
-    # policies/review.yaml cites the three semaphore bullets (lines 19-22) through an anchored
-    # `local:` row.
+    # policies/review.yaml cites the three semaphore bullets (lines 19-22), and
+    # roles/code-review/generalist/ROLE.md cites the five review bullets (lines 7-11) and the
+    # green bullet (line 19), each through an anchored `local:` row.
     cited_in_adaptations: true
   - id: gs017-behavior-verification-prd
     description: GS-017 behavior-verification PRD. The T01 contract, intent, and policy-binding requirements.

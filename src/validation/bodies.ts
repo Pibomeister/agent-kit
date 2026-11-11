@@ -231,8 +231,12 @@ export const STANDARDS_GROUNDING_ROW: GovernedNeverRow = {
     'the standards-grounding row, "cites an actual project rule or returns empty; an absent standard is never an invented preference"',
 };
 
-/** The seat §12.2 names, because it carries no tier of its own to derive from. */
-export const NAMED_STANDARDS_SEATS: ReadonlyArray<string> = ["reviewer-standards"];
+/**
+ * The standards seats §12.2 names, because their tier does not imply standards:
+ * `reviewer-standards` carries no tier, and `code-review/generalist` carries
+ * `tier: single-reviewer`.
+ */
+export const NAMED_STANDARDS_SEATS: ReadonlyArray<string> = ["reviewer-standards", "code-review/generalist"];
 
 /** Every other standards seat comes from the catalog, so a batch-2 seat picks the row up by declaring it. */
 export const STANDARDS_GATE_TIER = "standards-gate";
@@ -972,10 +976,11 @@ function checkNeverRows(
 /**
  * The seats that judge against a project standard.
  *
- * `reviewer-standards` is named by §12.2 because it carries no tier; every other
- * one is read from the catalog's `tier: standards-gate`, so a batch-2 seat that
- * acquires the tier picks the row up without this file changing. Neither source
- * is the corpus being checked.
+ * A seat is named in `NAMED_STANDARDS_SEATS` when its tier does not imply
+ * standards: `reviewer-standards` carries no tier, and `code-review/generalist`
+ * carries `tier: single-reviewer`. Every other one is read from the catalog's
+ * `tier: standards-gate`, so a seat that acquires the tier picks the row up
+ * without this file changing. Neither source is the corpus being checked.
  */
 function standardsSeatIds(ctx: CheckContext): Set<string> {
   const seats = new Set<string>(NAMED_STANDARDS_SEATS);
