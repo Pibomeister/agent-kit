@@ -52,7 +52,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
 import { defaultMarkersPath, runPublishScan } from "./publish-scan.ts";
@@ -1696,12 +1696,12 @@ export function defaultBypassLedger(): string {
 /** The real path, or for a file not written yet its real parent's, so `/var` and `/private/var` compare equal. */
 const realOr = (path: string): string => {
   const at = resolve(path);
-  if (existsSync(at)) return realpathSync(at);
+  if (existsSync(at)) return realpathSync.native(at);
   return dirname(at) === at ? at : join(realOr(dirname(at)), basename(at));
 };
 const within = (path: string, dir: string): boolean => {
   const rel = relative(dir, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
 /** A Firstmate home holds `data/`, `state/` and `projects/`; this is the nearest one containing `path`, if any. */

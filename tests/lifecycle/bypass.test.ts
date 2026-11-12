@@ -1488,6 +1488,79 @@ describe("a worker-authored grant is rejected", () => {
     expect(JSON.parse(readFileSync(join(s.ledger, `${grantId(s.ledger)}.json`), "utf8"))).toMatchObject({ issued });
   });
 
+  test("a '..'-prefixed folder name inside the worktree is treated as inside by the bypass checks", () => {
+    const s = setup();
+    mkdirSync(join(s.worktree, "..x"), { recursive: true });
+    const out = join(s.worktree, "..x", "bypass.json");
+    const issued = grantFrom(s, s.home, out);
+    expect(issued.code).toBe(1);
+    expect(issued.err).toContain("is inside");
+    expect(existsSync(out)).toBe(false);
+    expect(entries(s.ledger)).toEqual([]);
+
+    const g = granted();
+    mkdirSync(join(g.worktree, "..x"), { recursive: true });
+    const id = grantId(g.ledger);
+    const inside = join(g.worktree, "..x", "bypass.json");
+    const text = readFileSync(g.grantPath, "utf8");
+    writeFileSync(inside, text);
+    const sha = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+    writeFileSync(
+      join(g.ledger, `${id}.json`),
+      JSON.stringify({ grant_id: id, grant_path: realpathSync(inside), grant_sha256: sha }),
+    );
+    const checked = ak(
+      g.worktree,
+      g.ledger,
+      "bypass",
+      "check",
+      "--grant",
+      inside,
+      "--task",
+      "T-1",
+      "--phase",
+      "super-align",
+    );
+    expect(checked.code).toBe(1);
+    expect(checked.err).toContain("which the worker can write");
+  });
+
+  // Skipped on a case-sensitive temp volume, where a differently-cased spelling names a different path.
+  test.skipIf(caseSensitiveTmp)(
+    "a case-variant spelling of a path inside the worktree is treated as inside on a case-insensitive volume",
+    () => {
+      const s = setup();
+      const script = bundledGateScript();
+      const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
+      const out = join(variant, "bypass.json");
+      const r = Bun.spawnSync(
+        [
+          "node",
+          script,
+          "bypass",
+          "grant",
+          "--task",
+          "T-1",
+          "--by",
+          "captain",
+          "--reason",
+          "r",
+          "--out",
+          out,
+          "--project",
+          s.project,
+          "--worktree",
+          s.worktree,
+        ],
+        { cwd: s.home },
+      );
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr.toString()).toContain("is inside");
+      expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    },
+    30_000,
+  );
+
   test("grant refuses to write inside the worktree or the git directory", () => {
     const s = setup();
     for (const out of [
