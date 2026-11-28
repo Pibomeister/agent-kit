@@ -3,10 +3,11 @@
  * head, and the pull request at a new head against the one at the last
  * reviewed head.
  *
- * Every diff here has no context lines, so a change beside the pull request's
- * lines on the base branch is not a change to the pull request. Renames are
- * not detected, user diff drivers do not run, gitlinks are not ignored, and the
- * algorithm is fixed, so two machines read the same patch from the same commits.
+ * Every diff a patch is read from has no context lines, so a change beside the
+ * pull request's lines on the base branch is not a change to the pull request.
+ * Renames are not detected, user diff drivers do not run, gitlinks are not
+ * ignored, and the algorithm is fixed, so two machines read the same patch from
+ * the same commits. `git range-diff` only pairs commits.
  * Empty is the raw tree: the same path, mode and blob at both heads, no novel
  * non-merge commit in previous..head excluding base, and no two-parent merge
  * whose tree is not the isolated merge-tree of its parents. A commit is novel
@@ -15,7 +16,8 @@
  * matching.
  *
  * This file changes no work tree, index or ref of the author's repository.
- * Merge-tree runs in a throwaway GIT_DIR. It needs git 2.38 or later.
+ * Merge-tree and range-diff run in a throwaway GIT_DIR. It needs git 2.38 or
+ * later.
  */
 
 import { spawnSync } from "node:child_process";
