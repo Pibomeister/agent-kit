@@ -53285,11 +53285,36 @@ function linesRewritten(repo, base2, reviewed, now, head) {
   if (older.every(({ patch }) => kept.has(patch.id)))
     return 0;
   const held = new Set(older.map(({ patch }) => patch.id));
+  const comparison = newer.length === 0 ? "" : git6(repo, [
+    "range-diff",
+    "--no-patch",
+    "--no-color",
+    "--no-abbrev",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--no-notes",
+    "--diff-algorithm=myers",
+    `${reviewed.reading.merge_base}..${reviewed.reading.head}`,
+    `${now.merge_base}..${head}`
+  ]).out;
+  const paired = new Set;
+  for (const line of comparison.split(`
+`)) {
+    const commit = /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+([a-f0-9]+)\s/.exec(line)?.[1];
+    if (commit !== undefined)
+      paired.add(commit);
+  }
   const old = reviewed.patch;
-  const work = newer.filter(({ patch }) => held.has(patch.id) || patch.lines > 0 && 2 * (patch.lines - linesNotIn(patch, old)) >= patch.lines);
+  const work = newer.filter(({ commit, patch }) => held.has(patch.id) || paired.has(commit));
   const cut = work.at(-1)?.commit;
   const atCut = cut === undefined ? readPatch("") : headPatch(repo, base2, cut).patch;
-  return Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  let rewritten = Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  for (const { commit } of newer.slice(newer.findIndex((entry) => entry.commit === cut) + 1)) {
+    const aggregate2 = headPatch(repo, base2, commit).patch;
+    rewritten = Math.min(rewritten, Math.max(linesNotIn(old, aggregate2), linesNotIn(aggregate2, old)));
+  }
+  return rewritten;
 }
 function blobKey(mode, sha2) {
   return `${mode} ${sha2}`;
