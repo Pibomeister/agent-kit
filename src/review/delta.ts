@@ -160,6 +160,44 @@ function pathIdentity(before: Map<string, TreeEntry>, now: Map<string, TreeEntry
   return [...hits].toSorted();
 }
 
+/**
+ * Pair two commit ranges. `git range-diff` does not pass its diff flags to the
+ * inner log, so this runs in the throwaway object store, where the repository's
+ * config and attributes do not apply. `-c` does reach that inner log.
+ */
+function rangeDiff(repo: string, left: string, right: string): string {
+  const home = mkdtempSync(join(tmpdir(), "ak-review-"));
+  try {
+    const context = { ...resolveRunnerGit(repo), home };
+    return withThrowawayObjectStore(context, repo, (extraEnv) => {
+      const result = gitProcess(
+        context,
+        repo,
+        [
+          "-c",
+          "diff.renames=false",
+          "-c",
+          "diff.algorithm=myers",
+          "range-diff",
+          "--no-patch",
+          "--no-color",
+          "--no-abbrev",
+          "--no-notes",
+          left,
+          right,
+        ],
+        120_000,
+        undefined,
+        extraEnv,
+      );
+      if (result.code !== 0) throw new Error(`git range-diff failed: ${result.stderr}`);
+      return decode(result.stdout);
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 /** Run git in `repo` and return what it printed. A status outside `statuses` is an error. */
 function git(repo: string, args: readonly string[], statuses: readonly number[] = [0]) {
   const context = resolveRunnerGit(repo);
@@ -301,19 +339,7 @@ function linesRewritten(repo: string, base: string, reviewed: HeadPatch, now: He
   const comparison =
     newer.length === 0
       ? ""
-      : git(repo, [
-          "range-diff",
-          "--no-patch",
-          "--no-color",
-          "--no-abbrev",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--no-renames",
-          "--no-notes",
-          "--diff-algorithm=myers",
-          `${reviewed.reading.merge_base}..${reviewed.reading.head}`,
-          `${now.merge_base}..${head}`,
-        ]).out;
+      : rangeDiff(repo, `${reviewed.reading.merge_base}..${reviewed.reading.head}`, `${now.merge_base}..${head}`);
   const paired = new Set<string>();
   for (const line of comparison.split("\n")) {
     const commit = /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+([a-f0-9]+)\s/.exec(line)?.[1];

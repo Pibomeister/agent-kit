@@ -53201,6 +53201,32 @@ function pathIdentity(before, now) {
   }
   return [...hits].toSorted();
 }
+function rangeDiff(repo, left, right) {
+  const home = mkdtempSync7(join65(tmpdir6(), "ak-review-"));
+  try {
+    const context = { ...resolveRunnerGit(repo), home };
+    return withThrowawayObjectStore(context, repo, (extraEnv) => {
+      const result2 = gitProcess(context, repo, [
+        "-c",
+        "diff.renames=false",
+        "-c",
+        "diff.algorithm=myers",
+        "range-diff",
+        "--no-patch",
+        "--no-color",
+        "--no-abbrev",
+        "--no-notes",
+        left,
+        right
+      ], 120000, undefined, extraEnv);
+      if (result2.code !== 0)
+        throw new Error(`git range-diff failed: ${result2.stderr}`);
+      return decode2(result2.stdout);
+    });
+  } finally {
+    rmSync21(home, { recursive: true, force: true });
+  }
+}
 function git6(repo, args, statuses = [0]) {
   const context = resolveRunnerGit(repo);
   const run4 = spawnSync10(context.binary, ["--no-replace-objects", "-C", repo, ...isolatedGitArgv(repo, ["-c", "core.quotePath=false", ...args])], {
@@ -53285,19 +53311,7 @@ function linesRewritten(repo, base2, reviewed, now, head) {
   if (older.every(({ patch }) => kept.has(patch.id)))
     return 0;
   const held = new Set(older.map(({ patch }) => patch.id));
-  const comparison = newer.length === 0 ? "" : git6(repo, [
-    "range-diff",
-    "--no-patch",
-    "--no-color",
-    "--no-abbrev",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-renames",
-    "--no-notes",
-    "--diff-algorithm=myers",
-    `${reviewed.reading.merge_base}..${reviewed.reading.head}`,
-    `${now.merge_base}..${head}`
-  ]).out;
+  const comparison = newer.length === 0 ? "" : rangeDiff(repo, `${reviewed.reading.merge_base}..${reviewed.reading.head}`, `${now.merge_base}..${head}`);
   const paired = new Set;
   for (const line of comparison.split(`
 `)) {

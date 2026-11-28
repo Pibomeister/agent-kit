@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, test } from "bun:test";
@@ -35,7 +35,7 @@ function fixture() {
   git("checkout", "-b", "pr");
   const delta = (previous: string) =>
     readDelta(root, git("rev-parse", "main"), previous, git("rev-parse", "HEAD")).delta;
-  return { git, commit, delta };
+  return { root, git, commit, delta };
 }
 
 describe("readDelta locations in the reviewed base (ADR-0018)", () => {
@@ -207,5 +207,19 @@ describe("readDelta aggregate rewrite counts (ADR-0018, hand-counted edits)", ()
       added_lines: 21,
       removed_lines: 0,
     });
+  }, 120_000);
+
+  test("range-diff does not run a configured textconv", () => {
+    const f = fixture();
+    const marker = join(f.root, "textconv-ran");
+    const script = join(f.root, "textconv.sh");
+    const previous = f.commit({ "a.ts": lines("a", 40), ".gitattributes": "* diff=x\n" }, "reviewed change");
+    f.commit({ "a.ts": lines("b", 40) }, "reviewed change", "--amend");
+    writeFileSync(script, `#!/bin/sh\nprintf x >> '${marker}'\ncat "$1"\n`);
+    chmodSync(script, 0o755);
+    f.git("config", "diff.x.textconv", script);
+    f.git("config", "diff.x.cachetextconv", "false");
+    f.delta(previous);
+    expect(existsSync(marker)).toBe(false);
   }, 120_000);
 });
