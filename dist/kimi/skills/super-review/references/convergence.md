@@ -33,7 +33,7 @@ on `PATH` has the `review` command. The four commands are:
 | Command | What it does |
 |---|---|
 | `ak review scope --ledger <L> --base <merge-base> --head <sha> [--previous <scope.json>]` | Prints what the next round covers |
-| `ak review ledger add --ledger <L> --event <file\|-> [--previous <scope.json>]` | Appends round, verdict, finding, closure, evidence and follow-up lines |
+| `ak review ledger add --ledger <L> --event <file\|-> [--previous <scope.json>] [--base <rev>]` | Appends round, verdict, finding, closure, evidence and follow-up lines |
 | `ak review ledger show --ledger <L>` | Prints the state the lines fold to |
 | `ak review decide --ledger <L> --head <sha> --seats <n> [--missing-evidence <item>]...` | Prints the verdict and the one next action |
 
@@ -54,13 +54,14 @@ exist, so that each trigger is evaluated. The outcome says what to do:
 |---|---|
 | `full` | Open round 1 and review the whole change |
 | `closure` | Open the next round over the delta since the last reviewed head |
-| `carry` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json>`: it appends the `carry` line. Call no seat: the earlier verdict covers the head |
-| `new-scope` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json>`: it appends `scope-open` when git proves the trigger against the git comparison base. Surface, intent, class and criteria hold for Firstmate. Then open round 1 of the new scope |
+| `carry` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json> [--base <rev>]`: it appends the `carry` line. Call no seat: the earlier verdict covers the head |
+| `new-scope` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json> [--base <rev>]`: it appends `scope-open` when git proves the trigger against the git comparison base (`--base` from the controller, else origin/HEAD, else main, else master, never a field on the record). Surface, intent, class and criteria hold for Firstmate. Then open round 1 of the new scope |
 | `hold` | Park the change and report it. The lane's captain splits or replans |
 
 A new scope restarts the round count and invalidates the approvals. The findings stay. A pull
 request gets one new scope. A further trigger is a `hold`. The comparison base is the merge-base
-with origin/HEAD, else main, else master, not a field on the record.
+with `--base` when the controller supplies the PR base ref, else origin/HEAD, else main, else
+master, not a field on the record.
 
 ## Round 1: the full review
 
