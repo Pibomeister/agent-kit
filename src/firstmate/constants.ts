@@ -109,7 +109,7 @@ export interface LedgerRecord {
 export interface FirstmateOptions {
   /** The agent-kit checkout: schemas/, adapters/, catalog.yaml. */
   akRoot: string;
-  /** The built bundle for the host, normally <akRoot>/dist/<host>. */
+  /** The built bundle for the host: <akRoot>/dist/<host> in a checkout, <akRoot> in a bundle. */
   bundleDir: string;
   /** Where pinned bundles live, content-addressed. */
   pinsDir: string;

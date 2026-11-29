@@ -576,14 +576,22 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 const BUNDLED_ADAPTER_IDS: readonly string[] = [];
 const GATE_ENTRY = false;
 
-/** The ids a gate record's host may carry: the directories under `adapters/`, which `ak build` writes into the bundled copy. */
+/**
+ * The ids a gate record's host may carry: the directories under `adapters/`, which `ak build` writes
+ * into each bundled copy. An unreadable or empty list throws: read as "no host is known" it would
+ * silently drop every record that names an implementer.
+ */
 export function adapterIds(): readonly string[] {
   if (BUNDLED_ADAPTER_IDS.length > 0) return BUNDLED_ADAPTER_IDS;
   const at = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "adapters");
-  if (!existsSync(at)) return [];
-  return readdirSync(at, { withFileTypes: true })
-    .flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
-    .toSorted();
+  const ids = existsSync(at)
+    ? readdirSync(at, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
+    : [];
+  if (ids.length === 0)
+    throw new Error(
+      `cannot read the adapter list: no adapter directory at ${at}, so a record that names an implementer cannot be judged`,
+    );
+  return ids.toSorted();
 }
 
 /** What super-ship checks before it starts: every phase before it. */

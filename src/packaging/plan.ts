@@ -107,6 +107,9 @@ export function inlinedSetFromMetafile(text: string): string[] | null {
   return [...names].toSorted();
 }
 
+/** Builds `bin/ak` and `bin/ak-gate.mjs`, which both carry the lifecycle gate. */
+const GATE_BUILDER = join(import.meta.dir, "../lifecycle/build-gate.ts");
+
 function buildMaintenanceScript(root: string): MaintenanceBody | null {
   const source = join(root, "src/maintenance/cli.ts");
   if (!existsSync(source)) return null;
@@ -115,14 +118,13 @@ function buildMaintenanceScript(root: string): MaintenanceBody | null {
   const dir = mkdtempSync(join(scratch, "ak-maintenance-"));
   try {
     const outfile = join(dir, "ak.mjs");
-    const metafile = join(dir, "meta.json");
     const result = spawnSync(
       process.execPath,
-      ["build", source, "--target=bun", `--outfile=${outfile}`, `--metafile=${metafile}`],
+      [GATE_BUILDER, source, outfile, JSON.stringify(listDirs(join(root, "adapters"))), "maintenance"],
       { cwd: root, encoding: "utf8" },
     );
     if (result.status !== 0) throw new Error(result.stderr || "bun build failed");
-    const metadata = readFileSync(metafile, "utf8");
+    const metadata = readFileSync(`${outfile}.meta.json`, "utf8");
     const inputs = parsePackageJson(JSON.stringify(parsePackageJson(metadata)?.["inputs"] ?? null));
     if (inputs !== null) {
       // The bundler resolves symlinks before naming inputs. A schema excluded from the loose
@@ -278,12 +280,7 @@ function gateScript(root: string, source: string, adapterIds: readonly string[])
     const outfile = join(dir, "ak-gate.mjs");
     const built = spawnSync(
       process.execPath,
-      [
-        join(import.meta.dir, "../lifecycle/build-gate.ts"),
-        join(root, GATE_SOURCE_FILE),
-        outfile,
-        JSON.stringify(adapterIds),
-      ],
+      [GATE_BUILDER, join(root, GATE_SOURCE_FILE), outfile, JSON.stringify(adapterIds)],
       { cwd: root, encoding: "utf8" },
     );
     if (built.status !== 0) throw new Error(built.stderr || "gate build failed");
@@ -871,7 +868,6 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
     if (entry.status === "authored") shipDeclared(entryBodyPath("roles", entry.id));
   }
   shipDeclared("catalog.yaml");
-  if (emitted.includes("autopilot")) shipDeclared("policies/invocation.yaml");
   for (const schema of walkFiles(root, "schemas")) {
     if (schema.endsWith(".schema.json")) shipDeclared(schema);
   }
@@ -1021,6 +1017,14 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
     files.set(path, { path, contents: duty.text, source: duty.source });
   }
   if (maintenance !== null) {
+    // What bin/ak reads from the bundle at run time: `runner serve` reads the policy, and
+    // `firstmate preflight` reads the host capability table.
+    shipDeclared("policies/invocation.yaml");
+    const table = readTextIfPresent(join(root, CAPABILITY_TABLE_FILE));
+    if (table !== null && insideOwnTree(resolve(root), CAPABILITY_TABLE_FILE)) {
+      const path = relocateForHost(host, CAPABILITY_TABLE_FILE);
+      files.set(path, { path, contents: table, source: CAPABILITY_TABLE_FILE, verbatim: true });
+    }
     const akPath = relocateForHost(host, "bin/ak");
     const body = `${licenceBanner(closure.duties)}${maintenance.body}`;
     if (host === "cursor") {

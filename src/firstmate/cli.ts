@@ -157,15 +157,18 @@ const str = (a: Args, name: string): string | undefined => {
   return typeof v === "string" ? v : undefined;
 };
 
-function kitRoot(dir: string): string {
-  return resolve(dir, ...(basename(dir) === "bin" ? [".."] : ["..", ".."]));
+/** Where this code's files are: the bundle above `bin/`, or the checkout above `src/firstmate/`. */
+function kitRoot(dir: string) {
+  const bundled = basename(dir) === "bin";
+  return { akRoot: resolve(dir, ...(bundled ? [".."] : ["..", ".."])), bundled };
 }
 
 function options(a: Args, host: Host, ledgerDir: string): FirstmateOptions {
-  const akRoot = kitRoot(import.meta.dir);
+  const { akRoot, bundled } = kitRoot(import.meta.dir);
   return {
     akRoot,
-    bundleDir: resolve(str(a, "bundle-dir") ?? join(akRoot, "dist", host)),
+    // A bundled `ak` is its own bundle; a checkout builds one per host.
+    bundleDir: resolve(str(a, "bundle-dir") ?? (bundled ? akRoot : join(akRoot, "dist", host))),
     pinsDir: resolve(str(a, "pins-dir") ?? defaultPinsDir()),
     ledgerDir,
     upstream: defaultUpstream(akRoot),

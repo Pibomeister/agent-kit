@@ -3,19 +3,30 @@ import { dirname } from "node:path";
 import standaloneCode from "ajv/dist/standalone/index.js";
 import { compileVerificationSchema } from "./verification-schema.ts";
 
-const [source, outfile, adapterIds] = process.argv.slice(2);
+/**
+ * Bundles a program that carries the lifecycle gate: `bin/ak-gate.mjs` (`gate`) or `bin/ak`
+ * (`maintenance`). Neither sits where `src/lifecycle/` did, so what the gate reads relative to its
+ * source -- the adapter list and the verification schemas -- is compiled into both.
+ */
+const [source, outfile, adapterIds, kind] = process.argv.slice(2);
 if (source === undefined || outfile === undefined || adapterIds === undefined)
   throw new Error("build-gate requires source, outfile and adapter ids");
+const isGate = kind !== "maintenance";
 const root = dirname(dirname(dirname(source)));
-const { ajv, validate } = compileVerificationSchema(root);
-const standalone = standaloneCode(ajv, validate);
+function standaloneValidator(): string {
+  const { ajv, validate } = compileVerificationSchema(root);
+  return `${standaloneCode(ajv, validate)}\nexport const verificationValidator = () => validate;`;
+}
+// The gate always needs the schemas, so a broken one fails its build. Maintenance code needs them
+// only when it imports the validator, so they are compiled when that module is reached.
+const gateValidator = isGate ? standaloneValidator() : null;
 const adapterDeclaration = "const BUNDLED_ADAPTER_IDS: readonly string[] = [];";
 const gateEntryDeclaration = "const GATE_ENTRY = false;";
 const result = await Bun.build({
   entrypoints: [source],
-  target: "node",
+  target: isGate ? "node" : "bun",
   format: "esm",
-  minify: { whitespace: true },
+  minify: isGate ? { whitespace: true } : false,
   metafile: true,
   plugins: [
     {
@@ -25,18 +36,18 @@ const result = await Bun.build({
         build.onResolve({ filter: /^ajv(?:-formats)?\// }, (args) => ({
           path: Bun.resolveSync(args.path, import.meta.dir),
         }));
-        build.onLoad({ filter: /[/\\]verification-schema\.ts$/ }, () => ({
-          contents: `${standalone}\nexport const verificationValidator = () => validate;`,
+        build.onLoad({ filter: /[/\\]lifecycle[/\\]verification-schema\.ts$/ }, () => ({
+          contents: gateValidator ?? standaloneValidator(),
           loader: "js",
         }));
-        build.onLoad({ filter: /[/\\]gate\.ts$/ }, (args) => {
+        build.onLoad({ filter: /[/\\]lifecycle[/\\]gate\.ts$/ }, (args) => {
           const contents = readFileSync(args.path, "utf8");
           if (!contents.includes(adapterDeclaration))
             throw new Error(`${args.path}: bundled adapter declaration missing`);
           return {
             contents: contents
               .replace(adapterDeclaration, `const BUNDLED_ADAPTER_IDS: readonly string[] = ${adapterIds};`)
-              .replace(gateEntryDeclaration, "const GATE_ENTRY = true;"),
+              .replace(gateEntryDeclaration, `const GATE_ENTRY = ${isGate};`),
             loader: "ts",
           };
         });
