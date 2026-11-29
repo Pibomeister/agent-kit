@@ -17,6 +17,10 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    # actions: read is for the lookup of an earlier test pass.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -36,7 +40,17 @@ jobs:
             exit 1
           }
       - run: bun install --frozen-lockfile
+      # Skips the suite only for a tree ci.yml already passed (tools/ci/tree-pass.ts). With no such
+      # record, or any doubt, the tests run here before anything is published.
+      - name: Look for an earlier pass of this exact tree
+        id: reuse
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun tools/ci/tree-pass.ts
       - run: bun run test
+        if: steps.reuse.outputs.skip != 'true'
       - run: bun run ak validate
       - run: bun run ak build
       - run: bun run ak build --check

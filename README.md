@@ -368,6 +368,12 @@ deleting or setting a symbolic ref, is left as it is. Both lanes finish even if 
 the command then returns failure. CI uses `bun run test`; the no-mistakes gate does not run the
 suite (`.no-mistakes.yaml` says why).
 
+Pull requests always run the suite. The push to `main` and `publish-bundle` skip it only when the
+exact tree already passed it in a `ci.yml` run of the commit or of the PR head it merged, on that
+run's first attempt. `tools/ci/tree-pass.ts` reads that from the run's own job record and states its
+conditions; any doubt or lookup error runs the suite. A merge that changes `.github/` or `tools/ci/`,
+a squash or rebase merge, and a merge from a fork are always retested.
+
 The runner gives both lanes a private `TMPDIR` and removes it at exit. Shared fixture
 helpers use a separate process directory; [`tests/helpers/process-tmp.ts`](tests/helpers/process-tmp.ts)
 owns its path and cleanup policy. Before Bun starts, the runner clears inherited Git
