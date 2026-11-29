@@ -104,16 +104,42 @@ function summaryOf(root: string) {
   return { status, line, lines };
 }
 
+function ciCheckRuns(): Array<string | undefined> {
+  const document: unknown = parseYaml(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  expect(isCiWorkflow(document)).toBe(true);
+  if (!isCiWorkflow(document)) return [];
+  return (document.jobs?.check?.steps ?? []).map((step) => step.run);
+}
+
 describe("CI clones donors before it validates", () => {
   test("CI clones donors before it validates", () => {
-    const document: unknown = parseYaml(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
-    expect(isCiWorkflow(document)).toBe(true);
-    if (!isCiWorkflow(document)) return;
-    const runs = (document.jobs?.check?.steps ?? []).map((step) => step.run);
+    const runs = ciCheckRuns();
     const clone = runs.indexOf("tools/donors/clone.sh");
-    const validate = runs.indexOf("bun run validate");
     expect(clone).toBeGreaterThanOrEqual(0);
-    expect(validate).toBeGreaterThan(clone);
+    // An earlier validate runs without clones; one must follow them, ahead of the suite.
+    expect(runs.lastIndexOf("bun run validate")).toBeGreaterThan(clone);
+    expect(runs.indexOf("bun run test")).toBeGreaterThan(runs.lastIndexOf("bun run validate"));
+  });
+
+  test("CI runs the quick checks before the donor clone and the full suite", () => {
+    const runs = ciCheckRuns();
+    const clone = runs.indexOf("tools/donors/clone.sh");
+    const suite = runs.indexOf("bun run test");
+    expect(suite).toBeGreaterThan(clone);
+    for (const quick of [
+      "bun run validate",
+      "bun run build",
+      "tools/cursor/self-host.sh --check",
+      "tools/publish/version-gate.sh dist",
+      "bun test --timeout=30000 tests/token-budget.test.ts",
+    ]) {
+      const at = runs.indexOf(quick);
+      expect(at, quick).toBeGreaterThanOrEqual(0);
+      expect(at, quick).toBeLessThan(clone);
+    }
+    // The suite sees no build output from the early checks.
+    expect(runs.indexOf("rm -rf dist")).toBeGreaterThan(runs.indexOf("tools/publish/version-gate.sh dist"));
+    expect(runs.indexOf("rm -rf dist")).toBeLessThan(suite);
   });
 });
 
