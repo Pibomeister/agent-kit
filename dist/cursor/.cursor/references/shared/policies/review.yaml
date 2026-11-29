@@ -477,7 +477,7 @@ delta:
       full scope.
     only_p3_open_at_cap: >-
       The decision recommends merge, with each open P3 listed as a follow-up rather than
-      blocking.
+      blocking. It parks with `captain-hold` and a human merges.
     same_theme_reopened: >-
       When two consecutive cycles reopen the same finding theme, the decision is a design
       decision naming the theme, not another fix cycle.

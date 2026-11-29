@@ -21829,7 +21829,7 @@ var init_review_schema = __esm(() => {
         ]
       },
       fix_cycles: {
-        description: "Plan 6.3: at most two fix/verify cycles. The third stops and the run returns an explicit blocked or replan result rather than looping (release scenario 18). 'allowed' cannot exceed two, so no configuration buys a third pass; only a human-authorized entry in 'extensions' does. 'merge-with-follow-ups' is the recommendation when only P3 findings remain, listed in 'follow_ups', and it may carry an approved verdict when every open finding is such a P3; 'design-decision' is the result when two consecutive cycles reopened the same finding theme (ruling `two-fix-cycles-then-stop`).",
+        description: "Plan 6.3: at most two fix/verify cycles. The third stops and the run returns an explicit blocked or replan result rather than looping (release scenario 18). 'allowed' cannot exceed two, so no configuration buys a third pass; only a human-authorized entry in 'extensions' does. 'merge-with-follow-ups' is the recommendation when only P3 findings remain, listed in 'follow_ups'; at the cap `ak review decide` parks with `captain-hold` for a human to merge. It never approves on its own. 'design-decision' is the result when two consecutive cycles reopened the same finding theme (ruling `two-fix-cycles-then-stop`).",
         type: "object",
         additionalProperties: false,
         required: ["allowed", "used"],
@@ -21846,7 +21846,7 @@ var init_review_schema = __esm(() => {
             items: { $ref: "common.schema.json#/$defs/artifact_ref" }
           },
           extensions: {
-            description: "One entry per cycle a human authorized after the cap decision. Each is reviewed as a delta and may approve; a cycle above 'allowed' with no entry here is refused. 'authorized_by' must be the reserved actor 'human'; the operator attests that, and the record does not prove it.",
+            description: "One entry per cycle a human authorized after the cap decision. Each is reviewed as a delta, never a new full; a cycle above 'allowed' with no entry here is refused. At the cap, including after that extension round, `ak review decide` parks with `captain-hold` for a human. It never approves on its own. 'authorized_by' must be the reserved actor 'human'; the operator attests that, and the record does not prove it.",
             type: "array",
             items: {
               type: "object",
@@ -53234,6 +53234,10 @@ function decide3(events, policy, context) {
     ]);
   if (context.evidence_missing.length > 0)
     return result2("incomplete", "supply-evidence", [`missing at the head: ${context.evidence_missing.join(", ")}`]);
+  if (state.round >= cap)
+    return result2("incomplete", "captain-hold", [
+      `round ${state.round} reached the ${cap}-round cap: the change parks and is reported, never approved on its own`
+    ]);
   return result2("approved", "none", []);
 }
 
