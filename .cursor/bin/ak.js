@@ -53495,6 +53495,32 @@ function pathIdentity(before, now) {
   }
   return [...hits].toSorted();
 }
+function rangeDiff(repo, left, right) {
+  const home = mkdtempSync7(join65(tmpdir6(), "ak-review-"));
+  try {
+    const context = { ...resolveRunnerGit(repo), home };
+    return withThrowawayObjectStore(context, repo, (extraEnv) => {
+      const result2 = gitProcess(context, repo, [
+        "-c",
+        "diff.renames=false",
+        "-c",
+        "diff.algorithm=myers",
+        "range-diff",
+        "--no-patch",
+        "--no-color",
+        "--no-abbrev",
+        "--no-notes",
+        left,
+        right
+      ], 120000, undefined, extraEnv);
+      if (result2.code !== 0)
+        throw new Error(`git range-diff failed: ${result2.stderr}`);
+      return decode2(result2.stdout);
+    });
+  } finally {
+    rmSync21(home, { recursive: true, force: true });
+  }
+}
 function git6(repo, args, statuses = [0]) {
   const context = resolveRunnerGit(repo);
   const run4 = spawnSync11(context.binary, ["--no-replace-objects", "-C", repo, ...isolatedGitArgv(repo, ["-c", "core.quotePath=false", ...args])], {
@@ -53579,11 +53605,24 @@ function linesRewritten(repo, base2, reviewed, now, head) {
   if (older.every(({ patch }) => kept.has(patch.id)))
     return 0;
   const held = new Set(older.map(({ patch }) => patch.id));
+  const comparison = newer.length === 0 ? "" : rangeDiff(repo, `${reviewed.reading.merge_base}..${reviewed.reading.head}`, `${now.merge_base}..${head}`);
+  const paired = new Set;
+  for (const line of comparison.split(`
+`)) {
+    const commit = /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+([a-f0-9]+)\s/.exec(line)?.[1];
+    if (commit !== undefined)
+      paired.add(commit);
+  }
   const old = reviewed.patch;
-  const work = newer.filter(({ patch }) => held.has(patch.id) || patch.lines > 0 && 2 * (patch.lines - linesNotIn(patch, old)) >= patch.lines);
+  const work = newer.filter(({ commit, patch }) => held.has(patch.id) || paired.has(commit));
   const cut = work.at(-1)?.commit;
   const atCut = cut === undefined ? readPatch("") : headPatch(repo, base2, cut).patch;
-  return Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  let rewritten = Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  for (const { commit } of newer.slice(newer.findIndex((entry) => entry.commit === cut) + 1)) {
+    const aggregate2 = headPatch(repo, base2, commit).patch;
+    rewritten = Math.min(rewritten, Math.max(linesNotIn(old, aggregate2), linesNotIn(aggregate2, old)));
+  }
+  return rewritten;
 }
 function blobKey(mode, sha2) {
   return `${mode} ${sha2}`;
