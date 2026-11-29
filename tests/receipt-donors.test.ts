@@ -16,8 +16,9 @@ const donorsRequired = process.env.AK_REQUIRE_DONORS === "1";
 const donorsPresent = existsSync(join(ROOT, ".donors"));
 const ZERO_SHA = "0".repeat(40);
 
-type CiStep = { run?: string };
-type CiWorkflow = { jobs?: { check?: { steps?: CiStep[] } } };
+type CiStep = { run?: string; env?: Record<string, string>; if?: unknown; "continue-on-error"?: unknown };
+type CiJob = { steps?: CiStep[]; if?: unknown; "continue-on-error"?: unknown };
+type CiWorkflow = { jobs?: { check?: CiJob } };
 
 function isCiWorkflow(value: unknown): value is CiWorkflow {
   return value instanceof Object && !Array.isArray(value);
@@ -104,11 +105,15 @@ function summaryOf(root: string) {
   return { status, line, lines };
 }
 
-function ciCheckRuns(): Array<string | undefined> {
+function ciCheckJob(): CiJob {
   const document: unknown = parseYaml(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
   expect(isCiWorkflow(document)).toBe(true);
-  if (!isCiWorkflow(document)) return [];
-  return (document.jobs?.check?.steps ?? []).map((step) => step.run);
+  if (!isCiWorkflow(document)) return {};
+  return document.jobs?.check ?? {};
+}
+
+function ciCheckRuns(): Array<string | undefined> {
+  return (ciCheckJob().steps ?? []).map((step) => step.run);
 }
 
 describe("CI clones donors before it validates", () => {
@@ -138,8 +143,30 @@ describe("CI clones donors before it validates", () => {
       expect(at, quick).toBeLessThan(clone);
     }
     // The suite sees no build output from the early checks.
-    expect(runs.indexOf("rm -rf dist")).toBeGreaterThan(runs.indexOf("tools/publish/version-gate.sh dist"));
-    expect(runs.indexOf("rm -rf dist")).toBeLessThan(suite);
+    const removal = runs.indexOf("rm -rf dist");
+    expect(removal).toBeGreaterThan(runs.indexOf("tools/publish/version-gate.sh dist"));
+    expect(removal).toBeLessThan(suite);
+    expect(runs.slice(removal, suite)).not.toContain("bun run build");
+  });
+
+  test("CI builds and runs the version gate again after the suite", () => {
+    const runs = ciCheckRuns();
+    const suite = runs.indexOf("bun run test");
+    expect(suite).toBeGreaterThanOrEqual(0);
+    const build = runs.lastIndexOf("bun run build");
+    expect(build).toBeGreaterThan(suite);
+    expect(runs.lastIndexOf("tools/publish/version-gate.sh dist")).toBeGreaterThan(build);
+  });
+
+  test("CI lets no check be skipped or ignored, and requires donors in the suite", () => {
+    const job = ciCheckJob();
+    const steps = job.steps ?? [];
+    expect(steps.length).toBeGreaterThan(0);
+    for (const guarded of [job, ...steps]) {
+      expect(guarded).not.toHaveProperty("if");
+      expect(guarded).not.toHaveProperty("continue-on-error");
+    }
+    expect(steps.find((step) => step.run === "bun run test")?.env).toEqual({ AK_REQUIRE_DONORS: "1" });
   });
 });
 

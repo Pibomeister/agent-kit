@@ -53,3 +53,7 @@ jobs:
       - run: bun run test
         env:
           AK_REQUIRE_DONORS: "1"
+      # Again after the suite: `origin/published` may have moved while it ran.
+      - run: bun run build
+      - name: Refuse a bundle change without a version bump, after the suite
+        run: tools/publish/version-gate.sh dist
