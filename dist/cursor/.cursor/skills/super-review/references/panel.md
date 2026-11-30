@@ -64,6 +64,15 @@ folder (`rm -rf .work/<seat>/probe`, `docker rm -f <literal-name>`), or the cont
 `docker run --rm`. Never `rm` on a variable path, and never `rm` or `docker rm -f` inside a compound
 command, a loop or a multi-line script. Leaving scratch files for cleanup is always allowed.
 
+Every packet also carries the working budget. A seat resends its whole context on every turn, so a
+file read on turn one is paid again on each turn after it. Batch independent read-only commands into
+one call, and run a criterion's probes as one script rather than one command per turn. Send long
+output to a log under the seat's scratch folder, record its digest, and read back the exit status,
+the summary and count lines and every failure line. Read a schema `$def` or a named section rather
+than a whole file, and name sections in the packet rather than whole files. The budget changes how a
+seat reads, never what it establishes: no check, receipt or quoted evidence line is dropped, and a
+seat whose judgment needs a whole file reads it.
+
 Every finding a seat returns enters the review's convergence ledger as one finding report
 ([review convergence](convergence.md)). A security, destructive
 or data-loss finding names the asset at risk and the action that harms it, so it blocks in any

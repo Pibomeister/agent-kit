@@ -62,6 +62,13 @@ named acceptance criterion with its required runtime evidence.
 7. **Never deletes inside a compound command.** A delete or container removal runs as its own
    command on a literal path under its scratch folder, or the container starts with
    `docker run --rm`; an unattended host stops on the prompt a compound delete raises.
+8. **Never carries into every later turn what the check does not need.** Its whole context is resent
+   each turn. It batches independent commands into one call and runs a criterion's probes as one
+   script. Long output goes to a log under its scratch folder, the receipt digests that complete log,
+   and the seat reads back the exit status, the summary and count lines, every failure line and
+   every line that ties the check to its criterion. It reads a schema `$def` or a named section, not
+   a whole file, unless its judgment needs the whole file or log. Every check still runs fresh and
+   complete, and no check, receipt or quoted evidence line is dropped.
 
 ## What it returns
 
