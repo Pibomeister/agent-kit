@@ -187,11 +187,34 @@ export function resolveCommit(repo: string, revision: string, role: string): str
   return id;
 }
 
-function mergeBase(repo: string, base: string, head: string): string {
+export function mergeBase(repo: string, base: string, head: string): string {
   const run = git(repo, ["merge-base", base, head], [0, 1]);
   const id = run.out.trim().split("\n")[0] ?? "";
   if (run.status !== 0 || id === "") throw new Error("refusing to merge unrelated histories");
   return id;
+}
+
+/** Whether `older` is an ancestor of `newer`, including when they are the same commit. */
+export function isAncestor(repo: string, older: string, newer: string): boolean {
+  return git(repo, ["merge-base", "--is-ancestor", older, newer], [0, 1]).status === 0;
+}
+
+const TRUNK = ["refs/remotes/origin/HEAD", "main", "master"] as const;
+
+/**
+ * Merge-base of `head` with `prBase` when supplied, else origin/HEAD, else
+ * main, else master. The revision is resolved in `repo`.
+ */
+export function comparisonPin(repo: string, head: string, prBase?: string): string {
+  if (prBase !== undefined) return mergeBase(repo, resolveCommit(repo, prBase, "--base"), head);
+  for (const rev of TRUNK) {
+    try {
+      return mergeBase(repo, resolveCommit(repo, rev, "the comparison trunk"), head);
+    } catch {
+      continue;
+    }
+  }
+  throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
 }
 
 /** The pull request at one head: what its commits change against the merge base with the base branch. */

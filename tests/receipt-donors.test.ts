@@ -16,8 +16,9 @@ const donorsRequired = process.env.AK_REQUIRE_DONORS === "1";
 const donorsPresent = existsSync(join(ROOT, ".donors"));
 const ZERO_SHA = "0".repeat(40);
 
-type CiStep = { run?: string };
-type CiWorkflow = { jobs?: { check?: { steps?: CiStep[] } } };
+type CiStep = { run?: string; env?: Record<string, string>; if?: unknown; "continue-on-error"?: unknown };
+type CiJob = { steps?: CiStep[]; if?: unknown; "continue-on-error"?: unknown };
+type CiWorkflow = { jobs?: { check?: CiJob } };
 
 function isCiWorkflow(value: unknown): value is CiWorkflow {
   return value instanceof Object && !Array.isArray(value);
@@ -104,16 +105,68 @@ function summaryOf(root: string) {
   return { status, line, lines };
 }
 
+function ciCheckJob(): CiJob {
+  const document: unknown = parseYaml(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  expect(isCiWorkflow(document)).toBe(true);
+  if (!isCiWorkflow(document)) return {};
+  return document.jobs?.check ?? {};
+}
+
+function ciCheckRuns(): Array<string | undefined> {
+  return (ciCheckJob().steps ?? []).map((step) => step.run);
+}
+
 describe("CI clones donors before it validates", () => {
   test("CI clones donors before it validates", () => {
-    const document: unknown = parseYaml(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
-    expect(isCiWorkflow(document)).toBe(true);
-    if (!isCiWorkflow(document)) return;
-    const runs = (document.jobs?.check?.steps ?? []).map((step) => step.run);
+    const runs = ciCheckRuns();
     const clone = runs.indexOf("tools/donors/clone.sh");
-    const validate = runs.indexOf("bun run validate");
     expect(clone).toBeGreaterThanOrEqual(0);
-    expect(validate).toBeGreaterThan(clone);
+    // An earlier validate runs without clones; one must follow them, ahead of the suite.
+    expect(runs.lastIndexOf("bun run validate")).toBeGreaterThan(clone);
+    expect(runs.indexOf("bun run test")).toBeGreaterThan(runs.lastIndexOf("bun run validate"));
+  });
+
+  test("CI runs the quick checks before the donor clone and the full suite", () => {
+    const runs = ciCheckRuns();
+    const clone = runs.indexOf("tools/donors/clone.sh");
+    const suite = runs.indexOf("bun run test");
+    expect(suite).toBeGreaterThan(clone);
+    for (const quick of [
+      "bun run validate",
+      "bun run build",
+      "tools/cursor/self-host.sh --check",
+      "tools/publish/version-gate.sh dist",
+      "bun test --timeout=30000 tests/token-budget.test.ts",
+    ]) {
+      const at = runs.indexOf(quick);
+      expect(at, quick).toBeGreaterThanOrEqual(0);
+      expect(at, quick).toBeLessThan(clone);
+    }
+    // The suite sees no build output from the early checks.
+    const removal = runs.indexOf("rm -rf dist");
+    expect(removal).toBeGreaterThan(runs.indexOf("tools/publish/version-gate.sh dist"));
+    expect(removal).toBeLessThan(suite);
+    expect(runs.slice(removal, suite)).not.toContain("bun run build");
+  });
+
+  test("CI builds and runs the version gate again after the suite", () => {
+    const runs = ciCheckRuns();
+    const suite = runs.indexOf("bun run test");
+    expect(suite).toBeGreaterThanOrEqual(0);
+    const build = runs.lastIndexOf("bun run build");
+    expect(build).toBeGreaterThan(suite);
+    expect(runs.lastIndexOf("tools/publish/version-gate.sh dist")).toBeGreaterThan(build);
+  });
+
+  test("CI lets no check be skipped or ignored, and requires donors in the suite", () => {
+    const job = ciCheckJob();
+    const steps = job.steps ?? [];
+    expect(steps.length).toBeGreaterThan(0);
+    for (const guarded of [job, ...steps]) {
+      expect(guarded).not.toHaveProperty("if");
+      expect(guarded).not.toHaveProperty("continue-on-error");
+    }
+    expect(steps.find((step) => step.run === "bun run test")?.env).toEqual({ AK_REQUIRE_DONORS: "1" });
   });
 });
 

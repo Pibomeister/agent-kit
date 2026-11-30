@@ -58,9 +58,22 @@ jobs:
       # The baseline may only shrink relative to main; fetch-depth 0 above is what gives it a merge base.
       - run: bun run lint:growth
       - run: bun run fmt:check
+      # Quick checks first, so a red one reports before the donor clone and the full suite.
+      - run: bun run validate
+      - run: bun run build
+      - run: tools/cursor/self-host.sh --check
+      # The publish job refuses the same thing after merge; this refuses it while the PR can still change.
+      - name: Refuse a bundle change without a version bump
+        run: tools/publish/version-gate.sh dist
+      # Also part of `bun run test` below; run here only to report sooner.
+      - run: bun test --timeout=30000 tests/token-budget.test.ts
+      # The suite starts from a checkout with no build output.
+      - run: rm -rf dist
       # The donor snapshot byte comparison needs the clones, which are gitignored; without
       # this step it was skipped on every CI run. AK_REQUIRE_DONORS turns that skip into a failure.
       - run: tools/donors/clone.sh
+      # The validate above ran with no clones and skipped `donor paths at pin`; this one checks it.
+      - run: bun run validate
       - name: Full test suite
         id: test
         if: steps.reuse.outputs.skip != 'true'
@@ -70,9 +83,7 @@ jobs:
       - name: ak-tree-pass ${{ steps.tree-key.outputs.value }}
         if: steps.test.outcome == 'success' && steps.tree-key.outcome == 'success' && github.run_attempt == 1
         run: "true"
-      - run: bun run validate
+      # Again after the suite: `origin/published` may have moved while it ran.
       - run: bun run build
-      - run: tools/cursor/self-host.sh --check
-      # The publish job refuses the same thing after merge; this refuses it while the PR can still change.
-      - name: Refuse a bundle change without a version bump
+      - name: Refuse a bundle change without a version bump, after the suite
         run: tools/publish/version-gate.sh dist
