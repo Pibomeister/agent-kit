@@ -7,7 +7,7 @@
 # the bundle would be published (a first publish or changed content), a release tag v<version>
 # that is missing or points at a commit other than HEAD, the merged commit being published; the
 # tag is read locally first, then on origin. An unchanged bundle publishes nothing and needs no tag.
-# With --create-release-tag (the push to main) it applies the same checks, except that a missing
+# With --create-release-tag (the run after a push to main) it applies the same checks, except that a missing
 # tag is created at HEAD and pushed to origin, once HEAD is confirmed on origin/main. A tag that
 # already exists at another commit still refuses, and a failed tag push refuses.
 # Usage, from the repository root:

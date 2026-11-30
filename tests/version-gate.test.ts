@@ -9,7 +9,7 @@ import { processScratch } from "./helpers/process-tmp.ts";
 type WorkflowStep = { uses?: string; with?: { ref?: string }; run?: string; if?: string; name?: string };
 type WorkflowJob = { if: string; steps: WorkflowStep[] };
 type PublishWorkflow = {
-  on: { push: { branches: string[]; tags: string[] } };
+  on: { push: { branches?: string[]; tags: string[] }; workflow_run: { workflows: string[]; branches: string[] } };
   jobs: { build: WorkflowJob; publish: WorkflowJob };
 };
 const workflowStep = {
@@ -33,14 +33,22 @@ const isWorkflow = new Ajv({ strict: false }).compile<PublishWorkflow>({
   properties: {
     on: {
       type: "object",
-      required: ["push"],
+      required: ["push", "workflow_run"],
       properties: {
         push: {
           type: "object",
-          required: ["branches", "tags"],
+          required: ["tags"],
           properties: {
             branches: { type: "array", items: { type: "string" } },
             tags: { type: "array", items: { type: "string" } },
+          },
+        },
+        workflow_run: {
+          type: "object",
+          required: ["workflows", "branches"],
+          properties: {
+            workflows: { type: "array", items: { type: "string" } },
+            branches: { type: "array", items: { type: "string" } },
           },
         },
       },
@@ -404,18 +412,19 @@ describe("publish-bundle workflow release recovery", () => {
   if (!isWorkflow(document)) throw new Error("publish-bundle.yml does not match the workflow shape");
   const workflow = document;
 
-  test("a v* tag push starts the workflow alongside the push to main", () => {
-    expect(workflow.on.push.branches).toEqual(["main"]);
+  test("a v* tag push starts the workflow, and a merge starts it once its ci.yml run completes", () => {
+    expect(workflow.on.push.branches).toBeUndefined();
     expect(workflow.on.push.tags).toEqual(["v*"]);
+    expect(workflow.on.workflow_run).toMatchObject({ workflows: ["ci"], branches: ["main"] });
   });
 
-  test("both jobs run at main or a v* tag and check out the triggering ref, not the tip of main", () => {
-    for (const name of ["build", "publish"] as const) {
-      const job = workflow.jobs[name];
-      if (job === undefined) throw new Error(`missing job ${name}`);
-      expect(job.if).toBe("github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')");
+  // tests/ci-tree-reuse.test.ts evaluates the gate and the ref for each event.
+  test("both jobs share one gate and check out the commit ci.yml tested, not the tip of main", () => {
+    const { build, publish } = workflow.jobs;
+    expect(publish.if).toBe(build.if);
+    for (const job of [build, publish]) {
       const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-      expect(checkout?.with?.ref).toBeUndefined();
+      expect(checkout?.with?.ref).toBe("${{ github.event.workflow_run.head_sha || github.sha }}");
     }
   });
 
@@ -425,7 +434,7 @@ describe("publish-bundle workflow release recovery", () => {
     expect(build.some((step) => step.run?.includes("release-tag"))).toBe(false);
   });
 
-  test("the publish job creates a missing tag only on the push to main, before it publishes", () => {
+  test("the publish job creates a missing tag only after the push to main, before it publishes", () => {
     const steps = workflow.jobs.publish?.steps ?? [];
     const tagStep = steps.findIndex((step) => step.run?.includes("version-gate.sh dist --create-release-tag"));
     const publishStep = steps.findIndex((step) => step.name === "Publish generated bundles to the published branch");
@@ -442,27 +451,38 @@ describe("publish-bundle workflow release recovery", () => {
         env: { ...process.env, GITHUB_EVENT_NAME, GITHUB_REF },
         encoding: "utf8",
       }).stdout.trim();
-    expect(mode("push", "refs/heads/main")).toBe("dist --create-release-tag");
+    // The merge's publish run is the workflow_run of its push-to-main ci.yml run.
+    expect(mode("workflow_run", "refs/heads/main")).toBe("dist --create-release-tag");
+    expect(mode("push", "refs/heads/main")).toBe("dist --require-release-tag");
     expect(mode("push", "refs/tags/v0.1.0")).toBe("dist --require-release-tag");
     expect(mode("workflow_dispatch", "refs/heads/main")).toBe("dist --require-release-tag");
   });
 
-  test("a tag run refuses a commit that is not on main, in the build job the publish job needs", () => {
+  test("every run refuses a commit that is not on main, in the build job the publish job needs", () => {
     const steps = workflow.jobs.build?.steps ?? [];
-    const ancestry = steps.findIndex((step) => step.if === "startsWith(github.ref, 'refs/tags/v')");
+    const ancestry = steps.findIndex((step) => step.name === "Publish only a commit already merged to main");
     expect(ancestry).toBeGreaterThanOrEqual(0);
+    expect(steps[ancestry]?.if).toBeUndefined();
     const check = steps[ancestry]?.run ?? "";
     const work = gateWork(null, ["0.1.0", "new"]);
     git(work, "add", "-A");
     git(work, "commit", "-qm", "merged");
     git(work, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(work, "tag", "v0.1.0");
-    const env = { ...process.env, GITHUB_REF: "refs/tags/v0.1.0", GITHUB_SHA: "tagged" };
-    expect(spawnSync("bash", ["-e", "-c", check], { cwd: work, env, encoding: "utf8" }).status).toBe(0);
+    const tag = { ...process.env, GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v0.1.0" };
+    const merge = { ...process.env, GITHUB_EVENT_NAME: "workflow_run", GITHUB_REF: "refs/heads/main" };
+    for (const env of [tag, merge]) {
+      expect(spawnSync("bash", ["-e", "-c", check], { cwd: work, env, encoding: "utf8" }).status).toBe(0);
+    }
     git(work, "checkout", "-q", "--orphan", "side");
     git(work, "commit", "-qm", "unmerged");
-    const refused = spawnSync("bash", ["-e", "-c", check], { cwd: work, env, encoding: "utf8" });
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain("refs/tags/v0.1.0 points at tagged, which is not on main");
+    const unmerged = git(work, "rev-parse", "HEAD").trim();
+    for (const env of [tag, merge]) {
+      const refused = spawnSync("bash", ["-e", "-c", check], { cwd: work, env, encoding: "utf8" });
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain(
+        `refused: ${unmerged} (${env.GITHUB_EVENT_NAME} at ${env.GITHUB_REF}) is not on main`,
+      );
+    }
   });
 });

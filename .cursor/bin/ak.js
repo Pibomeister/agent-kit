@@ -21829,7 +21829,7 @@ var init_review_schema = __esm(() => {
         ]
       },
       fix_cycles: {
-        description: "Plan 6.3: at most two fix/verify cycles. The third stops and the run returns an explicit blocked or replan result rather than looping (release scenario 18). 'allowed' cannot exceed two, so no configuration buys a third pass; only a human-authorized entry in 'extensions' does. 'merge-with-follow-ups' is the recommendation when only P3 findings remain, listed in 'follow_ups', and it may carry an approved verdict when every open finding is such a P3; 'design-decision' is the result when two consecutive cycles reopened the same finding theme (ruling `two-fix-cycles-then-stop`).",
+        description: "Plan 6.3: at most two fix/verify cycles. The third stops and the run returns an explicit blocked or replan result rather than looping (release scenario 18). 'allowed' cannot exceed two, so no configuration buys a third pass; only a human-authorized entry in 'extensions' does. 'merge-with-follow-ups' is the recommendation when only P3 findings remain, listed in 'follow_ups'; at the cap `ak review decide` parks with `captain-hold` for a human to merge. It never approves on its own. 'design-decision' is the result when two consecutive cycles reopened the same finding theme (ruling `two-fix-cycles-then-stop`).",
         type: "object",
         additionalProperties: false,
         required: ["allowed", "used"],
@@ -21846,7 +21846,7 @@ var init_review_schema = __esm(() => {
             items: { $ref: "common.schema.json#/$defs/artifact_ref" }
           },
           extensions: {
-            description: "One entry per cycle a human authorized after the cap decision. Each is reviewed as a delta and may approve; a cycle above 'allowed' with no entry here is refused. 'authorized_by' must be the reserved actor 'human'; the operator attests that, and the record does not prove it.",
+            description: "One entry per cycle a human authorized after the cap decision. Each is reviewed as a delta, never a new full; a cycle above 'allowed' with no entry here is refused. At the cap, including after that extension round, `ak review decide` parks with `captain-hold` for a human. It never approves on its own. 'authorized_by' must be the reserved actor 'human'; the operator attests that, and the record does not prove it.",
             type: "array",
             items: {
               type: "object",
@@ -58640,6 +58640,10 @@ function decide3(events, policy, context) {
     ]);
   if (context.evidence_missing.length > 0)
     return result2("incomplete", "supply-evidence", [`missing at the head: ${context.evidence_missing.join(", ")}`]);
+  if (state.round >= state.max_rounds)
+    return result2("incomplete", "captain-hold", [
+      `round ${state.round} reached the ${state.max_rounds}-round cap: the change parks and is reported, never approved on its own`
+    ]);
   return result2("approved", "none", []);
 }
 
@@ -58925,6 +58929,22 @@ function mergeBase(repo, base2, head) {
   if (run4.status !== 0 || id === "")
     throw new Error("refusing to merge unrelated histories");
   return id;
+}
+function isAncestor2(repo, older, newer) {
+  return git6(repo, ["merge-base", "--is-ancestor", older, newer], [0, 1]).status === 0;
+}
+var TRUNK = ["refs/remotes/origin/HEAD", "main", "master"];
+function comparisonPin(repo, head, prBase) {
+  if (prBase !== undefined)
+    return mergeBase(repo, resolveCommit(repo, prBase, "--base"), head);
+  for (const rev of TRUNK) {
+    try {
+      return mergeBase(repo, resolveCommit(repo, rev, "the comparison trunk"), head);
+    } catch {
+      continue;
+    }
+  }
+  throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
 }
 function headPatch(repo, base2, head) {
   const from = mergeBase(repo, base2, head);
@@ -60078,7 +60098,7 @@ function addEvents(existing, items2, options2) {
 
 // src/review/cli.ts
 var USAGE5 = [
-  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--out <record.json>]",
+  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--base <rev>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--out <record.json>]",
   "       ak review ledger show --ledger <ledger.jsonl> [--out <record.json>]",
   "       ak review scope --ledger <ledger.jsonl> --base <rev> --head <rev> [--repo <dir>] [--previous <scope.json>] [--record <merge-record.json>] [--ticket <file>] [--project <file>] [--intent <file>] [--criteria <file>] [--out <record.json>]",
   "       ak review decide --ledger <ledger.jsonl> --head <sha> --seats <n> [--missing-evidence <item>]... [--integrity-failure <reason>]... [--out <record.json>]",
@@ -60087,7 +60107,7 @@ var USAGE5 = [
 var NOTE = "This record grants no authority. It approves no checkpoint, ticket, merge or deploy.";
 var REPEATED = new Set(["--missing-evidence", "--integrity-failure"]);
 var FLAGS2 = {
-  add: ["--ledger", "--event", "--repo", "--previous", "--snapshot", "--max-rounds", "--out"],
+  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--out"],
   show: ["--ledger", "--out"],
   scope: [
     "--ledger",
@@ -60161,8 +60181,10 @@ function maxRounds(flags, policy) {
   return Number(given);
 }
 var COMMIT = { type: "string", pattern: "^[0-9a-f]{40}([0-9a-f]{24})?$" };
+var DIGEST = { type: ["string", "null"], pattern: "^sha256:[0-9a-f]{64}$" };
 var scopeRecordValidator = null;
 var carryValidator = null;
+var newScopeValidator = null;
 function validateScopeRecord() {
   scopeRecordValidator ??= new import__202018.default({ strict: false }).compile({
     type: "object",
@@ -60191,15 +60213,116 @@ function validateCarryScope() {
   });
   return carryValidator;
 }
-function carryFromScope(record, covered, repo) {
+function validateNewScope() {
+  newScopeValidator ??= new import__202018.default({ strict: false }).compile({
+    type: "object",
+    required: [
+      "schema",
+      "outcome",
+      "head",
+      "base",
+      "class",
+      "intent",
+      "criteria",
+      "review_surface_changed",
+      "previous",
+      "event"
+    ],
+    properties: {
+      schema: { const: "review-scope" },
+      outcome: { const: "new-scope" },
+      head: COMMIT,
+      base: COMMIT,
+      class: { enum: [...Object.keys(CLASS_RANK), null] },
+      intent: DIGEST,
+      criteria: DIGEST,
+      review_surface_changed: { type: ["boolean", "null"] },
+      previous: { type: "object", required: ["head"], properties: { head: COMMIT } },
+      event: {
+        type: "object",
+        required: ["kind", "trigger", "head"],
+        properties: {
+          kind: { const: "scope-open" },
+          trigger: { enum: [...SCOPE_TRIGGERS] },
+          head: COMMIT
+        }
+      }
+    }
+  });
+  return newScopeValidator;
+}
+function refuseUntrustedBase(repo, claimed, pin, covered, kind2) {
+  const resolved = resolveCommit(repo, claimed, kind2 === "scope-open" ? "the scope record's comparison base" : "the carry record's comparison base");
+  if (resolved === covered || mergeBase(repo, resolved, covered) !== pin) {
+    throw new Error(kind2 === "scope-open" ? "a scope-open line needs a scope record whose base is the last reviewed comparison base" : "a carry line needs a scope record whose base is the last reviewed comparison base");
+  }
+}
+function reviewedHeads(events) {
+  const covered = [];
+  let first = null;
+  let open = null;
+  for (const event of events) {
+    if (event.kind === "scope-open") {
+      first = null;
+      open = null;
+    } else if (event.kind === "round-open") {
+      open = { head: event.head, imported: event.mode === "import" };
+    } else if (event.kind === "round-close" && open !== null && !open.imported) {
+      covered.push(open.head);
+      first ??= open.head;
+      open = null;
+    } else if (event.kind === "carry") {
+      covered.push(event.head);
+    }
+  }
+  return { first, covered };
+}
+function refuseUnprovenPin(repo, pin, events, kind2) {
+  const { first, covered } = reviewedHeads(events);
+  const lineage = first !== null && pin !== first && isAncestor2(repo, pin, first);
+  const already = covered.some((head) => isAncestor2(repo, head, pin));
+  if (!lineage || already) {
+    throw new Error(kind2 === "scope-open" ? "a scope-open line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers" : "a carry line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers");
+  }
+}
+function carryFromScope(record, covered, baseline, repo, events, prBase) {
   if (record.event.head !== record.head)
     throw new Error("a carry line needs a scope record of the carried head");
   if (record.previous.head !== covered)
     throw new Error("a carry line needs a scope record whose previous.head is the last reviewed head");
+  const pin = comparisonPin(repo, covered, prBase);
+  refuseUnprovenPin(repo, pin, events, "carry");
+  refuseUntrustedBase(repo, baseline.base, pin, covered, "carry");
+  refuseUntrustedBase(repo, record.base, pin, covered, "carry");
   const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
   if (!reading.delta.empty)
     throw new Error("a carry line needs a scope record whose delta is empty against that head");
   const item = { kind: "carry", head: record.event.head };
+  return item;
+}
+function scopeOpenFromScope(record, covered, scope2, baseline, repo, events, prBase) {
+  if (record.event.head !== record.head)
+    throw new Error("a scope-open line needs a scope record of the opened head");
+  if (record.previous.head !== covered)
+    throw new Error("a scope-open line needs a scope record whose previous.head is the last reviewed head");
+  const pin = comparisonPin(repo, covered, prBase);
+  refuseUnprovenPin(repo, pin, events, "scope-open");
+  refuseUntrustedBase(repo, baseline.base, pin, covered, "scope-open");
+  refuseUntrustedBase(repo, record.base, pin, covered, "scope-open");
+  const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
+  const facts = {
+    delta: reading.delta,
+    class_rose: null,
+    surface_changed: null,
+    intent: { before: null, now: null },
+    criteria: { before: null, now: null }
+  };
+  const triggers = scopeTriggers(facts, DEFAULT_POLICY);
+  const outcome = scopeOutcome({ scope: scope2, reviewed: true }, triggers, reading.delta, DEFAULT_POLICY);
+  const trigger = triggers.fired[0];
+  if (outcome !== "new-scope" || trigger === undefined || record.event.trigger !== trigger)
+    throw new Error("a scope-open line needs a scope record from ak review scope whose triggers opened a new scope");
+  const item = { kind: "scope-open", trigger, head: record.event.head };
   return item;
 }
 function add(flags, io) {
@@ -60218,20 +60341,34 @@ function add(flags, io) {
   const parsed = JSON.parse(text5);
   const asScope = validateScopeRecord();
   const asCarry = validateCarryScope();
+  const asOpened = validateNewScope();
   let items2;
   if (asScope(parsed)) {
-    if (!asCarry(parsed))
-      throw new Error("a carry line needs a scope record whose outcome is carry");
-    const covered = fold(before.events, DEFAULT_POLICY).covered_head;
+    const state = fold(before.events, DEFAULT_POLICY);
+    const covered = state.covered_head;
     const previousPath = flags.one.get("--previous");
-    if (previousPath === undefined || covered === null)
-      throw new UsageError("--previous is required: a carry line needs the last reviewed scope record");
-    readBaseline(previousPath, covered);
-    items2 = [carryFromScope(parsed, covered, repo)];
+    const prBase = flags.one.get("--base");
+    if (asCarry(parsed)) {
+      if (previousPath === undefined || covered === null)
+        throw new UsageError("--previous is required: a carry line needs the last reviewed scope record");
+      items2 = [carryFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase)];
+    } else if (asOpened(parsed)) {
+      if (previousPath === undefined || covered === null)
+        throw new UsageError("--previous is required: a scope-open line needs the last reviewed scope record");
+      items2 = [
+        scopeOpenFromScope(parsed, covered, state.scope, readBaseline(previousPath, covered), repo, before.events, prBase)
+      ];
+    } else if ("outcome" in parsed && parsed.outcome === "new-scope") {
+      throw new Error("a scope-open line needs a scope record from ak review scope");
+    } else {
+      throw new Error("a carry line needs a scope record whose outcome is carry");
+    }
   } else {
     items2 = parseInput(text5);
     if (items2.some((item) => item.kind === "carry"))
       throw new Error("a carry line needs a scope record whose outcome is carry");
+    if (items2.some((item) => item.kind === "scope-open"))
+      throw new Error("a scope-open line needs a scope record from ak review scope");
   }
   const result2 = addEvents(before.events, items2, options2);
   appendLedger(path, result2.appended, before.unterminated);
@@ -60296,7 +60433,6 @@ function decideCommand2(flags, io) {
   emit(io, flags.one.get("--out"), `review ${decision.verdict} action=${decision.action}`, record);
   return decision.verdict === "approved" ? 0 : 1;
 }
-var DIGEST = { type: ["string", "null"], pattern: "^sha256:[0-9a-f]{64}$" };
 var baselineValidator = null;
 function validateBaseline() {
   baselineValidator ??= new import__202018.default({ strict: false }).compile({
