@@ -106,8 +106,9 @@ receipt's (`common#/$defs/revision_ref`); an uncommitted edit on the same revisi
    declared readiness signal, and drive the declared path or request. Tests, type checks and builds
    may support the receipt; none substitutes for the running-app evidence kind the criterion names.
 5. Read the whole output: exit status first, then the counts the output reports, then every failure
-   line. Long output is read from its saved log, whose digest covers all of it, so only those lines
-   enter the seat's context ([`roles/verifier/ROLE.md`](../../references/shared/roles/verifier/ROLE.md) rule 8). A suite that reports failures while
+   line. Long output is read from its saved log, whose digest covers all of it: those lines and every
+   line that ties the check to its criterion enter the seat's context, and a judgment that needs the
+   whole log reads it ([`roles/verifier/ROLE.md`](../../references/shared/roles/verifier/ROLE.md) rule 8). A suite that reports failures while
    exiting zero is read by its output, and the disagreement is recorded as `exit_disagreement` with
    `verdict_from: output` and an `output_reports` quote.
 6. Record one receipt per check with the command as an argument vector or the probe with its target,

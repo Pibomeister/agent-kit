@@ -368,8 +368,8 @@
     },
     "bundle/claude-code:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 6308,
-      "tokens": 1577
+      "bytes": 6467,
+      "tokens": 1617
     },
     "bundle/claude-code:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -828,8 +828,8 @@
     },
     "bundle/claude-code:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21292,
-      "tokens": 5318
+      "bytes": 21389,
+      "tokens": 5342
     },
     "bundle/claude-code:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -1273,8 +1273,8 @@
     },
     "bundle/codex:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 6308,
-      "tokens": 1577
+      "bytes": 6467,
+      "tokens": 1617
     },
     "bundle/codex:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -1733,8 +1733,8 @@
     },
     "bundle/codex:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21292,
-      "tokens": 5318
+      "bytes": 21389,
+      "tokens": 5342
     },
     "bundle/codex:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -2178,8 +2178,8 @@
     },
     "bundle/cursor:.cursor/references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 6308,
-      "tokens": 1577
+      "bytes": 6467,
+      "tokens": 1617
     },
     "bundle/cursor:.cursor/references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -2633,8 +2633,8 @@
     },
     "bundle/cursor:.cursor/skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21316,
-      "tokens": 5324
+      "bytes": 21413,
+      "tokens": 5348
     },
     "bundle/cursor:.cursor/skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -3083,8 +3083,8 @@
     },
     "bundle/droid:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 6308,
-      "tokens": 1577
+      "bytes": 6467,
+      "tokens": 1617
     },
     "bundle/droid:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -3543,8 +3543,8 @@
     },
     "bundle/droid:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21288,
-      "tokens": 5317
+      "bytes": 21385,
+      "tokens": 5341
     },
     "bundle/droid:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -3988,8 +3988,8 @@
     },
     "bundle/grok:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 6308,
-      "tokens": 1577
+      "bytes": 6467,
+      "tokens": 1617
     },
     "bundle/grok:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -4448,8 +4448,8 @@
     },
     "bundle/grok:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21292,
-      "tokens": 5318
+      "bytes": 21389,
+      "tokens": 5342
     },
     "bundle/grok:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -4893,8 +4893,8 @@
     },
     "bundle/kimi:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 6308,
-      "tokens": 1577
+      "bytes": 6467,
+      "tokens": 1617
     },
     "bundle/kimi:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -5353,8 +5353,8 @@
     },
     "bundle/kimi:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21292,
-      "tokens": 5318
+      "bytes": 21389,
+      "tokens": 5342
     },
     "bundle/kimi:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -5708,8 +5708,8 @@
     },
     "role:verifier": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 6229,
-      "tokens": 1558
+      "bytes": 6388,
+      "tokens": 1597
     }
   }
 }
