@@ -2659,7 +2659,7 @@ own section says which (§12.5, §12.6).
 - No frontmatter. No `*.yaml` sidecar.
 - For a role: the two conditional `## Never` rows are the right ones for this seat (§12.2). The
   heading set can be complete and the rows still wrong — row 3 takes its authorship form from
-  whether this seat produces an artifact, and row 4 belongs only to the two standards seats. A seat
+  whether this seat produces an artifact, and row 4 belongs only to the standards seats. A seat
   carrying a row written for a different seat is a defect, not a harmless extra prohibition.
 - For a role with a same-named counterpart at another layer: `## Not this seat` names it and says
   what separates the layers (§12.2). Resolve the counterpart in `catalog.yaml` — this is the entry a
