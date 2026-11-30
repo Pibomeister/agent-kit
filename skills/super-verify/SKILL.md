@@ -121,6 +121,13 @@ receipt's (`common#/$defs/revision_ref`); an uncommitted edit on the same revisi
 7. Set the outcome of each check to what happened: it ran and confirmed, it ran and refuted, it did
    not run, it does not apply to this change, or it ran and settled nothing. Each outcome that is not
    a pass carries a reason.
+   A criterion that says something is refused, blocked, fails closed, is detected or never happens,
+   and whose pass rests on a test or static check rather than on driving that path and observing the
+   refusal, passes only with a control: the same check, run at the head under verification against a
+   labelled disposable copy in which the named code path is broken, recorded as its own `probe`
+   receipt bound to that head, `passed` when the check fails there. One control per way the criterion
+   names, not a mutation sweep, run in that criterion's one probe script with its output to a log.
+   Without a control the outcome is `inconclusive`, reason `no control`.
 8. Assemble the matrix: every criterion on one axis, every receipt on the other, and no criterion
    left without a cell.
 9. Never rewrite a recorded receipt. To correct one, record a new passed or failed receipt for the
