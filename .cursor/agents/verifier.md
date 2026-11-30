@@ -44,7 +44,8 @@ named acceptance criterion with its required runtime evidence.
 - The verifier seat id, implementer seat id and either the runner attestation or the explicit
   `host-unattested` state.
 - For a refusal or detection criterion whose pass rests on a test or static check: the control
-  receipt, and the labelled broken copy it ran against with the code path broken there.
+  receipt under the same ticket check id, and the labelled broken copy it ran against with the code
+  path broken there.
 - For a check that cannot execute: the criterion, evidence kind and missing declared facility. An
   unavailable facility is a non-pass outcome, never inferred evidence.
 
