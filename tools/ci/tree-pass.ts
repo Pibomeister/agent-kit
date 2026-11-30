@@ -14,8 +14,8 @@
  *   merge that changes the workflows or this check is tested by publish itself.
  * - AK_CI_RUN_ID is a ci.yml run of HEAD: event push on main, this repository as its repository and
  *   head repository, first attempt, completed with success.
- * - Every ci.yml run of HEAD is such a run. A fork's run, or a failed, cancelled, skipped, re-run or
- *   unfinished one, is doubt.
+ * - Every ci.yml run of HEAD, of any event, is this repository's own first-attempt run that passed.
+ *   A fork's run, or a failed, cancelled, skipped, re-run or unfinished one, is doubt.
  * - That run's first-attempt jobs include a passed job whose `Full test suite` step passed before a
  *   step named exactly `ak-tree-pass <key>` passed.
  *
