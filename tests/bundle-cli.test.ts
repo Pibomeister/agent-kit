@@ -5,12 +5,25 @@
  * of `src/` can see.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 import { loadCatalog } from "../src/catalog/load.ts";
+import { HOST_IDS, relocateForHost } from "../src/packaging/hosts.ts";
 import { isExecutable, planBundle } from "../src/packaging/plan.ts";
+import { expectError } from "./helpers/issues.ts";
 import { processScratch } from "./helpers/process-tmp.ts";
+import { makeTree } from "./helpers/tree.ts";
 
 const REPO = join(import.meta.dir, "..");
 /** Building the bundle and starting the service take longer than the 5s default under load. */
@@ -212,27 +225,125 @@ describe("the gate builder", () => {
     TIMEOUT_MS,
   );
 
-  test(
-    "fails when the gate source is reached by a path its substitution hook does not match",
-    () => {
-      // src/lifecycle is a link to a directory with another name, so the bundler names gate.ts by its target.
-      const tree = processScratch("ak-gate-linked-");
-      const skip = new Set(
-        ["node_modules", ".git", "dist", ".donors", ".work", "research"].map((name) => join(REPO, name)),
-      );
-      cpSync(REPO, tree, { recursive: true, filter: (path) => !skip.has(path) });
-      symlinkSync(join(REPO, "node_modules"), join(tree, "node_modules"));
-      renameSync(join(tree, "src", "lifecycle"), join(tree, "src", "gate-impl"));
-      symlinkSync(join(tree, "src", "gate-impl"), join(tree, "src", "lifecycle"));
-      const ids = JSON.stringify(["claude-code"]);
-      for (const [entry, kind] of [
-        [join(tree, "src", "lifecycle", "gate.ts"), "gate"],
-        [join(tree, "src", "maintenance", "cli.ts"), "maintenance"],
-      ] as const) {
-        const built = run(tree, [process.execPath, builder, entry, join(tree, `${kind}.mjs`), ids, kind]);
-        expect(`${kind}:${built.code === 0}`).toBe(`${kind}:false`);
+  /**
+   * The source tree with src/lifecycle reached through a link to a directory with another name, so
+   * the bundler names gate.ts by its target and a path-matched hook does not fire. Only src/ is
+   * copied; every other top-level entry is a link, which keeps the fixture small.
+   */
+  function linkedTree(): string {
+    const tree = processScratch("ak-gate-linked-");
+    const skip = new Set(["src", ".git", "dist", ".donors", ".work", "research"]);
+    for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
+    cpSync(join(REPO, "src"), join(tree, "src"), { recursive: true });
+    renameSync(join(tree, "src", "lifecycle"), join(tree, "src", "gate-impl"));
+    symlinkSync(join(tree, "src", "gate-impl"), join(tree, "src", "lifecycle"));
+    return tree;
+  }
+
+  for (const [kind, entry] of [
+    ["gate", ["src", "lifecycle", "gate.ts"]],
+    ["maintenance", ["src", "maintenance", "cli.ts"]],
+  ] as const) {
+    test(
+      `fails a ${kind} build whose gate source the substitution hook did not match`,
+      () => {
+        const tree = linkedTree();
+        const ids = JSON.stringify(["claude-code"]);
+        const built = run(tree, [
+          process.execPath,
+          builder,
+          join(tree, ...entry),
+          join(tree, `${kind}.mjs`),
+          ids,
+          kind,
+        ]);
+        expect(built.code).not.toBe(0);
         expect(built.stderr).toContain("substitution never ran");
+      },
+      TIMEOUT_MS,
+    );
+  }
+});
+
+/** A minimal tree: planBundle reports issues for what it lacks, and these tests read only its files. */
+const MINIMAL_CATALOG = `schema_version: 1
+package:
+  id: ak
+  name: agent-kit
+  version: 0.1.0
+  namespace: "/ak:"
+  default_profile: core
+  description: A minimal fixture.
+  author: agent-kit maintainers
+  license: MIT
+skills:
+  - id: autopilot
+    status: authored
+    invocation: M
+    profiles: [core]
+adapters:
+  - id: claude-code
+    status: authored
+profiles:
+  - id: core
+    status: authored
+`;
+const TABLE = readFileSync(join(REPO, "adapters", "claude-code", "CONTRACT.md"), "utf8");
+
+function minimalPlan(files: Record<string, string>, edit: (root: string) => void = () => {}) {
+  const root = makeTree({
+    "catalog.yaml": MINIMAL_CATALOG,
+    "skills/autopilot/SKILL.md": "---\nname: autopilot\ndescription: Use when asked.\n---\n\nPlain body.\n",
+    "skills/autopilot/skill.yaml": "id: autopilot\nversion: 0.1.0\ninvocation: M\n",
+    "profiles/core.yaml": "id: core\nskills: [autopilot]\n",
+    "policies/invocation.yaml": "schema_version: 1\n",
+    "adapters/claude-code/CONTRACT.md": TABLE,
+    ...files,
+  });
+  edit(root);
+  const { catalog } = loadCatalog(root);
+  if (catalog === null) throw new Error("fixture has no catalog");
+  return planBundle({ root, catalog }, "claude-code", {});
+}
+
+describe("what a bundle ships for what reads it at run time", () => {
+  test("an autopilot bundle without bin/ak still ships the invocation policy a runner reads", () => {
+    const plan = minimalPlan({});
+    expect(plan.files.has("bin/ak")).toBe(false);
+    expect(plan.files.has("skills/autopilot/SKILL.md")).toBe(true);
+    expect(plan.files.has("policies/invocation.yaml")).toBe(true);
+  });
+
+  test(
+    "every host that ships bin/ak ships the policy and capability table it reads",
+    () => {
+      const { catalog } = loadCatalog(REPO);
+      if (catalog === null) throw new Error("no catalog");
+      for (const host of HOST_IDS) {
+        const plan = planBundle({ root: REPO, catalog }, host, {});
+        expect(`${host}:${plan.files.has(relocateForHost(host, "bin/ak"))}`).toBe(`${host}:true`);
+        for (const path of ["policies/invocation.yaml", "adapters/claude-code/CONTRACT.md"])
+          expect(`${host}:${path}:${plan.files.has(relocateForHost(host, path))}`).toBe(`${host}:${path}:true`);
       }
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "bin/ak that ships without its capability table fails the build",
+    () => {
+      const cli = { "src/maintenance/cli.ts": 'console.log("ok");\n' };
+      const outside = makeTree({ "CONTRACT.md": TABLE });
+      const linked = minimalPlan(cli, (root) => {
+        rmSync(join(root, "adapters/claude-code/CONTRACT.md"));
+        symlinkSync(join(outside, "CONTRACT.md"), join(root, "adapters/claude-code/CONTRACT.md"));
+      });
+      expect(linked.files.has("bin/ak")).toBe(true);
+      expectError(linked.issues, "packaging.capability-table-unshipped", "adapters/claude-code/CONTRACT.md");
+      const absent = minimalPlan(cli, (root) => rmSync(join(root, "adapters/claude-code/CONTRACT.md")));
+      expectError(absent.issues, "packaging.capability-table-unshipped", "adapters/claude-code/CONTRACT.md");
+      const clean = minimalPlan(cli);
+      expect(clean.issues.some((issue) => issue.rule === "packaging.capability-table-unshipped")).toBe(false);
     },
     TIMEOUT_MS,
   );
