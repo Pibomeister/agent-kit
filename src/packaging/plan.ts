@@ -868,6 +868,8 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
     if (entry.status === "authored") shipDeclared(entryBodyPath("roles", entry.id));
   }
   shipDeclared("catalog.yaml");
+  // An autopilot runner reads the policy from the bundle it is pointed at, with or without bin/ak.
+  if (emitted.includes("autopilot")) shipDeclared("policies/invocation.yaml");
   for (const schema of walkFiles(root, "schemas")) {
     if (schema.endsWith(".schema.json")) shipDeclared(schema);
   }
@@ -1024,6 +1026,14 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
     if (table !== null && insideOwnTree(resolve(root), CAPABILITY_TABLE_FILE)) {
       const path = relocateForHost(host, CAPABILITY_TABLE_FILE);
       files.set(path, { path, contents: table, source: CAPABILITY_TABLE_FILE, verbatim: true });
+    } else {
+      issues.push(
+        error(
+          "packaging.capability-table-unshipped",
+          CAPABILITY_TABLE_FILE,
+          `bin/ak ships, but ${CAPABILITY_TABLE_FILE} is absent or leaves the source tree, so the bundle cannot carry the host capability table that \`ak firstmate preflight\` reads. The build refuses.`,
+        ),
+      );
     }
     const akPath = relocateForHost(host, "bin/ak");
     const body = `${licenceBanner(closure.duties)}${maintenance.body}`;

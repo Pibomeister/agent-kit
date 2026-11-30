@@ -187,6 +187,43 @@ describe("project autonomy default", () => {
     const plan = planBundle({ root: REPO, catalog }, "codex", { profile: "autonomy" });
     expect(plan.files.has("policies/invocation.yaml")).toBe(true);
   });
+  test("an autopilot bundle without bin/ak still ships the invocation policy a runner reads", () => {
+    const ctx = ctxFor({
+      "catalog.yaml": CATALOG.replace(
+        "protocols:",
+        "  - id: autopilot\n    status: authored\n    invocation: M\n    profiles: [core]\nprotocols:",
+      ),
+      "skills/autopilot/SKILL.md": `${HEAD("autopilot")}\nPlain body.\n`,
+      "skills/autopilot/skill.yaml": "id: autopilot\nversion: 0.1.0\ninvocation: M\n",
+      "profiles/core.yaml": "id: core\nskills: [alpha, beta, autopilot]\n",
+      "policies/invocation.yaml": "schema_version: 1\n",
+    });
+    const plan = planBundle(ctx, "claude-code", {});
+    expect(plan.files.has("bin/ak")).toBe(false);
+    expect(plan.files.has("skills/autopilot/SKILL.md")).toBe(true);
+    expect(plan.files.has("policies/invocation.yaml")).toBe(true);
+  });
+  test("every host that ships bin/ak ships the policy and capability table it reads", () => {
+    if (catalog === null) throw new Error("real catalog must load");
+    for (const host of HOST_IDS) {
+      const plan = planBundle({ root: REPO, catalog }, host, {});
+      const ak = relocateForHost(host, "bin/ak");
+      expect(`${host}:${plan.files.has(ak)}`).toBe(`${host}:true`);
+      for (const path of ["policies/invocation.yaml", "adapters/claude-code/CONTRACT.md"])
+        expect(`${host}:${path}:${plan.files.has(relocateForHost(host, path))}`).toBe(`${host}:${path}:true`);
+    }
+  }, 120_000);
+  test("bin/ak that ships without its capability table fails the build", () => {
+    const outside = makeTree({ "CONTRACT.md": readFileSync(join(REPO, "adapters/claude-code/CONTRACT.md"), "utf8") });
+    const ctx = ctxFor({ "src/maintenance/cli.ts": 'console.log("ok");\n' });
+    rmSync(join(ctx.root, "adapters/claude-code/CONTRACT.md"));
+    symlinkSync(join(outside, "CONTRACT.md"), join(ctx.root, "adapters/claude-code/CONTRACT.md"));
+    const plan = planBundle(ctx, "claude-code", {});
+    expect(plan.files.has("bin/ak")).toBe(true);
+    expectError(plan.issues, "packaging.capability-table-unshipped", "adapters/claude-code/CONTRACT.md");
+    const clean = planBundle(ctxFor({ "src/maintenance/cli.ts": 'console.log("ok");\n' }), "claude-code", {});
+    expect(clean.issues.some((issue) => issue.rule === "packaging.capability-table-unshipped")).toBe(false);
+  }, 60_000);
 });
 
 const CATALOG = `schema_version: 1

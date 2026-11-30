@@ -5,7 +5,7 @@
  * of `src/` can see.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { loadCatalog } from "../src/catalog/load.ts";
@@ -193,6 +193,46 @@ describe("a gate that cannot read the adapter list", () => {
       ]);
       expect(checked.code).not.toBe(0);
       expect(checked.stderr).toContain("cannot read the adapter list");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("the gate builder", () => {
+  const builder = join(REPO, "src", "lifecycle", "build-gate.ts");
+
+  test(
+    "refuses to bake an empty adapter list, which would send a bundled gate outside its bundle",
+    () => {
+      const out = join(processScratch("ak-gate-empty-"), "ak-gate.mjs");
+      const built = run(REPO, [process.execPath, builder, join(REPO, "src", "lifecycle", "gate.ts"), out, "[]"]);
+      expect(built.code).not.toBe(0);
+      expect(built.stderr).toContain("empty adapter list");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "fails when the gate source is reached by a path its substitution hook does not match",
+    () => {
+      // src/lifecycle is a link to a directory with another name, so the bundler names gate.ts by its target.
+      const tree = processScratch("ak-gate-linked-");
+      const skip = new Set(
+        ["node_modules", ".git", "dist", ".donors", ".work", "research"].map((name) => join(REPO, name)),
+      );
+      cpSync(REPO, tree, { recursive: true, filter: (path) => !skip.has(path) });
+      symlinkSync(join(REPO, "node_modules"), join(tree, "node_modules"));
+      renameSync(join(tree, "src", "lifecycle"), join(tree, "src", "gate-impl"));
+      symlinkSync(join(tree, "src", "gate-impl"), join(tree, "src", "lifecycle"));
+      const ids = JSON.stringify(["claude-code"]);
+      for (const [entry, kind] of [
+        [join(tree, "src", "lifecycle", "gate.ts"), "gate"],
+        [join(tree, "src", "maintenance", "cli.ts"), "maintenance"],
+      ] as const) {
+        const built = run(tree, [process.execPath, builder, entry, join(tree, `${kind}.mjs`), ids, kind]);
+        expect(`${kind}:${built.code === 0}`).toBe(`${kind}:false`);
+        expect(built.stderr).toContain("substitution never ran");
+      }
     },
     TIMEOUT_MS,
   );

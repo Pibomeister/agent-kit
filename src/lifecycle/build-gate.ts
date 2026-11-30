@@ -11,6 +11,9 @@ import { compileVerificationSchema } from "./verification-schema.ts";
 const [source, outfile, adapterIds, kind] = process.argv.slice(2);
 if (source === undefined || outfile === undefined || adapterIds === undefined)
   throw new Error("build-gate requires source, outfile and adapter ids");
+// An empty list would make the bundled gate look for adapters outside its bundle.
+const ids: unknown = JSON.parse(adapterIds);
+if (!Array.isArray(ids) || ids.length === 0) throw new Error(`build-gate: empty adapter list ${adapterIds}`);
 const isGate = kind !== "maintenance";
 const root = dirname(dirname(dirname(source)));
 function standaloneValidator(): string {
@@ -22,6 +25,8 @@ function standaloneValidator(): string {
 const gateValidator = isGate ? standaloneValidator() : null;
 const adapterDeclaration = "const BUNDLED_ADAPTER_IDS: readonly string[] = [];";
 const gateEntryDeclaration = "const GATE_ENTRY = false;";
+// The hooks match by path, so a gate.ts the bundler names by another path is not substituted.
+let substituted = false;
 const result = await Bun.build({
   entrypoints: [source],
   target: isGate ? "node" : "bun",
@@ -44,6 +49,7 @@ const result = await Bun.build({
           const contents = readFileSync(args.path, "utf8");
           if (!contents.includes(adapterDeclaration))
             throw new Error(`${args.path}: bundled adapter declaration missing`);
+          substituted = true;
           return {
             contents: contents
               .replace(adapterDeclaration, `const BUNDLED_ADAPTER_IDS: readonly string[] = ${adapterIds};`)
@@ -58,6 +64,10 @@ const result = await Bun.build({
 if (!result.success) throw new Error(result.logs.map(String).join("\n"));
 const output = result.outputs[0];
 if (output === undefined) throw new Error("gate build produced no output");
-await Bun.write(outfile, await output.text());
+const text = await output.text();
+// bin/ak need not import the gate, but whatever carries it must carry the list.
+if ((isGate && !substituted) || /\bBUNDLED_ADAPTER_IDS\d*\s*=\s*\[\]/.test(text))
+  throw new Error(`${source}: the adapter-list substitution never ran, so the bundle would not carry the adapter list`);
+await Bun.write(outfile, text);
 if (result.metafile === undefined) throw new Error("gate build produced no metafile");
 await Bun.write(`${outfile}.meta.json`, JSON.stringify(result.metafile));
