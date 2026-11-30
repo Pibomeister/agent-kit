@@ -24,7 +24,8 @@ named acceptance criterion with its required runtime evidence.
 - A content-addressed recipe id and hash, its permitted setup, build, launch, readiness, drive and
   cleanup steps, and the environment identity they may run in.
 - The exact commands and probes permitted for each criterion, plus its project-declared surface and
-  evidence kinds.
+  evidence kinds. For a refusal or detection criterion, permission to build a labelled disposable
+  copy of the head with the named code path broken and run the same check there.
 - A runner seat record naming this seat, the implementer seat and the isolation attestation. Missing
   or excluded lineage makes the seat `unavailable` rather than eligible by assertion.
 

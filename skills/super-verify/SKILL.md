@@ -97,7 +97,9 @@ receipt's (`common#/$defs/revision_ref`); an uncommitted edit on the same revisi
    a surface to an evidence kind.
 3. Seat `roles/verifier/ROLE.md` outside the implementer lineage. Give it the claim, criteria,
    revision, recipe, permitted commands, environment and required evidence kinds—never the
-   implementer's narrative, claimed result or reviewer verdict. An unfillable seat is `unavailable`.
+   implementer's narrative, claimed result or reviewer verdict. For a refusal or detection
+   criterion, permit building a labelled disposable copy of the head with the named code path
+   broken and running the same check there. An unfillable seat is `unavailable`.
 4. Run each command fresh and complete, at the revision under verification. A partial run, a cached
    result and a previous run's output are not this run's evidence.
    Where a criterion declares a runnable surface, build and launch the application, wait for the
@@ -126,7 +128,7 @@ receipt's (`common#/$defs/revision_ref`); an uncommitted edit on the same revisi
    refusal, passes only with a control: the same check, run at the head under verification against a
    labelled disposable copy in which the named code path is broken, recorded as its own `probe`
    receipt bound to that head, `passed` when the check fails there. One control per way the criterion
-   names, not a mutation sweep, run in that criterion's one probe script with its output to a log.
+   names, not a mutation sweep.
    Without a control the outcome is `inconclusive`, reason `no control`.
 8. Assemble the matrix: every criterion on one axis, every receipt on the other, and no criterion
    left without a cell.
