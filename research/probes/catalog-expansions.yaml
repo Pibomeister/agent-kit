@@ -93,7 +93,7 @@ roles:
         A green-class change is reviewed at single depth by one reviewer seat holding a five-point
         charter: conventions, project rules, likely defects, reuse and correctness against the
         ticket. The single-depth review needs a role prompt of its own.
-      commits: [96649795]
+      commits: [f9c7b35d]
 
 references:
   baseline: 4
