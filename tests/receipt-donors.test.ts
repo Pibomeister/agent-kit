@@ -16,7 +16,7 @@ const donorsRequired = process.env.AK_REQUIRE_DONORS === "1";
 const donorsPresent = existsSync(join(ROOT, ".donors"));
 const ZERO_SHA = "0".repeat(40);
 
-type CiStep = { run?: string; env?: Record<string, string>; if?: unknown; "continue-on-error"?: unknown };
+type CiStep = { id?: string; run?: string; env?: Record<string, string>; if?: unknown; "continue-on-error"?: unknown };
 type CiJob = { steps?: CiStep[]; if?: unknown; "continue-on-error"?: unknown };
 type CiWorkflow = { jobs?: { check?: CiJob } };
 
@@ -162,7 +162,11 @@ describe("CI clones donors before it validates", () => {
     const job = ciCheckJob();
     const steps = job.steps ?? [];
     expect(steps.length).toBeGreaterThan(0);
-    for (const guarded of [job, ...steps]) {
+    // The tree-pass record is not a check: it runs nothing, and its condition is what the record
+    // means (tests/ci-tree-reuse.test.ts evaluates it).
+    const checks = steps.filter((step) => !(step.id === "tree-pass" && step.run === "true"));
+    expect(checks).toHaveLength(steps.length - 1);
+    for (const guarded of [job, ...checks]) {
       expect(guarded).not.toHaveProperty("if");
       expect(guarded).not.toHaveProperty("continue-on-error");
     }

@@ -1,8 +1,13 @@
 name: publish-bundle
 
+# A merge publishes after its push-to-main ci.yml run completes, so the build can skip the suite for
+# the exact tree that run tested (tools/ci/tree-pass.ts). A v* tag push or a dispatch runs the suite.
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: [main]
+  push:
     tags: ["v*"]
   workflow_dispatch:
 
@@ -15,15 +20,25 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    # A workflow_run job holds this repository's token whatever started ci.yml, so only main's own
+    # push run passes here, before anything is checked out. A pull request's run never does.
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.repository.full_name == github.repository
+      && github.event.workflow_run.head_repository.full_name == github.repository)
+      || (github.event_name != 'workflow_run'
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
-    # actions: read is for the lookup of an earlier test pass.
+    # actions: read is for the lookup of the ci.yml run's test pass.
     permissions:
       contents: read
       actions: read
     steps:
+      # A workflow_run starts at the tip of main; the commit to publish is the one ci.yml tested.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -32,23 +47,31 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - name: A release tag publishes only a commit already merged to main
-        if: startsWith(github.ref, 'refs/tags/v')
+      # On every event, before any repository code runs: a tag, a dispatch or a ci.yml run that
+      # names main can still point at a commit that never reached it.
+      - name: Publish only a commit already merged to main
         run: |
           git merge-base --is-ancestor HEAD origin/main || {
-            echo "refused: $GITHUB_REF points at $GITHUB_SHA, which is not on main" >&2
+            echo "refused: $(git rev-parse HEAD) ($GITHUB_EVENT_NAME at $GITHUB_REF) is not on main" >&2
             exit 1
           }
-      - run: bun install --frozen-lockfile
-      # Skips the suite only for a tree ci.yml already passed (tools/ci/tree-pass.ts). With no such
-      # record, or any doubt, the tests run here before anything is published.
-      - name: Look for an earlier pass of this exact tree
+      # Skips the suite only for the tree the ci.yml run that started this one passed. With no such
+      # record, or any doubt, the tests run here before anything is published. It runs before
+      # `bun install`, from a copy outside the checkout, so it loads nothing else from the tree.
+      - name: Look for the ci.yml run's pass of this exact tree
         id: reuse
+        if: github.event_name == 'workflow_run'
         continue-on-error: true
         timeout-minutes: 5
         env:
+          AK_CI_RUN_ID: ${{ github.event.workflow_run.id }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: bun tools/ci/tree-pass.ts
+        run: |
+          lookup="$(mktemp -d "$RUNNER_TEMP/ak-tree-pass.XXXXXX")"
+          cp tools/ci/tree-pass.ts tools/ci/tree-key.sh "$lookup/"
+          cd "$lookup"
+          bun tree-pass.ts
+      - run: bun install --frozen-lockfile
       - run: bun run test
         if: steps.reuse.outputs.skip != 'true'
       - run: bun run ak validate
@@ -67,13 +90,21 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    # The same gate as the build job.
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.repository.full_name == github.repository
+      && github.event.workflow_run.head_repository.full_name == github.repository)
+      || (github.event_name != 'workflow_run'
+      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -83,15 +114,16 @@ jobs:
           name: published-bundle
       - run: tar -xzf published-bundle.tar.gz
       # Publication, unlike pull-request CI, requires the release tag for this
-      # version at HEAD, the merged commit. On the push to main the gate creates
-      # a missing tag at HEAD with this job's token, once HEAD is confirmed on
-      # main; a tag that exists at another commit still refuses. A tag pushed
-      # with the workflow token starts no second run. A tag run, or a
-      # workflow_dispatch with the tag as its ref, requires the tag to exist at
-      # HEAD; a dispatch at the tip of main does not recover once main moves.
+      # version at HEAD, the merged commit. After the push to main (the
+      # workflow_run of its ci.yml run) the gate creates a missing tag at HEAD
+      # with this job's token, once HEAD is confirmed on main; a tag that exists
+      # at another commit still refuses. A tag pushed with the workflow token
+      # starts no second run. A tag run, or a workflow_dispatch with the tag as
+      # its ref, requires the tag to exist at HEAD; a dispatch at the tip of
+      # main does not recover once main moves.
       - name: The release tag for this version is at the merged commit
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
             tools/publish/version-gate.sh dist --create-release-tag
           else
             tools/publish/version-gate.sh dist --require-release-tag
@@ -128,6 +160,6 @@ jobs:
           git -C "$release_dir" add -A
           tools/publish/exec-bits.sh "$release_dir"
           if ! git -C "$release_dir" diff --cached --quiet; then
-            git -C "$release_dir" -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "Publish validated agent-kit bundles from $GITHUB_SHA"
+            git -C "$release_dir" -c user.name=github-actions -c user.email=github-actions[bot]@users.noreply.github.com commit -m "Publish validated agent-kit bundles from $(git rev-parse HEAD)"
             git -C "$release_dir" push origin published
           fi
