@@ -349,7 +349,14 @@
         },
         "tier": {
           "description": "Activation tier from catalog.yaml's roles entries. A conditional lane that does not activate is 'skipped' with a reason, never silently missing.",
-          "enum": ["always-on", "standards-gate", "generic-conditional", "conditional", "stack-conditional"]
+          "enum": [
+            "always-on",
+            "standards-gate",
+            "generic-conditional",
+            "conditional",
+            "stack-conditional",
+            "single-reviewer"
+          ]
         },
         "state": { "enum": ["covered", "skipped", "unavailable"] },
         "reason": {

@@ -25,7 +25,7 @@ schema_version: 1
 package:
   id: ak
   name: agent-kit
-  version: 0.1.150
+  version: 0.1.151
   # Canonical explicit-start namespace. Host adapters render this plus a skill
   # id into the host's native form when packaging (ADR-0011).
   namespace: "/ak:"
@@ -653,7 +653,7 @@ roles:
     status: authored
     summary: Adversarial judgment on the same snapshot, without seeing the architect's analysis.
 
-  # Code review (15) — arch 6.1 keeps the CE panel. Donor names that encode a person
+  # Code review (16) — arch 6.1 keeps the CE panel. Donor names that encode a person
   # are given functional ids here; adaptations.yaml holds the donor path for each.
   - id: code-review/correctness
     batch: 2
@@ -661,6 +661,14 @@ roles:
     status: authored
     tier: always-on
     summary: Logic errors, edge cases, state bugs, error propagation, intent-vs-implementation.
+  - id: code-review/generalist
+    batch: 2
+    provenance_origin: conversation
+    status: authored
+    tier: single-reviewer
+    summary: >-
+      The only baseline seat of a single-depth review: conventions, project rules, likely
+      defects, reuse and correctness against the acceptance criteria.
   - id: code-review/project-standards
     batch: 2
     provenance_origin: donor

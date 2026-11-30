@@ -590,6 +590,7 @@
     "roles/code-review/correctness/ROLE.md",
     "roles/code-review/data-migration/ROLE.md",
     "roles/code-review/frontend-races/ROLE.md",
+    "roles/code-review/generalist/ROLE.md",
     "roles/code-review/learnings/ROLE.md",
     "roles/code-review/maintainability/ROLE.md",
     "roles/code-review/performance/ROLE.md",
