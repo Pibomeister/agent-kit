@@ -368,8 +368,8 @@
     },
     "bundle/claude-code:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 5800,
-      "tokens": 1450
+      "bytes": 6308,
+      "tokens": 1577
     },
     "bundle/claude-code:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -803,8 +803,8 @@
     },
     "bundle/claude-code:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 12812,
-      "tokens": 3198
+      "bytes": 13557,
+      "tokens": 3384
     },
     "bundle/claude-code:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -828,8 +828,8 @@
     },
     "bundle/claude-code:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21060,
-      "tokens": 5260
+      "bytes": 21292,
+      "tokens": 5318
     },
     "bundle/claude-code:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -1273,8 +1273,8 @@
     },
     "bundle/codex:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 5800,
-      "tokens": 1450
+      "bytes": 6308,
+      "tokens": 1577
     },
     "bundle/codex:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -1708,8 +1708,8 @@
     },
     "bundle/codex:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 12812,
-      "tokens": 3198
+      "bytes": 13557,
+      "tokens": 3384
     },
     "bundle/codex:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -1733,8 +1733,8 @@
     },
     "bundle/codex:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21060,
-      "tokens": 5260
+      "bytes": 21292,
+      "tokens": 5318
     },
     "bundle/codex:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -2178,8 +2178,8 @@
     },
     "bundle/cursor:.cursor/references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 5800,
-      "tokens": 1450
+      "bytes": 6308,
+      "tokens": 1577
     },
     "bundle/cursor:.cursor/references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -2608,8 +2608,8 @@
     },
     "bundle/cursor:.cursor/skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 12812,
-      "tokens": 3198
+      "bytes": 13557,
+      "tokens": 3384
     },
     "bundle/cursor:.cursor/skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -2633,8 +2633,8 @@
     },
     "bundle/cursor:.cursor/skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21084,
-      "tokens": 5266
+      "bytes": 21316,
+      "tokens": 5324
     },
     "bundle/cursor:.cursor/skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -3083,8 +3083,8 @@
     },
     "bundle/droid:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 5800,
-      "tokens": 1450
+      "bytes": 6308,
+      "tokens": 1577
     },
     "bundle/droid:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -3518,8 +3518,8 @@
     },
     "bundle/droid:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 12812,
-      "tokens": 3198
+      "bytes": 13557,
+      "tokens": 3384
     },
     "bundle/droid:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -3543,8 +3543,8 @@
     },
     "bundle/droid:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21056,
-      "tokens": 5259
+      "bytes": 21288,
+      "tokens": 5317
     },
     "bundle/droid:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -3988,8 +3988,8 @@
     },
     "bundle/grok:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 5800,
-      "tokens": 1450
+      "bytes": 6308,
+      "tokens": 1577
     },
     "bundle/grok:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -4423,8 +4423,8 @@
     },
     "bundle/grok:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 12812,
-      "tokens": 3198
+      "bytes": 13557,
+      "tokens": 3384
     },
     "bundle/grok:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -4448,8 +4448,8 @@
     },
     "bundle/grok:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21060,
-      "tokens": 5260
+      "bytes": 21292,
+      "tokens": 5318
     },
     "bundle/grok:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -4893,8 +4893,8 @@
     },
     "bundle/kimi:references/shared/roles/verifier/ROLE.md": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 5800,
-      "tokens": 1450
+      "bytes": 6308,
+      "tokens": 1577
     },
     "bundle/kimi:references/shared/schemas/charter.schema.json": {
       "file": "schemas/charter.schema.json",
@@ -5328,8 +5328,8 @@
     },
     "bundle/kimi:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 12812,
-      "tokens": 3198
+      "bytes": 13557,
+      "tokens": 3384
     },
     "bundle/kimi:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -5353,8 +5353,8 @@
     },
     "bundle/kimi:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 21060,
-      "tokens": 5260
+      "bytes": 21292,
+      "tokens": 5318
     },
     "bundle/kimi:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -5708,8 +5708,8 @@
     },
     "role:verifier": {
       "file": "roles/verifier/ROLE.md",
-      "bytes": 5721,
-      "tokens": 1431
+      "bytes": 6229,
+      "tokens": 1558
     }
   }
 }
