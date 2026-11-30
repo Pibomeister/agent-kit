@@ -20,8 +20,10 @@ concurrency:
 
 jobs:
   build:
-    # A workflow_run job holds this repository's token whatever started ci.yml, so only main's own
-    # push run passes here, before anything is checked out. A pull request's run never does.
+    # A workflow_run job holds this repository's token whatever started ci.yml, so only a push run in
+    # this repository whose ref is named main passes here, before anything is checked out. A pull
+    # request's run never does. A tag named main would pass too; the ancestry step refuses its
+    # commit unless it is already on main.
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push'
       && github.event.workflow_run.head_branch == 'main'

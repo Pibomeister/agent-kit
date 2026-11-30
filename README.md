@@ -373,9 +373,11 @@ Every `ci.yml` run, pull request or push to `main`, runs the suite. `publish-bun
 run only when the push-to-`main` `ci.yml` run that started it ran the full suite on this exact tree,
 on its first attempt, and recorded that. Pull-request runs never count. `tools/ci/tree-pass.ts`
 reads the run's own job record and states its conditions: a fork's run of the commit, any failed,
-cancelled or re-run `ci.yml` run of it, and any lookup error run the suite. A merge that changes
-`.github/` or `tools/ci/`, a tag push and a dispatch always run it. Whoever can change `main` could
-make its `ci.yml` write a false record, and could equally change `publish-bundle` itself.
+cancelled or re-run `ci.yml` run of it, and any lookup error run the suite. A tag push and a dispatch
+always run it, and so does a merge that changes `.github/` or `tools/ci/`, as judged by the copy of
+that check in the commit being published. Whoever can change `main` could make `publish-bundle`
+skip without a real pass, through `main`'s `ci.yml` writing a false record or through
+`tools/ci/tree-pass.ts` itself, and could equally change `publish-bundle` itself.
 
 The runner gives both lanes a private `TMPDIR` and removes it at exit. Shared fixture
 helpers use a separate process directory; [`tests/helpers/process-tmp.ts`](tests/helpers/process-tmp.ts)

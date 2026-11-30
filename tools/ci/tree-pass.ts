@@ -10,8 +10,10 @@
  * Writes skip=true to GITHUB_OUTPUT only when every check below holds. Any doubt, lookup error or
  * missing record writes skip=false, and the suite runs.
  * - publish runs for a workflow_run, on its own first attempt, with every variable it reads set.
- * - HEAD has a first parent and has `.github` and `tools/ci` exactly as that parent has them, so a
- *   merge that changes the workflows or this check is tested by publish itself.
+ * - HEAD has a first parent and has `.github` and `tools/ci` exactly as that parent has them, so
+ *   publish tests a merge that changes the workflows or this check. The copy of this check that
+ *   decides so is the one in the commit being published: a merge that edits this guard is judged by
+ *   its own edited copy.
  * - AK_CI_RUN_ID is a ci.yml run of HEAD: event push on main, this repository as its repository and
  *   head repository, first attempt, completed with success.
  * - Every ci.yml run of HEAD, of any event, is this repository's own first-attempt run that passed.
@@ -19,8 +21,10 @@
  * - That run's first-attempt jobs include a passed job whose `Full test suite` step passed before a
  *   step named exactly `ak-tree-pass <key>` passed.
  *
- * Who can still forge a record: whoever can change main, through main's own ci.yml. That access
- * already lets them change publish-bundle.yml. A pull request cannot, from any base or any fork.
+ * Who can still make publish skip without a real pass: whoever can change main (it has no branch
+ * protection), through main's own ci.yml writing the record, or through this file, which runs from
+ * the commit being published. That access already lets them change publish-bundle.yml. A pull
+ * request cannot, from any base or any fork.
  *
  * publish-bundle copies this file and tree-key.sh out of the checkout and runs them from an empty
  * directory before `bun install`. They import only `node:` built-ins, so nothing else in the
