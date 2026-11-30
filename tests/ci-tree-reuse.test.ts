@@ -463,6 +463,14 @@ describe("a publish run that may not reuse", () => {
   }
 });
 
+test("an API answer that echoes the token is printed without it", async () => {
+  fake.run = apiRun({ event: "pull_request", html_url: `https://example.invalid/${TOKEN}/runs/11` });
+  const run = await lookupStep();
+  expect(run.output).toBe("skip=false\n");
+  expect(run.stdout).toContain("run https://example.invalid/***/runs/11 ran for pull_request");
+  expect(`${run.stdout}${run.stderr}${run.summary}`).not.toContain(TOKEN);
+});
+
 describe("a commit whose earlier pass may not count", () => {
   test("a root commit has nothing to compare with", async () => {
     const at = history();
@@ -576,6 +584,7 @@ describe("the ci.yml run that started publish is not main's own first-attempt pu
     ["a fork's run", { head_repository: { full_name: "fork/agent-kit" } }, "not this repository's own"],
     ["a run whose head repository is gone", { head_repository: null }, "not this repository's own"],
     ["a re-run that passed", { run_attempt: 2 }, "attempt 2, completed, success) is not a first attempt"],
+    ["a third attempt that passed", { run_attempt: 3 }, "attempt 3, completed, success) is not a first attempt"],
     ["a run still going that says success", { status: "in_progress" }, "in_progress, success) is not a first"],
     ["a queued run", { status: "queued", conclusion: null }, "queued, no conclusion) is not a first"],
     ["a failed run", { conclusion: "failure" }, "completed, failure) is not a first"],
@@ -607,6 +616,7 @@ describe("another ci.yml run of the commit is doubt", () => {
     ["a run still going", { status: "in_progress", conclusion: null }, "in_progress, no conclusion) of this"],
     ["a queued run", { status: "queued", conclusion: null }, "queued, no conclusion) of this commit"],
     ["a re-run that passed", { run_attempt: 2 }, "attempt 2, completed, success) of this commit"],
+    ["a third attempt that passed", { run_attempt: 3 }, "attempt 3, completed, success) of this commit"],
     ["a run of another commit the API listed", { head_sha: "f".repeat(40) }, "which is not a .github/workflows/ci.yml"],
     ["another workflow's run the API listed", { path: ".github/workflows/x.yml" }, "which is not a .github/workflows"],
   ];
@@ -647,6 +657,7 @@ describe("a job list that shows no real pass of this tree", () => {
     ["the job failed", () => [apiJob({ conclusion: "failure" })]],
     ["the job has no conclusion", () => [apiJob({ conclusion: null })]],
     ["the job is from a later attempt", () => [apiJob({ run_attempt: 2 })]],
+    ["the job is from a third attempt", () => [apiJob({ run_attempt: 3 })]],
     ["the job is for another commit", () => [apiJob({ head_sha: "f".repeat(40) })]],
     ["no record step", () => [withSteps((steps) => steps.filter((step) => !step.name.startsWith("ak-tree-pass")))]],
     ["the record step was skipped", () => [setStep("ak-tree-pass", { conclusion: "skipped" })]],
