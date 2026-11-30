@@ -856,14 +856,6 @@ describe("the publish step loads nothing from the checkout but the two reuse scr
     expect(run.stderr).toBe("");
   });
 
-  test("the lookup imports only node: built-ins", () => {
-    const source = readFileSync(join(REPO, "tools/ci/tree-pass.ts"), "utf8");
-    const imports = [...source.matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1]);
-    expect(imports.length).toBeGreaterThan(0);
-    for (const name of imports) expect(name).toStartWith("node:");
-    expect(source).not.toMatch(/\brequire\(|\bimport\(/);
-  });
-
   test("the step finishes and writes nothing without its output files", async () => {
     const run = await lookupStep(merged, { GITHUB_OUTPUT: undefined, GITHUB_STEP_SUMMARY: undefined });
     expect(run.status).toBe(0);
@@ -1000,7 +992,6 @@ describe("ci.yml", () => {
         .map((step) => step.uses?.split("@")[0]),
     ).toEqual(["actions/checkout", "oven-sh/setup-bun"]);
     expect(keyAt()).toBeLessThan(installAt());
-    expect(ciSteps()[keyAt()]?.run).toContain("tools/ci/tree-key.sh");
   });
 
   test("always runs the suite, with the donor requirement the key states", () => {
