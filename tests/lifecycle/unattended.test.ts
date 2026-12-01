@@ -2310,10 +2310,15 @@ function files(value: Json, body: string = bodyOf(), text?: string) {
   return { attestation, bodyFile, flags: ["--attestation", attestation, "--body-file", bodyFile] };
 }
 const finalShip = (cwd: string, flags: string[]) => ak(cwd, "record", "--gate", "ship-preflight", ...flags);
+/** True when spawnSync's second argument is an argv list rather than an options object. */
+const isArgv = (value: readonly string[] | childProcess.SpawnSyncOptions | undefined): value is readonly string[] =>
+  Array.isArray(value);
+
 /**
  * Runs `body` while named git commands in `cwd` return a fixed spawn result.
  * Final ship resolves git from `/usr/bin` or `/bin`, so a PATH shim cannot make `git log` print nothing.
  * The stand-in ignores every other repository, so a parallel test keeps its own git.
+ * It lists spawnSync's overloads: a three-argument function is not assignable to the one-argument call.
  */
 function withFinalShipGit<T>(
   cwd: string,
@@ -2322,7 +2327,40 @@ function withFinalShipGit<T>(
 ): T {
   const root = realpathSync(cwd);
   const real = childProcess.spawnSync;
-  const spy = spyOn(childProcess, "spawnSync").mockImplementation((file, args, options) => {
+  function standIn(command: string): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    options: childProcess.SpawnSyncOptionsWithStringEncoding,
+  ): childProcess.SpawnSyncReturns<string>;
+  function standIn(
+    command: string,
+    options: childProcess.SpawnSyncOptionsWithBufferEncoding,
+  ): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer>;
+  function standIn(command: string, args: readonly string[]): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    args: readonly string[],
+    options: childProcess.SpawnSyncOptionsWithStringEncoding,
+  ): childProcess.SpawnSyncReturns<string>;
+  function standIn(
+    command: string,
+    args: readonly string[],
+    options: childProcess.SpawnSyncOptionsWithBufferEncoding,
+  ): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    args?: readonly string[],
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer>;
+  function standIn(
+    file: string,
+    args?: readonly string[] | childProcess.SpawnSyncOptions,
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer> {
     const at = options?.cwd === undefined ? "" : String(options.cwd);
     let here = at === root;
     if (!here && at !== "") {
@@ -2332,13 +2370,17 @@ function withFinalShipGit<T>(
         here = false;
       }
     }
-    const list = here && Array.isArray(args) ? args.map((arg) => String(arg)) : [];
+    const list = here && isArgv(args) ? args : [];
     const hit = here ? forced.find((item) => list.includes(item.command)) : undefined;
-    if (hit === undefined) return real(file, args, options);
+    if (hit === undefined) {
+      if (isArgv(args)) return real(file, args, options);
+      return args === undefined ? real(file, options) : real(file, args);
+    }
     const stdout = Buffer.from(hit.stdout ?? "");
     const stderr = Buffer.from(hit.stderr ?? "");
     return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: hit.code, signal: null };
-  });
+  }
+  const spy = spyOn(childProcess, "spawnSync").mockImplementation(standIn);
   try {
     return body();
   } finally {
