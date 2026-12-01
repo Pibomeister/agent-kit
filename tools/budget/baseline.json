@@ -93,13 +93,13 @@
     },
     "bundle/claude-code:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96046,
-      "tokens": 23983
+      "bytes": 96153,
+      "tokens": 24010
     },
     "bundle/claude-code:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39246,
-      "tokens": 9797
+      "bytes": 39525,
+      "tokens": 9867
     },
     "bundle/claude-code:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
@@ -473,8 +473,8 @@
     },
     "bundle/claude-code:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25158,
-      "tokens": 6290
+      "bytes": 25261,
+      "tokens": 6316
     },
     "bundle/claude-code:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -998,13 +998,13 @@
     },
     "bundle/codex:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96046,
-      "tokens": 23983
+      "bytes": 96153,
+      "tokens": 24010
     },
     "bundle/codex:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39246,
-      "tokens": 9797
+      "bytes": 39525,
+      "tokens": 9867
     },
     "bundle/codex:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
@@ -1378,8 +1378,8 @@
     },
     "bundle/codex:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25158,
-      "tokens": 6290
+      "bytes": 25261,
+      "tokens": 6316
     },
     "bundle/codex:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -1903,13 +1903,13 @@
     },
     "bundle/cursor:.cursor/references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96070,
-      "tokens": 23989
+      "bytes": 96177,
+      "tokens": 24016
     },
     "bundle/cursor:.cursor/references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39246,
-      "tokens": 9797
+      "bytes": 39525,
+      "tokens": 9867
     },
     "bundle/cursor:.cursor/references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
@@ -2283,8 +2283,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25158,
-      "tokens": 6290
+      "bytes": 25261,
+      "tokens": 6316
     },
     "bundle/cursor:.cursor/references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -2808,13 +2808,13 @@
     },
     "bundle/droid:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96046,
-      "tokens": 23983
+      "bytes": 96153,
+      "tokens": 24010
     },
     "bundle/droid:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39246,
-      "tokens": 9797
+      "bytes": 39525,
+      "tokens": 9867
     },
     "bundle/droid:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
@@ -3188,8 +3188,8 @@
     },
     "bundle/droid:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25158,
-      "tokens": 6290
+      "bytes": 25261,
+      "tokens": 6316
     },
     "bundle/droid:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -3713,13 +3713,13 @@
     },
     "bundle/grok:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96046,
-      "tokens": 23983
+      "bytes": 96153,
+      "tokens": 24010
     },
     "bundle/grok:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39246,
-      "tokens": 9797
+      "bytes": 39525,
+      "tokens": 9867
     },
     "bundle/grok:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
@@ -4093,8 +4093,8 @@
     },
     "bundle/grok:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25158,
-      "tokens": 6290
+      "bytes": 25261,
+      "tokens": 6316
     },
     "bundle/grok:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -4618,13 +4618,13 @@
     },
     "bundle/kimi:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96046,
-      "tokens": 23983
+      "bytes": 96153,
+      "tokens": 24010
     },
     "bundle/kimi:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39246,
-      "tokens": 9797
+      "bytes": 39525,
+      "tokens": 9867
     },
     "bundle/kimi:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
@@ -4998,8 +4998,8 @@
     },
     "bundle/kimi:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25158,
-      "tokens": 6290
+      "bytes": 25261,
+      "tokens": 6316
     },
     "bundle/kimi:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -5545,6 +5545,11 @@
       "file": "roles/code-review/frontend-races/ROLE.md",
       "bytes": 8284,
       "tokens": 2069
+    },
+    "role:code-review/generalist": {
+      "file": "roles/code-review/generalist/ROLE.md",
+      "bytes": 7808,
+      "tokens": 1952
     },
     "role:code-review/learnings": {
       "file": "roles/code-review/learnings/ROLE.md",

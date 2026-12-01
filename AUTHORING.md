@@ -2495,14 +2495,16 @@ condition is a closed list rather than the writer's judgment.
    artifact. `implementer`, `plan-review/planner` and `verifier` carry the converse instead, naming
    what the seat writes and stating that it never writes a finding, a receipt, a review record or a
    ticket, and never closes or approves what it produced.
-4. **Standards grounding.** Two seats judge against a project standard: `reviewer-standards` and
-   `code-review/project-standards` (the catalog's only `tier: standards-gate`). They carry *"cites an
-   actual project rule or returns empty; an absent standard is never an invented preference."* This
-   row is **not** an instance of ruling `required-lane-failure-is-unavailable` and does not cite it.
-   No ruling states it; §12.2 does. The two seats are reached by different routes:
-   `code-review/project-standards` is read from the catalog tier, and `reviewer-standards`
-   carries no tier and is named in `NAMED_STANDARDS_SEATS` (`src/validation/bodies.ts`), so a later
-   seat that acquires the tier picks this row up without that file changing.
+4. **Standards grounding.** Three seats judge against a project standard: `reviewer-standards`,
+   `code-review/project-standards` (the catalog's only `tier: standards-gate`) and
+   `code-review/generalist`. They carry *"cites an actual project rule or returns empty; an absent
+   standard is never an invented preference."* This row is **not** an instance of ruling
+   `required-lane-failure-is-unavailable` and does not cite it. No ruling states it; §12.2 does.
+   The seats are reached by different routes: `code-review/project-standards` is read from the
+   catalog tier; `reviewer-standards` carries no tier and `code-review/generalist` carries
+   `tier: single-reviewer`, so both are named in `NAMED_STANDARDS_SEATS`
+   (`src/validation/bodies.ts`), and a later seat that acquires the standards tier picks this row
+   up without that file changing.
 
 Beyond those four, **each seat writes its own grounding rule as its own row**: what it may not assert
 without being able to point at something, in its own terms — the spec source, the charter, the frozen
@@ -2657,7 +2659,7 @@ own section says which (§12.5, §12.6).
 - No frontmatter. No `*.yaml` sidecar.
 - For a role: the two conditional `## Never` rows are the right ones for this seat (§12.2). The
   heading set can be complete and the rows still wrong — row 3 takes its authorship form from
-  whether this seat produces an artifact, and row 4 belongs only to the two standards seats. A seat
+  whether this seat produces an artifact, and row 4 belongs only to the standards seats. A seat
   carrying a row written for a different seat is a defect, not a harmless extra prohibition.
 - For a role with a same-named counterpart at another layer: `## Not this seat` names it and says
   what separates the layers (§12.2). Resolve the counterpart in `catalog.yaml` — this is the entry a

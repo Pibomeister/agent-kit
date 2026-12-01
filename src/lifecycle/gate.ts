@@ -68,6 +68,7 @@ import {
   gitEnv,
   isolatedGitArgv,
   lsTreeToStageZ,
+  rawIdenticalToHead,
   resolveTrustedGit,
   TRUSTED_GIT_PATH,
   unfilteredTrackedDirt,
@@ -239,7 +240,11 @@ export function unknownSelector(kind: string, input: string, candidates: readonl
  * and assume-unchanged bits are cleared on the index copy, and attr.tree is the empty tree so clean
  * and smudge filters do not run. Ship-preflight then compares worktree bytes to HEAD blobs: eol
  * conversion, ident expansion, a sparse-missing path and an executable-bit mismatch count as dirt.
- * A byte-clean checkout is core.autocrlf=false, no ident, and a full checkout. Snapshot diffs pass
+ * A byte-clean checkout is core.autocrlf=false, no ident, and a full checkout. The converse holds
+ * too: attributes that attr.tree does not cover ($GIT_DIR/info/attributes, core.attributesFile, or a
+ * git that predates attr.tree) can make the diff name a path whose bytes equal HEAD, such as a
+ * committed CRLF blob under an eol rule; such a path is settled on the index copy and diffed again
+ * (`settleByteIdenticalPaths`). Snapshot diffs pass
  * `--ignore-submodules=none --submodule=short` so `diff.ignoreSubmodules=all` cannot hide a gitlink
  * bump, a -dirty submodule, or an untracked nested repo. Gitlink worktrees are walked against nested
  * HEAD bytes; ignored untracked files inside a gitlink stay out of scope (ADV-006).
@@ -475,7 +480,7 @@ function snapshotWithPinnedGit(
       const add = raw(["add", "--force", "--intent-to-add", "--", ...chunk]);
       if (add.code !== 0) return `cannot mark untracked files in ${project}: ${add.stderr}`;
     }
-    const diff = raw([
+    const diffArgs = [
       "diff",
       "--no-ext-diff",
       "--no-textconv",
@@ -483,14 +488,30 @@ function snapshotWithPinnedGit(
       "--ignore-submodules=none",
       "--submodule=short",
       head.text,
-    ]);
+    ];
+    let diff = raw(diffArgs);
     if (diff.code !== 0) return `cannot diff ${project} against ${head.text}: ${diff.stderr}`;
+    let settled = new Map<string, string>();
+    if (diff.stdout.length > 0) {
+      const marked = settleByteIdenticalPaths(project, workTree, raw, head.text);
+      if (!(marked instanceof Map)) return marked;
+      settled = marked;
+      if (settled.size > 0) {
+        diff = raw(diffArgs);
+        if (diff.code !== 0) return `cannot diff ${project} against ${head.text}: ${diff.stderr}`;
+      }
+    }
     let digest = createHash("sha256").update(diff.stdout).digest("hex");
     if (diff.stdout.length === 0) {
       const staged = raw(["ls-files", "-s", "-z"]);
       if (staged.code !== 0) return `cannot list tracked files in ${project}: ${staged.stderr}`;
       const hidden = unfilteredTrackedDirt(workTree, staged.stdout, nestedGitWalker());
       if (hidden !== undefined) digest = hidden.digest;
+    } else if (settled.size > 0) {
+      // A settled path edited after its byte check is hidden from the second diff; its bytes count here.
+      const rows = new TextEncoder().encode([...settled.values()].map((row) => `${row}\0`).join(""));
+      const moved = unfilteredTrackedDirt(workTree, rows);
+      if (moved !== undefined) digest = createHash("sha256").update(diff.stdout).update(moved.digest).digest("hex");
     }
 
     const remote = git(workTree, isolate(["config", "--get", "remote.origin.url"]), env);
@@ -502,6 +523,46 @@ function snapshotWithPinnedGit(
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * Marks assume-unchanged, on the snapshot's index copy, each path the diff names whose index entry
+ * equals HEAD and whose worktree bytes equal that blob (`rawIdenticalToHead`), and returns those
+ * rows. Git named it only because an eol, ident or filter attribute outside `attr.tree` cleaned the
+ * bytes first, so the shipped revision carries exactly what the worktree holds. The caller diffs
+ * again; an empty second diff still walks every tracked file's raw bytes, so the mark hides nothing
+ * from a clean verdict.
+ */
+function settleByteIdenticalPaths(
+  project: string,
+  workTree: string,
+  raw: (args: readonly string[]) => GitResult,
+  revision: string,
+): Map<string, string> | string {
+  const named = raw([
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-ext-diff",
+    "--ignore-submodules=none",
+    "--submodule=short",
+    revision,
+  ]);
+  if (named.code !== 0) return `cannot diff ${project} against ${revision}: ${named.stderr}`;
+  const paths = new Set(nulPaths(named.stdout));
+  if (paths.size === 0) return new Map();
+  const tree = raw(["ls-tree", "-r", "-z", revision]);
+  if (tree.code !== 0) return `cannot list the files of ${revision} in ${project}: ${tree.stderr}`;
+  const staged = raw(["ls-files", "-s", "-z"]);
+  if (staged.code !== 0) return `cannot list tracked files in ${project}: ${staged.stderr}`;
+  const settled = rawIdenticalToHead(workTree, staged.stdout, lsTreeToStageZ(tree.stdout), paths);
+  const marked = [...settled.keys()];
+  for (let i = 0; i < marked.length; i += 200) {
+    const chunk = marked.slice(i, i + 200);
+    const set = raw(["update-index", "--assume-unchanged", "--", ...chunk]);
+    if (set.code !== 0) return `cannot settle byte-identical paths in ${project}: ${set.stderr}`;
+  }
+  return settled;
 }
 
 /** A path that may appear in a ship-preflight refusal: relative, no parent segments. */
@@ -535,13 +596,17 @@ function shipDirtReason(project: string): string {
       isolate(["diff", "--name-only", "-z", "--ignore-submodules=none", "--submodule=short", "HEAD"]),
       env,
     );
-    const firstDiff =
-      named.code === 0
-        ? nulPaths(named.stdout)
-            .map(shipDirtPath)
-            .find((path) => path !== undefined)
-        : undefined;
     const tree = git(workTree, isolate(["ls-tree", "-r", "-z", "HEAD"]), env);
+    const staged = git(workTree, isolate(["ls-files", "-s", "-z"]), env);
+    const namedPaths = named.code === 0 ? nulPaths(named.stdout) : [];
+    const identical =
+      tree.code === 0 && staged.code === 0
+        ? rawIdenticalToHead(workTree, staged.stdout, lsTreeToStageZ(tree.stdout), new Set(namedPaths))
+        : new Map<string, string>();
+    const firstDiff = namedPaths
+      .filter((path) => !identical.has(path))
+      .map(shipDirtPath)
+      .find((path) => path !== undefined);
     const vsHead =
       tree.code === 0 ? unfilteredTrackedDirt(workTree, lsTreeToStageZ(tree.stdout), nestedGitWalker()) : undefined;
     const at = firstUntracked ?? firstDiff ?? shipDirtPath(vsHead?.path) ?? "the working tree";

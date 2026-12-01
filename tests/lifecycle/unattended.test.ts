@@ -31,6 +31,7 @@ import { loadCatalog } from "../../src/catalog/load.ts";
 import { runCli } from "../../src/cli.ts";
 import {
   defaultEvidenceDir,
+  EMPTY_DIFF,
   git as lifecycleGit,
   loadDeclaration,
   readRecords,
@@ -103,6 +104,38 @@ function repo(): string {
   git(dir, "commit", "-q", "-m", "init");
   git(dir, "checkout", "-q", "-b", "feature");
   return dir;
+}
+
+const CRLF_CMD = "@echo off\r\nnode %~dp0run.js %*\r\n";
+
+/** A repository whose `tools/run.cmd` blob is committed with CRLF line endings, then `attributes` if given. */
+function crlfRepo(attributes?: string): string {
+  const cwd = repo();
+  mkdirSync(join(cwd, "tools"));
+  writeFileSync(join(cwd, "tools", "run.cmd"), CRLF_CMD);
+  git(cwd, "-c", "core.autocrlf=false", "add", "tools/run.cmd");
+  git(cwd, "commit", "-q", "-m", "crlf cmd");
+  if (attributes !== undefined) {
+    writeFileSync(join(cwd, ".gitattributes"), attributes);
+    git(cwd, "add", ".gitattributes");
+    git(cwd, "commit", "-q", "-m", "attributes");
+  }
+  expect(git(cwd, "cat-file", "-p", "HEAD:tools/run.cmd")).toContain("\r\n");
+  return cwd;
+}
+/** Deletes and re-checks-out `rel`, which leaves its index entry racily clean, so git re-reads the bytes. */
+function recheckout(cwd: string, rel: string) {
+  unlinkSync(join(cwd, rel));
+  git(cwd, "checkout", "--", rel);
+}
+
+/** `crlfRepo()` with `*.cmd text eol=crlf` in `.git/info/attributes`, which `attr.tree` does not cover. */
+function infoAttributesCrlfRepo(): string {
+  const cwd = crlfRepo();
+  const info = join(git(cwd, "rev-parse", "--absolute-git-dir"), "info");
+  mkdirSync(info, { recursive: true });
+  writeFileSync(join(info, "attributes"), "*.cmd text eol=crlf\n");
+  return cwd;
 }
 
 function ak(cwd: string, ...argv: string[]) {
@@ -2121,6 +2154,159 @@ describe("binding at open and ship-preflight (AC-4)", () => {
     const r = ak(cwd, "record", "--gate", "ship-preflight");
     expectShipDirt(r, "src/a.js", cwd);
     expect(runState(cwd, run)).toEqual(before);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("ship-preflight passes a committed CRLF file checked out byte-identical under core.autocrlf=false", () => {
+    const cwd = crlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    git(cwd, "config", "core.autocrlf", "false");
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under a `-text` rule, even with core.autocrlf=true", () => {
+    const cwd = crlfRepo("*.cmd -text\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    git(cwd, "config", "core.autocrlf", "true");
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under an `eol=crlf` rule", () => {
+    const cwd = crlfRepo("*.cmd text eol=crlf\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under a `text=auto eol=lf` rule", () => {
+    const cwd = crlfRepo("* text=auto eol=lf\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under an `eol=crlf` rule in .git/info/attributes", () => {
+    const cwd = infoAttributesCrlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    expect(git(cwd, "status", "--porcelain")).toContain("tools/run.cmd");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under a repository core.attributesFile `text` rule", () => {
+    const cwd = crlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    const file = join(git(cwd, "rev-parse", "--absolute-git-dir"), "crlf-attributes");
+    writeFileSync(file, "*.cmd text\n");
+    git(cwd, "config", "core.attributesFile", file);
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight refuses a real edit beside a byte-identical CRLF file, naming the edited path", () => {
+    const cwd = infoAttributesCrlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    writeFileSync(join(cwd, "src", "a.js"), "export const a = 2;\n");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "src/a.js", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("ship-preflight refuses a real edit to a CRLF file under an info/attributes eol rule", () => {
+    const cwd = infoAttributesCrlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    writeFileSync(join(cwd, "tools", "run.cmd"), "@echo off\r\nnode %~dp0other.js %*\r\n");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("a byte-identical CRLF file under an info/attributes eol rule snapshots as an empty diff", () => {
+    const cwd = infoAttributesCrlfRepo();
+    recheckout(cwd, "tools/run.cmd");
+    expect(snapshotOf(cwd).diff_hash).toBe(EMPTY_DIFF);
+    expect(git(cwd, "status", "--porcelain")).toContain("tools/run.cmd");
+  });
+
+  test("ship-preflight refuses an `eol=crlf` checkout of an LF blob, naming the path", () => {
+    const cwd = repo();
+    writeFileSync(join(cwd, ".gitattributes"), "*.cmd text eol=crlf\n");
+    mkdirSync(join(cwd, "tools"));
+    writeFileSync(join(cwd, "tools", "run.cmd"), "@echo off\n");
+    git(cwd, "add", ".gitattributes", "tools/run.cmd");
+    git(cwd, "commit", "-q", "-m", "lf cmd");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    const run = fullRun(cwd);
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe("@echo off\r\n");
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("ship-preflight refuses a real edit to a committed CRLF file, naming the path", () => {
+    const cwd = crlfRepo("*.cmd -text\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    writeFileSync(join(cwd, "tools", "run.cmd"), "@echo off\r\nnode %~dp0other.js %*\r\n");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("ship-preflight refuses a committed CRLF file rewritten to LF, naming the path", () => {
+    const cwd = crlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    writeFileSync(join(cwd, "tools", "run.cmd"), CRLF_CMD.replaceAll("\r\n", "\n"));
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
     expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
   });
 

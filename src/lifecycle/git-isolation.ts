@@ -152,6 +152,42 @@ export function unfilteredTrackedDirt(
   return dirty ? { digest: digest.digest("hex"), path: first ?? "the working tree" } : undefined;
 }
 
+function stageRows(stageZ: Uint8Array): Map<string, string[]> {
+  const rows = new Map<string, string[]>();
+  for (const row of new TextDecoder().decode(stageZ).split("\0")) {
+    const tab = row.indexOf("\t");
+    if (tab < 0) continue;
+    const path = row.slice(tab + 1);
+    rows.set(path, [...(rows.get(path) ?? []), row]);
+  }
+  return rows;
+}
+
+/**
+ * The `paths` whose single index row (`ls-files -s -z`) equals its HEAD row (`lsTreeToStageZ`) and
+ * whose worktree entry is byte-identical to that blob, mapped to the row. Git's diff can still name
+ * such a path: an eol, ident or filter attribute that `attr.tree` does not cover
+ * (`$GIT_DIR/info/attributes`, `core.attributesFile`, or a git that predates `attr.tree`) cleans the
+ * worktree bytes before it compares them. Gitlinks are never included.
+ */
+export function rawIdenticalToHead(
+  workTree: string,
+  indexStageZ: Uint8Array,
+  headStageZ: Uint8Array,
+  paths: ReadonlySet<string>,
+): Map<string, string> {
+  const index = stageRows(indexStageZ);
+  const head = stageRows(headStageZ);
+  const identical = new Map<string, string>();
+  for (const path of paths) {
+    const [row, ...more] = index.get(path) ?? [];
+    if (row === undefined || more.length > 0 || row.startsWith("160000 ")) continue;
+    if (head.get(path)?.[0] !== row) continue;
+    if (unfilteredTrackedDirt(workTree, new TextEncoder().encode(`${row}\0`)) === undefined) identical.set(path, row);
+  }
+  return identical;
+}
+
 function gitlinkDirt(
   at: string,
   path: string,
