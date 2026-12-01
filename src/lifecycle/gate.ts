@@ -2587,41 +2587,43 @@ function countedRecord(
 }
 
 /**
+ * The latest `review-delta` at `head` recorded at or after the counted `review-full`. A full review that is
+ * itself current at the head — the same snapshot, and it did not request changes — does not consult a delta.
+ */
+function coveringDelta(dir: string, run: string, head: Snapshot, full: GateRecord): GateRecord | undefined {
+  if (same(full.snapshot, head) && full.verdict !== "changes-requested") return undefined;
+  return readRecords(dir, run, "review-delta")
+    .filter((r) => same(r.snapshot, head) && r.recorded_at >= full.recorded_at)
+    .toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at))
+    .at(-1);
+}
+
+/**
  * Under the unattended policy, why a gate's counted record is not current, passing command evidence. A full
- * review current only through a later review-delta at the head is judged with that delta's entries too.
+ * review current only through a later review-delta is judged with that delta's entries too (`coveringDelta`).
  */
 function commandRefusals(a: CheckArgs, gate: Gate, head: Snapshot, fork: { base: string } | undefined): string[] {
   const record = countedRecord(a, gate, head, fork);
   if (record === undefined) return [];
   const own = entryRefusals(a, gate, record);
-  if (gate !== "review-full" || (same(record.snapshot, head) && record.verdict !== "changes-requested")) return own;
-  const delta = readRecords(a.dir, a.run, "review-delta")
-    .filter((r) => same(r.snapshot, head) && r.recorded_at >= record.recorded_at)
-    .toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at))
-    .at(-1);
+  if (gate !== "review-full") return own;
+  const delta = coveringDelta(a.dir, a.run, head, record);
   return delta === undefined ? own : [...own, ...entryRefusals(a, "review-delta", delta)];
 }
 
 /**
  * Under the unattended policy, the first counted record that names a supervisor other than `supervisor`. It reads
- * the record each gate is current through, and a full review current only through a later review-delta is judged
- * with that delta too, so a superseded record cannot block and a covering one cannot slip by.
+ * the record each gate is current through, and judges a full review's covering delta with `coveringDelta`, so a
+ * superseded record cannot block and a covering one cannot slip by.
  */
 function supervisorMismatch(a: CheckArgs, head: Snapshot, supervisor: string): string | undefined {
   for (const gate of a.gates) {
     const first = countedRecord(a, gate, head, undefined);
     const counted = [first];
-    if (
-      gate === "review-full" &&
-      first !== undefined &&
-      !(same(first.snapshot, head) && first.verdict !== "changes-requested")
-    )
-      counted.push(
-        readRecords(a.dir, a.run, "review-delta")
-          .filter((r) => same(r.snapshot, head) && r.recorded_at >= first.recorded_at)
-          .toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at))
-          .at(-1),
-      );
+    if (gate === "review-full" && first !== undefined) {
+      const delta = coveringDelta(a.dir, a.run, head, first);
+      if (delta !== undefined) counted.push(delta);
+    }
     for (const record of counted) {
       const named = record?.policy?.supervisor;
       if (record !== undefined && named !== undefined && named !== supervisor)
