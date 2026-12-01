@@ -48704,11 +48704,30 @@ function shipUnattended(io, dir, run2, project, policy, cwd, flags) {
     const sentence = unattendedDisclosure(supervisor);
     return deny2(body.startsWith(sentence, body.startsWith("\uFEFF") ? 1 : 0) ? "the body opens with the disclosure sentence, but a blank line or the end of the body does not follow it: the sentence must be the body's whole first paragraph" : `the body does not open with the disclosure sentence, which must be its first paragraph, followed by a blank line: ${sentence}`, false);
   }
-  const commits = gitFinal(project, ["log", "--no-show-signature", "--format=%H%x09%s", `${shippedRevision}..${head}`]).text.split(`
+  const range = `${shippedRevision}..${head}`;
+  const logArgs = ["log", "--no-show-signature", "--format=%H%x09%s", range];
+  const logged = gitFinal(project, logArgs);
+  if (logged.code !== 0) {
+    const detail = logged.stderr === "" ? "" : `: ${logged.stderr}`;
+    return deny2(`cannot read the commits after ${shippedRevision}: git ${logArgs.join(" ")} exited ${logged.code}${detail}`, false);
+  }
+  let commits;
+  if (logged.text === "") {
+    const countArgs = ["rev-list", "--count", range];
+    const counted = gitFinal(project, countArgs);
+    const named = `git ${countArgs.join(" ")}`;
+    if (counted.code !== 0 || counted.text !== "0") {
+      const detail = counted.code !== 0 ? `${named} exited ${counted.code}${counted.stderr === "" ? "" : `: ${counted.stderr}`}` : `${named} printed ${counted.text === "" ? "nothing" : counted.text}`;
+      return deny2(`cannot read the commits after ${shippedRevision}: git ${logArgs.join(" ")} printed nothing and ${detail}`, false);
+    }
+    commits = [];
+  } else {
+    commits = logged.text.split(`
 `).filter((line) => line !== "").map((line) => {
-    const [sha2 = "", ...subject] = line.split("\t");
-    return { sha: sha2, subject: subject.join("\t") };
-  });
+      const [sha2 = "", ...subject] = line.split("\t");
+      return { sha: sha2, subject: subject.join("\t") };
+    });
+  }
   const at = new Date().toISOString();
   const output = {
     head,

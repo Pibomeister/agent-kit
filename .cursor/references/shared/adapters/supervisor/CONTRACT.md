@@ -128,8 +128,12 @@ the sentence shows.
 4. `record --gate ship-preflight --attestation <file> --body-file <file>` is final ship. It needs the
    closed run. It checks the declaration against the stamp, the attestation's shape, that the reviewer is
    not an author, that the head is present locally and descends from the shipped revision, and that the
-   body opens with the disclosure sentence and a blank line. It appends one entry and lists the commits after
-   the shipped revision.
+   body opens with the disclosure sentence and a blank line. It then reads the commits after the shipped
+   revision. `git log --no-show-signature --format=%H%x09%s <shipped>..<head>` exiting non-zero refuses:
+   the refusal names that command, and no `final-ship` entry is appended. Exit 0 with empty output is
+   accepted only when `git rev-list --count <shipped>..<head>` prints `0`. Any other count output, or a
+   count command that fails, refuses the same way and names both commands. On success it appends one entry and
+   lists those commits. A real empty range records `commits_after: []` and exits 0.
    A later attestation for a descendant head appends a further entry.
 
 Final ship invocation: `node <bundle>/bin/ak-gate.mjs record --gate ship-preflight --attestation <file>
@@ -174,8 +178,9 @@ independence never being a model identity (ADR-0014, amendment of 2026-11-11).
     the attestation other than the run's (use the run's supervisor), a run that ship-preflight has not closed
     (record ship-preflight first), a relative attestation path, an attestation inside the repository or a
     repository that encloses it, a `.git` entry above the project that git cannot read, an attestation or body
-    that cannot be read or fails a check, a reviewer among the authors, and a head that is missing locally
-    (fetch it first).
+    that cannot be read or fails a check, a reviewer among the authors, a head that is missing locally
+    (fetch it first), and a commits-after list that cannot be read (`git log` exited non-zero, or it
+    printed nothing while `git rev-list --count` failed or printed anything other than `0`).
   - Open a new run: a head that does not descend from the shipped revision, or a run with no supervisor stamp.
     These refusals print the same recovery line as the ship-preflight refusals: open a new run with
     `open --ticket` under the declaration in force, and record the gates again.
