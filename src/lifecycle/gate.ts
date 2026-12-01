@@ -3334,7 +3334,8 @@ interface FinalShipOutput {
 /**
  * Ship-preflight under the unattended policy. Without flags: the declaration in force must match the run's stamp
  * and the pre-ship gates must hold; only then does the record close the run. With `--attestation` and `--body-file`:
- * final ship, appended to the closing record once the supervisor's attestation, the head and the body check out.
+ * final ship, appended to the closing record once the supervisor's attestation, the head, the body and the
+ * commits after the shipped revision check out.
  */
 function shipUnattended(
   io: Io,
@@ -3451,13 +3452,43 @@ function shipUnattended(
       false,
     );
   }
-  const commits = gitFinal(project, ["log", "--no-show-signature", "--format=%H%x09%s", `${shippedRevision}..${head}`])
-    .text.split("\n")
-    .filter((line) => line !== "")
-    .map((line) => {
-      const [sha = "", ...subject] = line.split("\t");
-      return { sha, subject: subject.join("\t") };
-    });
+  // Exit 0 with no stdout has been seen from git log on a loaded host. An empty list is success only
+  // when rev-list --count agrees the range is empty; a failure or a higher count hides commits.
+  const range = `${shippedRevision}..${head}`;
+  const logArgs = ["log", "--no-show-signature", "--format=%H%x09%s", range];
+  const logged = gitFinal(project, logArgs);
+  if (logged.code !== 0) {
+    const detail = logged.stderr === "" ? "" : `: ${logged.stderr}`;
+    return deny(
+      `cannot read the commits after ${shippedRevision}: git ${logArgs.join(" ")} exited ${logged.code}${detail}`,
+      false,
+    );
+  }
+  let commits: { sha: string; subject: string }[];
+  if (logged.text === "") {
+    const countArgs = ["rev-list", "--count", range];
+    const counted = gitFinal(project, countArgs);
+    const named = `git ${countArgs.join(" ")}`;
+    if (counted.code !== 0 || counted.text !== "0") {
+      const detail =
+        counted.code !== 0
+          ? `${named} exited ${counted.code}${counted.stderr === "" ? "" : `: ${counted.stderr}`}`
+          : `${named} printed ${counted.text === "" ? "nothing" : counted.text}`;
+      return deny(
+        `cannot read the commits after ${shippedRevision}: git ${logArgs.join(" ")} printed nothing and ${detail}`,
+        false,
+      );
+    }
+    commits = [];
+  } else {
+    commits = logged.text
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => {
+        const [sha = "", ...subject] = line.split("\t");
+        return { sha, subject: subject.join("\t") };
+      });
+  }
   const at = new Date().toISOString();
   const output: FinalShipOutput = {
     head,

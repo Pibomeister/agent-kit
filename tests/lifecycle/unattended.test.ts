@@ -8,8 +8,9 @@
  * unattended path reads a forge. Declarations, attestations and bodies live in temporary directories outside
  * the repository, as the contract requires.
  */
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import * as childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -2309,6 +2310,41 @@ function files(value: Json, body: string = bodyOf(), text?: string) {
   return { attestation, bodyFile, flags: ["--attestation", attestation, "--body-file", bodyFile] };
 }
 const finalShip = (cwd: string, flags: string[]) => ak(cwd, "record", "--gate", "ship-preflight", ...flags);
+/**
+ * Runs `body` while named git commands in `cwd` return a fixed spawn result.
+ * Final ship resolves git from `/usr/bin` or `/bin`, so a PATH shim cannot make `git log` print nothing.
+ * The stand-in ignores every other repository, so a parallel test keeps its own git.
+ */
+function withFinalShipGit<T>(
+  cwd: string,
+  forced: readonly { command: string; code: number; stdout?: string; stderr?: string }[],
+  body: () => T,
+): T {
+  const root = realpathSync(cwd);
+  const real = childProcess.spawnSync;
+  const spy = spyOn(childProcess, "spawnSync").mockImplementation((file, args, options) => {
+    const at = options?.cwd === undefined ? "" : String(options.cwd);
+    let here = at === root;
+    if (!here && at !== "") {
+      try {
+        here = realpathSync(at) === root;
+      } catch {
+        here = false;
+      }
+    }
+    const list = here && Array.isArray(args) ? args.map((arg) => String(arg)) : [];
+    const hit = here ? forced.find((item) => list.includes(item.command)) : undefined;
+    if (hit === undefined) return real(file, args, options);
+    const stdout = Buffer.from(hit.stdout ?? "");
+    const stderr = Buffer.from(hit.stderr ?? "");
+    return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: hit.code, signal: null };
+  });
+  try {
+    return body();
+  } finally {
+    spy.mockRestore();
+  }
+}
 const entriesOf = (s: Shipped) =>
   (recordsOf(s.cwd, s.run, "ship-preflight")[0]?.commands ?? []).map((entry) => entry.builtin);
 const outputOf = (s: Shipped, index: number): JsonObject => {
@@ -2392,6 +2428,69 @@ describe("final ship (AC-5)", () => {
     const output = outputOf(s, 1);
     expect(output).not.toHaveProperty("pull_request");
     expect(output.commits_after).toEqual([]);
+  });
+
+  test("final ship refuses a commits-after list when git log exits non-zero and names the log command", () => {
+    const s = shipped();
+    git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a failed log");
+    const head = git(s.cwd, "rev-parse", "HEAD");
+    git(s.cwd, "config", "log.date", "not-a-date");
+    const r = finalShip(s.cwd, files(attestationOf(head)).flags);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`git log --no-show-signature --format=%H%x09%s ${s.head}..${head}`);
+    expect(r.out).not.toContain("final ship:");
+    expect(entriesOf(s)).toEqual(["supervisor"]);
+  });
+
+  test.serial(
+    "final ship refuses a commits-after list when git log prints nothing and rev-list --count is above 0",
+    () => {
+      const s = shipped();
+      git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a silent log");
+      const head = git(s.cwd, "rev-parse", "HEAD");
+      const range = `${s.head}..${head}`;
+      const r = withFinalShipGit(s.cwd, [{ command: "log", code: 0 }], () =>
+        finalShip(s.cwd, files(attestationOf(head)).flags),
+      );
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`git log --no-show-signature --format=%H%x09%s ${range}`);
+      expect(r.err).toContain(`git rev-list --count ${range}`);
+      expect(r.err).toContain("printed 1");
+      expect(r.out).not.toContain("final ship:");
+      expect(entriesOf(s)).toEqual(["supervisor"]);
+    },
+  );
+
+  test.serial("final ship refuses a commits-after list when git log prints nothing and rev-list --count fails", () => {
+    const s = shipped();
+    git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a failed count");
+    const head = git(s.cwd, "rev-parse", "HEAD");
+    const range = `${s.head}..${head}`;
+    const r = withFinalShipGit(
+      s.cwd,
+      [
+        { command: "log", code: 0 },
+        { command: "rev-list", code: 128, stderr: "fatal: count failed" },
+      ],
+      () => finalShip(s.cwd, files(attestationOf(head)).flags),
+    );
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`git rev-list --count ${range}`);
+    expect(r.err).toContain("exited 128");
+    expect(r.out).not.toContain("final ship:");
+    expect(entriesOf(s)).toEqual(["supervisor"]);
+  });
+
+  test.serial("final ship records commits-after [] when git log prints nothing and rev-list --count prints 0", () => {
+    const s = shipped();
+    const r = withFinalShipGit(s.cwd, [{ command: "log", code: 0 }], () =>
+      finalShip(s.cwd, files(attestationOf(s.head)).flags),
+    );
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("0 commit(s) after the shipped revision");
+    expect(entriesOf(s)).toEqual(["supervisor", "final-ship"]);
+    expect(outputOf(s, 1).commits_after).toEqual([]);
   });
 
   test("a later valid attestation for a descendant head appends a further entry", () => {
