@@ -537,6 +537,9 @@ function detachedReason(ceiling: Ceiling): string {
   return parts.join(" ");
 }
 
+/** What `runner serve` and an autopilot runner read from the bundle they run from. */
+const INVOCATION_POLICY_FILE = "policies/invocation.yaml";
+
 export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions): BundlePlan {
   const { root, catalog } = ctx;
   const issues: Issue[] = [];
@@ -842,10 +845,10 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
 
   // Authored roles, the catalog, and schemas stay at the paths consumers already write.
   // A declared source or template that leaves its tree through a symlink is not copied.
-  const shipDeclared = (source: string) => {
-    if (!insideOwnTree(resolve(root), source)) return;
+  const shipDeclared = (source: string): boolean => {
+    if (!insideOwnTree(resolve(root), source)) return false;
     const text = readTextIfPresent(join(root, source));
-    if (text === null) return;
+    if (text === null) return false;
     const published = relocateForHost(host, source);
     const contents =
       source.startsWith("schemas/") && source.endsWith(".schema.json") ? rewriteSkillCommands(text, source) : text;
@@ -863,13 +866,26 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
         files.set(publishedDep, { path: publishedDep, contents: depText, source: dep, verbatim: true });
       }
     }
+    return true;
+  };
+  // The policy is a required run-time asset for both of its readers, so a copy that skips it (absent,
+  // or a link out of policies/ that validation follows) refuses the build instead of dropping it.
+  const shipPolicy = (reader: string) => {
+    if (shipDeclared(INVOCATION_POLICY_FILE)) return;
+    issues.push(
+      error(
+        "packaging.invocation-policy-unshipped",
+        INVOCATION_POLICY_FILE,
+        `${reader} reads ${INVOCATION_POLICY_FILE} from the bundle, but it is absent or leaves the source tree, so the bundle would ship without it. The build refuses.`,
+      ),
+    );
   };
   for (const entry of catalog.bySection("roles")) {
     if (entry.status === "authored") shipDeclared(entryBodyPath("roles", entry.id));
   }
   shipDeclared("catalog.yaml");
   // An autopilot runner reads the policy from the bundle it is pointed at, with or without bin/ak.
-  if (emitted.includes("autopilot")) shipDeclared("policies/invocation.yaml");
+  if (emitted.includes("autopilot")) shipPolicy("An autopilot runner");
   for (const schema of walkFiles(root, "schemas")) {
     if (schema.endsWith(".schema.json")) shipDeclared(schema);
   }
@@ -1021,7 +1037,7 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
   if (maintenance !== null) {
     // What bin/ak reads from the bundle at run time: `runner serve` reads the policy, and
     // `firstmate preflight` reads the host capability table.
-    shipDeclared("policies/invocation.yaml");
+    shipPolicy("bin/ak");
     const table = readTextIfPresent(join(root, CAPABILITY_TABLE_FILE));
     if (table !== null && insideOwnTree(resolve(root), CAPABILITY_TABLE_FILE)) {
       const path = relocateForHost(host, CAPABILITY_TABLE_FILE);

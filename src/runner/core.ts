@@ -367,6 +367,10 @@ export class Runner {
   }
 
   private governingProcedure(): ProcedureIdentity {
+    // Cursor's bundle keeps bin/ak, skills and policies under `.cursor/`, the kit root, and ships its
+    // manifest beside that directory (`relocateForHost`), so only there is the manifest a sibling.
+    const cursorManifest =
+      basename(this.kitRoot) === ".cursor" ? [join(this.kitRoot, "..", ".cursor-plugin/plugin.json")] : [];
     const manifestPath = [
       "package.json",
       ".codex-plugin/plugin.json",
@@ -375,6 +379,7 @@ export class Runner {
       ".factory-plugin/plugin.json",
     ]
       .map((path) => join(this.kitRoot, path))
+      .concat(cursorManifest)
       .find((path) => existsSync(path));
     if (manifestPath === undefined) throw new Error("recorded bundle version is unavailable");
     const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));

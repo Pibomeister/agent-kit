@@ -46,8 +46,40 @@ beforeAll(() => {
   }
 }, TIMEOUT_MS);
 
+const fixtureHome = join(scratch, "home");
+const noHooks = join(scratch, "no-hooks");
+mkdirSync(fixtureHome, { recursive: true });
+mkdirSync(noHooks, { recursive: true });
+
+/**
+ * The caller's environment without anything that selects a repository or brings in its git config:
+ * a git hook exports GIT_DIR and GIT_WORK_TREE, and a global config can sign commits or run hooks.
+ */
+let callerEnv = process.env;
+
+function fixtureEnv(env: Record<string, string> = {}) {
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(callerEnv))
+    if (value !== undefined && !key.startsWith("GIT_")) kept[key] = value;
+  return {
+    ...kept,
+    HOME: fixtureHome,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_VALUE_0: noHooks,
+    GIT_CONFIG_KEY_1: "commit.gpgsign",
+    GIT_CONFIG_VALUE_1: "false",
+    GIT_CONFIG_KEY_2: "maintenance.auto",
+    GIT_CONFIG_VALUE_2: "false",
+    ...env,
+  };
+}
+
 function run(cwd: string, argv: string[], env: Record<string, string> = {}) {
-  const result = Bun.spawnSync(argv, { cwd, env: { ...process.env, ...env }, timeout: TIMEOUT_MS });
+  const result = Bun.spawnSync(argv, { cwd, env: fixtureEnv(env), timeout: TIMEOUT_MS });
   return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 
@@ -103,6 +135,35 @@ function openRun(entry: string[]) {
   return { base, worker, state, id };
 }
 
+describe("the fixture's git", () => {
+  test(
+    "builds its scratch checkout whatever repository, config and hooks the caller's environment selects",
+    () => {
+      const decoy = processScratch("ak-bundle-decoy-");
+      const hooks = join(decoy, "hooks");
+      mkdirSync(hooks);
+      writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      const hostile = join(decoy, "gitconfig");
+      writeFileSync(hostile, `[core]\n\thooksPath = ${hooks}\n[commit]\n\tgpgsign = true\n`);
+      git(decoy, "init", "-q", "-b", "main");
+      git(decoy, "commit", "-q", "--allow-empty", "-m", "decoy");
+      const before = run(decoy, ["git", "rev-parse", "HEAD"]).stdout;
+      // What a git hook exports to its children, plus a caller config that signs and runs hooks.
+      const selected = { GIT_DIR: join(decoy, ".git"), GIT_WORK_TREE: decoy, GIT_CONFIG_GLOBAL: hostile };
+      callerEnv = { ...process.env, ...selected };
+      let built: ReturnType<typeof openRun> | undefined;
+      try {
+        built = openRun(["node", gate]);
+      } finally {
+        callerEnv = process.env;
+      }
+      expect(run(decoy, ["git", "rev-parse", "HEAD"]).stdout).toBe(before);
+      expect(run(built.worker, ["git", "log", "--format=%s"]).stdout).toBe("change\ninit\n");
+    },
+    TIMEOUT_MS,
+  );
+});
+
 describe("the built bundle, run from outside a checkout", () => {
   test(
     "bin/ak runner reads the bundle's policy and the seats bin/ak-gate.mjs recorded",
@@ -144,7 +205,7 @@ describe("the built bundle, run from outside a checkout", () => {
           "--verify-config",
           verifyConfig,
         ],
-        { cwd: f.base, env: { ...process.env, AK_RUNNER_WORKER_TOKEN: WORKER_TOKEN }, stdout: "pipe", stderr: "pipe" },
+        { cwd: f.base, env: fixtureEnv({ AK_RUNNER_WORKER_TOKEN: WORKER_TOKEN }), stdout: "pipe", stderr: "pipe" },
       );
       try {
         const reader = service.stdout.getReader();
@@ -347,4 +408,25 @@ describe("what a bundle ships for what reads it at run time", () => {
     },
     TIMEOUT_MS,
   );
+
+  // Both readers of the policy, bin/ak and an autopilot runner, and both ways to lose it: absent, or a
+  // link out of policies/ that validation follows and the copy does not.
+  for (const [reader, cli] of [
+    ["a bundle with bin/ak", { "src/maintenance/cli.ts": 'console.log("ok");\n' }],
+    ["an autopilot bundle without bin/ak", {}],
+  ] as const) {
+    test(`${reader} fails the build when the invocation policy cannot ship`, () => {
+      const outside = makeTree({ "invocation.yaml": "schema_version: 1\n" });
+      const linked = minimalPlan(cli, (root) => {
+        rmSync(join(root, "policies/invocation.yaml"));
+        symlinkSync(join(outside, "invocation.yaml"), join(root, "policies/invocation.yaml"));
+      });
+      expect(linked.files.has("policies/invocation.yaml")).toBe(false);
+      expectError(linked.issues, "packaging.invocation-policy-unshipped", "policies/invocation.yaml");
+      const absent = minimalPlan(cli, (root) => rmSync(join(root, "policies/invocation.yaml")));
+      expectError(absent.issues, "packaging.invocation-policy-unshipped", "policies/invocation.yaml");
+      const clean = minimalPlan(cli);
+      expect(clean.issues.some((issue) => issue.rule === "packaging.invocation-policy-unshipped")).toBe(false);
+    });
+  }
 });

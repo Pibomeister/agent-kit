@@ -21,7 +21,10 @@ import { dirname, join, relative } from "node:path";
 
 import { assert as fcAssert, constantFrom, property, subarray, tuple } from "fast-check";
 
+import { loadCatalog } from "../../src/catalog/load.ts";
 import { runCli } from "../../src/cli.ts";
+import { HOST_IDS, relocateForHost } from "../../src/packaging/hosts.ts";
+import { planBundle } from "../../src/packaging/plan.ts";
 import { runRunner } from "../../src/runner/cli.ts";
 import { Runner } from "../../src/runner/core.ts";
 import { workerControlledPath } from "../../src/runner/path.ts";
@@ -3520,6 +3523,32 @@ describe("runner guards", () => {
     expect(readFileSync(upgraded.manifestPath, "utf8")).toBe(upgraded.originalManifest);
     expect(() => f.runner.auditTick("toy-run")).toThrow("recorded bundle procedure changed; audit cannot continue");
     expect(f.runner.status("toy-run").procedure).toEqual(before.procedure);
+  });
+
+  // The kit root is the bundle directory that holds bin/ak, so for Cursor it is `.cursor`, while the
+  // manifest ships beside it in `.cursor-plugin/`. A built bundle, not a copied kit, is what shows it.
+  test("every host's built autonomy bundle records its version from the kit root bin/ak runs in", () => {
+    const { catalog } = loadCatalog(root);
+    if (catalog === null) throw new Error("no catalog");
+    for (const host of HOST_IDS) {
+      const bundle = mkdtempSync(join(scratchRoot, `ak-${host}-bundle-`));
+      for (const file of planBundle({ root, catalog }, host, { profile: "autonomy" }).files.values()) {
+        mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
+        writeFileSync(join(bundle, file.path), file.contents);
+      }
+      const kit = dirname(dirname(join(bundle, relocateForHost(host, "bin/ak"))));
+      const f = fixture();
+      withAuditCadence(f);
+      const runner = new Runner(f.privateDir, f.worker, kit);
+      let recorded: string;
+      try {
+        runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+        recorded = runner.status("toy-run").procedure?.bundle_version ?? "no procedure";
+      } catch (error) {
+        recorded = String(error);
+      }
+      expect(`${host}:${recorded}`).toBe(`${host}:${catalog.package.version}`);
+    }
   });
 
   test("an audit tick stops when only the recorded checkpoints procedure changes", () => {

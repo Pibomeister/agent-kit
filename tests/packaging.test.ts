@@ -4080,6 +4080,8 @@ const SHEBANG = "#!/usr/bin/env bun\n";
 function withMaintenance() {
   return ctxFor({
     "src/maintenance/cli.ts": 'import { parse } from "yaml";\nconsole.log(parse("a: 1"));\n',
+    // What bin/ak reads at run time; a bundle that ships bin/ak without it fails the build.
+    "policies/invocation.yaml": "schema_version: 1\n",
     "node_modules/yaml/package.json": '{"name":"yaml","main":"index.js"}\n',
     "node_modules/yaml/index.js": "module.exports = { parse: (s) => s };\n",
   });

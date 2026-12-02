@@ -43681,13 +43681,14 @@ class Runner {
     return observed === null || observed.revision === run2.revision && observed.diff_hash === run2.diff_hash;
   }
   governingProcedure() {
+    const cursorManifest = basename21(this.kitRoot) === ".cursor" ? [join48(this.kitRoot, "..", ".cursor-plugin/plugin.json")] : [];
     const manifestPath = [
       "package.json",
       ".codex-plugin/plugin.json",
       ".claude-plugin/plugin.json",
       ".kimi-plugin/plugin.json",
       ".factory-plugin/plugin.json"
-    ].map((path) => join48(this.kitRoot, path)).find((path) => existsSync40(path));
+    ].map((path) => join48(this.kitRoot, path)).concat(cursorManifest).find((path) => existsSync40(path));
     if (manifestPath === undefined)
       throw new Error("recorded bundle version is unavailable");
     const manifest = JSON.parse(readFileSync34(manifestPath, "utf8"));
