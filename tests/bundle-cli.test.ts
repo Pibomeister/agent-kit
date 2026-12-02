@@ -351,12 +351,14 @@ profiles:
 `;
 const TABLE = readFileSync(join(REPO, "adapters", "claude-code", "CONTRACT.md"), "utf8");
 
-function minimalPlan(files: Record<string, string>, edit: (root: string) => void = () => {}) {
+// `skill` is the one skill the fixture emits. autopilot is the default; a CLI-only case passes another id
+// so that autopilot's own policy requirement cannot mask the check bin/ak makes.
+function minimalPlan(files: Record<string, string>, edit: (root: string) => void = () => {}, skill = "autopilot") {
   const root = makeTree({
-    "catalog.yaml": MINIMAL_CATALOG,
-    "skills/autopilot/SKILL.md": "---\nname: autopilot\ndescription: Use when asked.\n---\n\nPlain body.\n",
-    "skills/autopilot/skill.yaml": "id: autopilot\nversion: 0.1.0\ninvocation: M\n",
-    "profiles/core.yaml": "id: core\nskills: [autopilot]\n",
+    "catalog.yaml": MINIMAL_CATALOG.replace("- id: autopilot", `- id: ${skill}`),
+    [`skills/${skill}/SKILL.md`]: `---\nname: ${skill}\ndescription: Use when asked.\n---\n\nPlain body.\n`,
+    [`skills/${skill}/skill.yaml`]: `id: ${skill}\nversion: 0.1.0\ninvocation: M\n`,
+    "profiles/core.yaml": `id: core\nskills: [${skill}]\n`,
     "policies/invocation.yaml": "schema_version: 1\n",
     "adapters/claude-code/CONTRACT.md": TABLE,
     ...files,
@@ -410,22 +412,34 @@ describe("what a bundle ships for what reads it at run time", () => {
   );
 
   // Both readers of the policy, bin/ak and an autopilot runner, and both ways to lose it: absent, or a
-  // link out of policies/ that validation follows and the copy does not.
-  for (const [reader, cli] of [
-    ["a bundle with bin/ak", { "src/maintenance/cli.ts": 'console.log("ok");\n' }],
-    ["an autopilot bundle without bin/ak", {}],
+  // link out of policies/ that validation follows and the copy does not. Each case has one reader
+  // only: the bin/ak case emits no autopilot, so autopilot's requirement cannot mask bin/ak's.
+  for (const [reader, cli, skill, binAk] of [
+    [
+      "a CLI-only bundle with bin/ak and no autopilot",
+      { "src/maintenance/cli.ts": 'console.log("ok");\n' },
+      "demo",
+      true,
+    ],
+    ["an autopilot bundle without bin/ak", {}, "autopilot", false],
   ] as const) {
     test(`${reader} fails the build when the invocation policy cannot ship`, () => {
       const outside = makeTree({ "invocation.yaml": "schema_version: 1\n" });
-      const linked = minimalPlan(cli, (root) => {
-        rmSync(join(root, "policies/invocation.yaml"));
-        symlinkSync(join(outside, "invocation.yaml"), join(root, "policies/invocation.yaml"));
-      });
+      const linked = minimalPlan(
+        cli,
+        (root) => {
+          rmSync(join(root, "policies/invocation.yaml"));
+          symlinkSync(join(outside, "invocation.yaml"), join(root, "policies/invocation.yaml"));
+        },
+        skill,
+      );
+      expect(linked.files.has("bin/ak")).toBe(binAk);
+      expect(linked.files.has("skills/autopilot/SKILL.md")).toBe(!binAk);
       expect(linked.files.has("policies/invocation.yaml")).toBe(false);
       expectError(linked.issues, "packaging.invocation-policy-unshipped", "policies/invocation.yaml");
-      const absent = minimalPlan(cli, (root) => rmSync(join(root, "policies/invocation.yaml")));
+      const absent = minimalPlan(cli, (root) => rmSync(join(root, "policies/invocation.yaml")), skill);
       expectError(absent.issues, "packaging.invocation-policy-unshipped", "policies/invocation.yaml");
-      const clean = minimalPlan(cli);
+      const clean = minimalPlan(cli, () => {}, skill);
       expect(clean.issues.some((issue) => issue.rule === "packaging.invocation-policy-unshipped")).toBe(false);
     });
   }
