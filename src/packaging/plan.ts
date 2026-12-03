@@ -72,11 +72,25 @@ const STOP_HOOK_COMMANDS: Partial<Record<HostId, string>> = {
   codex: '"${PLUGIN_ROOT}/bin/ak" semantic-lint hook --host codex',
 };
 
-function maintenanceBody(root: string): MaintenanceBody | null {
-  const cached = maintenanceBodies.get(root);
+/**
+ * What a program carrying the gate compiles in: the adapter list and the verification schemas. Both
+ * caches key on it, so `bin/ak` and `bin/ak-gate.mjs` are rebuilt together when either changes.
+ */
+function gateInputs(root: string, adapterIds: readonly string[]): unknown[] {
+  return [
+    root,
+    adapterIds,
+    readTextIfPresent(join(root, "schemas/common.schema.json")),
+    readTextIfPresent(join(root, "schemas/verification.schema.json")),
+  ];
+}
+
+function maintenanceBody(root: string, adapterIds: readonly string[]): MaintenanceBody | null {
+  const key = JSON.stringify(gateInputs(root, adapterIds));
+  const cached = maintenanceBodies.get(key);
   if (cached !== undefined) return cached;
-  const built = buildMaintenanceScript(root);
-  maintenanceBodies.set(root, built);
+  const built = buildMaintenanceScript(root, adapterIds);
+  maintenanceBodies.set(key, built);
   return built;
 }
 
@@ -110,7 +124,7 @@ export function inlinedSetFromMetafile(text: string): string[] | null {
 /** Builds `bin/ak` and `bin/ak-gate.mjs`, which both carry the lifecycle gate. */
 const GATE_BUILDER = join(import.meta.dir, "../lifecycle/build-gate.ts");
 
-function buildMaintenanceScript(root: string): MaintenanceBody | null {
+function buildMaintenanceScript(root: string, adapterIds: readonly string[]): MaintenanceBody | null {
   const source = join(root, "src/maintenance/cli.ts");
   if (!existsSync(source)) return null;
   const scratch = join(root, ".work");
@@ -120,7 +134,7 @@ function buildMaintenanceScript(root: string): MaintenanceBody | null {
     const outfile = join(dir, "ak.mjs");
     const result = spawnSync(
       process.execPath,
-      [GATE_BUILDER, source, outfile, JSON.stringify(listDirs(join(root, "adapters"))), "maintenance"],
+      [GATE_BUILDER, source, outfile, JSON.stringify(adapterIds), "maintenance"],
       { cwd: root, encoding: "utf8" },
     );
     if (result.status !== 0) throw new Error(result.stderr || "bun build failed");
@@ -264,13 +278,7 @@ const gateScripts = new Map<string, GateBuild>();
 
 /** Bundle the schema-derived validator and its runtime helpers for ordinary Node. */
 function gateScript(root: string, source: string, adapterIds: readonly string[]): GateBuild {
-  const key = JSON.stringify([
-    root,
-    source,
-    adapterIds,
-    readTextIfPresent(join(root, "schemas/common.schema.json")),
-    readTextIfPresent(join(root, "schemas/verification.schema.json")),
-  ]);
+  const key = JSON.stringify([source, ...gateInputs(root, adapterIds)]);
   const cached = gateScripts.get(key);
   if (cached !== undefined) return cached;
   const scratch = join(root, ".work");
@@ -971,9 +979,11 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
     files.set(memPath, { path: memPath, contents: memMode, source: CLAUDE_MEM_MODE_FILE });
   }
 
+  // One adapter list per plan, so bin/ak and bin/ak-gate.mjs cannot embed different ones.
+  const adapterIds = listDirs(join(root, "adapters"));
   let maintenance: MaintenanceBody | null = null;
   try {
-    maintenance = maintenanceBody(root);
+    maintenance = maintenanceBody(root, adapterIds);
   } catch (cause) {
     issues.push(
       error(
@@ -1001,7 +1011,7 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
       );
     } else {
       try {
-        gateBuilt = gateScript(root, gateText, listDirs(join(root, "adapters")));
+        gateBuilt = gateScript(root, gateText, adapterIds);
         if (gateBuilt.inlined === null) {
           issues.push(
             error(

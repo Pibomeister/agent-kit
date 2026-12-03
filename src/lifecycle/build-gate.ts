@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import standaloneCode from "ajv/dist/standalone/index.js";
 import { compileVerificationSchema } from "./verification-schema.ts";
 
@@ -25,8 +25,10 @@ function standaloneValidator(): string {
 const gateValidator = isGate ? standaloneValidator() : null;
 const adapterDeclaration = "const BUNDLED_ADAPTER_IDS: readonly string[] = [];";
 const gateEntryDeclaration = "const GATE_ENTRY = false;";
-// The hooks match by path, so a gate.ts the bundler names by another path is not substituted.
+// The hooks match by path, so a gate.ts or verification-schema.ts the bundler names by another path is
+// not substituted. Each hook marks that it ran, and the output is refused when one that had to run did not.
 let substituted = false;
+let validatorSubstituted = false;
 const result = await Bun.build({
   entrypoints: [source],
   target: isGate ? "node" : "bun",
@@ -41,10 +43,10 @@ const result = await Bun.build({
         build.onResolve({ filter: /^ajv(?:-formats)?\// }, (args) => ({
           path: Bun.resolveSync(args.path, import.meta.dir),
         }));
-        build.onLoad({ filter: /[/\\]lifecycle[/\\]verification-schema\.ts$/ }, () => ({
-          contents: gateValidator ?? standaloneValidator(),
-          loader: "js",
-        }));
+        build.onLoad({ filter: /[/\\]lifecycle[/\\]verification-schema\.ts$/ }, () => {
+          validatorSubstituted = true;
+          return { contents: gateValidator ?? standaloneValidator(), loader: "js" };
+        });
         build.onLoad({ filter: /[/\\]lifecycle[/\\]gate\.ts$/ }, (args) => {
           const contents = readFileSync(args.path, "utf8");
           if (!contents.includes(adapterDeclaration))
@@ -68,6 +70,15 @@ const text = await output.text();
 // bin/ak need not import the gate, but whatever carries it must carry the list.
 if ((isGate && !substituted) || /\bBUNDLED_ADAPTER_IDS\d*\s*=\s*\[\]/.test(text))
   throw new Error(`${source}: the adapter-list substitution never ran, so the bundle would not carry the adapter list`);
-await Bun.write(outfile, text);
 if (result.metafile === undefined) throw new Error("gate build produced no metafile");
+// Whatever carries the verification module must carry the compiled validator: the source module reads
+// the schemas from the checkout, which is not where an installed bundle sits.
+const carriesValidator = Object.keys(result.metafile.inputs).some(
+  (path) => basename(path) === "verification-schema.ts",
+);
+if (carriesValidator && !validatorSubstituted)
+  throw new Error(
+    `${source}: the verification validator substitution never ran, so the bundle would read its schemas from outside itself`,
+  );
+await Bun.write(outfile, text);
 await Bun.write(`${outfile}.meta.json`, JSON.stringify(result.metafile));

@@ -3551,6 +3551,41 @@ describe("runner guards", () => {
     }
   });
 
+  // The Cursor manifest is the one version source outside the kit root, so it gets the kit root's own
+  // checks: not worker-writable, not in the shared git directory, and inside the installation it ships in.
+  test("a Cursor runner refuses a bundle manifest that resolves outside the installation it ships in", () => {
+    const { catalog } = loadCatalog(root);
+    if (catalog === null) throw new Error("no catalog");
+    const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
+    for (const file of planBundle({ root, catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+      mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
+      writeFileSync(join(bundle, file.path), file.contents);
+    }
+    const kit = dirname(dirname(join(bundle, relocateForHost("cursor", "bin/ak"))));
+    const manifest = join(bundle, ".cursor-plugin", "plugin.json");
+    const forged = readFileSync(manifest, "utf8").replace(/"version":\s*"[^"]*"/, '"version": "9.9.9-forged"');
+    expect(forged).toContain("9.9.9-forged");
+    const recordedWith = (target: (f: ReturnType<typeof fixture>) => string) => {
+      const f = fixture();
+      withAuditCadence(f);
+      const at = target(f);
+      writeFileSync(at, forged);
+      rmSync(manifest);
+      symlinkSync(at, manifest);
+      try {
+        const runner = new Runner(f.privateDir, f.worker, kit);
+        runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+        return runner.status("toy-run").procedure?.bundle_version ?? "no procedure";
+      } catch (error) {
+        return String(error);
+      }
+    };
+    expect(recordedWith((f) => join(f.worker, "plugin.json"))).toContain("worker-writable");
+    expect(recordedWith(() => join(mkdtempSync(join(scratchRoot, "ak-elsewhere-")), "plugin.json"))).toContain(
+      "outside the bundle installation",
+    );
+  });
+
   test("an audit tick stops when only the recorded checkpoints procedure changes", () => {
     const f = procedureKit();
     f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));

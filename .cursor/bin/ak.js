@@ -43691,12 +43691,23 @@ class Runner {
     ].map((path) => join48(this.kitRoot, path)).concat(cursorManifest).find((path) => existsSync40(path));
     if (manifestPath === undefined)
       throw new Error("recorded bundle version is unavailable");
+    if (cursorManifest.includes(manifestPath))
+      this.trustInstalledManifest(manifestPath);
     const manifest = JSON.parse(readFileSync34(manifestPath, "utf8"));
     if (!isVersionManifest(manifest))
       throw new Error("recorded bundle version is invalid");
     const files2 = ["skills/autopilot/SKILL.md", "skills/autopilot/references/checkpoints.md"];
     const bytes = files2.map((file) => `${file}\x00${readFileSync34(join48(this.kitRoot, file), "utf8")}`).join("\x00");
     return { bundle_version: manifest.version, hash: `sha256:${sha256Hex(bytes)}` };
+  }
+  trustInstalledManifest(path) {
+    const real = realpathSync14(path);
+    if (inside(real, this.workerRoot))
+      throw new Error("runner bundle manifest is worker-writable");
+    if (this.sharedGitDir !== null && inside(real, this.sharedGitDir))
+      throw new Error("runner bundle manifest cannot use the shared git common directory");
+    if (!inside(real, dirname23(this.kitRoot)))
+      throw new Error("runner bundle manifest is outside the bundle installation");
   }
   load(id) {
     const runValue = JSON.parse(readFileSync34(this.path(id), "utf8"));
@@ -57733,10 +57744,10 @@ function kitRoot(dir) {
   return { akRoot: resolve25(dir, ...bundled2 ? [".."] : ["..", ".."]), bundled: bundled2 };
 }
 function options(a, host, ledgerDir) {
-  const { akRoot, bundled: bundled2 } = kitRoot(import.meta.dir);
+  const { akRoot } = kitRoot(import.meta.dir);
   return {
     akRoot,
-    bundleDir: resolve25(str5(a, "bundle-dir") ?? (bundled2 ? akRoot : join65(akRoot, "dist", host))),
+    bundleDir: resolve25(str5(a, "bundle-dir") ?? join65(akRoot, "dist", host)),
     pinsDir: resolve25(str5(a, "pins-dir") ?? defaultPinsDir()),
     ledgerDir,
     upstream: defaultUpstream(akRoot),
@@ -57761,17 +57772,17 @@ function recordedHost(bundleDir) {
   }
   return;
 }
-function runningBundleRefusal(a, host) {
+function stockBundle(a, host, fallback) {
   if (str5(a, "bundle-dir") !== undefined)
-    return;
+    return { dir: fallback };
   const { akRoot, bundled: bundled2 } = kitRoot(import.meta.dir);
   if (!bundled2)
-    return;
+    return { dir: fallback };
   const recorded = recordedHost(akRoot);
   if (recorded === host)
-    return;
+    return { dir: akRoot };
   const built = recorded === undefined ? "has no build record naming its host" : `was built for ${recorded}, not ${host}`;
-  return `the running bundle ${akRoot} ${built}; pass --bundle-dir with a ${host} bundle`;
+  return { refusal: `the running bundle ${akRoot} ${built}; pass --bundle-dir with a ${host} bundle` };
 }
 function hostOf(a) {
   const h = str5(a, "host") ?? "claude-code";
@@ -57838,14 +57849,19 @@ function runFirstmateInternal(argv, io, ledgerDir) {
     case "preflight": {
       if (!need(a, ["fm-home", "project"], io, sub))
         return 2;
-      const refusal = runningBundleRefusal(a, host);
-      if (refusal !== undefined) {
-        io.err(`ak firstmate preflight: ${refusal}`);
-        return 2;
-      }
       const fmHome = resolve25(str5(a, "fm-home"));
       const project = resolve25(str5(a, "project"));
-      const result2 = a.flags.get("legacy-patched") === true ? preflight({ fmHome, project, host, evidence: evidence ?? evidenceFromEnv(readHomeEnv(fmHome)) }, opts) : preflightStock(fmHome, project, host, opts.akRoot, opts.bundleDir, str5(a, "runner-socket"));
+      let result2;
+      if (a.flags.get("legacy-patched") === true) {
+        result2 = preflight({ fmHome, project, host, evidence: evidence ?? evidenceFromEnv(readHomeEnv(fmHome)) }, opts);
+      } else {
+        const stock = stockBundle(a, host, opts.bundleDir);
+        if ("refusal" in stock) {
+          io.err(`ak firstmate preflight: ${stock.refusal}`);
+          return 2;
+        }
+        result2 = preflightStock(fmHome, project, host, opts.akRoot, stock.dir, str5(a, "runner-socket"));
+      }
       if (a.flags.get("json") === true)
         io.out(JSON.stringify(result2, null, 2));
       else

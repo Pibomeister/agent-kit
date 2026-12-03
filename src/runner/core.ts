@@ -382,11 +382,26 @@ export class Runner {
       .concat(cursorManifest)
       .find((path) => existsSync(path));
     if (manifestPath === undefined) throw new Error("recorded bundle version is unavailable");
+    if (cursorManifest.includes(manifestPath)) this.trustInstalledManifest(manifestPath);
     const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
     if (!isVersionManifest(manifest)) throw new Error("recorded bundle version is invalid");
     const files = ["skills/autopilot/SKILL.md", "skills/autopilot/references/checkpoints.md"];
     const bytes = files.map((file) => `${file}\0${readFileSync(join(this.kitRoot, file), "utf8")}`).join("\0");
     return { bundle_version: manifest.version, hash: `sha256:${sha256Hex(bytes)}` };
+  }
+
+  /**
+   * The Cursor manifest is the one version source outside the kit root, so it gets the kit root's
+   * checks: its canonical path is not worker-writable, not in the shared git directory, and inside the
+   * installation that holds the kit root.
+   */
+  private trustInstalledManifest(path: string): void {
+    const real = realpathSync(path);
+    if (inside(real, this.workerRoot)) throw new Error("runner bundle manifest is worker-writable");
+    if (this.sharedGitDir !== null && inside(real, this.sharedGitDir))
+      throw new Error("runner bundle manifest cannot use the shared git common directory");
+    if (!inside(real, dirname(this.kitRoot)))
+      throw new Error("runner bundle manifest is outside the bundle installation");
   }
 
   private load(id: string): Run {

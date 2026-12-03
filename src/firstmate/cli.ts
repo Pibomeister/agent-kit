@@ -166,11 +166,10 @@ function kitRoot(dir: string) {
 }
 
 function options(a: Args, host: Host, ledgerDir: string): FirstmateOptions {
-  const { akRoot, bundled } = kitRoot(import.meta.dir);
+  const { akRoot } = kitRoot(import.meta.dir);
   return {
     akRoot,
-    // A bundled `ak` is its own bundle; a checkout builds one per host.
-    bundleDir: resolve(str(a, "bundle-dir") ?? (bundled ? akRoot : join(akRoot, "dist", host))),
+    bundleDir: resolve(str(a, "bundle-dir") ?? join(akRoot, "dist", host)),
     pinsDir: resolve(str(a, "pins-dir") ?? defaultPinsDir()),
     ledgerDir,
     upstream: defaultUpstream(akRoot),
@@ -199,19 +198,20 @@ function recordedHost(bundleDir: string): string | undefined {
 }
 
 /**
- * A bundled `ak` is one host's bundle, so it stands in for --bundle-dir only for the host its build
- * record names. Another host, or a bundle with no readable record, is refused rather than checked as
- * that host's bundle.
+ * The bundle stock preflight checks. A bundled `ak` is one host's bundle, so with no --bundle-dir it
+ * stands in only for the host its build record names; another host, or a bundle with no readable
+ * record, is refused rather than checked as that host's bundle. Legacy preflight keeps the shared
+ * default, `dist/<host>`.
  */
-function runningBundleRefusal(a: Args, host: Host): string | undefined {
-  if (str(a, "bundle-dir") !== undefined) return undefined;
+function stockBundle(a: Args, host: Host, fallback: string): { dir: string } | { refusal: string } {
+  if (str(a, "bundle-dir") !== undefined) return { dir: fallback };
   const { akRoot, bundled } = kitRoot(import.meta.dir);
-  if (!bundled) return undefined;
+  if (!bundled) return { dir: fallback };
   const recorded = recordedHost(akRoot);
-  if (recorded === host) return undefined;
+  if (recorded === host) return { dir: akRoot };
   const built =
     recorded === undefined ? "has no build record naming its host" : `was built for ${recorded}, not ${host}`;
-  return `the running bundle ${akRoot} ${built}; pass --bundle-dir with a ${host} bundle`;
+  return { refusal: `the running bundle ${akRoot} ${built}; pass --bundle-dir with a ${host} bundle` };
 }
 
 function hostOf(a: Args): { host: Host } | { error: string } {
@@ -287,17 +287,19 @@ function runFirstmateInternal(argv: readonly string[], io: Io, ledgerDir: string
   switch (sub) {
     case "preflight": {
       if (!need(a, ["fm-home", "project"], io, sub)) return 2;
-      const refusal = runningBundleRefusal(a, host);
-      if (refusal !== undefined) {
-        io.err(`ak firstmate preflight: ${refusal}`);
-        return 2;
-      }
       const fmHome = resolve(str(a, "fm-home")!);
       const project = resolve(str(a, "project")!);
-      const result =
-        a.flags.get("legacy-patched") === true
-          ? preflight({ fmHome, project, host, evidence: evidence ?? evidenceFromEnv(readHomeEnv(fmHome)) }, opts)
-          : preflightStock(fmHome, project, host, opts.akRoot, opts.bundleDir, str(a, "runner-socket"));
+      let result;
+      if (a.flags.get("legacy-patched") === true) {
+        result = preflight({ fmHome, project, host, evidence: evidence ?? evidenceFromEnv(readHomeEnv(fmHome)) }, opts);
+      } else {
+        const stock = stockBundle(a, host, opts.bundleDir);
+        if ("refusal" in stock) {
+          io.err(`ak firstmate preflight: ${stock.refusal}`);
+          return 2;
+        }
+        result = preflightStock(fmHome, project, host, opts.akRoot, stock.dir, str(a, "runner-socket"));
+      }
       if (a.flags.get("json") === true) io.out(JSON.stringify(result, null, 2));
       else for (const c of result.checks) io.out(`${c.ok ? "ok  " : "FAIL"}  ${c.id.padEnd(20)} ${c.detail}`);
       return result.ok ? 0 : 1;

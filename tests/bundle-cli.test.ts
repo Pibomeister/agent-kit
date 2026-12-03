@@ -114,12 +114,15 @@ function openRun(entry: string[]) {
       approvals: [{ role: "human", approved_at: "2026-09-29T00:00:00Z" }],
     }),
   );
-  const opened = run(worker, [...entry, "open", "--ticket", ticket]);
+  // AC-6: the gate starts outside any checkout and is pointed at the worker with --project.
+  const opened = run(base, [...entry, "open", "--project", worker, "--ticket", ticket]);
   const id = /^opened run (.+)$/m.exec(opened.stdout)?.[1];
   if (id === undefined) throw new Error(`open failed: ${opened.stderr}`);
-  const recorded = run(worker, [
+  const recorded = run(base, [
     ...entry,
     "record",
+    "--project",
+    worker,
     "--gate",
     "build-checks",
     "--class",
@@ -224,7 +227,7 @@ describe("the built bundle, run from outside a checkout", () => {
         await service.exited;
       }
       // build-checks and verify both count, so the only refusals left are the review gates not asked about.
-      const checked = run(f.worker, ["node", gate, "check", "--gates", "build-checks,verify"]);
+      const checked = run(f.base, ["node", gate, "check", "--project", f.worker, "--gates", "build-checks,verify"]);
       expect(checked.stderr.trim().split("\n")).toEqual([
         "refused: ship decision did not check required gate review-full",
         "refused: ship decision did not check required gate review-readiness",
@@ -283,6 +286,41 @@ describe("the built bundle, run from outside a checkout", () => {
       expect(unknown.code, unknown.stdout + unknown.stderr).toBe(2);
       expect(unknown.stdout).toBe("");
       expect(unknown.stderr).toContain("has no build record naming its host");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("the built bundle's legacy preflight", () => {
+  test(
+    "bin/ak firstmate preflight --legacy-patched runs its own checks against its dist/<host> default",
+    () => {
+      const f = openRun(["node", gate]);
+      const home = join(f.base, "fm");
+      mkdirSync(home, { recursive: true });
+      // The matching host and the other host: neither is refused, and both look under dist/<host>.
+      for (const host of ["claude-code", "codex"]) {
+        const result = run(f.base, [
+          ak,
+          "firstmate",
+          "preflight",
+          "--legacy-patched",
+          "--json",
+          "--fm-home",
+          home,
+          "--project",
+          f.worker,
+          "--host",
+          host,
+        ]);
+        expect(`${host}:${result.code}`, result.stderr).toBe(`${host}:1`);
+        // The legacy result as JSON, with the patch check and the skill-bundle check against dist/<host>.
+        expect(() => {
+          JSON.parse(result.stdout);
+        }, result.stdout).not.toThrow();
+        expect(result.stdout).toContain('"id": "patch-applied"');
+        expect(result.stdout).toContain(`"detail": "${join(bundle, "dist", host)} is missing`);
+      }
     },
     TIMEOUT_MS,
   );
@@ -363,6 +401,86 @@ describe("the gate builder", () => {
       TIMEOUT_MS,
     );
   }
+});
+
+describe("the verification validator a bundled program carries", () => {
+  const builder = join(REPO, "src", "lifecycle", "build-gate.ts");
+
+  /**
+   * The source tree with only src/lifecycle/verification-schema.ts linked to the same file in a sibling
+   * directory, so the bundler names it by its target and the path-matched validator hook does not fire.
+   */
+  function linkedValidatorTree(): string {
+    const tree = processScratch("ak-validator-linked-");
+    const skip = new Set(["src", ".git", "dist", ".donors", ".work", "research"]);
+    for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
+    cpSync(join(REPO, "src"), join(tree, "src"), { recursive: true });
+    mkdirSync(join(tree, "src", "schema-impl"));
+    renameSync(
+      join(tree, "src", "lifecycle", "verification-schema.ts"),
+      join(tree, "src", "schema-impl", "verification-schema.ts"),
+    );
+    symlinkSync(
+      join(tree, "src", "schema-impl", "verification-schema.ts"),
+      join(tree, "src", "lifecycle", "verification-schema.ts"),
+    );
+    return tree;
+  }
+
+  for (const [kind, entry] of [
+    ["gate", ["src", "lifecycle", "gate.ts"]],
+    ["maintenance", ["src", "maintenance", "cli.ts"]],
+  ] as const) {
+    test(
+      `fails a ${kind} build that carries the verification module without the standalone validator`,
+      () => {
+        const tree = linkedValidatorTree();
+        const built = run(tree, [
+          process.execPath,
+          builder,
+          join(tree, ...entry),
+          join(tree, `${kind}.mjs`),
+          JSON.stringify(["claude-code"]),
+          kind,
+        ]);
+        expect(built.code, built.stderr).not.toBe(0);
+        expect(built.stderr).toContain("verification validator substitution never ran");
+      },
+      TIMEOUT_MS,
+    );
+  }
+});
+
+/** The adapter ids a bundled program embeds; bin/ak-gate.mjs is minified and bin/ak is not, so not as text. */
+function embeddedAdapterIds(text: string): string[] | undefined {
+  const list = /BUNDLED_ADAPTER_IDS\d*\s*=\s*\[([^\]]*)\]/.exec(text)?.[1];
+  return list === undefined ? undefined : [...list.matchAll(/"([^"]*)"/g)].map((match) => match[1] ?? "");
+}
+
+describe("the adapter list a build embeds", () => {
+  test(
+    "bin/ak and bin/ak-gate.mjs carry the same list when the same root is planned again after it changed",
+    () => {
+      // The source tree with its own adapters/ directory, so one can be added between two plans.
+      const tree = processScratch("ak-adapter-list-");
+      const skip = new Set(["adapters", ".git", "dist", ".donors", ".work", "research"]);
+      for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
+      cpSync(join(REPO, "adapters"), join(tree, "adapters"), { recursive: true });
+      const plan = () => {
+        const { catalog } = loadCatalog(tree);
+        if (catalog === null) throw new Error("no catalog");
+        const files = planBundle({ root: tree, catalog }, "claude-code", {}).files;
+        return [String(files.get("bin/ak")?.contents), String(files.get("bin/ak-gate.mjs")?.contents)];
+      };
+      const [firstAk, firstGate] = plan().map(embeddedAdapterIds);
+      expect(firstAk).toEqual(firstGate);
+      mkdirSync(join(tree, "adapters", "zz-probe"));
+      const [ak2, gate2] = plan().map(embeddedAdapterIds);
+      expect(gate2).toContain("zz-probe");
+      expect(ak2).toEqual(gate2);
+    },
+    TIMEOUT_MS,
+  );
 });
 
 /** A minimal tree: planBundle reports issues for what it lacks, and these tests read only its files. */
