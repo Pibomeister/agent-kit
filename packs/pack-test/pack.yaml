@@ -2,8 +2,8 @@ id: pack-test
 version: 0.1.0
 summary: >-
   Constraints on the test evidence behind a behavior change: a test for each changed behavior,
-  a failing-first reproduction for every bug fix, no skipped or weakened tests to reach green, and
-  proof the suite actually ran. Pyramid and size targets stay advisory project guidance.
+  a failing-first reproduction for every bug fix, no skipped or weakened tests to reach green,
+  proof the suite actually ran, and every required check run on the head before green is claimed. Pyramid and size targets stay advisory project guidance.
 project_scoped: false
 starts_phase: false
 activation:
@@ -67,11 +67,20 @@ constraints:
       The receipt shows the repository's own test command ran after the last change, not a default
       command or a repeat of an earlier run on unchanged code. Most permissive autofix_class advisory.
     source: addy@c004a74784a08295d52749b04cda634125b9a581:skills/test-driven-development/SKILL.md
+  - id: required-checks-ran
+    kind: evidence-required
+    requirement: >-
+      A claim that the change is green, passing or ready names its head commit and shows a completed
+      run, at that commit, of every check the base branch requires. The required set is read from the
+      base branch's rules, never from configuration the change edits. A required check with no run on
+      the head, or one still pending, counts as failed, and a pass on an earlier commit does not
+      carry over. Most permissive autofix_class advisory.
 reviewer_guidance:
   - lane: code-review/testing
     guidance: >-
       Check coverage of the changed behavior, failing-first evidence for a fix, weak or
-      implementation-coupled assertions, and any skip or loosened threshold.
+      implementation-coupled assertions, any skip or loosened threshold, and any green claim
+      without a run of every required check at the head commit.
   - lane: code-review/correctness
     guidance: >-
       Check the tests assert the intended behavior, not merely the behavior the code now has.

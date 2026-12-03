@@ -57,6 +57,12 @@ with no recorded reason is not a decline. It is a pack that silently failed to a
 - `suite-actually-ran` (evidence-required) — The receipt shows the repository's own test command
   ran after the last change, not a default command and not a repeat of an earlier run on unchanged
   code. Most permissive `autofix_class`: `advisory`.
+- `required-checks-ran` (evidence-required) — A claim that the change is green, passing or ready
+  names its head commit and shows a completed run, at that commit, of every check the base branch
+  requires. The required set comes from the base branch's rules, never from configuration the change
+  itself edits, so a change cannot drop a check and then pass without it. A required check with no
+  run on the head, or one still pending, counts as failed, not as a pass, and a pass on an earlier
+  commit does not carry over to a new one. Most permissive `autofix_class`: `advisory`.
 
 A missing-test finding proposes what to test. It does not write the test unsupervised, which is why
 most of these cap at `advisory`. These are ceilings, never grants: which seat may emit `safe_auto`
@@ -69,8 +75,9 @@ evidence and the packs attached, and this pack's attachment is that evidence (ru
 `panel-composition-by-declared-risk`).
 
 - `code-review/testing` — Checks each constraint: coverage of the changed behavior, the
-  failing-first evidence for a fix, weak or implementation-coupled assertions, and any skip or
-  loosened threshold. Not made required by attaching, since correctness can still judge the
+  failing-first evidence for a fix, weak or implementation-coupled assertions, any skip or
+  loosened threshold, and any green claim without a run of every required check at the head
+  commit. Not made required by attaching, since correctness can still judge the
   behavior. A missing testing seat is reported, not treated as a clean pass.
 - `code-review/correctness` — Always seated. The pack asks it to check that the tests assert the
   intended behavior, not merely the behavior the code now has.
@@ -91,6 +98,7 @@ coverage policy are project facts read through `readContext` (ruling
 |---|---|---|
 | "It's just a spike, skip tests." | Spikes become production code, and the claim does not change what the diff does. | Evaluate the diff. If the work really is throwaway, record that decision where the project keeps exceptions. |
 | "I'll write tests after the code works." | Tests written afterwards test the implementation, not the behavior, and often never get written. | Show a test for each changed behavior in this change. |
+| "CI is green." | A check that never ran on this commit reports nothing, and a pass on the previous push says nothing about this one. | Read every required check's result at the head commit and quote it. Treat a missing or pending one as failed. |
 | "I tested it manually." | Manual testing does not persist. Tomorrow's change can break it with no signal. | Capture the manual check as an automated test. |
 | "The test passed first time, so it works." | A test that never failed may not test what it claims. | For a fix, show it failing on the pre-fix code. |
 | "Skip the flaky test to get CI green." | Skipping a test removes coverage, and CI repair does not authorize that. | Diagnose the flake, or record a separate decision to quarantine it. |
