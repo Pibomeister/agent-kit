@@ -89,7 +89,7 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 /** A checkout with an open run whose build-checks record names the implementer seat `build-1`. */
-function openRun(entry: string[]) {
+function openRun(entry: string[], host = "codex") {
   const base = processScratch("ak-bundle-run-");
   const worker = join(base, "worker");
   const state = join(base, "state");
@@ -130,12 +130,67 @@ function openRun(entry: string[]) {
     "--author-kind",
     "agent",
     "--host",
-    "codex",
+    host,
     "--seat-id",
     "build-1",
   ]);
   expect(recorded.code, recorded.stderr).toBe(0);
   return { base, worker, state, id };
+}
+
+async function verifyRun(cli: string, f: ReturnType<typeof openRun>) {
+  const socket = join(f.base, "s.sock");
+  const admin = join(f.base, "admin.token");
+  const verifyConfig = join(f.base, "verify.json");
+  writeFileSync(admin, "a".repeat(40), { mode: 0o600 });
+  writeFileSync(
+    verifyConfig,
+    JSON.stringify({
+      lifecycle: {
+        verifier_seat: "verifier-1",
+        implementer_seat: "build-1",
+        excluded_lineage: ["build-1"],
+        environment: { id: "bundle-test", secrets_policy: "none" },
+        checks: { "v-t1": { argv: [process.execPath, "-e", "console.log('ok')"], supports: ["AC-1"] } },
+      },
+    }),
+    { mode: 0o600 },
+  );
+  // No --kit-root: the service must find its own bundle.
+  const service = Bun.spawn(
+    [
+      cli,
+      "runner",
+      "serve",
+      "--socket",
+      socket,
+      "--state-dir",
+      f.state,
+      "--worker-root",
+      f.worker,
+      "--run-id",
+      f.id,
+      "--admin-token-file",
+      admin,
+      "--verify-config",
+      verifyConfig,
+    ],
+    { cwd: f.base, env: fixtureEnv({ AK_RUNNER_WORKER_TOKEN: WORKER_TOKEN }), stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    const reader = service.stdout.getReader();
+    const first = await reader.read();
+    const banner = first.done ? await new Response(service.stderr).text() : new TextDecoder().decode(first.value);
+    expect(banner).toContain("listening on");
+    const request = join(f.base, "request.json");
+    writeFileSync(request, JSON.stringify({ run: f.id, check: "v-t1" }));
+    return run(f.base, [cli, "runner", "call", "run-verify", "--socket", socket, "--json", request], {
+      AK_RUNNER_TOKEN: WORKER_TOKEN,
+    });
+  } finally {
+    service.kill();
+    await service.exited;
+  }
 }
 
 describe("the fixture's git", () => {
@@ -172,60 +227,9 @@ describe("the built bundle, run from outside a checkout", () => {
     "bin/ak runner reads the bundle's policy and the seats bin/ak-gate.mjs recorded",
     async () => {
       const f = openRun(["node", gate]);
-      const socket = join(f.base, "s.sock");
-      const admin = join(f.base, "admin.token");
-      const verifyConfig = join(f.base, "verify.json");
-      writeFileSync(admin, "a".repeat(40), { mode: 0o600 });
-      writeFileSync(
-        verifyConfig,
-        JSON.stringify({
-          lifecycle: {
-            verifier_seat: "verifier-1",
-            implementer_seat: "build-1",
-            excluded_lineage: ["build-1"],
-            environment: { id: "bundle-test", secrets_policy: "none" },
-            checks: { "v-t1": { argv: [process.execPath, "-e", "console.log('ok')"], supports: ["AC-1"] } },
-          },
-        }),
-        { mode: 0o600 },
-      );
-      // No --kit-root: the service must find its own bundle.
-      const service = Bun.spawn(
-        [
-          ak,
-          "runner",
-          "serve",
-          "--socket",
-          socket,
-          "--state-dir",
-          f.state,
-          "--worker-root",
-          f.worker,
-          "--run-id",
-          f.id,
-          "--admin-token-file",
-          admin,
-          "--verify-config",
-          verifyConfig,
-        ],
-        { cwd: f.base, env: fixtureEnv({ AK_RUNNER_WORKER_TOKEN: WORKER_TOKEN }), stdout: "pipe", stderr: "pipe" },
-      );
-      try {
-        const reader = service.stdout.getReader();
-        const first = await reader.read();
-        const banner = first.done ? await new Response(service.stderr).text() : new TextDecoder().decode(first.value);
-        expect(banner).toContain("listening on");
-        const request = join(f.base, "request.json");
-        writeFileSync(request, JSON.stringify({ run: f.id, check: "v-t1" }));
-        const verified = run(f.base, [ak, "runner", "call", "run-verify", "--socket", socket, "--json", request], {
-          AK_RUNNER_TOKEN: WORKER_TOKEN,
-        });
-        expect(verified.code, verified.stderr).toBe(0);
-        expect(verified.stdout).toContain("passed");
-      } finally {
-        service.kill();
-        await service.exited;
-      }
+      const verified = await verifyRun(ak, f);
+      expect(verified.code, verified.stderr).toBe(0);
+      expect(verified.stdout).toContain("passed");
       // build-checks and verify both count, so the only refusals left are the review gates not asked about.
       const checked = run(f.base, ["node", gate, "check", "--project", f.worker, "--gates", "build-checks,verify"]);
       expect(checked.stderr.trim().split("\n")).toEqual([
@@ -448,17 +452,10 @@ describe("the verification validator a bundled program carries", () => {
   }
 });
 
-/** The adapter ids a bundled program embeds; bin/ak-gate.mjs is minified and bin/ak is not, so not as text. */
-function embeddedAdapterIds(text: string): string[] | undefined {
-  const list = /BUNDLED_ADAPTER_IDS\d*\s*=\s*\[([^\]]*)\]/.exec(text)?.[1];
-  return list === undefined ? undefined : [...list.matchAll(/"([^"]*)"/g)].map((match) => match[1] ?? "");
-}
-
 describe("the adapter list a build embeds", () => {
   test(
-    "bin/ak and bin/ak-gate.mjs carry the same list when the same root is planned again after it changed",
-    () => {
-      // The source tree with its own adapters/ directory, so one can be added between two plans.
+    "bin/ak and bin/ak-gate.mjs accept a new host only after rebuilding the same root",
+    async () => {
       const tree = processScratch("ak-adapter-list-");
       const skip = new Set(["adapters", ".git", "dist", ".donors", ".work", "research"]);
       for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
@@ -467,14 +464,50 @@ describe("the adapter list a build embeds", () => {
         const { catalog } = loadCatalog(tree);
         if (catalog === null) throw new Error("no catalog");
         const files = planBundle({ root: tree, catalog }, "claude-code", {}).files;
-        return [String(files.get("bin/ak")?.contents), String(files.get("bin/ak-gate.mjs")?.contents)];
+        const installed = processScratch("ak-adapter-installed-");
+        for (const file of files.values()) {
+          const path = join(installed, file.path);
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, file.contents);
+          if (isExecutable(file)) chmodSync(path, 0o755);
+        }
+        return { cli: join(installed, "bin", "ak"), gate: join(installed, "bin", "ak-gate.mjs") };
       };
-      const [firstAk, firstGate] = plan().map(embeddedAdapterIds);
-      expect(firstAk).toEqual(firstGate);
+      const first = plan();
+      const known = openRun(["node", first.gate]);
+      const ordinary = await verifyRun(first.cli, known);
+      expect(ordinary.code, ordinary.stderr).toBe(0);
+      expect(ordinary.stdout).toContain("passed");
+      const unknown = run(known.base, [
+        "node",
+        first.gate,
+        "record",
+        "--project",
+        known.worker,
+        "--gate",
+        "build-checks",
+        "--class",
+        "green",
+        "--author-kind",
+        "agent",
+        "--host",
+        "zz-probe",
+        "--seat-id",
+        "build-1",
+      ]);
+      expect(unknown.code, unknown.stderr).toBe(2);
+      expect(unknown.stderr).toContain("--host must be one of");
       mkdirSync(join(tree, "adapters", "zz-probe"));
-      const [ak2, gate2] = plan().map(embeddedAdapterIds);
-      expect(gate2).toContain("zz-probe");
-      expect(ak2).toEqual(gate2);
+      const second = plan();
+      const added = openRun(["node", second.gate], "zz-probe");
+      const stale = await verifyRun(first.cli, added);
+      expect(stale.code, stale.stdout + stale.stderr).not.toBe(0);
+      expect(stale.stdout + stale.stderr).toContain(
+        `no build-checks record of run ${added.id} names an implementer seat`,
+      );
+      const refreshed = await verifyRun(second.cli, added);
+      expect(refreshed.code, refreshed.stderr).toBe(0);
+      expect(refreshed.stdout).toContain("passed");
     },
     TIMEOUT_MS,
   );
