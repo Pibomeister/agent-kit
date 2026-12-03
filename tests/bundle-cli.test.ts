@@ -509,7 +509,8 @@ describe("the adapter list a build embeds", () => {
       expect(refreshed.code, refreshed.stderr).toBe(0);
       expect(refreshed.stdout).toContain("passed");
     },
-    TIMEOUT_MS,
+    // Two builds and three service-backed verifier calls share this parent deadline.
+    3 * TIMEOUT_MS,
   );
 });
 
