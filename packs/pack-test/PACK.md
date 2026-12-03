@@ -59,8 +59,9 @@ with no recorded reason is not a decline. It is a pack that silently failed to a
   ran after the last change, not a default command and not a repeat of an earlier run on unchanged
   code. Most permissive `autofix_class`: `advisory`.
 - `required-checks-ran` (evidence-required) — A claim that the change is green, passing or ready
-  names its head commit and shows, at that commit, a completed run with a passing conclusion for
-  every check the base branch requires. The required set comes from the base branch's rules, never
+  names its head commit and shows, at that commit, that the latest run of every check the base
+  branch requires completed with a passing conclusion; an earlier passing attempt does not outweigh
+  a later run on the same commit. The required set comes from the base branch's rules, never
   from configuration the change itself edits, so a change cannot drop a check and then pass without
   it. Where those rules cannot be read the claim is unsupported, and an empty set is stated with its
   source rather than assumed. A required check with no run on the head, one still pending, or one

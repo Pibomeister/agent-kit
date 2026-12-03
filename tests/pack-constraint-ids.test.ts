@@ -43,8 +43,9 @@ describe("pack constraint ids are stated in the body", () => {
       const unstated = constraints.filter(([id, kind]) => {
         const head = `- \`${JSON.stringify(id).slice(1, -1)}\``;
         // The kind closes its parenthesis or, for authorization-required, is followed by its action.
-        const tails = kind === null ? [""] : [")", ","].map((end) => ` (${JSON.stringify(kind).slice(1, -1)}${end}`);
-        return id === null || !bullets.some((line) => tails.some((tail) => line.startsWith(head + tail)));
+        const end = kind === "authorization-required" ? "," : ")";
+        const tail = kind === null ? "" : ` (${JSON.stringify(kind).slice(1, -1)}${end}`;
+        return id === null || !bullets.some((line) => line.startsWith(head + tail));
       });
       expect(unstated).toEqual([]);
     });

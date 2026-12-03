@@ -72,7 +72,8 @@ constraints:
     kind: evidence-required
     requirement: >-
       A claim that the change is green, passing or ready names its head commit and shows, at that
-      commit, a completed run with a passing conclusion for every check the base branch requires.
+      commit, that the latest run of every check the base branch requires completed with a passing
+      conclusion; an earlier passing attempt does not outweigh a later run on the same commit.
       The required set is read from the base branch's rules, never from configuration the change
       edits; where those rules cannot be read the claim is unsupported, and an empty set is stated
       with its source rather than assumed. A required check with no run on the head, one still
