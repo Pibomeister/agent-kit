@@ -247,6 +247,45 @@ describe("the built bundle, run from outside a checkout", () => {
     },
     TIMEOUT_MS,
   );
+
+  test(
+    "bin/ak firstmate preflight checks its own bundle only for the host that bundle was built for",
+    () => {
+      const f = openRun(["node", gate]);
+      const home = join(f.base, "fm");
+      mkdirSync(join(home, "bin"), { recursive: true });
+      for (const name of ["fm-brief.sh", "fm-spawn.sh", "fm-tasks-axi.sh"]) writeFileSync(join(home, "bin", name), "");
+      const preflight = (kit: string, host: string) =>
+        run(f.base, [
+          join(kit, "bin", "ak"),
+          "firstmate",
+          "preflight",
+          "--fm-home",
+          home,
+          "--project",
+          f.worker,
+          "--host",
+          host,
+        ]);
+
+      // A Claude Code bundle is not a Codex bundle, so it is refused rather than reported on as one.
+      const wrong = preflight(bundle, "codex");
+      expect(wrong.code, wrong.stdout + wrong.stderr).toBe(2);
+      expect(wrong.stdout).toBe("");
+      expect(wrong.stderr).toContain("built for claude-code, not codex");
+      expect(wrong.stderr).toContain("--bundle-dir");
+
+      // With no build record the bundle's host is unknown, and unknown is refused, not assumed.
+      const unrecorded = join(processScratch("ak-bundle-unrecorded-"), "bundle");
+      cpSync(bundle, unrecorded, { recursive: true });
+      rmSync(join(unrecorded, ".claude-plugin", "ak.json"));
+      const unknown = preflight(unrecorded, "claude-code");
+      expect(unknown.code, unknown.stdout + unknown.stderr).toBe(2);
+      expect(unknown.stdout).toBe("");
+      expect(unknown.stderr).toContain("has no build record naming its host");
+    },
+    TIMEOUT_MS,
+  );
 });
 
 describe("a gate that cannot read the adapter list", () => {

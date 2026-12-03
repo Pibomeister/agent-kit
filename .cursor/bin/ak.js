@@ -38902,7 +38902,7 @@ var init_cli5 = __esm(() => {
 
 // src/maintenance/cli.ts
 init_common_schema();
-var import_ajv18 = __toESM(require_ajv(), 1);
+var import_ajv19 = __toESM(require_ajv(), 1);
 var import__202019 = __toESM(require_2020(), 1);
 import { spawnSync as spawnSync13 } from "child_process";
 import { existsSync as existsSync57, readFileSync as readFileSync56, realpathSync as realpathSync26 } from "fs";
@@ -56448,6 +56448,7 @@ async function runCouncil(argv, io) {
 }
 
 // src/firstmate/cli.ts
+var import_ajv15 = __toESM(require_ajv(), 1);
 import { existsSync as existsSync54, readFileSync as readFileSync49 } from "fs";
 import { basename as basename28, join as join65, resolve as resolve25 } from "path";
 
@@ -56742,6 +56743,10 @@ function defaultUpstream(akRoot) {
   };
 }
 var HOSTS2 = ["claude-code", "codex"];
+var BUILD_RECORD = {
+  "claude-code": ".claude-plugin/ak.json",
+  codex: ".codex-plugin/ak.json"
+};
 var MOCK_LABEL = "mock evidence store: fixture demonstration, not a knowledgebase";
 var ENV_FILE = "config/agent-kit.env";
 var EVIDENCE_FILE = "config/agent-kit/evidence.env";
@@ -57738,6 +57743,36 @@ function options(a, host, ledgerDir) {
     now: () => new Date
   };
 }
+var buildRecord = new import_ajv15.default({ strict: false }).compile({
+  type: "object",
+  required: ["host"],
+  properties: { host: { type: "object", required: ["id"], properties: { id: { type: "string", minLength: 1 } } } }
+});
+function recordedHost(bundleDir) {
+  for (const path of new Set(HOSTS2.map((h) => BUILD_RECORD[h]))) {
+    let record;
+    try {
+      record = JSON.parse(readFileSync49(join65(bundleDir, path), "utf8"));
+    } catch {
+      continue;
+    }
+    if (buildRecord(record))
+      return record.host.id;
+  }
+  return;
+}
+function runningBundleRefusal(a, host) {
+  if (str5(a, "bundle-dir") !== undefined)
+    return;
+  const { akRoot, bundled: bundled2 } = kitRoot(import.meta.dir);
+  if (!bundled2)
+    return;
+  const recorded = recordedHost(akRoot);
+  if (recorded === host)
+    return;
+  const built = recorded === undefined ? "has no build record naming its host" : `was built for ${recorded}, not ${host}`;
+  return `the running bundle ${akRoot} ${built}; pass --bundle-dir with a ${host} bundle`;
+}
 function hostOf(a) {
   const h = str5(a, "host") ?? "claude-code";
   return HOSTS2.includes(h) ? { host: h } : { error: `--host: ${unknownSelector("host", h, HOSTS2)}` };
@@ -57803,6 +57838,11 @@ function runFirstmateInternal(argv, io, ledgerDir) {
     case "preflight": {
       if (!need(a, ["fm-home", "project"], io, sub))
         return 2;
+      const refusal = runningBundleRefusal(a, host);
+      if (refusal !== undefined) {
+        io.err(`ak firstmate preflight: ${refusal}`);
+        return 2;
+      }
       const fmHome = resolve25(str5(a, "fm-home"));
       const project = resolve25(str5(a, "project"));
       const result2 = a.flags.get("legacy-patched") === true ? preflight({ fmHome, project, host, evidence: evidence ?? evidenceFromEnv(readHomeEnv(fmHome)) }, opts) : preflightStock(fmHome, project, host, opts.akRoot, opts.bundleDir, str5(a, "runner-socket"));
@@ -60710,13 +60750,13 @@ var semantic_lint_default = {
 };
 
 // tools/hooks/semantic-lint.ts
-var import_ajv17 = __toESM(require_ajv(), 1);
+var import_ajv18 = __toESM(require_ajv(), 1);
 import { randomBytes as randomBytes7 } from "crypto";
 import { homedir as homedir6 } from "os";
 import { join as join71, resolve as resolve27 } from "path";
 
 // src/semantic-lint/client.ts
-var import_ajv15 = __toESM(require_ajv(), 1);
+var import_ajv16 = __toESM(require_ajv(), 1);
 import { randomUUID as randomUUID2 } from "crypto";
 import { mkdirSync as mkdirSync34, writeFileSync as writeFileSync26 } from "fs";
 import { join as join68 } from "path";
@@ -60739,7 +60779,7 @@ var semantic_lint_response_schema_default = {
 };
 
 // src/semantic-lint/client.ts
-var ajv9 = new import_ajv15.default({ strict: false });
+var ajv9 = new import_ajv16.default({ strict: false });
 var scoreCriteria = [
   "No relevant claim to assess",
   "The claim matches the supplied implementation",
@@ -60887,13 +60927,13 @@ async function askBatch(input, options2) {
 
 // src/semantic-lint/claim.ts
 init_trace();
-var import_ajv16 = __toESM(require_ajv(), 1);
+var import_ajv17 = __toESM(require_ajv(), 1);
 import { createHash as createHash26, randomBytes as randomBytes6 } from "crypto";
 import { mkdirSync as mkdirSync35, readdirSync as readdirSync19, readFileSync as readFileSync53, renameSync as renameSync12, statSync as statSync28, writeFileSync as writeFileSync27 } from "fs";
 import { join as join69 } from "path";
 var CLAIM_VERSION = 1;
 var STALE_MS = 120000;
-var ajv10 = new import_ajv16.default({ strict: false });
+var ajv10 = new import_ajv17.default({ strict: false });
 var isRecord = ajv10.compile({
   type: "object",
   required: ["state", "trace", "started_at", "ended_at"],
@@ -61131,7 +61171,7 @@ async function hookMain(argv) {
   console.log(JSON.stringify(hookOutput(result2, { host: codex ? "codex" : "claude-code" })));
   return 0;
 }
-var ajv11 = new import_ajv17.default({ strict: false });
+var ajv11 = new import_ajv18.default({ strict: false });
 var isHookDoc = ajv11.compile({
   type: "object",
   properties: {
@@ -61373,7 +61413,7 @@ init_config();
 init_paths();
 init_session_context();
 init_lessons();
-var ajv12 = new import_ajv18.default;
+var ajv12 = new import_ajv19.default;
 var pluginSchema = {
   type: "object",
   properties: {

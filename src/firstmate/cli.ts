@@ -10,6 +10,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import Ajv from "ajv";
 
 import { auditRun } from "./audit.ts";
 import { bind } from "./bind.ts";
@@ -17,6 +18,7 @@ import {
   defaultLedgerDir,
   defaultPinsDir,
   defaultUpstream,
+  BUILD_RECORD,
   HOSTS,
   type Evidence,
   type FirstmateOptions,
@@ -176,6 +178,42 @@ function options(a: Args, host: Host, ledgerDir: string): FirstmateOptions {
   };
 }
 
+const buildRecord = new Ajv({ strict: false }).compile<{ host: { id: string } }>({
+  type: "object",
+  required: ["host"],
+  properties: { host: { type: "object", required: ["id"], properties: { id: { type: "string", minLength: 1 } } } },
+});
+
+/** The host a bundle's build record names, or undefined when no Firstmate host's record reads. */
+function recordedHost(bundleDir: string): string | undefined {
+  for (const path of new Set(HOSTS.map((h) => BUILD_RECORD[h]))) {
+    let record: unknown;
+    try {
+      record = JSON.parse(readFileSync(join(bundleDir, path), "utf8"));
+    } catch {
+      continue; // Absent or not JSON: this path names no host.
+    }
+    if (buildRecord(record)) return record.host.id;
+  }
+  return undefined;
+}
+
+/**
+ * A bundled `ak` is one host's bundle, so it stands in for --bundle-dir only for the host its build
+ * record names. Another host, or a bundle with no readable record, is refused rather than checked as
+ * that host's bundle.
+ */
+function runningBundleRefusal(a: Args, host: Host): string | undefined {
+  if (str(a, "bundle-dir") !== undefined) return undefined;
+  const { akRoot, bundled } = kitRoot(import.meta.dir);
+  if (!bundled) return undefined;
+  const recorded = recordedHost(akRoot);
+  if (recorded === host) return undefined;
+  const built =
+    recorded === undefined ? "has no build record naming its host" : `was built for ${recorded}, not ${host}`;
+  return `the running bundle ${akRoot} ${built}; pass --bundle-dir with a ${host} bundle`;
+}
+
 function hostOf(a: Args): { host: Host } | { error: string } {
   const h = str(a, "host") ?? "claude-code";
   return (HOSTS as readonly string[]).includes(h)
@@ -249,6 +287,11 @@ function runFirstmateInternal(argv: readonly string[], io: Io, ledgerDir: string
   switch (sub) {
     case "preflight": {
       if (!need(a, ["fm-home", "project"], io, sub)) return 2;
+      const refusal = runningBundleRefusal(a, host);
+      if (refusal !== undefined) {
+        io.err(`ak firstmate preflight: ${refusal}`);
+        return 2;
+      }
       const fmHome = resolve(str(a, "fm-home")!);
       const project = resolve(str(a, "project")!);
       const result =
