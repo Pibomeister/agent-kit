@@ -3,7 +3,8 @@ version: 0.1.0
 summary: >-
   Constraints on the test evidence behind a behavior change: a test for each changed behavior,
   a failing-first reproduction for every bug fix, no skipped or weakened tests to reach green,
-  proof the suite actually ran, and every required check run on the head before green is claimed. Pyramid and size targets stay advisory project guidance.
+  proof the suite actually ran, and a passing run of every required check at the head before
+  green is claimed. Pyramid and size targets stay advisory project guidance.
 project_scoped: false
 starts_phase: false
 activation:
@@ -70,11 +71,15 @@ constraints:
   - id: required-checks-ran
     kind: evidence-required
     requirement: >-
-      A claim that the change is green, passing or ready names its head commit and shows a completed
-      run, at that commit, of every check the base branch requires. The required set is read from the
-      base branch's rules, never from configuration the change edits. A required check with no run on
-      the head, or one still pending, counts as failed, and a pass on an earlier commit does not
-      carry over. Most permissive autofix_class advisory.
+      A claim that the change is green, passing or ready names its head commit and shows, at that
+      commit, a completed run with a passing conclusion for every check the base branch requires.
+      The required set is read from the base branch's rules, never from configuration the change
+      edits; where those rules cannot be read the claim is unsupported, and an empty set is stated
+      with its source rather than assumed. A required check with no run on the head, one still
+      pending, or one skipped, cancelled or neutral where the base branch does not accept that
+      conclusion does not count as a pass, and the claim does not stand. A pass on an earlier commit
+      does not carry over. Most permissive autofix_class advisory.
+    source: skills/super-ship/SKILL.md (workflow step 4, checks that did not run are recorded as not run)
 reviewer_guidance:
   - lane: code-review/testing
     guidance: >-

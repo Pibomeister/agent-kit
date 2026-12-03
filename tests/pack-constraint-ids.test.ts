@@ -8,8 +8,9 @@ import { parse as parseYaml } from "yaml";
 import { parseJson, type JsonValue } from "./helpers/json.ts";
 
 // AUTHORING.md §12.6: a finding cites a constraint id, so every
-// constraints[].id in pack.yaml is stated in backticks under the body's
-// `## Constraints` section, where a reader holding the id can land on it.
+// constraints[].id in pack.yaml heads its own bullet under the body's
+// `## Constraints` section, with its kind, where a reader holding the id can
+// land on the sentence that states it.
 const PACKS_DIR = join(import.meta.dir, "..", "packs");
 const packIds = readdirSync(PACKS_DIR).filter((name) => existsSync(join(PACKS_DIR, name, "pack.yaml")));
 
@@ -33,17 +34,19 @@ function constraintsSection(body: string): string {
 
 describe("pack constraint ids are stated in the body", () => {
   for (const pack of packIds) {
-    test(`${pack}: every constraints[].id appears under ## Constraints`, () => {
-      const section = constraintsSection(readFileSync(join(PACKS_DIR, pack, "PACK.md"), "utf8"));
-      const ids = constraintsOf(pack).map(([id]) => id);
-      expect(ids.length).toBeGreaterThan(0);
-      expect(ids.filter((id) => id === null || !section.includes(`\`${JSON.stringify(id).slice(1, -1)}\``))).toEqual(
-        [],
-      );
+    test(`${pack}: every constraint heads its own bullet under ## Constraints, with its kind`, () => {
+      const bullets = constraintsSection(readFileSync(join(PACKS_DIR, pack, "PACK.md"), "utf8"))
+        .split("\n")
+        .filter((line) => line.startsWith("- `"));
+      const constraints = constraintsOf(pack);
+      expect(constraints.length).toBeGreaterThan(0);
+      const unstated = constraints.filter(([id, kind]) => {
+        const head = `- \`${JSON.stringify(id).slice(1, -1)}\``;
+        // The kind closes its parenthesis or, for authorization-required, is followed by its action.
+        const tails = kind === null ? [""] : [")", ","].map((end) => ` (${JSON.stringify(kind).slice(1, -1)}${end}`);
+        return id === null || !bullets.some((line) => tails.some((tail) => line.startsWith(head + tail)));
+      });
+      expect(unstated).toEqual([]);
     });
   }
-
-  test("pack-test states required-checks-ran as evidence-required", () => {
-    expect(constraintsOf("pack-test")).toContainEqual(["required-checks-ran", "evidence-required"]);
-  });
 });
