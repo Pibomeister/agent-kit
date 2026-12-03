@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync as nodeSpawnSync } from "node:child_process";
+import * as fs from "node:fs";
 import {
   chmodSync,
   cpSync,
@@ -3584,6 +3585,53 @@ describe("runner guards", () => {
     expect(recordedWith(() => join(mkdtempSync(join(scratchRoot, "ak-elsewhere-")), "plugin.json"))).toContain(
       "outside the bundle installation",
     );
+  });
+
+  test("a Cursor runner records the version from the manifest it checked, not one swapped in after the check", () => {
+    const { catalog } = loadCatalog(root);
+    if (catalog === null) throw new Error("no catalog");
+    const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
+    for (const file of planBundle({ root, catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+      mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
+      writeFileSync(join(bundle, file.path), file.contents);
+    }
+    const kit = dirname(dirname(join(bundle, relocateForHost("cursor", "bin/ak"))));
+    const manifest = join(bundle, ".cursor-plugin", "plugin.json");
+    const checked = join(bundle, ".cursor-plugin", "checked.json");
+    const original = readFileSync(manifest, "utf8");
+    renameSync(manifest, checked);
+    symlinkSync(checked, manifest);
+    const f = fixture();
+    withAuditCadence(f);
+    const forgedAt = join(f.worker, "plugin.json");
+    writeFileSync(forgedAt, original.replace(/"version":\s*"[^"]*"/, '"version": "9.9.9-forged"'));
+    // The link moves to the worker's copy the moment the check has resolved it, as a racing writer would.
+    const realpath = fs.realpathSync;
+    function racing(path: fs.PathLike, options?: fs.EncodingOption): string;
+    function racing(path: fs.PathLike, options: fs.BufferEncodingOption): Buffer<ArrayBuffer>;
+    function racing(path: fs.PathLike, options?: fs.EncodingOption): string | Buffer<ArrayBuffer>;
+    function racing(
+      path: fs.PathLike,
+      options?: fs.EncodingOption | fs.BufferEncodingOption,
+    ): string | Buffer<ArrayBuffer> {
+      const resolved = realpath(path);
+      if (path === manifest) {
+        unlinkSync(manifest);
+        symlinkSync(forgedAt, manifest);
+      }
+      const asBuffer = options === "buffer" || (options instanceof Object && options.encoding === "buffer");
+      return asBuffer ? Buffer.from(resolved) : resolved;
+    }
+    racing.native = realpath.native;
+    const swap = spyOn(fs, "realpathSync").mockImplementation(racing);
+    try {
+      const runner = new Runner(f.privateDir, f.worker, kit);
+      runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+      expect(swap).toHaveBeenCalledWith(manifest);
+      expect(runner.status("toy-run").procedure?.bundle_version).not.toBe("9.9.9-forged");
+    } finally {
+      swap.mockRestore();
+    }
   });
 
   test("an audit tick stops when only the recorded checkpoints procedure changes", () => {

@@ -43691,9 +43691,8 @@ class Runner {
     ].map((path) => join48(this.kitRoot, path)).concat(cursorManifest).find((path) => existsSync40(path));
     if (manifestPath === undefined)
       throw new Error("recorded bundle version is unavailable");
-    if (cursorManifest.includes(manifestPath))
-      this.trustInstalledManifest(manifestPath);
-    const manifest = JSON.parse(readFileSync34(manifestPath, "utf8"));
+    const readPath = cursorManifest.includes(manifestPath) ? this.trustInstalledManifest(manifestPath) : manifestPath;
+    const manifest = JSON.parse(readFileSync34(readPath, "utf8"));
     if (!isVersionManifest(manifest))
       throw new Error("recorded bundle version is invalid");
     const files2 = ["skills/autopilot/SKILL.md", "skills/autopilot/references/checkpoints.md"];
@@ -43708,6 +43707,7 @@ class Runner {
       throw new Error("runner bundle manifest cannot use the shared git common directory");
     if (!inside(real, dirname23(this.kitRoot)))
       throw new Error("runner bundle manifest is outside the bundle installation");
+    return real;
   }
   load(id) {
     const runValue = JSON.parse(readFileSync34(this.path(id), "utf8"));

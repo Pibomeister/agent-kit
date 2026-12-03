@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import standaloneCode from "ajv/dist/standalone/index.js";
 import { compileVerificationSchema } from "./verification-schema.ts";
 
@@ -72,10 +72,14 @@ if ((isGate && !substituted) || /\bBUNDLED_ADAPTER_IDS\d*\s*=\s*\[\]/.test(text)
   throw new Error(`${source}: the adapter-list substitution never ran, so the bundle would not carry the adapter list`);
 if (result.metafile === undefined) throw new Error("gate build produced no metafile");
 // Whatever carries the verification module must carry the compiled validator: the source module reads
-// the schemas from the checkout, which is not where an installed bundle sits.
-const carriesValidator = Object.keys(result.metafile.inputs).some(
-  (path) => basename(path) === "verification-schema.ts",
-);
+// the schemas from the checkout, which is not where an installed bundle sits. The module is known by the
+// file it resolves to, so a link to it under any name is still the module.
+const verifierPath = join(root, "src", "lifecycle", "verification-schema.ts");
+const verifierModule = existsSync(verifierPath) ? realpathSync(verifierPath) : undefined;
+const carriesValidator = Object.keys(result.metafile.inputs).some((path) => {
+  const input = resolve(path);
+  return verifierModule !== undefined && existsSync(input) && realpathSync(input) === verifierModule;
+});
 if (carriesValidator && !validatorSubstituted)
   throw new Error(
     `${source}: the verification validator substitution never ran, so the bundle would read its schemas from outside itself`,

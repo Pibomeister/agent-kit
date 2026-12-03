@@ -410,31 +410,28 @@ describe("the verification validator a bundled program carries", () => {
    * The source tree with only src/lifecycle/verification-schema.ts linked to the same file in a sibling
    * directory, so the bundler names it by its target and the path-matched validator hook does not fire.
    */
-  function linkedValidatorTree(): string {
+  /** A source tree whose verification module is a link to `src/schema-impl/<target>`. */
+  function linkedValidatorTree(target: string): string {
     const tree = processScratch("ak-validator-linked-");
     const skip = new Set(["src", ".git", "dist", ".donors", ".work", "research"]);
     for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
     cpSync(join(REPO, "src"), join(tree, "src"), { recursive: true });
     mkdirSync(join(tree, "src", "schema-impl"));
-    renameSync(
-      join(tree, "src", "lifecycle", "verification-schema.ts"),
-      join(tree, "src", "schema-impl", "verification-schema.ts"),
-    );
-    symlinkSync(
-      join(tree, "src", "schema-impl", "verification-schema.ts"),
-      join(tree, "src", "lifecycle", "verification-schema.ts"),
-    );
+    renameSync(join(tree, "src", "lifecycle", "verification-schema.ts"), join(tree, "src", "schema-impl", target));
+    symlinkSync(join(tree, "src", "schema-impl", target), join(tree, "src", "lifecycle", "verification-schema.ts"));
     return tree;
   }
 
-  for (const [kind, entry] of [
-    ["gate", ["src", "lifecycle", "gate.ts"]],
-    ["maintenance", ["src", "maintenance", "cli.ts"]],
+  for (const [kind, entry, target] of [
+    ["gate", ["src", "lifecycle", "gate.ts"], "verification-schema.ts"],
+    ["maintenance", ["src", "maintenance", "cli.ts"], "verification-schema.ts"],
+    ["gate", ["src", "lifecycle", "gate.ts"], "schema-loader.ts"],
+    ["maintenance", ["src", "maintenance", "cli.ts"], "schema-loader.ts"],
   ] as const) {
     test(
-      `fails a ${kind} build that carries the verification module without the standalone validator`,
+      `fails a ${kind} build whose verification module links to ${target} without the standalone validator`,
       () => {
-        const tree = linkedValidatorTree();
+        const tree = linkedValidatorTree(target);
         const built = run(tree, [
           process.execPath,
           builder,
