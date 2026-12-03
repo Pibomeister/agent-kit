@@ -7,6 +7,9 @@
  * happened, and a caller needs to tell them apart: 0 the operation completed,
  * 1 it failed or was refused, 2 the command line was wrong, 3 no knowledgebase
  * is configured for this checkout on this machine.
+ *
+ * `bundle-intake` prints one result line and never exits 3: its caller is a
+ * closeout script that records the line as it is (`./bundle-intake.ts`).
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -22,6 +25,7 @@ import {
   type KbResolution,
   type ResolvedKb,
 } from "./binding.ts";
+import { intakeBundle, resultLine } from "./bundle-intake.ts";
 import { IN_REPO, readInRepoContext } from "./in-repo.ts";
 import {
   committedScopes,
@@ -87,6 +91,9 @@ const USAGE = [
   "      --trail-attempts durably marks each trail or trail-audit record before sending it",
   "  ak kb register <knowledgebase-id> <path>",
   "      the operator's step, once per machine: where that knowledgebase is checked out",
+  "  ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]",
+  "      checks a closeout's evidence bundle and prints one line: compound result=<queued|no-lesson|refused> reason=<one line>",
+  "      queued writes compound-pending.json beside the bundle; exit 0 queued or no-lesson, 1 refused",
   "",
   `  kinds: ${KB_KINDS.join(", ")}`,
   "  scope: a component as kebab-case words joined by '/', or 'project' for the whole project",
@@ -103,7 +110,21 @@ const NOT_CARRIED = new Map([
   ["propose-lesson", "proposeLesson"],
 ]);
 
-const VALUE_FLAGS = new Set(["kind", "scope", "id", "title", "file", "run", "dir", "trail-attempts"]);
+const VALUE_FLAGS = new Set([
+  "kind",
+  "scope",
+  "id",
+  "title",
+  "file",
+  "run",
+  "dir",
+  "trail-attempts",
+  "bundle",
+  "sha256",
+  "task",
+  "home",
+  "generation",
+]);
 
 interface KbArgs {
   positional: string[];
@@ -313,6 +334,47 @@ function register(options: KbOptions, args: KbArgs): number {
   return 0;
 }
 
+/**
+ * The closeout's handoff of one evidence bundle. The task values are the
+ * closeout's own record: they are compared with the bundle, never read from it.
+ * A knowledgebase is reached only for a reference that names a published
+ * artifact, and one that cannot be read fails that reference's check.
+ */
+function bundleIntake(options: KbOptions, args: KbArgs): number {
+  const bundle = args.values.get("bundle");
+  const sha256 = args.values.get("sha256");
+  const task = args.values.get("task");
+  const home = args.values.get("home");
+  const generation = args.values.get("generation");
+  if (
+    bundle === undefined ||
+    sha256 === undefined ||
+    task === undefined ||
+    home === undefined ||
+    generation === undefined
+  ) {
+    return usage(options.io, "bundle-intake needs --bundle, --sha256, --task, --home and --generation");
+  }
+  if (!/^[0-9a-f]{64}$/.test(sha256)) return usage(options.io, "--sha256 is 64 lowercase hex digits");
+  const root = projectDir(options, args.values.get("dir"));
+  if (root === null) return usage(options.io, "--dir is not a directory");
+  const given = {
+    path: isAbsolute(bundle) ? bundle : join(options.cwd, bundle),
+    sha256,
+    task: { id: task, home, launch_generation: generation },
+  };
+  const knowledgebase = () => resolveKnowledgebase(root, options.registry ?? registryPath()).resolved;
+  try {
+    const outcome = intakeBundle(given, knowledgebase);
+    options.io.out(resultLine(outcome));
+    return outcome.result === "refused" ? 1 : 0;
+  } catch (cause) {
+    // No result line: a pending record that was not written is not `queued`, and the caller records its own failure.
+    options.io.err(`ak kb bundle-intake: no result, the intake did not finish: ${String(cause)}`);
+    return 1;
+  }
+}
+
 export function kbUsage(): readonly string[] {
   return USAGE;
 }
@@ -344,10 +406,20 @@ export function runKb(argv: readonly string[], options: KbOptions): number {
       return publish(options, args);
     case "register":
       return register(options, args);
+    case "bundle-intake":
+      return bundleIntake(options, args);
     default:
       return usage(
         options.io,
-        unknownSelector("subcommand", command, ["check", "read", "publish", "register", "help", ...NOT_CARRIED.keys()]),
+        unknownSelector("subcommand", command, [
+          "check",
+          "read",
+          "publish",
+          "register",
+          "bundle-intake",
+          "help",
+          ...NOT_CARRIED.keys(),
+        ]),
       );
   }
 }

@@ -1,7 +1,7 @@
 # Execution contract for compound (schemas/skill.schema.json).
 # Prose mirror: skills/compound/SKILL.md. The two are one statement in two forms.
 id: compound
-version: 0.1.2
+version: 0.1.3
 kind: standalone
 invocation: U
 summary: >-
@@ -31,6 +31,11 @@ prerequisites:
   - kind: environment
     ref: the learning runtime's ledgers, read through `ak learn review report` and `ak learn memory show`
     optional: true
+  - kind: artifact
+    ref: >-
+      a Firstmate closeout's evidence bundle, version 1 (its members are listed in SKILL.md),
+      with the pending record that `ak kb bundle-intake` wrote beside it
+    optional: true
 
 entrypoints:
   capture:
@@ -47,7 +52,9 @@ entrypoints:
     operation: lesson.capture
     summary: >-
       The phase operation super-ship and autopilot reach. Drafts one candidate from evidence already
-      in the run and never publishes.
+      in the run, or from a queued bundle that passed every validation check, and never publishes.
+      A Firstmate closeout supplies that bundle as input only: it runs the deterministic
+      `ak kb bundle-intake` command, and starts no entrypoint and no phase operation.
     side_effects: [kb-draft, artifact-write]
   lesson-publish:
     invocation: M
@@ -78,6 +85,15 @@ inputs:
     summary: >-
       The knowledgebase's lessons on the same subject, through readContext. Unavailable, the run
       stops with needs-input.
+  - id: evidence-bundle
+    required: false
+    summary: >-
+      An evidence bundle that a Firstmate closeout saved and `ak kb bundle-intake` queued, on a run
+      that workflow step 1 accepts: its pending record, which names the bundle file, its sha256 and
+      the closeout's record of the task id, home and launch generation. Absent, the run uses its own
+      evidence. Present, the bundle and what it cites are the whole evidence, the run repeats the
+      command's checks before it judges, and a bundle that fails one is refused. A bundle with no
+      pending record was not queued, and is not judged.
   - id: learning-ledgers
     required: false
     summary: >-
@@ -94,10 +110,19 @@ outputs:
     summary: >-
       The trigger, the counterfactual answer, the lesson or the reason there is none, and whether it
       was published or awaits publication.
+  - id: capture-result
+    summary: >-
+      For a closeout's evidence bundle, in place of the report: the one line `compound
+      result=<queued|drafted|no-lesson|refused> reason=<one line>`. The command prints queued,
+      no-lesson or refused, and queued leaves compound-pending.json beside the bundle file. The run
+      returns drafted, no-lesson or refused, and when drafted the one candidate written as
+      lesson-candidate.json beside the bundle file, never proposed or published.
 
 side_effects: [artifact-write, scratch-write, kb-draft, kb-publish]
 
 hard_gates:
+  - An evidence bundle is validated before any judgment; a failed check refuses the bundle with the
+    check named, drafts nothing, and is never repaired from a transcript, a work tree or host state.
   - No lesson without a real failure, correction or surprising review result (release scenario 23).
   - A candidate is a draft; proposing it is not publishing it, and a completed ship is not
     permission to rewrite project knowledge.
@@ -107,6 +132,8 @@ hard_gates:
 stop_conditions:
   - complete when one candidate is proposed, and published where authorized.
   - complete when there was no trigger or the counterfactual failed; the report says which.
+  - complete when an evidence bundle's result line was returned, whether drafted, no-lesson or
+    refused.
   - needs-input when the run was started by neither the typed command, a phase operation nor a
     validated grant, the knowledgebase adapter is unavailable, or publishing was asked for without
     authority the host can validate.

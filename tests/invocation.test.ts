@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import { parse as parseYaml } from "yaml";
 
 import { checkInvocation, extractSkillReferences } from "../src/validation/invocation.ts";
+import { checkPolicies } from "../src/validation/policies.ts";
 import { loadCatalog } from "../src/catalog/load.ts";
 import { loadSkillManifest } from "../src/packaging/manifest.ts";
 import { makeTree } from "./helpers/tree.ts";
@@ -292,5 +295,153 @@ describe("packager enforcement of the law", () => {
       "skills/compound/SKILL.md": head("compound"),
     });
     expect(checkInvocation(ctx).filter((i) => i.rule === "invocation.undeclared-operation")).toEqual([]);
+  });
+});
+
+/**
+ * The Firstmate closeout hands `lesson.capture` an evidence bundle. Firstmate is
+ * not a catalog skill, so it cannot sit in `callable_by`, which the policy check
+ * resolves against the catalog. It is recorded in `external_callers` instead.
+ *
+ * Every test here reads the repository's own policy, catalog and skill contract,
+ * because the claim is about what ships: one external caller, on capture alone,
+ * with no entrypoint a human types and no way to publish.
+ */
+describe("the closeout caller of lesson.capture", () => {
+  const ROOT = join(import.meta.dir, "..");
+
+  interface Operation {
+    id: string;
+    exposed_by?: string;
+    authority?: string;
+    callable_by?: string[];
+    external_callers?: string[];
+    side_effects?: string[];
+  }
+  interface Entrypoint {
+    invocation: string;
+    authority: string;
+    operation?: string;
+    side_effects?: string[];
+  }
+
+  const ajv = new Ajv2020({ strict: false });
+  const isPolicy = ajv.compile<{ operations: Operation[] }>({
+    type: "object",
+    required: ["operations"],
+    properties: {
+      operations: {
+        type: "array",
+        items: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+      },
+    },
+  });
+  const isContract = ajv.compile<{ entrypoints: Record<string, Entrypoint> }>({
+    type: "object",
+    required: ["entrypoints"],
+    properties: {
+      entrypoints: {
+        type: "object",
+        additionalProperties: {
+          type: "object",
+          required: ["invocation", "authority"],
+          properties: { invocation: { type: "string" }, authority: { type: "string" } },
+        },
+      },
+    },
+  });
+
+  function operations(): Operation[] {
+    const policy: unknown = parseYaml(readFileSync(join(ROOT, "policies", "invocation.yaml"), "utf8"));
+    if (!isPolicy(policy)) throw new Error("policies/invocation.yaml carries no operation table");
+    return policy.operations;
+  }
+
+  function operation(id: string): Operation {
+    const found = operations().find((entry) => entry.id === id);
+    if (found === undefined) throw new Error(`policies/invocation.yaml declares no ${id}`);
+    return found;
+  }
+
+  function compoundEntrypoints(): Array<[string, Entrypoint]> {
+    const contract: unknown = parseYaml(readFileSync(join(ROOT, "skills", "compound", "skill.yaml"), "utf8"));
+    if (!isContract(contract)) throw new Error("skills/compound/skill.yaml carries no entrypoints");
+    return Object.entries(contract.entrypoints);
+  }
+
+  function realTree() {
+    const { catalog } = loadCatalog(ROOT);
+    if (catalog === null) throw new Error("the repository has no catalog");
+    return { root: ROOT, catalog };
+  }
+
+  test("capture keeps its two controllers and records firstmate as its external caller", () => {
+    const capture = operation("lesson.capture");
+    expect(capture.callable_by).toEqual(["super-ship", "autopilot"]);
+    expect(capture.external_callers).toEqual(["firstmate"]);
+    expect(capture.exposed_by).toBe("compound");
+    expect(capture.authority).toBe("model");
+  });
+
+  test("the caller is registered for capture only: no other operation takes an external caller", () => {
+    const withExternal = operations().filter((entry) => entry.external_callers !== undefined);
+    expect(withExternal.map((entry) => entry.id)).toEqual(["lesson.capture"]);
+    expect(operation("lesson.publish").external_callers).toBeUndefined();
+  });
+
+  test("capture cannot publish, in the policy and in the skill's own contract", () => {
+    expect(operation("lesson.capture").side_effects).toEqual(["kb-draft", "artifact-write"]);
+    const bound = compoundEntrypoints().filter(([, entry]) => entry.operation === "lesson.capture");
+    expect(bound.map(([name]) => name)).toEqual(["lesson-capture"]);
+    for (const [, entry] of bound) {
+      expect(entry.invocation).toBe("M");
+      expect(entry.authority).toBe("model");
+      expect(entry.side_effects).toEqual(["kb-draft", "artifact-write"]);
+    }
+    // Publication stays on its own operation, behind explicit say-so or a grant.
+    expect(operation("lesson.publish").authority).toBe("explicit-or-delegated");
+    expect(operation("lesson.publish").side_effects).toContain("kb-publish");
+  });
+
+  test("the handoff adds no entrypoint a human types", () => {
+    const typed = compoundEntrypoints().filter(([, entry]) => entry.invocation === "U");
+    expect(typed.map(([name, entry]) => [name, entry.authority])).toEqual([["capture", "explicit"]]);
+    // An external caller is not a skill, so it has no command and no description to match.
+    const skills = realTree()
+      .catalog.bySection("skills")
+      .map((skill) => skill.id);
+    for (const caller of operation("lesson.capture").external_callers ?? []) expect(skills).not.toContain(caller);
+  });
+
+  test("the handoff adds no start route: the description and the first step name only the starts they had", () => {
+    const skill = readFileSync(join(ROOT, "skills", "compound", "SKILL.md"), "utf8");
+    const description = /^description: >-\n((?:  .*\n)+)/m.exec(skill)?.[1] ?? "";
+    const firstStep = /^1\. \*\*Check how this run was started\*\*[\s\S]*?(?=^2\. )/m.exec(skill)?.[0] ?? "";
+    // The closeout supplies input to a run that an existing route started (ruling
+    // `entrypoint-phase-operation-split`), so neither text may name it as a start.
+    for (const text of [description, firstStep]) {
+      expect(text).not.toBe("");
+      expect(text).not.toMatch(/firstmate|closeout|bundle/i);
+    }
+    expect(description.replace(/\s+/g, " ")).toContain(
+      "it runs only when the human's message begins with `/ak:compound`, or when a shipping or autopilot run reaches its lesson operation.",
+    );
+    const step = firstStep.replace(/\s+/g, " ");
+    expect(step).toContain(
+      "It is started only when the human's message begins with `/ak:compound`, when a `super-ship` or `autopilot` run reached lesson.capture, or when `lesson.publish` runs under a validated grant.",
+    );
+    expect(step).toContain("With none of the three, stop");
+    // The Authority section names the closeout once, and only to say that it starts nothing.
+    const authority = (/^## Authority\n([\s\S]*?)^## /m.exec(skill)?.[1] ?? "").replace(/\s+/g, " ");
+    expect(authority.match(/firstmate|closeout/gi)).toEqual(["Firstmate", "closeout"]);
+    expect(authority).toContain(
+      "A Firstmate closeout supplies input only: one saved evidence bundle. It is not a skill, starts no entrypoint and no phase operation, and never publishes. A run that step 1 accepts takes the bundle as its evidence (ruling `entrypoint-phase-operation-split`).",
+    );
+  });
+
+  test("the repository's own policy and invocation graph validate with the caller registered", () => {
+    const ctx = realTree();
+    expect(checkPolicies(ctx).filter((issue) => issue.severity === "error")).toEqual([]);
+    expect(checkInvocation(ctx).filter((issue) => issue.severity === "error")).toEqual([]);
   });
 });

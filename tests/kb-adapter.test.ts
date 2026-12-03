@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   closeSync,
   constants,
   cpSync,
@@ -19,6 +20,8 @@ import Ajv2020 from "ajv/dist/2020.js";
 import commonSchema from "../schemas/common.schema.json" with { type: "json" };
 import charterExample from "../templates/charter.example.json" with { type: "json" };
 import decisionExample from "../templates/decision.example.json" with { type: "json" };
+import findingExample from "../templates/finding.example.json" with { type: "json" };
+import lessonExample from "../templates/lesson.example.json" with { type: "json" };
 import reviewExample from "../templates/review.example.json" with { type: "json" };
 import trailExample from "../templates/trail.example.json" with { type: "json" };
 import { runCli } from "../src/cli.ts";
@@ -32,10 +35,24 @@ import {
   loadKbBinding,
   resolveKnowledgebase,
 } from "../src/kb/binding.ts";
-import { EXIT_UNAVAILABLE, runKb } from "../src/kb/cli.ts";
+import {
+  BUNDLE_CHECKS,
+  BUNDLE_REFERENCE,
+  EVIDENCE_BUNDLE_V1,
+  EXCLUSION_FLAGS,
+  OCCURRENCE_SCHEMAS,
+  PENDING_FILE,
+  checkBundle,
+  pendingFile,
+  pendingRecord,
+} from "../src/kb/bundle-intake.ts";
+import type { BundleCheck, BundleHandoff, BundleRef, BundleTask, EvidenceBundle } from "../src/kb/bundle-intake.ts";
+import { EXIT_UNAVAILABLE, kbUsage, runKb } from "../src/kb/cli.ts";
 import { git as kbGit } from "../src/kb/git.ts";
 import { KB_KINDS } from "../src/kb/local-git.ts";
 import { checkKnowledgebase } from "../src/maintenance/cli.ts";
+import { artifactHash, canonicalJson, sha256Hex } from "../src/util/hash.ts";
+import { checkDocument, indexDocuments } from "../src/validation/docrules.ts";
 import { processScratch } from "./helpers/process-tmp.ts";
 
 /**
@@ -1455,4 +1472,903 @@ describe("ak doctor", () => {
     expect(checkKnowledgebase(fx.project, fx.registry).level).toBe("FAIL");
     // Builds two git fixtures and runs `ak kb register`; a loaded host can pass the 5s default.
   }, 30_000);
+});
+
+/** The closeout's call: the real `ak kb bundle-intake` argv, run from `cwd`. */
+function intakeFrom(fx: Fixture, cwd: string, given: BundleHandoff, ...extra: string[]): Run {
+  const { id, home, launch_generation } = given.task;
+  const flags = ["--bundle", given.path, "--sha256", given.sha256, "--task", id, "--home", home];
+  return kb(fx, cwd, "bundle-intake", ...flags, "--generation", launch_generation, ...extra);
+}
+
+function refusedLine(check: BundleCheck): string {
+  return `compound result=refused reason=${check}`;
+}
+
+function queuedLine(given: BundleHandoff): string {
+  return `compound result=queued reason=pending record at ${pendingFile(given)}`;
+}
+
+function candidateFile(given: BundleHandoff): string {
+  return join(given.path, "..", "lesson-candidate.json");
+}
+
+/** A finding published to the fixture's knowledgebase, as a bundle that cites the published record spells it. */
+function publishedFinding(fx: Fixture): BundleRef {
+  const file = join(fx.scratch, `finding-${readdirSync(fx.scratch).length}.json`);
+  writeFileSync(file, JSON.stringify({ ...findingExample, id: "published-finding-1" }));
+  const sent = published(kb(fx, fx.project, "publish", "artifact", "--file", file, "--run", "example-run-1"));
+  return {
+    id: "published-finding-1",
+    schema: "finding",
+    hash: artifactHash(storedAt(fx, sent.ref).artifact),
+    kb_ref: sent.ref,
+  };
+}
+
+function intake(fx: Fixture, given: BundleHandoff): Run {
+  return intakeFrom(fx, fx.project, given);
+}
+
+function drafted(given: BundleHandoff): boolean {
+  return existsSync(candidateFile(given));
+}
+
+function draftedLine(given: BundleHandoff): string {
+  return `compound result=drafted reason=correction at example-finding-1, candidate at ${candidateFile(given)}`;
+}
+
+/**
+ * `lesson.capture` from a Firstmate closeout's evidence bundle
+ * (`skills/compound/SKILL.md`, "Evidence bundle intake").
+ *
+ * Two things ship for the bundle. The first is the intake a closeout runs,
+ * `ak kb bundle-intake` (`src/kb/bundle-intake.ts`): it refuses a bundle,
+ * answers `no-lesson`, or queues it with one pending record. The tests run its
+ * real argv. The second is the skill's instructions for the later judgment
+ * run. Whether a statement is worth a lesson stays a judgment, so `capture`
+ * below is that run's deterministic frame written out once: it starts from the
+ * pending record, checks the bundle again through the shipped `checkBundle`,
+ * and is handed the judgment as an input, never computing it. It is built from
+ * what ships (the lesson schema through `checkRunArtifact`, the duplicate rule
+ * in `src/validation/docrules.ts` and the real `ak kb` commands against a
+ * temporary knowledgebase). The tests pin what must hold whatever the judgment
+ * is: the check a refusal names, that a refusal is decided first, the result
+ * line, what is written and where, and that nothing is published.
+ */
+describe("lesson.capture from a closeout evidence bundle", () => {
+  const BUNDLE_FILE = join(REPO, "tests", "fixtures", "post-landing", "evidence-bundle-v1.json");
+  /** The digest the Firstmate producer test asserts for the same fixture bytes. */
+  const BUNDLE_SHA256 = "825e11ba1bc409932168917ee6014206aaa54c8b8baf6400cc0300ca2303532e";
+  const SKILL = readFileSync(join(REPO, "skills", "compound", "SKILL.md"), "utf8");
+  const INTAKE = SKILL.slice(SKILL.indexOf("## Evidence bundle intake"));
+  /** The command as every text that names it spells it. */
+  const COMMAND =
+    "ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]";
+
+  type Ref = BundleRef;
+  /** A whole bundle: what the checks read, and the three members that a check of their own names. */
+  interface Bundle extends EvidenceBundle {
+    bundle_version: string;
+    landing: EvidenceBundle["landing"] & { proof_result: string };
+    exclusions: Record<string, boolean>;
+  }
+  /** A lesson this work made wrong, as the candidate names it in `supersedes`. */
+  interface Prior {
+    id: string;
+    hash: string;
+  }
+  /** A lesson as another lesson names it: `supersedes` and each `related` entry. */
+  interface LessonRef extends Prior {
+    schema: string;
+  }
+
+  /** The skill's judgment, supplied by the test. */
+  interface Judgment {
+    counterfactual: boolean;
+    title: string;
+    domains: string[];
+    corrects?: Prior;
+    /** The ids of other current lessons on the same ground, neither reused nor superseded. */
+    related?: string[];
+  }
+
+  const schemas = new Ajv2020({ strict: false });
+  schemas.addSchema(commonSchema);
+  const isWhole = schemas.compile<Bundle>({
+    allOf: [
+      EVIDENCE_BUNDLE_V1,
+      {
+        type: "object",
+        required: ["bundle_version", "exclusions"],
+        properties: {
+          bundle_version: { type: "string" },
+          landing: { type: "object", required: ["proof_result"], properties: { proof_result: { type: "string" } } },
+          exclusions: { type: "object", additionalProperties: { type: "boolean" } },
+        },
+      },
+    ],
+  });
+  const isLesson = ajv.compile<{ id: string; status: string; statement: string }>({
+    type: "object",
+    required: ["schema", "id", "status", "statement"],
+    properties: { schema: { const: "lesson" }, id: { type: "string" }, status: { type: "string" } },
+  });
+  const isPending = ajv.compile<{ bundle_file: string; bundle_sha256: string; task: BundleTask }>({
+    type: "object",
+    required: ["bundle_file", "bundle_sha256", "task"],
+    properties: {
+      bundle_file: { type: "string" },
+      bundle_sha256: { type: "string" },
+      task: {
+        type: "object",
+        required: ["id", "home", "launch_generation"],
+        properties: { id: { type: "string" }, home: { type: "string" }, launch_generation: { type: "string" } },
+      },
+    },
+  });
+
+  /** The evidence the fixture cites. It is unpublished, so it travels beside the bundle. */
+  const EVIDENCE = [
+    { schema: "ticket", id: "example-ticket-1", title: "Retry a timed-out export with a bounded backoff" },
+    {
+      schema: "finding",
+      id: "example-finding-1",
+      status: "resolved",
+      title: "The retry loop resets its counter on every timeout, so the cap is never reached",
+    },
+    {
+      schema: "verification",
+      id: "example-verification-1",
+      status: "passed",
+      claim: "A timed-out export retries three times and then fails.",
+    },
+  ];
+  const CALLER: BundleTask = { id: "example-task-1", home: "example-home", launch_generation: "1" };
+  const JUDGMENT: Judgment = {
+    counterfactual: true,
+    title: "A retry counter inside the loop body never reaches its cap",
+    domains: ["job retries"],
+  };
+  const ZERO = `sha256:${"0".repeat(64)}`;
+
+  /** A reference to one of the artifacts beside the bundle, as a bundle that cites it correctly spells it. */
+  function beside(id: string, schema?: string): Ref {
+    const doc = EVIDENCE.find((one) => one.id === id);
+    if (doc === undefined) throw new Error(`the fixture's evidence holds no ${id}`);
+    return { id, schema: schema ?? doc.schema, hash: artifactHash(doc), kb_ref: null };
+  }
+
+  function fixtureBundle(): Bundle {
+    const value: unknown = JSON.parse(readFileSync(BUNDLE_FILE, "utf8"));
+    if (!isWhole(value)) throw new Error("the shared fixture is not a bundle");
+    return value;
+  }
+
+  function ticketRef(bundle: Bundle): Ref {
+    const [first] = bundle.work.ticket_refs;
+    if (first === undefined) throw new Error("the shared fixture cites no ticket");
+    return first;
+  }
+
+  /** A handoff directory: the bundle in canonical form, with the evidence it cites beside it. */
+  function handoff(fx: Fixture, change: (bundle: Bundle) => void = () => {}, task: BundleTask = CALLER): BundleHandoff {
+    const dir = join(fx.scratch, `handoff-${readdirSync(fx.scratch).length}`);
+    mkdirSync(dir);
+    for (const doc of EVIDENCE) writeFileSync(join(dir, `${doc.id}.json`), JSON.stringify(doc));
+    const bundle = fixtureBundle();
+    change(bundle);
+    const bytes = canonicalJson(bundle);
+    const path = join(dir, "evidence-bundle.json");
+    writeFileSync(path, bytes);
+    return { path, sha256: sha256Hex(bytes), task };
+  }
+
+  /** The files a handoff directory holds beyond the bundle and its evidence. */
+  function written(given: BundleHandoff): string[] {
+    const carried = new Set(["evidence-bundle.json", ...EVIDENCE.map((doc) => `${doc.id}.json`)]);
+    return readdirSync(join(given.path, ".."))
+      .filter((name) => !carried.has(name))
+      .toSorted();
+  }
+
+  /** What a judgment run starts from: the pending record, read back as the handoff it stands for. */
+  function queuedHandoff(file: string): BundleHandoff {
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!isPending(value)) throw new Error(`not a pending record: ${file}`);
+    return { path: join(file, "..", value.bundle_file), sha256: value.bundle_sha256, task: value.task };
+  }
+
+  /** The lesson records the knowledgebase has committed. */
+  function committedLessons(fx: Fixture): Array<{ file: string; doc: unknown }> {
+    if (commits(fx.kb) === 0) return [];
+    const found = new Map<string, unknown>();
+    for (const line of git(fx.kb, "show", `HEAD:${ARTIFACTS}`).split("\n")) {
+      if (line === "") continue;
+      const value: unknown = JSON.parse(line);
+      if (isStored(value) && isLesson(value.artifact)) found.set(value.artifact.id, value.artifact);
+    }
+    return [...found].map(([id, doc]) => ({ file: `lesson ${id}`, doc }));
+  }
+
+  /** A reference as the lesson schema types it: its id, schema and hash, without `kb_ref`. */
+  function contentRef(one: Ref) {
+    return { id: one.id, schema: one.schema, hash: one.hash };
+  }
+
+  /**
+   * One closeout and the judgment run that follows it. The closeout's half is
+   * the real command. A bundle it does not queue is answered there, with no
+   * judgment at all. The later run starts from the pending record and checks
+   * the bundle again before it judges. `judge` is called only once the bundle
+   * has passed every check twice and offers a verified trigger, so a test that
+   * passes none shows what is decided before any judgment. A drafted candidate
+   * is written beside the bundle, in the closeout's task data, and the result
+   * line names it.
+   */
+  function capture(fx: Fixture, given: BundleHandoff, judge?: () => Judgment): string {
+    const first = intake(fx, given);
+    if (first.out !== queuedLine(given)) return first.out;
+    const queued = queuedHandoff(pendingFile(given));
+    const verdict = checkBundle(queued, () => resolveKnowledgebase(fx.project, fx.registry).resolved);
+    if (verdict.check !== null) return refusedLine(verdict.check);
+    const { bundle } = verdict;
+    const { candidate } = bundle;
+    if (candidate === null) throw new Error("a bundle with no candidate was queued");
+    if (bundle.work.verification_refs.length === 0) {
+      return "compound result=no-lesson reason=no verified trigger: the bundle cites no verification";
+    }
+    // Judging is a failure where the test claims nothing is judged.
+    if (judge === undefined) throw new Error("the bundle was judged");
+    const judgment = judge();
+    if (!judgment.counterfactual) {
+      return "compound result=no-lesson reason=counterfactual: the final implementation already carries it";
+    }
+
+    const lessons = committedLessons(fx);
+    let supersedes: LessonRef | undefined;
+    if (judgment.corrects !== undefined) {
+      const { id, hash } = judgment.corrects;
+      const prior = lessons.find((lesson) => isLesson(lesson.doc) && lesson.doc.id === id);
+      if (prior === undefined || artifactHash(prior.doc) !== hash) {
+        return `compound result=no-lesson reason=wrong predecessor: ${id} is not a committed lesson at that hash`;
+      }
+      if (isLesson(prior.doc) && ["superseded", "retired"].includes(prior.doc.status)) {
+        return `compound result=no-lesson reason=wrong predecessor: ${id} is no longer current`;
+      }
+      supersedes = { id, schema: "lesson", hash };
+    }
+
+    const work = [...bundle.work.ticket_refs, ...bundle.work.finding_refs, ...bundle.work.verification_refs];
+    const draft = {
+      schema: "lesson",
+      schema_version: 1,
+      id: `lesson-${bundle.task.id}`,
+      project: { id: "example-project", repo: bundle.landing.repo },
+      run_id: bundle.task.id,
+      created_by: { role: "orchestrator", skill: "compound", operation: "lesson.capture" },
+      inputs: work.map(contentRef),
+      source_revision: { repo: bundle.landing.repo, revision: bundle.landing.landed_head },
+      created_at: "2026-12-03T00:00:00Z",
+      status: "candidate",
+      title: judgment.title,
+      statement: candidate.statement,
+      trigger: { kind: candidate.trigger_kind, occurrence: contentRef(candidate.occurrence) },
+      evidence: work.map((one) => ({ ref: one.kb_ref ?? one.id, kind: "artifact", hash: one.hash })),
+      applies_to: { domains: judgment.domains },
+    };
+    // A related lesson is named by its id and the hash recomputed over its committed record.
+    const related = (judgment.related ?? []).flatMap((id) => {
+      const other = lessons.find((one) => isLesson(one.doc) && one.doc.id === id);
+      return other === undefined ? [] : [{ id, schema: "lesson", hash: artifactHash(other.doc) }];
+    });
+    const lesson: typeof draft & { supersedes?: LessonRef; related?: LessonRef[] } = { ...draft };
+    if (supersedes !== undefined) lesson.supersedes = supersedes;
+    if (related.length > 0) lesson.related = related;
+
+    // An equivalent lesson that is still current is reused: nothing is drafted beside it.
+    const current = lessons.filter(
+      (other) => isLesson(other.doc) && !["superseded", "retired"].includes(other.doc.status),
+    );
+    const index = indexDocuments([...current, { file: "the candidate", doc: lesson }]);
+    const duplicate = checkDocument("the candidate", lesson, index).find(
+      (issue) => issue.rule === "lesson.duplicate-of-an-existing-lesson-is-refused",
+    );
+    if (duplicate !== undefined) {
+      const existing = current.find((other) => duplicate.message.includes(other.file));
+      return `compound result=no-lesson reason=equivalent current ${existing?.file ?? "lesson"} is reused`;
+    }
+
+    const text = JSON.stringify(lesson);
+    const checked = checkRunArtifact(text);
+    if (checked.artifact === null) throw new Error(`the candidate is not a lesson artifact: ${checked.problem}`);
+    writeFileSync(candidateFile(given), text);
+    return `compound result=drafted reason=${candidate.trigger_kind} at ${candidate.occurrence.id}, candidate at ${candidateFile(given)}`;
+  }
+
+  /** What a test changes in the example lesson before it is published. */
+  interface LessonChange {
+    statement?: string;
+    status?: string;
+    supersession?: { action: string; reason: string; at: string };
+  }
+
+  /** An existing lesson, published to the fixture's knowledgebase through the real command. */
+  function existingLesson(fx: Fixture, changed: LessonChange): Prior {
+    const file = join(fx.scratch, `lesson-${readdirSync(fx.scratch).length}.json`);
+    writeFileSync(file, JSON.stringify({ ...lessonExample, ...changed }));
+    const sent = published(kb(fx, fx.project, "publish", "artifact", "--file", file, "--run", "example-run-1"));
+    const stored = storedAt(fx, sent.ref).artifact;
+    if (!isLesson(stored)) throw new Error("the knowledgebase did not store a lesson");
+    return { id: stored.id, hash: artifactHash(stored) };
+  }
+
+  describe("the shared fixture", () => {
+    test("its bytes are canonical and hash to the digest the producer asserts", () => {
+      const text = readFileSync(BUNDLE_FILE, "utf8");
+      expect(sha256Hex(text)).toBe(BUNDLE_SHA256);
+      expect(canonicalJson(JSON.parse(text))).toBe(text);
+      expect(isWhole(JSON.parse(text))).toBe(true);
+    });
+
+    test("every reference it holds names an unpublished artifact by id, schema and recomputed hash", () => {
+      const bundle = fixtureBundle();
+      const all = [...bundle.work.ticket_refs, ...bundle.work.finding_refs, ...bundle.work.verification_refs];
+      expect(all).toEqual(EVIDENCE.map((doc) => beside(doc.id)));
+      expect(bundle.candidate?.occurrence).toEqual(beside("example-finding-1"));
+    });
+
+    test("the command, run on the file itself at its asserted digest, queues it with one pending record", () => {
+      const fx = registered();
+      const dir = join(fx.scratch, "shared");
+      mkdirSync(dir);
+      for (const doc of EVIDENCE) writeFileSync(join(dir, `${doc.id}.json`), JSON.stringify(doc));
+      cpSync(BUNDLE_FILE, join(dir, "evidence-bundle.json"));
+      const given = { path: join(dir, "evidence-bundle.json"), sha256: BUNDLE_SHA256, task: CALLER };
+      const first = intake(fx, given);
+      expect(first).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      const record = readFileSync(pendingFile(given), "utf8");
+      expect(record).toBe(
+        `{"bundle_file":"evidence-bundle.json","bundle_sha256":"${BUNDLE_SHA256}","pending_version":"1",` +
+          `"task":{"home":"example-home","id":"example-task-1","launch_generation":"1"}}`,
+      );
+      // A repeat run writes the same bytes and nothing beside them.
+      expect(intake(fx, given)).toEqual(first);
+      expect(readFileSync(pendingFile(given), "utf8")).toBe(record);
+      expect(written(given)).toEqual([PENDING_FILE]);
+      expect(commits(fx.kb)).toBe(0);
+      expect(git(fx.project, "status", "--porcelain")).toBe("");
+
+      expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
+      expect(written(given)).toEqual([PENDING_FILE, "lesson-candidate.json"]);
+    }, 30_000);
+
+    test("the ak executable carries the command, and a bundle path is read from where it was run", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const out: string[] = [];
+      const err: string[] = [];
+      const io = { out: (line: string) => out.push(line), err: (line: string) => err.push(line) };
+      const argv = ["kb", "bundle-intake", "--bundle", "evidence-bundle.json", "--sha256", given.sha256];
+      const task = ["--task", CALLER.id, "--home", CALLER.home, "--generation", CALLER.launch_generation];
+      expect(runCli([...argv, ...task], { cwd: join(given.path, ".."), io })).toBe(0);
+      expect(out).toEqual([queuedLine(given)]);
+      expect(err).toEqual([]);
+      expect(written(given)).toEqual([PENDING_FILE]);
+    }, 30_000);
+  });
+
+  describe("validation comes before any judgment", () => {
+    const refusals: Array<[string, BundleCheck, (bundle: Bundle) => void, Partial<BundleTask>]> = [
+      ["a wrong version", "bundle-version", (b) => void (b.bundle_version = "2"), {}],
+      ["a missing version", "bundle-version", (b) => void Reflect.deleteProperty(b, "bundle_version"), {}],
+      ["a task the caller did not record", "task-id", () => {}, { id: "another-task" }],
+      ["a home the caller did not record", "task-home", () => {}, { home: "another-home" }],
+      ["a launch generation the caller did not record", "launch-generation", () => {}, { launch_generation: "2" }],
+      ["a result that is not landed", "landed-result", (b) => void (b.landing.proof_result = "pending"), {}],
+      ["a missing result", "landed-result", (b) => void Reflect.deleteProperty(b.landing, "proof_result"), {}],
+      [
+        "a cited hash that does not recompute",
+        "cited-hash",
+        (b) => void (b.work.finding_refs = [{ ...beside("example-finding-1"), hash: ZERO }]),
+        {},
+      ],
+      [
+        "a cited artifact that resolves to nothing",
+        "cited-hash",
+        (b) => void b.work.ticket_refs.push({ id: "no-such-ticket", schema: "ticket", hash: ZERO, kb_ref: null }),
+        {},
+      ],
+      [
+        "an occurrence hash that does not recompute",
+        "cited-hash",
+        (b) =>
+          void (b.candidate = {
+            statement: "s",
+            trigger_kind: "failure",
+            occurrence: { ...beside("example-ticket-1"), hash: ZERO },
+          }),
+        {},
+      ],
+      [
+        "a reference whose schema differs from the cited artifact",
+        "cited-hash",
+        (b) => void b.work.ticket_refs.push(beside("example-finding-1", "ticket")),
+        {},
+      ],
+      [
+        "an occurrence whose schema differs from the cited artifact",
+        "cited-hash",
+        (b) =>
+          void (b.candidate = {
+            statement: "s",
+            trigger_kind: "failure",
+            occurrence: beside("example-finding-1", "review"),
+          }),
+        {},
+      ],
+      [
+        "a published reference the knowledgebase holds no record of",
+        "cited-hash",
+        (b) => void (ticketRef(b).kb_ref = "run:example-run-1/ticket/example-ticket-1"),
+        {},
+      ],
+      ["a false exclusion flag", "exclusions", (b) => void (b.exclusions["transcripts"] = false), {}],
+      ["a missing exclusion flag", "exclusions", (b) => void delete b.exclusions["credentials"], {}],
+      ["an exclusion flag outside the five", "exclusions", (b) => void (b.exclusions["logs"] = true), {}],
+      ["no exclusions at all", "exclusions", (b) => void Reflect.deleteProperty(b, "exclusions"), {}],
+      ["a head that is not 40 hex digits", "bundle-shape", (b) => void (b.landing.landed_head = "abc"), {}],
+      ["a member outside the bundle", "bundle-shape", (b) => void Object.assign(b, { transcript: "t" }), {}],
+      [
+        "a candidate with no trigger kind",
+        "bundle-shape",
+        (b) => void Object.assign(b, { candidate: { statement: "s", occurrence: beside("example-finding-1") } }),
+        {},
+      ],
+      [
+        "a candidate with no statement",
+        "bundle-shape",
+        (b) =>
+          void Object.assign(b, { candidate: { trigger_kind: "failure", occurrence: beside("example-finding-1") } }),
+        {},
+      ],
+      [
+        "a trigger kind outside the three",
+        "bundle-shape",
+        (b) => void (b.candidate = { statement: "s", trigger_kind: "hunch", occurrence: beside("example-finding-1") }),
+        {},
+      ],
+      [
+        "a reference that names the schema of another list",
+        "bundle-shape",
+        (b) => void b.work.ticket_refs.push(beside("example-finding-1")),
+        {},
+      ],
+      [
+        "an occurrence schema outside the five",
+        "bundle-shape",
+        (b) =>
+          void (b.candidate = {
+            statement: "s",
+            trigger_kind: "failure",
+            occurrence: beside("example-finding-1", "decision"),
+          }),
+        {},
+      ],
+      [
+        "a reference with no kb_ref member",
+        "bundle-shape",
+        (b) => void Reflect.deleteProperty(ticketRef(b), "kb_ref"),
+        {},
+      ],
+      [
+        "a reference with a fifth member",
+        "bundle-shape",
+        (b) => void Object.assign(ticketRef(b), { run: "example-run-1" }),
+        {},
+      ],
+      [
+        "a kb_ref that is not a run record ref, with its schema and id in place",
+        "bundle-shape",
+        (b) => void (ticketRef(b).kb_ref = "doc:project/ticket/example-ticket-1"),
+        {},
+      ],
+      [
+        "a kb_ref with a part after the id",
+        "bundle-shape",
+        (b) => void (ticketRef(b).kb_ref = "run:example-run-1/ticket/example-ticket-1/more"),
+        {},
+      ],
+      [
+        "a kb_ref that names another schema",
+        "bundle-shape",
+        (b) => void (ticketRef(b).kb_ref = "run:example-run-1/finding/example-ticket-1"),
+        {},
+      ],
+      [
+        "a kb_ref that names another id",
+        "bundle-shape",
+        (b) => void (ticketRef(b).kb_ref = "run:example-run-1/ticket/example-ticket-2"),
+        {},
+      ],
+    ];
+
+    test.each(refusals)(
+      "%s is refused as %s, and nothing is written or queued",
+      (_name, check, change, caller) => {
+        const fx = registered();
+        const given = handoff(fx, change, { ...CALLER, ...caller });
+        expect(intake(fx, given)).toEqual({ code: 1, out: refusedLine(check), err: "" });
+        expect(written(given)).toEqual([]);
+        // The later run is never reached: a refusal queues nothing for it.
+        expect(capture(fx, given)).toBe(refusedLine(check));
+        expect(written(given)).toEqual([]);
+        expect(commits(fx.kb)).toBe(0);
+        expect(git(fx.project, "status", "--porcelain")).toBe("");
+      },
+      30_000,
+    );
+
+    test("every check a refusal can name is refused by at least one case here", () => {
+      const covered = new Set<string>([...refusals.map(([, check]) => check), "bundle-sha256", "canonical-form"]);
+      expect([...BUNDLE_CHECKS].filter((check) => !covered.has(check))).toEqual([]);
+    });
+
+    test("the first check that fails is the one named", () => {
+      const fx = registered();
+      const ordered: Array<[BundleCheck, (bundle: Bundle) => void, Partial<BundleTask>]> = [
+        [
+          "landed-result",
+          (b) => {
+            b.exclusions["transcripts"] = false;
+            b.landing.proof_result = "pending";
+          },
+          {},
+        ],
+        ["task-home", (b) => void (b.landing.proof_result = "pending"), { home: "another-home" }],
+        [
+          "bundle-shape",
+          (b) => {
+            b.landing.proof_result = "pending";
+            b.landing.landed_head = "abc";
+          },
+          { id: "another-task" },
+        ],
+        [
+          "bundle-version",
+          (b) => {
+            b.landing.landed_head = "abc";
+            b.bundle_version = "2";
+          },
+          {},
+        ],
+        [
+          "cited-hash",
+          (b) => {
+            b.exclusions["transcripts"] = false;
+            b.work.finding_refs = [{ ...beside("example-finding-1"), hash: ZERO }];
+          },
+          {},
+        ],
+      ];
+      for (const [check, change, caller] of ordered) {
+        expect(intake(fx, handoff(fx, change, { ...CALLER, ...caller })).out).toBe(refusedLine(check));
+      }
+    }, 30_000);
+
+    test("a digest that is not the file's own, or a file that cannot be read, is refused as bundle-sha256", () => {
+      const fx = registered();
+      const given = { ...handoff(fx), sha256: "0".repeat(64) };
+      expect(intake(fx, given)).toEqual({ code: 1, out: refusedLine("bundle-sha256"), err: "" });
+      expect(written(given)).toEqual([]);
+      const absent = { ...handoff(fx), path: join(fx.scratch, "no-such-bundle.json") };
+      expect(intake(fx, absent)).toEqual({ code: 1, out: refusedLine("bundle-sha256"), err: "" });
+    }, 30_000);
+
+    test("the same bundle in a form that is not canonical is refused as canonical-form", () => {
+      const fx = registered();
+      const canonical = handoff(fx);
+      const pretty = `${JSON.stringify(JSON.parse(readFileSync(canonical.path, "utf8")), null, 2)}\n`;
+      writeFileSync(canonical.path, pretty);
+      const given = { ...canonical, sha256: sha256Hex(pretty) };
+      expect(intake(fx, given)).toEqual({ code: 1, out: refusedLine("canonical-form"), err: "" });
+      expect(written(given)).toEqual([]);
+      writeFileSync(canonical.path, "not json");
+      expect(intake(fx, { ...canonical, sha256: sha256Hex("not json") }).out).toBe(refusedLine("canonical-form"));
+    }, 30_000);
+
+    test("a bundle that offers no candidate is answered no-lesson, and nothing is written", () => {
+      const fx = registered();
+      const given = handoff(fx, (b) => void (b.candidate = null));
+      expect(intake(fx, given)).toEqual({
+        code: 0,
+        out: "compound result=no-lesson reason=no trigger: the bundle offers no candidate",
+        err: "",
+      });
+      expect(written(given)).toEqual([]);
+      expect(commits(fx.kb)).toBe(0);
+      expect(git(fx.project, "status", "--porcelain")).toBe("");
+    }, 30_000);
+
+    test("a pending record that cannot be written is no result at all, and never queued", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const dir = join(given.path, "..");
+      chmodSync(dir, 0o555);
+      try {
+        const run = intake(fx, given);
+        expect(run.code).toBe(1);
+        expect(run.out).toBe("");
+        expect(run.err).toContain("ak kb bundle-intake: no result");
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+      expect(written(given)).toEqual([]);
+    }, 30_000);
+
+    test("a call the closeout got wrong is a usage error: no result line, and nothing is written", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const { id, home, launch_generation } = given.task;
+      const whole = ["--bundle", given.path, "--sha256", given.sha256, "--task", id, "--home", home];
+      const calls = [
+        whole,
+        [...whole.slice(2), "--generation", launch_generation],
+        [...whole, "--generation", launch_generation, "--sha256", given.sha256.toUpperCase()],
+        [...whole, "--generation", launch_generation, "--sha256", `sha256:${given.sha256}`],
+        [...whole, "--generation", launch_generation, "--dir", join(fx.scratch, "no-such-dir")],
+        [...whole, "--generation", launch_generation, "--judge", "now"],
+      ];
+      for (const argv of calls) {
+        const run = kb(fx, fx.project, "bundle-intake", ...argv);
+        expect(run.code).toBe(2);
+        expect(run.out).toBe("");
+        expect(run.err).toContain(COMMAND);
+      }
+      expect(written(given)).toEqual([]);
+    }, 30_000);
+
+    test("a published reference resolves in the committed run records of the project the command is pointed at", () => {
+      const fx = registered();
+      const cited = publishedFinding(fx);
+      expect(cited.kb_ref).toBe("run:example-run-1/finding/published-finding-1");
+      const before = commits(fx.kb);
+      const citing = (b: Bundle) => void b.work.finding_refs.push(cited);
+
+      const resolved = handoff(fx, citing);
+      expect(intake(fx, resolved)).toEqual({ code: 0, out: queuedLine(resolved), err: "" });
+      const pointed = handoff(fx, citing);
+      expect(intakeFrom(fx, fx.scratch, pointed, "--dir", fx.project).out).toBe(queuedLine(pointed));
+      // Where no project binds a knowledgebase, the record cannot be read, and the reference fails.
+      const unbound = handoff(fx, citing);
+      expect(intakeFrom(fx, fx.scratch, unbound)).toEqual({ code: 1, out: refusedLine("cited-hash"), err: "" });
+      // A published reference is never satisfied by a file beside the bundle.
+      const copied = handoff(fx, citing);
+      writeFileSync(
+        join(copied.path, "..", "published.json"),
+        JSON.stringify(storedAt(fx, cited.kb_ref ?? "").artifact),
+      );
+      expect(intakeFrom(fx, fx.scratch, copied).out).toBe(refusedLine("cited-hash"));
+      const stale = handoff(fx, (b) => void b.work.finding_refs.push({ ...cited, hash: ZERO }));
+      expect(intake(fx, stale).out).toBe(refusedLine("cited-hash"));
+      const elsewhere = handoff(
+        fx,
+        (b) => void b.work.finding_refs.push({ ...cited, kb_ref: "run:another-run/finding/published-finding-1" }),
+      );
+      expect(intake(fx, elsewhere).out).toBe(refusedLine("cited-hash"));
+
+      // The drafted lesson cites the published artifact by its record ref, and the others by id.
+      expect(capture(fx, resolved, () => JUDGMENT)).toBe(draftedLine(resolved));
+      expect(JSON.parse(readFileSync(candidateFile(resolved), "utf8"))).toMatchObject({
+        evidence: [
+          { ref: "example-ticket-1" },
+          { ref: "example-finding-1" },
+          { ref: cited.kb_ref, kind: "artifact", hash: cited.hash },
+          { ref: "example-verification-1" },
+        ],
+      });
+      expect(commits(fx.kb)).toBe(before);
+      expect(git(fx.project, "status", "--porcelain")).toBe("");
+    }, 30_000);
+
+    test("a bundle that changed after it was queued is refused by the later run", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      expect(intake(fx, given).out).toBe(queuedLine(given));
+      writeFileSync(
+        join(given.path, "..", "example-finding-1.json"),
+        JSON.stringify({ ...EVIDENCE[1], status: "open" }),
+      );
+      expect(capture(fx, given)).toBe(refusedLine("cited-hash"));
+      expect(drafted(given)).toBe(false);
+    }, 30_000);
+
+    test("the skill names every check a refusal can report, in this order", () => {
+      const steps = INTAKE.split("\n").flatMap((line) => /^\d+\. (.+?):/.exec(line)?.[1] ?? []);
+      const named = steps.flatMap((step) => [...step.matchAll(/`([a-z0-9-]+)`/g)].map((match) => match[1]));
+      expect(named).toEqual([...BUNDLE_CHECKS]);
+      expect(INTAKE).toContain("`compound result=<queued|drafted|no-lesson|refused> reason=<one line>`");
+      expect(INTAKE).toContain("`compound result=refused reason=<check>`");
+      expect(INTAKE).toContain("`lesson-candidate.json` beside the bundle file");
+      // The rules the judgment frame below applies to a draft, in the skill's words.
+      const prose = INTAKE.replace(/\s+/g, " ");
+      expect(prose).toContain("names the prior lesson in `supersedes` by id and recomputed hash");
+      expect(prose).toContain("goes in `related` by id, schema and recomputed hash");
+      expect(prose).toContain("the `id`, `schema` and `hash` of its occurrence, without `kb_ref`");
+      expect(prose).toContain("one entry for each reference, kind `artifact` with the reference's hash");
+    });
+
+    test("the skill, the command's usage and the adapter contract spell one command and one pending record", () => {
+      const contract = readFileSync(join(REPO, "adapters", "knowledgebase", "CONTRACT.md"), "utf8");
+      for (const text of [INTAKE, kbUsage().join("\n"), contract]) {
+        expect(text).toContain(COMMAND);
+        expect(text).toContain(PENDING_FILE);
+      }
+      const record: unknown = JSON.parse(pendingRecord({ path: "/b.json", sha256: "0".repeat(64), task: CALLER }));
+      if (!isPending(record)) throw new Error("the pending record lost a member");
+      const members = [...Object.keys(record), ...Object.keys(record.task)];
+      expect(members.toSorted()).toEqual(
+        ["bundle_file", "bundle_sha256", "home", "id", "launch_generation", "pending_version", "task"].toSorted(),
+      );
+      expect(members.filter((name) => !INTAKE.includes(`\`${name}\``))).toEqual([]);
+      // A pending record is input to a run that an existing start route began, and starts none.
+      expect(INTAKE).toContain("only on a run that workflow step 1 accepts");
+    });
+
+    test("the skill lists every member and every allowed value the bundle holds", () => {
+      const { properties } = EVIDENCE_BUNDLE_V1;
+      const [, offered] = properties.candidate.anyOf;
+      const objects = [
+        properties,
+        properties.task.properties,
+        properties.landing.properties,
+        properties.work.properties,
+        offered.properties,
+        BUNDLE_REFERENCE.properties,
+      ];
+      const listed = [
+        ...objects.flatMap((members) => Object.keys(members)),
+        ...EXCLUSION_FLAGS,
+        ...properties.landing.properties.proof_method.enum,
+        ...offered.properties.trigger_kind.enum,
+        ...OCCURRENCE_SCHEMAS,
+      ];
+      expect(listed).toHaveLength(41);
+      expect(listed).toContain("raw_command_lines");
+      expect(listed).toContain("merged-pr-tree-equality");
+      expect(listed).toContain("kb_ref");
+      expect(listed.filter((name) => !INTAKE.includes(`\`${name}\``))).toEqual([]);
+    });
+  });
+
+  describe("judgment follows the existing compound rules", () => {
+    test("a qualifying correction drafts one candidate, kept out of the work tree and never published", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
+      // A second run of the same handoff leaves one candidate, not two.
+      expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
+      expect(written(given)).toEqual([PENDING_FILE, "lesson-candidate.json"]);
+
+      const text = readFileSync(candidateFile(given), "utf8");
+      expect(checkRunArtifact(text).problem).toBe("");
+      const bundle = fixtureBundle();
+      const { id, schema, hash } = beside("example-finding-1");
+      const lesson: unknown = JSON.parse(text);
+      expect(lesson).toMatchObject({
+        schema: "lesson",
+        status: "candidate",
+        statement: bundle.candidate?.statement,
+        applies_to: { domains: ["job retries"] },
+      });
+      // The occurrence is the reference without its `kb_ref`: the lesson schema has no such member.
+      expect(lesson).toHaveProperty("trigger", { kind: "correction", occurrence: { id, schema, hash } });
+      expect(lesson).not.toHaveProperty("publication");
+      expect(lesson).not.toHaveProperty("supersedes");
+      expect(lesson).not.toHaveProperty("related");
+      // Its evidence is what the bundle cites under `work`, one `artifact` entry each, and nothing else.
+      expect(lesson).toHaveProperty(
+        "evidence",
+        EVIDENCE.map((doc) => ({ ref: doc.id, kind: "artifact", hash: artifactHash(doc) })),
+      );
+
+      expect(given.path.startsWith(`${fx.project}/`)).toBe(false);
+      expect(given.path.startsWith(`${REPO}/`)).toBe(false);
+      expect(git(fx.project, "status", "--porcelain")).toBe("");
+      expect(commits(fx.kb)).toBe(0);
+    }, 30_000);
+
+    test("an equivalent current lesson is reused: nothing is drafted", () => {
+      const fx = registered();
+      const statement = fixtureBundle().candidate?.statement ?? "";
+      const existing = existingLesson(fx, { statement: `  ${statement.toUpperCase()}  ` });
+      const before = commits(fx.kb);
+      const given = handoff(fx);
+      expect(capture(fx, given, () => JUDGMENT)).toBe(
+        `compound result=no-lesson reason=equivalent current lesson ${existing.id} is reused`,
+      );
+      expect(drafted(given)).toBe(false);
+      expect(commits(fx.kb)).toBe(before);
+    }, 30_000);
+
+    test("a material correction names the prior lesson in supersedes and leaves its history", () => {
+      const fx = registered();
+      const prior = existingLesson(fx, {});
+      const head = git(fx.kb, "rev-parse", "HEAD");
+      const given = handoff(fx);
+      expect(capture(fx, given, () => ({ ...JUDGMENT, corrects: prior }))).toBe(draftedLine(given));
+      const text = readFileSync(candidateFile(given), "utf8");
+      expect(checkRunArtifact(text).problem).toBe("");
+      expect(JSON.parse(text)).toMatchObject({
+        status: "candidate",
+        supersedes: { id: prior.id, schema: "lesson", hash: prior.hash },
+      });
+      expect(git(fx.kb, "rev-parse", "HEAD")).toBe(head);
+    }, 30_000);
+
+    test("another current lesson on the same ground is related by ref, and stays as it is", () => {
+      const fx = registered();
+      const other = existingLesson(fx, {});
+      const head = git(fx.kb, "rev-parse", "HEAD");
+      const given = handoff(fx);
+      const judged = { ...JUDGMENT, related: [other.id, "no-such-lesson"] };
+      expect(capture(fx, given, () => judged)).toBe(draftedLine(given));
+      const text = readFileSync(candidateFile(given), "utf8");
+      expect(checkRunArtifact(text).problem).toBe("");
+      const lesson: unknown = JSON.parse(text);
+      expect(lesson).toHaveProperty("related", [{ id: other.id, schema: "lesson", hash: other.hash }]);
+      expect(lesson).not.toHaveProperty("supersedes");
+      expect(git(fx.kb, "rev-parse", "HEAD")).toBe(head);
+    }, 30_000);
+
+    test("a wrong predecessor drafts nothing", () => {
+      const fx = registered();
+      const prior = existingLesson(fx, {});
+      const stale = handoff(fx);
+      expect(capture(fx, stale, () => ({ ...JUDGMENT, corrects: { id: prior.id, hash: ZERO } }))).toBe(
+        `compound result=no-lesson reason=wrong predecessor: ${prior.id} is not a committed lesson at that hash`,
+      );
+      expect(drafted(stale)).toBe(false);
+      const absent = handoff(fx);
+      expect(capture(fx, absent, () => ({ ...JUDGMENT, corrects: { id: "no-such-lesson", hash: prior.hash } }))).toBe(
+        "compound result=no-lesson reason=wrong predecessor: no-such-lesson is not a committed lesson at that hash",
+      );
+      expect(drafted(absent)).toBe(false);
+    }, 30_000);
+
+    test("a predecessor that is no longer current drafts nothing", () => {
+      const fx = registered();
+      const retired = existingLesson(fx, {
+        status: "retired",
+        supersession: { action: "retire", reason: "The loader was removed.", at: "2026-10-01T09:00:00Z" },
+      });
+      const given = handoff(fx);
+      expect(capture(fx, given, () => ({ ...JUDGMENT, corrects: retired }))).toBe(
+        `compound result=no-lesson reason=wrong predecessor: ${retired.id} is no longer current`,
+      );
+      expect(drafted(given)).toBe(false);
+    }, 30_000);
+
+    test("routine completion drafts nothing, and the reason is recorded without any judgment", () => {
+      const fx = registered();
+      const routine = handoff(fx, (b) => void (b.candidate = null));
+      expect(capture(fx, routine)).toBe("compound result=no-lesson reason=no trigger: the bundle offers no candidate");
+      expect(written(routine)).toEqual([]);
+      // A candidate with no verification behind it is queued, and the later run finds no verified trigger.
+      const unverified = handoff(fx, (b) => void (b.work.verification_refs = []));
+      expect(capture(fx, unverified)).toBe(
+        "compound result=no-lesson reason=no verified trigger: the bundle cites no verification",
+      );
+      expect(drafted(unverified)).toBe(false);
+    }, 30_000);
+
+    test("a statement the final implementation already carries drafts nothing", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      expect(capture(fx, given, () => ({ ...JUDGMENT, counterfactual: false }))).toBe(
+        "compound result=no-lesson reason=counterfactual: the final implementation already carries it",
+      );
+      expect(drafted(given)).toBe(false);
+    }, 30_000);
+  });
 });

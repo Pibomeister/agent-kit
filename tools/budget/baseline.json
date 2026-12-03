@@ -23,8 +23,8 @@
     },
     "bundle/claude-code:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
-      "bytes": 27277,
-      "tokens": 6773
+      "bytes": 28931,
+      "tokens": 7187
     },
     "bundle/claude-code:references/shared/adapters/knowledgebase/backends/in-repo.md": {
       "file": "adapters/knowledgebase/backends/in-repo.md",
@@ -83,8 +83,8 @@
     },
     "bundle/claude-code:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 26252,
+      "tokens": 6561
     },
     "bundle/claude-code:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -593,8 +593,8 @@
     },
     "bundle/claude-code:skills/compound/SKILL.md": {
       "file": "skills/compound/SKILL.md",
-      "bytes": 9254,
-      "tokens": 2312
+      "bytes": 16216,
+      "tokens": 4053
     },
     "bundle/claude-code:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -928,8 +928,8 @@
     },
     "bundle/codex:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
-      "bytes": 27277,
-      "tokens": 6773
+      "bytes": 28931,
+      "tokens": 7187
     },
     "bundle/codex:references/shared/adapters/knowledgebase/backends/in-repo.md": {
       "file": "adapters/knowledgebase/backends/in-repo.md",
@@ -988,8 +988,8 @@
     },
     "bundle/codex:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 26252,
+      "tokens": 6561
     },
     "bundle/codex:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -1498,8 +1498,8 @@
     },
     "bundle/codex:skills/compound/SKILL.md": {
       "file": "skills/compound/SKILL.md",
-      "bytes": 9372,
-      "tokens": 2342
+      "bytes": 16334,
+      "tokens": 4082
     },
     "bundle/codex:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -1833,8 +1833,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
-      "bytes": 27361,
-      "tokens": 6794
+      "bytes": 29027,
+      "tokens": 7211
     },
     "bundle/cursor:.cursor/references/shared/adapters/knowledgebase/backends/in-repo.md": {
       "file": "adapters/knowledgebase/backends/in-repo.md",
@@ -1893,8 +1893,8 @@
     },
     "bundle/cursor:.cursor/references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 26264,
+      "tokens": 6564
     },
     "bundle/cursor:.cursor/references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -2398,8 +2398,8 @@
     },
     "bundle/cursor:.cursor/skills/compound/SKILL.md": {
       "file": "skills/compound/SKILL.md",
-      "bytes": 9266,
-      "tokens": 2315
+      "bytes": 16240,
+      "tokens": 4059
     },
     "bundle/cursor:.cursor/skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -2738,8 +2738,8 @@
     },
     "bundle/droid:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
-      "bytes": 27277,
-      "tokens": 6773
+      "bytes": 28931,
+      "tokens": 7187
     },
     "bundle/droid:references/shared/adapters/knowledgebase/backends/in-repo.md": {
       "file": "adapters/knowledgebase/backends/in-repo.md",
@@ -2798,8 +2798,8 @@
     },
     "bundle/droid:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 26252,
+      "tokens": 6561
     },
     "bundle/droid:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -3308,8 +3308,8 @@
     },
     "bundle/droid:skills/compound/SKILL.md": {
       "file": "skills/compound/SKILL.md",
-      "bytes": 9360,
-      "tokens": 2339
+      "bytes": 16322,
+      "tokens": 4079
     },
     "bundle/droid:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -3643,8 +3643,8 @@
     },
     "bundle/grok:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
-      "bytes": 27277,
-      "tokens": 6773
+      "bytes": 28931,
+      "tokens": 7187
     },
     "bundle/grok:references/shared/adapters/knowledgebase/backends/in-repo.md": {
       "file": "adapters/knowledgebase/backends/in-repo.md",
@@ -3703,8 +3703,8 @@
     },
     "bundle/grok:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 26252,
+      "tokens": 6561
     },
     "bundle/grok:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -4213,8 +4213,8 @@
     },
     "bundle/grok:skills/compound/SKILL.md": {
       "file": "skills/compound/SKILL.md",
-      "bytes": 9242,
-      "tokens": 2309
+      "bytes": 16204,
+      "tokens": 4050
     },
     "bundle/grok:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -4548,8 +4548,8 @@
     },
     "bundle/kimi:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
-      "bytes": 27277,
-      "tokens": 6773
+      "bytes": 28931,
+      "tokens": 7187
     },
     "bundle/kimi:references/shared/adapters/knowledgebase/backends/in-repo.md": {
       "file": "adapters/knowledgebase/backends/in-repo.md",
@@ -4608,8 +4608,8 @@
     },
     "bundle/kimi:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 26252,
+      "tokens": 6561
     },
     "bundle/kimi:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -5118,8 +5118,8 @@
     },
     "bundle/kimi:skills/compound/SKILL.md": {
       "file": "skills/compound/SKILL.md",
-      "bytes": 9384,
-      "tokens": 2345
+      "bytes": 16346,
+      "tokens": 4085
     },
     "bundle/kimi:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",

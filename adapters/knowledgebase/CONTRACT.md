@@ -425,14 +425,32 @@ machine has not been told where the knowledgebase is.
 | `publishArtifact`, `kb-document` placement | `ak kb publish document --kind <kind> --scope <scope> --id <id> --title <title> --file <page>` | yes |
 | `publishArtifact`, `run-artifact` placement | `ak kb publish artifact --file <artifact.json> --run <run> [--link <record-ref>]…` | yes |
 | `recordDecision`, `linkCodeEvidence`, `requestImpactAnalysis`, `linkPullRequests`, `proposeLesson` | `ak kb record-decision` and its four siblings | no: each refuses and writes nothing |
+| none: the intake of a closeout's evidence bundle | `ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]` | yes |
 
 `ak kb check [<project-dir>]` reports the binding, the registration and which of these can run.
 The [local-git binding](backends/local-git.md#5-publishartifact) owns the additional publication
 options and requirements for trail records.
 `read`, `publish` and the five refusing commands print one JSON result; `check` and `register` print
-lines for a person. Every command exits 0 when the operation completed, 1 when it failed or
-was refused, 2 on a usage error and 3 when no knowledgebase is configured, so a caller can tell an
+lines for a person, and `bundle-intake` prints one result line for a program. Every command exits 0
+when the operation completed, 1 when it failed or was refused and 2 on a usage error. Every command
+but `bundle-intake` exits 3 when no knowledgebase is configured, so a caller can tell an
 empty knowledgebase (0, an empty list) from an absent one (3).
+
+`bundle-intake` is no adapter operation and writes nothing to a knowledgebase. A closeout with no
+model behind it runs it on one evidence bundle, with the bundle's sha256 and its own record of the
+task. The command runs the checks that `skills/compound/SKILL.md` lists under "Evidence bundle
+intake", in that order, and prints one plain line, `compound result=<queued|no-lesson|refused>
+reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
+a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. Only `queued`
+writes a file: `compound-pending.json`, in canonical JSON, beside the bundle file, the same bytes on
+every run. The caller keeps the bundle in its task data, outside every work tree, since the record
+is written wherever the bundle is. A reference whose `kb_ref` is `null` resolves beside the bundle
+file. Any other is read from the committed run records of the knowledgebase that `--dir`, or the
+working directory, binds, and a knowledgebase that cannot be read fails that reference's check and
+never exits 3. A usage error prints no result line. A caller treats exit 0 or 1 with exactly one
+line as the result, and anything else as its own failure to reach the command. The lesson is
+judged later, on a run that an existing start route began (ruling
+`entrypoint-phase-operation-split`).
 
 A decision card is a run artifact, so until a backend carries `recordDecision` it travels as a
 `decision` through `publishArtifact`'s run-artifact placement, which validates it against
