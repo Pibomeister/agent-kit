@@ -191,8 +191,9 @@ The config names `verifier_seat`, `implementer_seat`, `excluded_lineage` (which 
 implementer seat), `environment` (`id`, and `secrets_policy` `none` or `test-only`), and `checks`, a map
 from check id to `{"argv":[...],"supports":["AC-1"],"timeout_ms":1800000}`. `evidence_dir` defaults to
 the worker's lifecycle evidence store and `project` to `{"id":"<worker directory name>"}`. `serve`
-refuses a verifier seat equal to the implementer seat or inside the excluded lineage. No autopilot run,
-charter or standing grant is needed for this mode.
+refuses a verifier seat equal to the implementer seat or inside the excluded lineage. Ordinary
+verification needs no charter. Structured enforcement uses the protected Runner's frozen ticket
+and its state directory's `evidence/` store.
 
 The worker names a configured check and, optionally, a receipt id. It never supplies an argv. For
 each call the runner:

@@ -4590,10 +4590,7 @@ export function main(
         classification?.kind === "bound" &&
         classification.binding.mode === "on" &&
         classification.binding.required_checks.some((check) => check.structured_command !== undefined);
-      if (
-        gate === "review-readiness" &&
-        (structured || classification?.kind === "incomplete" || (openedNow === undefined && runnerOwnedEvidence(dir)))
-      ) {
+      if (gate === "review-readiness" && (structured || (openedNow === undefined && runnerOwnedEvidence(dir)))) {
         const refusal = structuredShipEvidenceRefusal(dir, run, project);
         if (refusal !== undefined) {
           io.err(`ak lifecycle record: refused: ${refusal}`);
