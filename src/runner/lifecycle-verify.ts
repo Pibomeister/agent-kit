@@ -28,6 +28,7 @@ import {
 } from "../lifecycle/gate.ts";
 import * as lifecycleGate from "../lifecycle/gate.ts";
 import { gitEnv, isolationArgs, resolveTrustedGit } from "../lifecycle/git-isolation.ts";
+import { structuredOutcome } from "./structured-result.ts";
 
 /** A production-credentialed receipt needs a human approval, which a runner configuration cannot carry. */
 export type SecretsPolicy = "none" | "test-only";
@@ -36,6 +37,7 @@ export interface LifecycleCheck {
   argv: string[];
   supports: string[];
   timeout_ms?: number;
+  required_results?: string[];
 }
 
 export interface LifecycleVerifyConfig {
@@ -67,7 +69,7 @@ export interface LifecycleVerifyArgs {
 }
 
 export interface LifecycleVerifyResult {
-  receipt: { id: string; hash: string; status: "passed" | "failed" };
+  receipt: { id: string; hash: string; status: "passed" | "failed" | "inconclusive" };
   attestation: { id: string; hash: string; path: string };
   exit_status: number;
   output_digest: string;
@@ -223,7 +225,14 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   const output = Buffer.concat([result.stdout, result.stderr]);
   const outputDigest = sha256(output);
   writeFileSync(join(work, "output.log"), output, { mode: 0o600 });
-  const status = result.exitCode === 0 ? "passed" : "failed";
+  const outcome =
+    check.required_results === undefined
+      ? { status: result.exitCode === 0 ? ("passed" as const) : ("failed" as const) }
+      : structuredOutcome(result.stdout, result.exitCode, check.required_results);
+  const { status, reason } = outcome;
+  const resultDigest = sha256(result.stdout);
+  if (check.required_results !== undefined)
+    writeFileSync(join(work, "result.json"), result.stdout, { mode: 0o600 });
   const host = { platform: platform(), arch: arch(), release: release() };
 
   const attestation = {
@@ -238,6 +247,9 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
     build_implementer_seats: buildSeats,
     excluded_lineage: excluded,
     argv: check.argv,
+    ...(check.required_results === undefined
+      ? {}
+      : { structured_result: { required: check.required_results, digest: resultDigest, ...outcome } }),
     export: { method: "git-clone-shared", revision: before.revision },
     source_revision: before,
     exit_status: result.exitCode,
@@ -276,7 +288,14 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
     },
     exit_status: result.exitCode,
     output_digest: outputDigest,
-    artifacts: [{ path: "output.log", digest: outputDigest, kind: "log" }],
+    artifacts: [
+      { path: "output.log", digest: outputDigest, kind: "log" },
+      ...(check.required_results === undefined ? [] : [{ path: "result.json", digest: resultDigest, kind: "report" }]),
+    ],
+    ...(status === "inconclusive" ? { reason } : {}),
+    ...(status === "failed" && result.exitCode === 0
+      ? { exit_disagreement: { verdict_from: "output", output_reports: reason } }
+      : {}),
     environment: {
       id: a.config.environment.id,
       isolated: true,

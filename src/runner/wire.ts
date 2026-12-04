@@ -240,6 +240,12 @@ const lifecycleVerifySchema = {
           argv: argvSchema,
           supports: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
           timeout_ms: { type: "integer", minimum: 1 },
+          required_results: {
+            type: "array",
+            minItems: 1,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1 },
+          },
         },
       },
     },

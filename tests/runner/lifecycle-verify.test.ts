@@ -279,6 +279,33 @@ describe("runner lifecycle verification", () => {
     expect(ak(f.worker, "check").code).toBe(1);
   });
 
+  test.each([
+    ["passed", "passed", 0],
+    ["failed", "failed", 1],
+    ["skipped", "inconclusive", 1],
+  ] as const)("structured %s gives receipt %s and gate exit %d", async (reported, expected, code) => {
+    const f = fixture();
+    const report = JSON.stringify([{ id: "smoke", status: reported }]);
+    const c = config({
+      checks: {
+        "v-t1": {
+          argv: [process.execPath, "-e", `console.log(${JSON.stringify(report)})`],
+          supports: ["AC-1"],
+          required_results: ["smoke"],
+        },
+      },
+    });
+    const result = await verify(f, "v-t1", c);
+    expect(result.exit_status).toBe(0);
+    expect(result.receipt.status).toBe(expected);
+    expect(storedReceipt(f, "verif-v-t1")).toMatchObject({
+      status: expected,
+      exit_status: 0,
+      artifacts: [{ kind: "log" }, { kind: "report" }],
+    });
+    expect(ak(f.worker, "check").code).toBe(code);
+  });
+
   test("a runner verify record leaves the run's bypass use records alone and claims no authority", async () => {
     const f = fixture();
     const useDir = join(defaultEvidenceDir(f.worker), f.run, "bypass");

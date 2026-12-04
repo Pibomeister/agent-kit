@@ -274,6 +274,13 @@ owner-only roster and a launcher's answer. The record grants no authority.
 [ADR-0015](docs/decisions/0015-council-blind-veto.md) owns the rule and the outbound gate;
 [`adapters/runner-contract/CLI.md`](adapters/runner-contract/CLI.md) owns the runner's `--council-config`.
 
+Supervisor-owned lifecycle verification checks can set `required_results` to a
+list of required outcome IDs. The command writes a JSON array to stdout with
+one `{ "id": "smoke", "status": "passed" }` entry per outcome. The runner keeps
+stdout as a report and checks the named outcomes alongside the exit status.
+See the [evidence readiness plan](docs/evidence-readiness-plan.md) for enforcement
+and reviewer package work.
+
 **Every review keeps a convergence ledger.** super-review runs the loop in
 [`skills/super-review/references/convergence.md`](skills/super-review/references/convergence.md). `ak review ledger add --ledger <ledger.jsonl> --event <file|->` appends what
 seats, the author and a gate reported for one pull request, `ak review ledger show --ledger <ledger.jsonl>` prints the
