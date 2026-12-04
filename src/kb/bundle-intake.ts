@@ -17,7 +17,7 @@
  * writes the pending record and nothing else.
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 
@@ -358,7 +358,10 @@ export function pendingRecord(given: BundleHandoff): string {
 /**
  * The deterministic intake. A refused bundle and a bundle with no candidate
  * write nothing. A bundle that passes and offers a candidate gets its pending
- * record, the same bytes on every run, and waits for a judgment run.
+ * record, the same bytes on every run, and waits for a judgment run. The one
+ * write never replaces other bytes: a record that stands for another bundle,
+ * or a bundle file that carries the record's name, stays, and the intake
+ * throws, which its caller reports as no result.
  */
 export function intakeBundle(given: BundleHandoff, knowledgebase: KbLocator): IntakeOutcome {
   const verdict = checkBundle(given, knowledgebase);
@@ -367,7 +370,11 @@ export function intakeBundle(given: BundleHandoff, knowledgebase: KbLocator): In
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
   const file = pendingFile(given);
-  writeFileSync(file, pendingRecord(given));
+  const record = pendingRecord(given);
+  if (existsSync(file) && !readFileSync(file).equals(Buffer.from(record, "utf8"))) {
+    throw new Error(`${file} holds other bytes and is not replaced: one directory queues one bundle`);
+  }
+  writeFileSync(file, record);
   return { result: "queued", reason: `pending record at ${file}` };
 }
 

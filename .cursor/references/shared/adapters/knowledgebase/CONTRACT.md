@@ -431,10 +431,10 @@ machine has not been told where the knowledgebase is.
 The [local-git binding](backends/local-git.md#5-publishartifact) owns the additional publication
 options and requirements for trail records.
 `read`, `publish` and the five refusing commands print one JSON result; `check` and `register` print
-lines for a person, and `bundle-intake` prints one result line for a program. Every command exits 0
-when the operation completed, 1 when it failed or was refused and 2 on a usage error. Every command
-but `bundle-intake` exits 3 when no knowledgebase is configured, so a caller can tell an
-empty knowledgebase (0, an empty list) from an absent one (3).
+lines for a person, and `bundle-intake` prints one result line for a program, or none when it did
+not finish. Every command exits 0 when the operation completed, 1 when it failed or was refused and
+2 on a usage error. Every command but `bundle-intake` exits 3 when no knowledgebase is configured,
+so a caller can tell an empty knowledgebase (0, an empty list) from an absent one (3).
 
 `bundle-intake` is no adapter operation and writes nothing to a knowledgebase. A closeout with no
 model behind it runs it on one evidence bundle, with the bundle's sha256 and its own record of the
@@ -443,8 +443,10 @@ intake", in that order, and prints one plain line, `compound result=<queued|no-l
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
 a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. Only `queued`
 writes a file: `compound-pending.json`, in canonical JSON, beside the bundle file, the same bytes on
-every run. The caller keeps the bundle in its task data, outside every work tree, since the record
-is written wherever the bundle is. A reference whose `kb_ref` is `null` resolves beside the bundle
+every run. It never replaces other bytes: where a file of that name is another bundle's record, or
+is the bundle itself, the command prints no result line and exits 1. The caller keeps one bundle to
+a directory, in its task data, outside every work tree, since the record is written wherever the
+bundle is. A reference whose `kb_ref` is `null` resolves beside the bundle
 file. Any other is read from the committed run records of the knowledgebase that `--dir`, or the
 working directory, binds, and a knowledgebase that cannot be read fails that reference's check and
 never exits 3. A usage error prints no result line. A caller treats exit 0 or 1 with exactly one

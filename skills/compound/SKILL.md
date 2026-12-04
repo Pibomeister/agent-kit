@@ -172,6 +172,8 @@ bundle that fails a check is `refused`. A bundle that passes with a `null` candi
 `no-lesson`. A bundle that passes with a candidate is `queued`: the command writes
 `compound-pending.json` beside the bundle file, holding `pending_version` (`"1"`), `bundle_file`,
 `bundle_sha256` and `task` (`id`, `home`, `launch_generation`), and the lesson waits for a run.
+It never replaces a file of that name that holds other bytes, such as another bundle's record: it
+prints no line and exits 1, so one directory queues one bundle.
 
 A pending record is input and starts nothing. It is taken only on a run that workflow step 1 accepts.
 That run runs the same command again with the record's values, where `--bundle` is `bundle_file`

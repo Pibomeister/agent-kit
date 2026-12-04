@@ -2106,6 +2106,41 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(written(given)).toEqual([]);
     }, 30_000);
 
+    test("a pending record that stands for another bundle is never replaced: no result, and it stays", () => {
+      const fx = registered();
+      const first = handoff(fx);
+      expect(intake(fx, first).out).toBe(queuedLine(first));
+      const record = readFileSync(pendingFile(first), "utf8");
+      const other = fixtureBundle();
+      if (other.candidate === null) throw new Error("the shared fixture offers no candidate");
+      other.candidate.statement = `${other.candidate.statement} Restated.`;
+      const bytes = canonicalJson(other);
+      const second = { ...first, path: join(first.path, "..", "second-bundle.json"), sha256: sha256Hex(bytes) };
+      writeFileSync(second.path, bytes);
+      const run = intake(fx, second);
+      expect(run.code).toBe(1);
+      expect(run.out).toBe("");
+      expect(run.err).toContain("ak kb bundle-intake: no result");
+      expect(run.err).toContain(pendingFile(first));
+      expect(readFileSync(pendingFile(first), "utf8")).toBe(record);
+      // The first bundle is still the queued one, with the same bytes.
+      expect(intake(fx, first).out).toBe(queuedLine(first));
+      expect(readFileSync(pendingFile(first), "utf8")).toBe(record);
+    }, 30_000);
+
+    test("a bundle file that carries the pending record's own name is never overwritten by it", () => {
+      const fx = registered();
+      const made = handoff(fx);
+      const given = { ...made, path: join(made.path, "..", PENDING_FILE) };
+      cpSync(made.path, given.path);
+      const bytes = readFileSync(given.path, "utf8");
+      const run = intake(fx, given);
+      expect(run.code).toBe(1);
+      expect(run.out).toBe("");
+      expect(run.err).toContain("ak kb bundle-intake: no result");
+      expect(readFileSync(given.path, "utf8")).toBe(bytes);
+    }, 30_000);
+
     test("a call the closeout got wrong is a usage error: no result line, and nothing is written", () => {
       const fx = registered();
       const given = handoff(fx);

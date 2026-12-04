@@ -8,8 +8,9 @@
  * 1 it failed or was refused, 2 the command line was wrong, 3 no knowledgebase
  * is configured for this checkout on this machine.
  *
- * `bundle-intake` prints one result line and never exits 3: its caller is a
- * closeout script that records the line as it is (`./bundle-intake.ts`).
+ * `bundle-intake` prints one result line, or none when the intake did not
+ * finish, and never exits 3: its caller is a closeout script that records the
+ * line as it is (`./bundle-intake.ts`).
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -94,6 +95,7 @@ const USAGE = [
   "  ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]",
   "      checks a closeout's evidence bundle and prints one line: compound result=<queued|no-lesson|refused> reason=<one line>",
   "      queued writes compound-pending.json beside the bundle; exit 0 queued or no-lesson, 1 refused",
+  "      exit 1 with no line: the intake did not finish, and compound-pending.json was not written or replaced",
   "",
   `  kinds: ${KB_KINDS.join(", ")}`,
   "  scope: a component as kebab-case words joined by '/', or 'project' for the whole project",
