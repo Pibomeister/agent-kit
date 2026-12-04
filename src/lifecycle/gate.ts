@@ -65,6 +65,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
 import { structuredOutcome } from "../runner/structured-result.ts";
+import { writeReviewerEvidence, type ReviewerContext } from "./reviewer-evidence.ts";
 import {
   gitEnv,
   isolatedGitArgv,
@@ -1763,7 +1764,7 @@ export interface DecisionRecord {
   head: Snapshot;
   outcome: "allowed" | "refused" | "unavailable";
   reasons: DecisionReason[];
-  inputs: { phase: string[]; evidence: ArtifactRef[] };
+  inputs: { phase: string[]; evidence: ArtifactRef[]; admitted?: ArtifactRef[] };
   trust: "worker-attested" | "collector-attested";
   decided_at: string;
   /** Present when the run was opened under the unattended policy. */
@@ -1777,6 +1778,7 @@ export interface CheckResult {
   notes: string[];
   decision?: DecisionRecord;
   decisionPath?: string;
+  reviewerContext?: ReviewerContext;
 }
 
 const isAncestor = (project: string, older: string, newer: string): boolean =>
@@ -1900,6 +1902,8 @@ interface UnavailableEvidence {
   outcome: "unavailable";
   reasons: DecisionReason[];
   refs: ArtifactRef[];
+  admitted?: ArtifactRef[];
+  reviewerContext?: ReviewerContext;
 }
 
 function evidenceUnavailable(code: string, detail: string): UnavailableEvidence {
@@ -1967,7 +1971,13 @@ function evaluateEvidence(
   a: CheckArgs,
   head: Snapshot,
   notes: string[],
-): { outcome: DecisionRecord["outcome"]; reasons: DecisionReason[]; refs: ArtifactRef[] } {
+): {
+  outcome: DecisionRecord["outcome"];
+  reasons: DecisionReason[];
+  refs: ArtifactRef[];
+  admitted?: ArtifactRef[];
+  reviewerContext?: ReviewerContext;
+} {
   const run = readRunRecord(a.dir, a.run);
   if (run === undefined)
     return {
@@ -1994,7 +2004,13 @@ function evaluateEvidence(
     (value) => {
       const criterion = object(value);
       return criterion !== undefined && nonempty(criterion.id) && AC.test(criterion.id)
-        ? [{ id: criterion.id, surface: nonempty(criterion.surface) ? criterion.surface : "none" }]
+        ? [
+            {
+              id: criterion.id,
+              surface: nonempty(criterion.surface) ? criterion.surface : "none",
+              text: nonempty(criterion.text) ? criterion.text : "",
+            },
+          ]
         : [];
     },
   );
@@ -2302,20 +2318,33 @@ function evaluateEvidence(
       }
     }
   }
+  const admitted = validReceipts
+    .values()
+    .filter(({ ref, receipt }) => !superseded.has(ref) && receipt.status === "passed")
+    .map(({ ref }) => ref)
+    .toArray();
   if (classified.kind === "bound" && classified.binding.mode === "on") {
     const binding = classified.binding;
     const structuredChecks = binding.required_checks.filter((check) => check.structured_command !== undefined);
     for (const check of structuredChecks) {
-      if (
-        buildSeats.size === 0 ||
-        !validReceipts.some(
+      const matches = validReceipts
+        .values()
+        .filter(
           ({ ref, receipt }) =>
+            buildSeats.size > 0 &&
             !superseded.has(ref) &&
             receipt.check === check.id &&
             buildSeats.has(String(object(receipt.verifier_seat)?.implementer_seat)) &&
             structuredReceiptPasses(a, run, binding, check, head, receipt),
         )
-      )
+        .map(({ ref }) => ref)
+        .toArray();
+      for (const { ref, receipt } of validReceipts) {
+        if (receipt.check !== check.id || matches.includes(ref)) continue;
+        const at = admitted.indexOf(ref);
+        if (at >= 0) admitted.splice(at, 1);
+      }
+      if (matches.length === 0)
         reasons.push({
           code: "structured-obligation",
           detail: `check ${check.id} has no admitted structured result for ${check.supports.join(", ")}`,
@@ -2349,7 +2378,26 @@ function evaluateEvidence(
     } else if (!passed.has(criterion))
       reasons.push({ code: "uncovered", detail: `${criterion} has no passed evidence at this head`, criterion });
   }
-  return { outcome: reasons.length === 0 ? "allowed" : "refused", reasons, refs };
+  const binding = classified.kind === "bound" ? classified.binding : undefined;
+  const reviewerContext: ReviewerContext = {
+    criteria: criterionRecords.map(({ id, text }) => ({ id, text })),
+    ticket: run.ticket,
+    baseline: run.base,
+    policyBinding: binding?.binding_hash,
+    obligations: binding?.required_checks.flatMap((check) =>
+      check.structured_command === undefined
+        ? []
+        : [
+            {
+              id: check.id,
+              definition: artifactHash(check),
+              criteria: check.supports,
+              required_results: check.structured_command.required_results,
+            },
+          ],
+    ),
+  };
+  return { outcome: reasons.length === 0 ? "allowed" : "refused", reasons, refs, admitted, reviewerContext };
 }
 
 /** The record a gate is current through: one at the head, else for a gate judged once the latest on the branch line. */
@@ -2443,6 +2491,63 @@ function entryRefusals(a: CheckArgs, gate: Gate, record: GateRecord): string[] {
     if (entry.exit_status !== 0)
       out.push(`refused: gate ${gate} failed evidence: ${JSON.stringify(entry.argv)} exited ${entry.exit_status}`);
   return out;
+}
+
+function exportReviewerEvidence(
+  a: CheckArgs,
+  decision: DecisionRecord,
+  directory: string,
+  context: ReviewerContext = { criteria: [] },
+): void {
+  writeReviewerEvidence(directory, {
+    ...context,
+    decision,
+    entrypoint: process.argv[1],
+    readArtifact: (hash) => {
+      const path = artifactPath(a.dir, a.run, hash);
+      if (path === undefined) return undefined;
+      try {
+        return readFileSync(path);
+      } catch {
+        return undefined;
+      }
+    },
+    describeReceipt: (ref) => {
+      const receipt = storedReceipt(a.dir, a.run, ref);
+      if (receipt === undefined || receipt.id !== ref.id || receipt.run_id !== decision.run_id) return undefined;
+      const source = object(receipt.source_revision);
+      const subject =
+        nonempty(source?.revision) && nonempty(source.diff_hash)
+          ? { revision: source.revision, diff_hash: source.diff_hash }
+          : undefined;
+      const artifacts = (Array.isArray(receipt.artifacts) ? receipt.artifacts : []).flatMap((entry) => {
+        const artifact = object(entry);
+        if (!nonempty(artifact?.digest)) return [];
+        return [
+          {
+            digest: artifact.digest,
+            kind: artifact.path === "result.json" ? "result" : nonempty(artifact.kind) ? artifact.kind : "artifact",
+            extension: nonempty(artifact.path) ? /\.([a-z0-9]+)$/i.exec(artifact.path)?.[1]?.toLowerCase() : undefined,
+          },
+        ];
+      });
+      if (nonempty(receipt.output_digest) && !artifacts.some(({ digest }) => digest === receipt.output_digest))
+        artifacts.push({ kind: "log", digest: receipt.output_digest, extension: "log" });
+      const provenance = object(receipt.verifier_seat)?.isolation;
+      const disagreement = object(receipt.exit_disagreement)?.output_reports;
+      const exitStatus = receipt.exit_status;
+      return {
+        check: nonempty(receipt.check) ? receipt.check : undefined,
+        supports: strings(receipt.supports) ?? [],
+        status: nonempty(receipt.status) ? receipt.status : undefined,
+        exit_status: Number.isInteger(exitStatus) ? Number(exitStatus) : undefined,
+        reason: nonempty(receipt.reason) ? receipt.reason : nonempty(disagreement) ? disagreement : undefined,
+        provenance: nonempty(provenance) ? provenance : "unspecified",
+        subject,
+        artifacts,
+      };
+    },
+  });
 }
 
 function writeDecision(a: CheckArgs, decision: DecisionRecord): string {
@@ -2574,6 +2679,7 @@ export function checkGates(a: CheckArgs): CheckResult {
     trust: "worker-attested",
     decided_at: (a.now ?? (() => new Date()))().toISOString(),
   };
+  if (judged.admitted !== undefined) decision.inputs.admitted = judged.admitted;
   if (policy !== undefined) decision.policy = policy;
   const decisionPath = writeDecision(a, decision);
   const directRefusal = new Set(["surface-evidence", "self-verification", "unattested-verifier"]);
@@ -2590,6 +2696,7 @@ export function checkGates(a: CheckArgs): CheckResult {
     notes: outcome === "allowed" ? notes : [],
     decision,
     decisionPath,
+    reviewerContext: judged.reviewerContext,
   };
 }
 
@@ -3228,7 +3335,7 @@ export const LIFECYCLE_USAGE = [
   "",
   "  ak lifecycle open --ticket <file> [--binding <file>] [--project-record <file>] [--dir <dir>] [--project <dir>]",
   "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
-  "  ak lifecycle check [--evidence] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
+  "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle bypass grant --task <id> --by <who> --reason <why> --out <file> --project <dir> --worktree <dir> [--hours <n>]",
   "  ak lifecycle bypass check --grant <file> --task <id> [--phase <phase>] [--run <id>] [--project <dir>]",
   "  ak lifecycle publish-scan --repo <owner/name> [--visibility <v>] [--title <text>] [--body-file <file>] [--commits <range>] [--markers <file>] [--project <dir>]",
@@ -3319,7 +3426,18 @@ const FLAGS: Record<string, readonly string[]> = {
     "pool",
     "timeout-minutes",
   ],
-  check: ["evidence", "gates", "run", "dir", "project", "json", "lanes", "pool", "timeout-minutes"],
+  check: [
+    "evidence",
+    "reviewer-evidence",
+    "gates",
+    "run",
+    "dir",
+    "project",
+    "json",
+    "lanes",
+    "pool",
+    "timeout-minutes",
+  ],
   "bypass grant": ["task", "by", "reason", "out", "hours", "project", "worktree"],
   "bypass check": ["grant", "task", "phase", "run", "dir", "project"],
   "publish-scan": ["repo", "visibility", "title", "body-file", "commits", "markers", "project"],
@@ -4424,14 +4542,30 @@ export function main(
   const held = holdLane(io, "check", project, dir, flags.has("lanes"), str("timeout-minutes"), str("pool"));
   if (!held.ok) return held.code;
   try {
-    const result = checkGates({
+    const checks: CheckArgs = {
       dir,
       run,
       gates: names as Gate[],
       project,
       forkBound,
       evidence: flags.get("evidence") === true,
-    });
+    };
+    const result = checkGates(checks);
+    const reviewerDirectory = str("reviewer-evidence");
+    if (reviewerDirectory !== undefined) {
+      if (result.decision === undefined) {
+        io.err("ak lifecycle check: no task-bound ship decision to export");
+        return 1;
+      }
+      try {
+        const destination = resolve(cwd, reviewerDirectory);
+        exportReviewerEvidence(checks, result.decision, destination, result.reviewerContext);
+        io.err(`Reviewer report: ${join(destination, "index.html")}`);
+      } catch (error) {
+        io.err(`ak lifecycle check: reviewer export failed: ${String(error)}`);
+        return 1;
+      }
+    }
     if (result.ok) for (const note of result.notes) io.err(note);
     if (flags.get("json") === true)
       io.out(JSON.stringify(result.decision ?? { run, dir, gates: names, ...result }, null, 2));

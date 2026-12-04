@@ -281,6 +281,12 @@ stdout as a report and checks the named outcomes alongside the exit status.
 See the [evidence readiness plan](docs/evidence-readiness-plan.md) for enforcement
 and reviewer package work.
 
+Export a local reviewer package with
+`ak lifecycle check --run <run-id> --reviewer-evidence <new-directory>`.
+The package includes an HTML report, Markdown summary, JSON evidence index,
+and native receipts and artifacts. The [runnable demo](docs/evidence-readiness-plan.md#local-reviewer-package)
+generates both an allowed and a refused ship decision.
+
 **Every review keeps a convergence ledger.** super-review runs the loop in
 [`skills/super-review/references/convergence.md`](skills/super-review/references/convergence.md). `ak review ledger add --ledger <ledger.jsonl> --event <file|->` appends what
 seats, the author and a gate reported for one pull request, `ak review ledger show --ledger <ledger.jsonl>` prints the

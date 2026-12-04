@@ -62,6 +62,7 @@ const USAGE = [
   "  ak attach <path-or-artifact> [--json]      select the packs an artifact activates",
   "  ak delegation <ticket> --project <path> [--stage merge --base <rev> [--head <rev>] [--evidence <file>] [--previous <record>]]  compute the evidenced delegation record",
   "  ak lifecycle open|record|check …           task-bound lifecycle gates for super-ship",
+  "  ak lifecycle check --reviewer-evidence …   export the ship decision, receipts and reviewer report",
   "  ak firstmate <subcommand> …                stock Firstmate tools; patched binding commands deprecated",
   "  ak tracker check [<project-dir>]           check a project folder's tracker binding and secret",
   "  ak kb check|read|publish|register …        reach the project's central knowledgebase (`ak kb help`)",

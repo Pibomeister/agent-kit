@@ -511,6 +511,7 @@ function startMandatory(cwd: string, ticketFile: string, bound: BoundProject, wo
   }
 }
 
+let demoGate: string | undefined;
 test.each([
   "missing",
   "passed",
@@ -521,92 +522,123 @@ test.each([
   "wrong-policy",
   "unattended-pass",
   "unattended-missing",
-] as const)("protected structured obligation refuses %s unless admitted", async (outcome) => {
-  const dir = repo();
-  const result = outcome === "failed" || outcome === "skipped" ? outcome : "passed";
-  const report = JSON.stringify([{ id: "smoke", status: result }]);
-  const argv = [process.execPath, "-e", `console.log(${JSON.stringify(report)})`];
-  const ticket = behaviorTicket(dir, "structured-ticket", "implementation", {
-    structured_command: { argv, required_results: ["smoke"] },
-  });
-  const bound = attachKb(dir, "on");
-  git(dir, "add", ".");
-  git(dir, "commit", "-m", "accept structured check fixture");
-  const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound);
-  const { evidence, runId, privateDir } = started;
-  const unattended = outcome === "unattended-pass" || outcome === "unattended-missing";
-  const policy = unattended
-    ? { name: "unattended" as const, source: "environment" as const, supervisor: "firstmate" }
-    : undefined;
-  if (policy !== undefined) {
-    const path = join(evidence, "runs", runId, "run.json");
-    const openedRun = parseObject(readFileSync(path, "utf8"));
-    writeJson(path, { ...openedRun, policy });
-  }
-  const gates = unattended ? UNATTENDED_PRE_SHIP_GATES : PRE_SHIP_GATES;
-  for (const gate of gates) {
-    const record = recordGate({
-      dir: evidence,
-      run: runId,
-      gate,
-      project: dir,
-      policy,
-      command: unattended ? [process.execPath, "-e", "console.log('phase check')"] : undefined,
-      implementer: { author_kind: "agent", host: "codex", seat_id: "implementer-1" },
+] as const)(
+  "protected structured obligation refuses %s unless admitted",
+  async (outcome) => {
+    const dir = repo();
+    if (outcome === "failed") writeFileSync(join(dir, "src/a.js"), "export const a = 1;\n");
+    const disposition = outcome === "skipped" ? '"skipped"' : 'a === 2 ? "passed" : "failed"';
+    const argv = [
+      process.execPath,
+      "-e",
+      `import { a } from "./src/a.js"; console.log(JSON.stringify([{ id: "smoke", status: ${disposition} }]));`,
+    ];
+    const ticket = behaviorTicket(dir, "structured-ticket", "implementation", {
+      structured_command: { argv, required_results: ["smoke"] },
     });
-    expect(record.ok).toBe(true);
-  }
-  if (outcome !== "missing" && outcome !== "unattended-missing") {
-    const verification = await runLifecycleVerify({
-      stateDir: privateDir,
-      workerRoot: dir,
-      runId,
-      check: "project-check",
-      config: {
-        project: { id: "example-project" },
-        evidence_dir: evidence,
-        verifier_seat: "verifier-1",
-        implementer_seat: "implementer-1",
-        excluded_lineage: ["implementer-1"],
-        environment: { id: "test", secrets_policy: "none" },
-        checks: { "project-check": { argv, supports: ["AC-1"], required_results: ["smoke"] } },
-      },
-      env: process.env,
-      spawn: async (command, cwd, env) => {
-        const executed = Bun.spawnSync(command, { cwd, env });
-        return { exitCode: executed.exitCode, stdout: executed.stdout, stderr: executed.stderr };
-      },
-    });
-    if (outcome === "untrusted") unlinkSync(verification.attestation.path);
-    if (outcome === "wrong-policy") {
-      const observed = parseObject(readFileSync(verification.attestation.path, "utf8"));
-      const bytes = JSON.stringify({ ...observed, behavior_binding: HASH });
-      const digest = createHash("sha256").update(bytes).digest("hex");
-      writeFileSync(join(privateDir, "attestations", `${digest}.json`), bytes);
-      const id = verification.receipt.id;
-      const path = join(privateDir, "lifecycle-verify", runId, id, `${id}.json`);
-      const doc = parseObject(readFileSync(path, "utf8"));
-      const seat = asJsonObject(doc.verifier_seat) ? doc.verifier_seat : {};
-      writeJson(path, {
-        ...doc,
-        verifier_seat: { ...seat, attestation: { id: verification.attestation.id, hash: `sha256:${digest}` } },
-      });
-      expect(recordGate({ dir: evidence, run: runId, gate: "verify", project: dir, receipts: [path] }).ok).toBe(true);
+    const bound = attachKb(dir, "on");
+    git(dir, "add", ".");
+    git(dir, "commit", "-m", "accept structured check fixture");
+    const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound);
+    const { evidence, runId, privateDir } = started;
+    const unattended = outcome === "unattended-pass" || outcome === "unattended-missing";
+    const policy = unattended
+      ? { name: "unattended" as const, source: "environment" as const, supervisor: "firstmate" }
+      : undefined;
+    if (policy !== undefined) {
+      const path = join(evidence, "runs", runId, "run.json");
+      const openedRun = parseObject(readFileSync(path, "utf8"));
+      writeJson(path, { ...openedRun, policy });
     }
-    if (outcome === "stale") git(dir, "commit", "--allow-empty", "-m", "move candidate");
-  }
-  if (unattended) {
-    const checked = checkGates({ dir: evidence, run: runId, project: dir, gates });
-    expect(checked.ok, checked.refusals.join("\n")).toBe(outcome === "unattended-pass");
-    if (outcome === "unattended-missing")
-      expect(checked.decision?.reasons.map(({ code }) => code)).toContain("structured-obligation");
-    return;
-  }
-  const checked = ak(dir, "check", "--dir", evidence, "--run", runId);
-  expect(checked.code, checked.err).toBe(outcome === "passed" ? 0 : 1);
-  if (outcome !== "passed") expect(checked.err).toContain("structured-obligation");
-  expect(ticket.id).toBe("structured-ticket");
-});
+    const gates = unattended ? UNATTENDED_PRE_SHIP_GATES : PRE_SHIP_GATES;
+    for (const gate of gates) {
+      const record = recordGate({
+        dir: evidence,
+        run: runId,
+        gate,
+        project: dir,
+        policy,
+        command: unattended ? [process.execPath, "-e", "console.log('phase check')"] : undefined,
+        implementer: { author_kind: "agent", host: "codex", seat_id: "implementer-1" },
+      });
+      expect(record.ok).toBe(true);
+    }
+    if (outcome !== "missing" && outcome !== "unattended-missing") {
+      const verification = await runLifecycleVerify({
+        stateDir: privateDir,
+        workerRoot: dir,
+        runId,
+        check: "project-check",
+        config: {
+          project: { id: "example-project" },
+          evidence_dir: evidence,
+          verifier_seat: "verifier-1",
+          implementer_seat: "implementer-1",
+          excluded_lineage: ["implementer-1"],
+          environment: { id: "test", secrets_policy: "none" },
+          checks: { "project-check": { argv, supports: ["AC-1"], required_results: ["smoke"] } },
+        },
+        env: process.env,
+        spawn: async (command, cwd, env) => {
+          const executed = Bun.spawnSync(command, { cwd, env });
+          return { exitCode: executed.exitCode, stdout: executed.stdout, stderr: executed.stderr };
+        },
+      });
+      if (outcome === "untrusted") unlinkSync(verification.attestation.path);
+      if (outcome === "wrong-policy") {
+        const observed = parseObject(readFileSync(verification.attestation.path, "utf8"));
+        const bytes = JSON.stringify({ ...observed, behavior_binding: HASH });
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        writeFileSync(join(privateDir, "attestations", `${digest}.json`), bytes);
+        const id = verification.receipt.id;
+        const path = join(privateDir, "lifecycle-verify", runId, id, `${id}.json`);
+        const doc = parseObject(readFileSync(path, "utf8"));
+        const seat = asJsonObject(doc.verifier_seat) ? doc.verifier_seat : {};
+        writeJson(path, {
+          ...doc,
+          verifier_seat: { ...seat, attestation: { id: verification.attestation.id, hash: `sha256:${digest}` } },
+        });
+        expect(recordGate({ dir: evidence, run: runId, gate: "verify", project: dir, receipts: [path] }).ok).toBe(true);
+      }
+      if (outcome === "stale") git(dir, "commit", "--allow-empty", "-m", "move candidate");
+    }
+    if (unattended) {
+      const checked = checkGates({ dir: evidence, run: runId, project: dir, gates });
+      expect(checked.ok, checked.refusals.join("\n")).toBe(outcome === "unattended-pass");
+      if (outcome === "unattended-missing")
+        expect(checked.decision?.reasons.map(({ code }) => code)).toContain("structured-obligation");
+      return;
+    }
+    const checked = ak(dir, "check", "--dir", evidence, "--run", runId);
+    expect(checked.code, checked.err).toBe(outcome === "passed" ? 0 : 1);
+    if (outcome !== "passed") expect(checked.err).toContain("structured-obligation");
+    if (outcome === "passed" || outcome === "failed") {
+      const demoRoot = process.env.AK_REVIEWER_DEMO_OUTPUT;
+      const destination = join(demoRoot ?? processScratch("ak-reviewer-evidence-"), outcome);
+      const args = ["check", "--dir", evidence, "--run", runId, "--reviewer-evidence", destination];
+      const exported =
+        demoRoot === undefined ? ak(dir, ...args) : nodeGate((demoGate ??= bundledGate()), dir, undefined, ...args);
+      expect(exported.code, exported.err).toBe(outcome === "passed" ? 0 : 1);
+      const bundle = parseObject(readFileSync(join(destination, "evidence.json"), "utf8"));
+      expect(bundle).toMatchObject({
+        schema_version: 1,
+        outcome: outcome === "passed" ? "allowed" : "refused",
+        executions: [{ state: outcome === "passed" ? "admitted" : "observed", status: outcome }],
+        criteria: [{ id: "AC-1", text: "The behavior is verified." }],
+      });
+      expect(bundle.scenarios).toMatchObject([
+        {
+          id: expect.stringMatching(/^scenario-execution-receipt-/),
+          criteria: ["AC-1"],
+          steps: [{ execution: expect.stringMatching(/^execution-receipt-/) }],
+        },
+      ]);
+      expect(readFileSync(join(destination, "index.html"), "utf8")).toContain("Machine-readable evidence");
+    }
+    expect(ticket.id).toBe("structured-ticket");
+  },
+  180_000,
+);
 
 function plantEnabled(cwd: string, ticket: JsonObject, runId: string) {
   const bound = attachKb(cwd, "on");

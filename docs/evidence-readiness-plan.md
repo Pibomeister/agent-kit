@@ -20,6 +20,34 @@ This provides the existing runner's filesystem and seat-lineage guarantees.
 Deployments whose candidate process can write that state need stronger isolation
 before they can treat those attestations as authenticated provenance.
 
+## Local reviewer package
+
+Run `ak lifecycle check --run <run-id> --reviewer-evidence <new-directory>`
+with the same `--dir` and `--project` flags used for the ship check. For a source
+checkout use `bun run ak lifecycle check` with those arguments. Open
+`index.html` or read `summary.md`. The normal ship exit status still applies to
+the exported decision. The package contains `evidence.json` and local native
+artifact downloads, each indexed by digest and byte size. Use a new destination
+for each export.
+
+To execute the passing and blocked examples from this repository on a Unix
+host with Bun, Node and Git, run these commands from the repository root.
+
+```sh
+mkdir -p .work/reviewer-demo
+AK_REVIEWER_DEMO_OUTPUT="$PWD/.work/reviewer-demo" bun test tests/lifecycle/behavior-policy.test.ts -t 'protected structured obligation refuses (passed|failed) unless admitted'
+```
+
+Open `.work/reviewer-demo/passed/index.html` and
+`.work/reviewer-demo/failed/index.html`. The fixture starts a protected AgentKit
+run, executes the named verification through the runner, and runs the packaged
+standalone gate against those records. Both reports contain the exact invoked
+gate as a `gate-entrypoint` artifact and the candidate's snapshot. The blocked
+case executes a command that exits zero and reports a failing required result.
+The fixture phase markers stand in for human review. Deployment, screenshots,
+and traces are unavailable in this CLI scenario. Export creates local files
+and publication has a separate lifecycle.
+
 1. Add a supervised command result adapter. A supervisor can require named
    outcomes in JSON stdout through lifecycle runner configuration. Record stdout
    as a native report, process exit in the receipt and normalized disposition
