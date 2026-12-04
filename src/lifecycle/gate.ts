@@ -1917,6 +1917,27 @@ function evidenceUnavailable(code: string, detail: string): UnavailableEvidence 
   };
 }
 
+function runnerReceiptAttestation(a: CheckArgs, receipt: NonNullable<ReturnType<typeof object>>) {
+  const seat = object(receipt.verifier_seat);
+  const ref = object(seat?.attestation);
+  if (seat?.isolation !== "runner-attested" || !nonempty(ref?.hash) || !/^sha256:[a-f0-9]{64}$/.test(ref.hash))
+    return undefined;
+  const path = resolve(dirname(a.dir), "attestations", `${ref.hash.slice(7)}.json`);
+  const attestation = readOutsideRepo(a.project, path, "structured verification attestation");
+  if (!attestation.ok || sha256Digest(attestation.bytes) !== ref.hash) return undefined;
+  const observed = object(attestation.value);
+  if (
+    observed?.schema !== "runner-verifier-attestation" ||
+    observed.id !== ref.id ||
+    observed.run_id !== a.run ||
+    observed.receipt_id !== receipt.id ||
+    observed.verifier_seat !== seat.id ||
+    observed.implementer_seat !== seat.implementer_seat
+  )
+    return undefined;
+  return { observed, digest: ref.hash, bytes: attestation.bytes };
+}
+
 function structuredReceiptPasses(
   a: CheckArgs,
   run: RunRecord,
@@ -1927,23 +1948,12 @@ function structuredReceiptPasses(
 ): boolean {
   const definition = check.structured_command;
   if (definition === undefined || receipt.kind !== "command" || receipt.status !== "passed") return false;
-  const seat = object(receipt.verifier_seat);
-  const ref = object(seat?.attestation);
-  if (seat?.isolation !== "runner-attested" || !nonempty(ref?.hash) || !/^sha256:[a-f0-9]{64}$/.test(ref.hash))
-    return false;
-  const path = resolve(dirname(a.dir), "attestations", `${ref.hash.slice(7)}.json`);
-  const attestation = readOutsideRepo(a.project, path, "structured verification attestation");
-  if (!attestation.ok || sha256Digest(attestation.bytes) !== ref.hash) return false;
-  const observed = object(attestation.value);
-  const report = object(observed?.structured_result);
+  const attestation = runnerReceiptAttestation(a, receipt);
+  if (attestation === undefined) return false;
+  const { observed } = attestation;
+  const report = object(observed.structured_result);
   if (
-    observed?.schema !== "runner-verifier-attestation" ||
-    observed.id !== ref.id ||
-    observed.run_id !== a.run ||
-    observed.receipt_id !== receipt.id ||
     observed.check !== check.id ||
-    observed.verifier_seat !== seat.id ||
-    observed.implementer_seat !== seat.implementer_seat ||
     observed.output_digest !== receipt.output_digest ||
     observed.exit_status !== 0 ||
     observed.started_at !== object(receipt.command)?.started_at ||
@@ -2609,6 +2619,7 @@ function exportReviewerEvidence(
       const provenance = object(receipt.verifier_seat)?.isolation;
       const disagreement = object(receipt.exit_disagreement)?.output_reports;
       const exitStatus = receipt.exit_status;
+      const attestation = runnerReceiptAttestation(a, receipt);
       return {
         check: nonempty(receipt.check) ? receipt.check : undefined,
         supports: strings(receipt.supports) ?? [],
@@ -2618,6 +2629,7 @@ function exportReviewerEvidence(
         provenance: nonempty(provenance) ? provenance : "unspecified",
         subject,
         artifacts,
+        attestation,
       };
     },
   });

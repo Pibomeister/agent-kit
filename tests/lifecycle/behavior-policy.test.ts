@@ -722,11 +722,20 @@ test.each([
             ]
           : [{ execution: execution?.id }],
       });
-      if (outcome === "paired-pass")
+      if (outcome === "paired-pass") {
         expect(bundle.review_ledger).toMatchObject({
           trust: "ledger-attested",
           closures: [{ basis: { kind: "source-rule" } }, { basis: { kind: "authorized-exception" } }],
         });
+        const attestation: unknown = Array.isArray(bundle.artifacts)
+          ? bundle.artifacts.find((entry) => asJsonObject(entry) && entry.kind === "runner-attestation")
+          : undefined;
+        const file = asJsonObject(attestation) ? textField(attestation.file) : undefined;
+        if (file === undefined) throw new Error("paired report has no runner attestation");
+        expect(parseObject(readFileSync(join(destination, file), "utf8"))).toMatchObject({
+          regression_baseline: { revision: regression?.baseline, exit_status: 0, outcome: { status: "passed" } },
+        });
+      }
       expect(readFileSync(join(destination, "index.html"), "utf8")).toContain("Machine-readable evidence");
     }
     if (outcome === "paired-stale") {

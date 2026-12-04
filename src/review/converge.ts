@@ -395,7 +395,6 @@ function applyEvidence(state: LedgerState, event: EvidenceEvent, open: OpenRound
     row.closure_basis = {
       kind: "executed-behavior",
       head: open.head,
-      seq: event.seq,
       evidence: item,
       trust: "ledger-attested",
     };

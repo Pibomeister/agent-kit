@@ -312,7 +312,7 @@ export interface Row {
   /** Closure answers in the open round. Emptied when a round opens. */
   votes: { seat: string; vote: Vote; basis?: EvidenceItem; seq?: number }[];
   closure_basis?:
-    | { kind: "executed-behavior"; head: string; seq: number; evidence: EvidenceItem; trust: "ledger-attested" }
+    | { kind: "executed-behavior"; head: string; evidence: EvidenceItem; trust: "ledger-attested" }
     | {
         kind: "source-rule";
         head: string;

@@ -153,6 +153,7 @@ interface ReceiptObservation {
   provenance?: string;
   subject?: Pick<Snapshot, "revision" | "diff_hash">;
   artifacts: { kind: string; digest: string; extension?: string }[];
+  attestation?: { digest: string; bytes: Buffer };
 }
 
 export interface ReviewerContext {
@@ -189,6 +190,7 @@ const EXTENSIONS = new Map([
   ["receipt", "json"],
   ["result", "json"],
   ["baseline-result", "json"],
+  ["runner-attestation", "json"],
   ["log", "log"],
   ["gate-entrypoint", "mjs"],
 ]);
@@ -239,6 +241,14 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
       });
       continue;
     }
+    const executionArtifacts = [
+      receiptArtifact,
+      ...receipt.artifacts.map(({ kind, digest: hash, extension }) =>
+        addArtifact(kind, hash, input.readArtifact(hash), extension),
+      ),
+    ];
+    if (receipt.attestation !== undefined)
+      executionArtifacts.push(addArtifact("runner-attestation", receipt.attestation.digest, receipt.attestation.bytes));
     executions.push({
       id,
       receipt: ref.id,
@@ -253,12 +263,7 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
       exit_status: receipt.exit_status,
       reason: receipt.reason,
       provenance: receipt.provenance,
-      artifacts: [
-        receiptArtifact,
-        ...receipt.artifacts.map(({ kind, digest: hash, extension }) =>
-          addArtifact(kind, hash, input.readArtifact(hash), extension),
-        ),
-      ],
+      artifacts: executionArtifacts,
     });
   }
   const limitations = [
@@ -329,7 +334,7 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
         id: `scenario-${id}`,
         check,
         criteria: supports,
-        closure_basis: state === "admitted" ? "executed-behavior" : undefined,
+        closure_basis: pair !== undefined && state === "admitted" ? "executed-behavior" : undefined,
         steps:
           pair === undefined
             ? [{ execution: id, artifacts: references }]
