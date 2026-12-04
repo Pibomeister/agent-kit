@@ -2551,6 +2551,7 @@ function exportReviewerEvidence(
   directory: string,
   context: ReviewerContext = { criteria: [] },
   ledgerPath?: string,
+  proofPath?: string,
 ): void {
   let reviewLedger: ReviewerEvidenceInput["reviewLedger"];
   if (ledgerPath !== undefined) {
@@ -2572,10 +2573,30 @@ function exportReviewerEvidence(
       }),
     };
   }
+  let formalPilot: ReviewerEvidenceInput["formalPilot"];
+  if (proofPath !== undefined) {
+    const loaded = readOutsideRepo(a.project, proofPath, "formal pilot record");
+    if (!loaded.ok) throw new Error(loaded.reason);
+    const proof = object(loaded.value);
+    if (
+      proof?.schema !== "agent-kit-admission-model-pilot" ||
+      proof.schema_version !== 1 ||
+      proof.scope !== "bounded model only" ||
+      (proof.completed !== true && proof.completed !== false)
+    )
+      throw new Error("formal pilot record does not match the version 1 envelope");
+    const agreement = object(proof.implementation_replay)?.matches_model;
+    formalPilot = {
+      bytes: loaded.bytes,
+      completed: proof.completed,
+      implementationMatches: agreement === true || agreement === false ? agreement : undefined,
+    };
+  }
   writeReviewerEvidence(directory, {
     ...context,
     decision,
     reviewLedger,
+    formalPilot,
     entrypoint: process.argv[1],
     readArtifact: (hash) => {
       const path = artifactPath(a.dir, a.run, hash);
@@ -3420,7 +3441,7 @@ export const LIFECYCLE_USAGE = [
   "",
   "  ak lifecycle open --ticket <file> [--binding <file>] [--project-record <file>] [--dir <dir>] [--project <dir>]",
   "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
-  "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--reviewer-ledger <file>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
+  "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--reviewer-ledger <file>] [--reviewer-proof <file>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle bypass grant --task <id> --by <who> --reason <why> --out <file> --project <dir> --worktree <dir> [--hours <n>]",
   "  ak lifecycle bypass check --grant <file> --task <id> [--phase <phase>] [--run <id>] [--project <dir>]",
   "  ak lifecycle publish-scan --repo <owner/name> [--visibility <v>] [--title <text>] [--body-file <file>] [--commits <range>] [--markers <file>] [--project <dir>]",
@@ -3515,6 +3536,7 @@ const FLAGS: Record<string, readonly string[]> = {
     "evidence",
     "reviewer-evidence",
     "reviewer-ledger",
+    "reviewer-proof",
     "gates",
     "run",
     "dir",
@@ -4646,12 +4668,14 @@ export function main(
       try {
         const destination = resolve(cwd, reviewerDirectory);
         const ledger = str("reviewer-ledger");
+        const proof = str("reviewer-proof");
         exportReviewerEvidence(
           checks,
           result.decision,
           destination,
           result.reviewerContext,
           ledger === undefined ? undefined : resolve(cwd, ledger),
+          proof === undefined ? undefined : resolve(cwd, proof),
         );
         io.err(`Reviewer report: ${join(destination, "index.html")}`);
       } catch (error) {

@@ -5,6 +5,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -531,6 +532,10 @@ test.each([
   "paired-wrong-baseline",
   "paired-stale",
   "paired-untrusted",
+  "paired-duplicate",
+  "paired-wrong-check",
+  "paired-cancelled",
+  "paired-policy-proposal",
   "unattended-paired-pass",
 ] as const)(
   "protected structured obligation refuses %s unless admitted",
@@ -540,6 +545,7 @@ test.each([
     const allowed =
       outcome === "passed" ||
       outcome === "paired-pass" ||
+      outcome === "paired-duplicate" ||
       outcome === "unattended-pass" ||
       outcome === "unattended-paired-pass";
     const requiredResults = paired ? ["setup", "reproduction", "neighbor"] : ["smoke"];
@@ -585,6 +591,11 @@ test.each([
     git(dir, "commit", "-m", "accept structured check fixture");
     const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound);
     const { evidence, runId, privateDir } = started;
+    if (outcome === "paired-policy-proposal") {
+      writeFileSync(join(dir, "ak.kb.yaml"), "");
+      git(dir, "add", "ak.kb.yaml");
+      git(dir, "commit", "-m", "propose removing policy attachment");
+    }
     const unattended = outcome.startsWith("unattended");
     const policy = unattended
       ? { name: "unattended" as const, source: "environment" as const, supervisor: "firstmate" }
@@ -607,7 +618,8 @@ test.each([
       });
       expect(record.ok).toBe(true);
     }
-    if (outcome !== "missing" && outcome !== "unattended-missing") {
+    let candidateExit: number | undefined;
+    if (outcome !== "missing" && outcome !== "unattended-missing" && outcome !== "paired-policy-proposal") {
       const verification = await runLifecycleVerify({
         stateDir: privateDir,
         workerRoot: dir,
@@ -624,48 +636,88 @@ test.each([
         },
         env: process.env,
         spawn: async (command, cwd, env) => {
+          if (outcome === "paired-cancelled") throw new Error("fixture cancellation");
           const executed = Bun.spawnSync(command, { cwd, env });
           return { exitCode: executed.exitCode, stdout: executed.stdout, stderr: executed.stderr };
         },
+      }).catch((error) => {
+        if (outcome !== "paired-cancelled" || !(error instanceof Error) || error.message !== "fixture cancellation")
+          throw error;
+        return undefined;
       });
-      if (outcome === "untrusted" || outcome === "paired-untrusted") unlinkSync(verification.attestation.path);
-      if (outcome === "wrong-policy" || outcome === "paired-wrong-baseline") {
-        const observed = parseObject(readFileSync(verification.attestation.path, "utf8"));
-        if (outcome === "wrong-policy") observed.behavior_binding = HASH;
-        else {
-          const baseline = asJsonObject(observed.regression_baseline) ? observed.regression_baseline : {};
-          observed.regression_baseline = { ...baseline, revision: verification.source_revision.revision };
+      if (verification !== undefined) {
+        candidateExit = verification.exit_status;
+        if (outcome === "paired-duplicate") {
+          const id = verification.receipt.id;
+          const path = join(privateDir, "lifecycle-verify", runId, id, `${id}.json`);
+          const previous = readRecords(evidence, runId, "verify").at(-1)?.evidence;
+          const duplicated = recordGate({ dir: evidence, run: runId, gate: "verify", project: dir, receipts: [path] });
+          expect(duplicated.ok).toBe(true);
+          expect(readRecords(evidence, runId, "verify").at(-1)?.evidence).toEqual(previous);
         }
-        const bytes = JSON.stringify(observed);
-        const digest = createHash("sha256").update(bytes).digest("hex");
-        writeFileSync(join(privateDir, "attestations", `${digest}.json`), bytes);
-        const id = verification.receipt.id;
-        const path = join(privateDir, "lifecycle-verify", runId, id, `${id}.json`);
-        const doc = parseObject(readFileSync(path, "utf8"));
-        const seat = asJsonObject(doc.verifier_seat) ? doc.verifier_seat : {};
-        writeJson(path, {
-          ...doc,
-          verifier_seat: { ...seat, attestation: { id: verification.attestation.id, hash: `sha256:${digest}` } },
-        });
-        expect(recordGate({ dir: evidence, run: runId, gate: "verify", project: dir, receipts: [path] }).ok).toBe(true);
+        if (outcome === "untrusted" || outcome === "paired-untrusted") unlinkSync(verification.attestation.path);
+        if (outcome === "wrong-policy" || outcome === "paired-wrong-baseline" || outcome === "paired-wrong-check") {
+          const observed = parseObject(readFileSync(verification.attestation.path, "utf8"));
+          if (outcome === "wrong-policy") observed.behavior_binding = HASH;
+          else if (outcome === "paired-wrong-check") observed.check_definition = HASH;
+          else {
+            const baseline = asJsonObject(observed.regression_baseline) ? observed.regression_baseline : {};
+            observed.regression_baseline = { ...baseline, revision: verification.source_revision.revision };
+          }
+          const bytes = JSON.stringify(observed);
+          const digest = createHash("sha256").update(bytes).digest("hex");
+          writeFileSync(join(privateDir, "attestations", `${digest}.json`), bytes);
+          const id = verification.receipt.id;
+          const path = join(privateDir, "lifecycle-verify", runId, id, `${id}.json`);
+          const doc = parseObject(readFileSync(path, "utf8"));
+          const seat = asJsonObject(doc.verifier_seat) ? doc.verifier_seat : {};
+          writeJson(path, {
+            ...doc,
+            verifier_seat: { ...seat, attestation: { id: verification.attestation.id, hash: `sha256:${digest}` } },
+          });
+          expect(recordGate({ dir: evidence, run: runId, gate: "verify", project: dir, receipts: [path] }).ok).toBe(
+            true,
+          );
+        }
+        if (outcome === "stale" || outcome === "paired-stale")
+          git(dir, "commit", "--allow-empty", "-m", "move candidate");
       }
-      if (outcome === "stale" || outcome === "paired-stale")
-        git(dir, "commit", "--allow-empty", "-m", "move candidate");
     }
     if (unattended) {
       const checked = checkGates({ dir: evidence, run: runId, project: dir, gates });
       expect(checked.ok, checked.refusals.join("\n")).toBe(allowed);
       if (outcome === "unattended-missing")
         expect(checked.decision?.reasons.map(({ code }) => code)).toContain("structured-obligation");
+      const replay = process.env.AK_ADMISSION_REPLAY_OUTPUT;
+      if (replay !== undefined)
+        appendFileSync(
+          replay,
+          `${JSON.stringify({ fixture: outcome, ship_allowed: checked.ok, candidate_exit: candidateExit, path: "unattended" })}\n`,
+        );
       return;
     }
     const checked = ak(dir, "check", "--dir", evidence, "--run", runId);
     expect(checked.code, checked.err).toBe(allowed ? 0 : 1);
     if (!allowed) expect(checked.err).toContain("structured-obligation");
+    const replay = process.env.AK_ADMISSION_REPLAY_OUTPUT;
+    if (replay !== undefined) {
+      let preflightAllowed: boolean | undefined;
+      if (outcome === "paired-pass" || outcome === "paired-setup-fail") {
+        const preflight = ak(dir, "record", "--dir", evidence, "--run", runId, "--gate", "ship-preflight");
+        preflightAllowed = preflight.code === 0;
+        expect(preflightAllowed, preflight.err).toBe(allowed);
+      }
+      appendFileSync(
+        replay,
+        `${JSON.stringify({ fixture: outcome, ship_allowed: checked.code === 0, candidate_exit: candidateExit, preflight_allowed: preflightAllowed, path: "interactive" })}\n`,
+      );
+    }
     if (outcome === "passed" || outcome === "failed" || outcome === "paired-pass" || outcome === "paired-setup-fail") {
       const demoRoot = process.env.AK_REVIEWER_DEMO_OUTPUT;
       const destination = join(demoRoot ?? processScratch("ak-reviewer-evidence-"), outcome);
       const args = ["check", "--dir", evidence, "--run", runId, "--reviewer-evidence", destination];
+      const proofPath = process.env.AK_ADMISSION_PROOF;
+      if (proofPath !== undefined) args.push("--reviewer-proof", proofPath);
       if (outcome === "paired-pass") {
         const ledger = new Script();
         ledger.open(1).verdict();
@@ -701,6 +753,12 @@ test.each([
         demoRoot === undefined ? ak(dir, ...args) : nodeGate((demoGate ??= bundledGate()), dir, undefined, ...args);
       expect(exported.code, exported.err).toBe(allowed ? 0 : 1);
       const bundle = parseObject(readFileSync(join(destination, "evidence.json"), "utf8"));
+      if (proofPath !== undefined)
+        expect(bundle.formal_pilot).toMatchObject({
+          scope: "bounded model only",
+          completed: true,
+          implementation_matches: true,
+        });
       expect(bundle).toMatchObject({
         schema_version: 1,
         outcome: allowed ? "allowed" : "refused",

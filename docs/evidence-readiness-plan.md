@@ -142,3 +142,37 @@ Retain checker completion, bounds, tool version, assumptions, negative-control
 counterexamples, and trace correspondence. The pilot covers the eligibility
 predicate. The runner's filesystem isolation and an oracle's correctness remain
 assumptions to test separately.
+
+Run the pilot from the repository root in a Unix environment with Python 3,
+Bun, Node, Git, and repository dependencies installed.
+
+```sh
+mkdir -p .work
+sh tools/evidence/admission_pilot.sh .work/admission-pilot-run
+```
+
+The script writes `model.json` with the full bounded search result, reachability
+witnesses, and each deliberate mutation's counterexample. It then runs the
+production fixtures and writes `proof.json` with separate model and implementation
+outcomes, replay traces, and source and toolchain identities. It exports a
+passing and a blocked reviewer package under `reviewer/`. The passing package
+includes a native copy of the supplied proof record and its digest.
+
+The checker uses exhaustive breadth-first search with the Python standard
+library. This keeps the checker reproducible without installing Java or a
+separate solver. Completion covers every reachable state in the stated finite
+model. It does not cover unmodeled concurrency, filesystem isolation, oracle
+correctness, or arbitrary candidate revisions. The model's round cap and late
+delivery across rounds have no corresponding production fixture in this pilot.
+The cancellation fixture injects a failure at the runner spawn boundary.
+
+The initial corpus compares the actual gate with a counterfactual
+candidate-exit-zero rule on the same recorded attempts. Where no candidate ran,
+the control is inconclusive. This is a deterministic fixture comparison
+against model expectations. Estimates for a broader cohort remain open.
+
+To include a completed record in a separate export, add
+`--reviewer-proof /absolute/path/to/proof.json` to `ak lifecycle check
+--reviewer-evidence <new-directory>`. Keep the record outside the candidate
+repository. The export validates its envelope and labels the caller-supplied
+record as bounded model evidence. The formal record has no role in ship admission.

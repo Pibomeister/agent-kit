@@ -41,6 +41,7 @@ interface ReviewSummary {
   artifacts: ReviewArtifact[];
   limitations: string[];
   review_ledger?: { closures: { finding: string; basis: NonNullable<Row["closure_basis"]> }[] };
+  formal_pilot?: { completed: boolean; scope: string; implementation_matches?: boolean };
   evidence_changes?: {
     stale_attempts: NonNullable<ReviewerContext["staleAttempts"]>;
     refused_references: { receipt: string; code: string; detail: string }[];
@@ -55,6 +56,23 @@ const markdownText = (value: string): string =>
 
 export function renderReviewerEvidence(bundle: ReviewSummary) {
   const sections = [
+    {
+      heading: "Formal pilot",
+      lines:
+        bundle.formal_pilot === undefined
+          ? []
+          : [
+              `Supplied checker completion: ${bundle.formal_pilot.completed ? "complete" : "incomplete"}`,
+              `Recorded production replay: ${
+                bundle.formal_pilot.implementation_matches === undefined
+                  ? "unavailable"
+                  : bundle.formal_pilot.implementation_matches
+                    ? "matches model fixtures"
+                    : "differs from model fixtures"
+              }`,
+              bundle.formal_pilot.scope,
+            ],
+    },
     {
       heading: "Subject",
       lines: [
@@ -176,6 +194,7 @@ export interface ReviewerEvidenceInput extends ReviewerContext {
   readArtifact: (digest: string) => Buffer | undefined;
   describeReceipt: (ref: ArtifactRef) => ReceiptObservation | undefined;
   entrypoint?: string;
+  formalPilot?: { bytes: Buffer; completed: boolean; implementationMatches?: boolean };
   reviewLedger?: {
     sha256: string;
     bytes: Buffer;
@@ -187,6 +206,7 @@ const digest = (bytes: Buffer): string => `sha256:${createHash("sha256").update(
 const EXTENSIONS = new Map([
   ["ticket", "json"],
   ["review-ledger", "jsonl"],
+  ["formal-pilot", "json"],
   ["receipt", "json"],
   ["result", "json"],
   ["baseline-result", "json"],
@@ -270,6 +290,19 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
     "Lifecycle attestations depend on supervisor control of runner state. Content hashes identify bytes.",
     "This bundle describes the local ship decision. Deployment, publication and uncaptured artifacts are unavailable.",
   ];
+  let formalPilot: (NonNullable<ReviewSummary["formal_pilot"]> & { artifact: string }) | undefined;
+  if (input.formalPilot !== undefined) {
+    const { bytes, completed, implementationMatches } = input.formalPilot;
+    formalPilot = {
+      completed,
+      scope: "bounded model only",
+      implementation_matches: implementationMatches,
+      artifact: addArtifact("formal-pilot", digest(bytes), bytes),
+    };
+    limitations.push(
+      "The supplied formal pilot is contextual evidence. It neither proves the implementation nor changes ship eligibility.",
+    );
+  }
   const reviewLedger = input.reviewLedger;
   const ledgerArtifact =
     reviewLedger === undefined ? undefined : addArtifact("review-ledger", reviewLedger.sha256, reviewLedger.bytes);
@@ -315,6 +348,7 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
     },
     lifecycle_policy: decision.policy?.name ?? "interactive",
     trust: decision.trust,
+    formal_pilot: formalPilot,
     review_ledger:
       reviewLedger === undefined
         ? undefined
