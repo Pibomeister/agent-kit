@@ -181,6 +181,7 @@ export interface ClosureEvent extends Line {
   seat: string;
   vote: Vote;
   location?: string;
+  basis?: EvidenceItem;
 }
 
 export interface FollowupEvent extends Line {
@@ -200,6 +201,7 @@ export interface OwnerEvent extends Line {
   order: string;
   id: string;
   status: "closed" | "deferred" | "dropped";
+  exception?: { head: string; sha256: string; reason: string };
 }
 
 export interface ExtensionEvent extends Line {
@@ -308,7 +310,24 @@ export interface Row {
   claim: DisputeClaim | null;
   reopened: number;
   /** Closure answers in the open round. Emptied when a round opens. */
-  votes: { seat: string; vote: Vote }[];
+  votes: { seat: string; vote: Vote; basis?: EvidenceItem; seq?: number }[];
+  closure_basis?:
+    | { kind: "executed-behavior"; head: string; seq: number; evidence: EvidenceItem; trust: "ledger-attested" }
+    | {
+        kind: "source-rule";
+        head: string;
+        rule: string | null;
+        seats: { seat: string; seq: number; evidence: EvidenceItem }[];
+      }
+    | {
+        kind: "authorized-exception";
+        head: string;
+        seq: number;
+        order: string;
+        sha256: string;
+        reason: string;
+        trust: "ledger-attested";
+      };
 }
 
 export interface OpenRound {

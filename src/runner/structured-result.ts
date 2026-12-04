@@ -23,7 +23,12 @@ export interface StructuredOutcome {
 }
 
 /** Parse candidate stdout independently from the runner's process metadata. */
-export function structuredOutcome(stdout: Buffer, exitCode: number, required: readonly string[]): StructuredOutcome {
+export function structuredOutcome(
+  stdout: Buffer,
+  exitCode: number,
+  required: readonly string[],
+  expectedFailure?: string,
+): StructuredOutcome {
   if (exitCode < 0) return { status: "inconclusive", reason: "process did not exit normally" };
   if (exitCode !== 0) return { status: "failed" };
   let report: unknown;
@@ -38,9 +43,14 @@ export function structuredOutcome(stdout: Buffer, exitCode: number, required: re
     if (outcomes.has(item.id)) return { status: "inconclusive", reason: "duplicate named outcome" };
     outcomes.set(item.id, item.status);
   }
-  if (required.some((id) => outcomes.get(id) === "failed"))
+  if (required.some((id) => id !== expectedFailure && outcomes.get(id) === "failed"))
     return { status: "failed", reason: "a required named outcome reports failure" };
-  if (required.length === 0 || required.some((id) => outcomes.get(id) !== "passed"))
+  if (
+    expectedFailure !== undefined &&
+    (!required.includes(expectedFailure) || outcomes.get(expectedFailure) !== "failed")
+  )
+    return { status: "inconclusive", reason: "the expected baseline reproduction did not fail" };
+  if (required.length === 0 || required.some((id) => id !== expectedFailure && outcomes.get(id) !== "passed"))
     return { status: "inconclusive", reason: "required named outcomes are missing or skipped" };
   return { status: "passed" };
 }

@@ -49,6 +49,48 @@ The fixture phase markers stand in for human review. Deployment, screenshots,
 and traces are unavailable in this CLI scenario. Export creates local files
 and publication has a separate lifecycle.
 
+## Paired regression witness
+
+For a protected structured command, add a `regression` object with an exact
+`baseline` commit and the three distinct outcome IDs `setup`, `reproduction`,
+and `neighbor`. Include all three IDs in `required_results`. The baseline
+must be a strict ancestor of the committed candidate. Use the absolute path to
+a supervisor-controlled interpreter outside the repository with `-e` and the
+inline oracle. The runner uses the same frozen argument vector in fresh exports
+of both commits. The oracle should import the application, confirm prerequisite
+setup, assert the regression, and assert a neighboring valid behavior. It
+should report a behavioral failure only after successful setup and execution.
+
+The baseline needs exit zero, a failed reproduction, and passing setup and
+neighbor outcomes. The candidate needs exit zero and all required outcomes
+passing. The ship check recomputes both verdicts from digest-bound reports.
+Candidate code still runs under the runner's existing trust boundary, so the
+supervisor owns interpreter integrity and must keep the oracle and its result
+collection outside candidate control. An external source file masquerading as
+the oracle is outside this slice's inline-program contract.
+
+The ledger can record a source or rule closure by attaching a current-head
+`reading` evidence item as `basis` on an addressed closure vote. An existing
+owner order can record an `exception` with the closed review head, order digest,
+and rationale. The ledger includes the event sequence and cited references in
+its closure projection. Order authenticity depends on the ledger writer's
+existing authority. Supply a supervisor-held ledger with `--reviewer-ledger`
+when exporting an exact clean candidate. The pack retains the ledger and its
+closure bases alongside the ship result. A ledger cannot discharge a paired
+behavior obligation. The report also lists receipt references from earlier
+snapshots without counting them at the current head.
+
+```sh
+mkdir -p .work/paired-regression-demo
+AK_REVIEWER_DEMO_OUTPUT="$PWD/.work/paired-regression-demo" bun test tests/lifecycle/behavior-policy.test.ts -t paired
+```
+
+Open `.work/paired-regression-demo/paired-pass/index.html` and
+`.work/paired-regression-demo/paired-setup-fail/index.html`. The first contains
+an admitted baseline failure, a passing candidate, and example ledger closure
+records. The second preserves the baseline's invalid setup alongside the
+passing candidate and refused ship decision.
+
 1. Add a supervised command result adapter. A supervisor can require named
    outcomes in JSON stdout through lifecycle runner configuration. Record stdout
    as a native report, process exit in the receipt and normalized disposition
@@ -79,3 +121,24 @@ and publication has a separate lifecycle.
    matched inputs and independent ground truth. Compare false accepts, false
    blocks, inconclusive rates and execution cost between existing and enforcing
    paths.
+
+### Formal pilot scope
+
+Model one run with two candidate revisions, two policy and check identities,
+one pinned baseline, and a two-round cap. Use a bounded checker to enumerate
+policy acceptance, receipt arrival, duplicate delivery, candidate advancement,
+and round exhaustion. Compare each checked trace with the concrete predicate
+and paired runner fixtures on this branch.
+
+| Property | Negative control |
+| --- | --- |
+| accepted-policy-fixed | Replace the accepted policy with the candidate's policy on resume |
+| exact-paired-subjects | Admit a baseline receipt from a different pin or reuse a prior candidate result |
+| conclusive-pair | Treat a prerequisite skip, failed setup, or missing result as the expected regression |
+| delivery-idempotent | Let a duplicate or late result replace an admitted current result |
+| round-cap-stops | Permit another automated admission attempt after the cap |
+
+Retain checker completion, bounds, tool version, assumptions, negative-control
+counterexamples, and trace correspondence. The pilot covers the eligibility
+predicate. The runner's filesystem isolation and an oracle's correctness remain
+assumptions to test separately.

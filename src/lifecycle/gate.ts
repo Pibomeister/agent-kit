@@ -65,7 +65,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
 import { structuredOutcome } from "../runner/structured-result.ts";
-import { writeReviewerEvidence, type ReviewerContext } from "./reviewer-evidence.ts";
+import { writeReviewerEvidence, type ReviewerContext, type ReviewerEvidenceInput } from "./reviewer-evidence.ts";
+import { readLedger } from "../review/ledger.ts";
+import { fold } from "../review/converge.ts";
+import { DEFAULT_POLICY } from "../review/types.ts";
 import {
   gitEnv,
   isolatedGitArgv,
@@ -1961,9 +1964,38 @@ function structuredReceiptPasses(
   const resultPath = artifactPath(a.dir, a.run, report.digest);
   if (resultPath === undefined || !existsSync(resultPath)) return false;
   const bytes = readFileSync(resultPath);
+  if (
+    sha256Digest(bytes) !== report.digest ||
+    structuredOutcome(bytes, 0, definition.required_results).status !== "passed"
+  )
+    return false;
+  const pair = definition.regression;
+  if (pair === undefined) return true;
+  const runtime = outsideRepo(a.project, definition.argv[0] ?? "", "regression runtime");
+  const baseline = object(observed.regression_baseline);
+  if (
+    !runtime.ok ||
+    baseline?.revision !== pair.baseline ||
+    pair.baseline === head.revision ||
+    !isAncestor(a.project, pair.baseline, head.revision) ||
+    baseline.exit_status !== 0 ||
+    object(baseline.outcome)?.status !== "passed" ||
+    !nonempty(baseline.report_digest) ||
+    !nonempty(baseline.output_digest)
+  )
+    return false;
+  const artifacts = Array.isArray(receipt.artifacts) ? receipt.artifacts.map(object) : [];
+  if (
+    !artifacts.some((item) => item?.path === "baseline-result.json" && item.digest === baseline.report_digest) ||
+    !artifacts.some((item) => item?.path === "baseline-output.log" && item.digest === baseline.output_digest)
+  )
+    return false;
+  const baselinePath = artifactPath(a.dir, a.run, baseline.report_digest);
+  if (baselinePath === undefined || !existsSync(baselinePath)) return false;
+  const baselineBytes = readFileSync(baselinePath);
   return (
-    sha256Digest(bytes) === report.digest &&
-    structuredOutcome(bytes, 0, definition.required_results).status === "passed"
+    sha256Digest(baselineBytes) === baseline.report_digest &&
+    structuredOutcome(baselineBytes, 0, definition.required_results, pair.reproduction).status === "passed"
   );
 }
 
@@ -2347,7 +2379,10 @@ function evaluateEvidence(
       if (matches.length === 0)
         reasons.push({
           code: "structured-obligation",
-          detail: `check ${check.id} has no admitted structured result for ${check.supports.join(", ")}`,
+          detail:
+            check.structured_command?.regression === undefined
+              ? `check ${check.id} has no admitted structured result for ${check.supports.join(", ")}`
+              : `check ${check.id} has no admitted paired regression witness for ${check.supports.join(", ")}`,
         });
     }
   }
@@ -2393,9 +2428,16 @@ function evaluateEvidence(
               definition: artifactHash(check),
               criteria: check.supports,
               required_results: check.structured_command.required_results,
+              regression: check.structured_command.regression,
             },
           ],
     ),
+    staleAttempts: readRecords(a.dir, a.run, "verify").flatMap((record) => {
+      if (same(head, record.snapshot) || (record.evidence?.length ?? 0) === 0) return [];
+      return [
+        { revision: record.snapshot.revision, diff_hash: record.snapshot.diff_hash, receipts: record.evidence ?? [] },
+      ];
+    }),
   };
   return { outcome: reasons.length === 0 ? "allowed" : "refused", reasons, refs, admitted, reviewerContext };
 }
@@ -2498,10 +2540,32 @@ function exportReviewerEvidence(
   decision: DecisionRecord,
   directory: string,
   context: ReviewerContext = { criteria: [] },
+  ledgerPath?: string,
 ): void {
+  let reviewLedger: ReviewerEvidenceInput["reviewLedger"];
+  if (ledgerPath !== undefined) {
+    const placed = outsideRepo(a.project, ledgerPath, "review ledger");
+    if (!placed.ok) throw new Error(placed.reason);
+    const ledger = readLedger(placed.real);
+    const bytes = readFileSync(placed.real);
+    const state = fold(ledger.events, DEFAULT_POLICY);
+    if (ledger.torn > 0 || ledger.unterminated || sha256Digest(bytes) !== ledger.sha256 || state.problems.length > 0)
+      throw new Error("review ledger is incomplete, invalid or changed while being read");
+    if (state.open !== null || state.covered_head !== decision.head.revision || decision.head.diff_hash !== EMPTY_DIFF)
+      throw new Error("review ledger does not cover the exact clean candidate");
+    reviewLedger = {
+      sha256: ledger.sha256,
+      bytes,
+      closures: state.rows.flatMap((row) => {
+        const basis = row.closure_basis;
+        return basis?.head === decision.head.revision ? [{ finding: row.id, basis }] : [];
+      }),
+    };
+  }
   writeReviewerEvidence(directory, {
     ...context,
     decision,
+    reviewLedger,
     entrypoint: process.argv[1],
     readArtifact: (hash) => {
       const path = artifactPath(a.dir, a.run, hash);
@@ -2526,7 +2590,16 @@ function exportReviewerEvidence(
         return [
           {
             digest: artifact.digest,
-            kind: artifact.path === "result.json" ? "result" : nonempty(artifact.kind) ? artifact.kind : "artifact",
+            kind:
+              artifact.path === "baseline-result.json"
+                ? "baseline-result"
+                : artifact.path === "baseline-output.log"
+                  ? "baseline-log"
+                  : artifact.path === "result.json"
+                    ? "result"
+                    : nonempty(artifact.kind)
+                      ? artifact.kind
+                      : "artifact",
             extension: nonempty(artifact.path) ? /\.([a-z0-9]+)$/i.exec(artifact.path)?.[1]?.toLowerCase() : undefined,
           },
         ];
@@ -3335,7 +3408,7 @@ export const LIFECYCLE_USAGE = [
   "",
   "  ak lifecycle open --ticket <file> [--binding <file>] [--project-record <file>] [--dir <dir>] [--project <dir>]",
   "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
-  "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
+  "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--reviewer-ledger <file>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle bypass grant --task <id> --by <who> --reason <why> --out <file> --project <dir> --worktree <dir> [--hours <n>]",
   "  ak lifecycle bypass check --grant <file> --task <id> [--phase <phase>] [--run <id>] [--project <dir>]",
   "  ak lifecycle publish-scan --repo <owner/name> [--visibility <v>] [--title <text>] [--body-file <file>] [--commits <range>] [--markers <file>] [--project <dir>]",
@@ -3429,6 +3502,7 @@ const FLAGS: Record<string, readonly string[]> = {
   check: [
     "evidence",
     "reviewer-evidence",
+    "reviewer-ledger",
     "gates",
     "run",
     "dir",
@@ -4559,7 +4633,14 @@ export function main(
       }
       try {
         const destination = resolve(cwd, reviewerDirectory);
-        exportReviewerEvidence(checks, result.decision, destination, result.reviewerContext);
+        const ledger = str("reviewer-ledger");
+        exportReviewerEvidence(
+          checks,
+          result.decision,
+          destination,
+          result.reviewerContext,
+          ledger === undefined ? undefined : resolve(cwd, ledger),
+        );
         io.err(`Reviewer report: ${join(destination, "index.html")}`);
       } catch (error) {
         io.err(`ak lifecycle check: reviewer export failed: ${String(error)}`);

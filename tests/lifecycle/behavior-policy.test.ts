@@ -51,6 +51,7 @@ import { artifactHash, canonicalJson } from "../../src/util/hash.ts";
 import { FIXED_NOW, makeBundle, makeDir, makeHome } from "../firstmate/fixture.ts";
 import { makeTree } from "../helpers/tree.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
+import { Script, digest as reviewDigest, head } from "../review/script.ts";
 
 setDefaultTimeout(60_000);
 
@@ -522,26 +523,69 @@ test.each([
   "wrong-policy",
   "unattended-pass",
   "unattended-missing",
+  "paired-pass",
+  "paired-setup-fail",
+  "paired-import-fail",
+  "paired-skipped",
+  "paired-neighbor-fail",
+  "paired-wrong-baseline",
+  "paired-stale",
+  "paired-untrusted",
+  "unattended-paired-pass",
 ] as const)(
   "protected structured obligation refuses %s unless admitted",
   async (outcome) => {
     const dir = repo();
+    const paired = outcome.includes("paired");
+    const allowed =
+      outcome === "passed" ||
+      outcome === "paired-pass" ||
+      outcome === "unattended-pass" ||
+      outcome === "unattended-paired-pass";
+    const requiredResults = paired ? ["setup", "reproduction", "neighbor"] : ["smoke"];
+    let regression: JsonObject | undefined;
+    if (paired) {
+      const seed =
+        outcome === "paired-import-fail"
+          ? "export const missing = true;\n"
+          : outcome === "paired-neighbor-fail"
+            ? "export const a = 1, neighbor = (value) => value - 1;\n"
+            : "export const a = 1, neighbor = (value) => value + 1;\n";
+      writeFileSync(join(dir, "src/a.js"), seed);
+      git(dir, "add", "src/a.js");
+      git(dir, "commit", "-m", "paired baseline");
+      regression = {
+        baseline: git(dir, "rev-parse", "HEAD"),
+        setup: "setup",
+        reproduction: "reproduction",
+        neighbor: "neighbor",
+      };
+      writeFileSync(join(dir, "src/a.js"), "export const a = 2, neighbor = (value) => value + 1;\n");
+    }
     if (outcome === "failed") writeFileSync(join(dir, "src/a.js"), "export const a = 1;\n");
     const disposition = outcome === "skipped" ? '"skipped"' : 'a === 2 ? "passed" : "failed"';
-    const argv = [
-      process.execPath,
-      "-e",
-      `import { a } from "./src/a.js"; console.log(JSON.stringify([{ id: "smoke", status: ${disposition} }]));`,
-    ];
+    const setup = outcome === "paired-setup-fail" ? 'a === 1 ? "failed" : "passed"' : '"passed"';
+    const reproduction = outcome === "paired-skipped" ? 'a === 1 ? "skipped" : "passed"' : disposition;
+    const script = paired
+      ? `import { a, neighbor } from "./src/a.js";
+        console.log(JSON.stringify([
+          { id: "setup", status: ${setup} },
+          { id: "reproduction", status: ${reproduction} },
+          { id: "neighbor", status: neighbor(4) === 5 ? "passed" : "failed" },
+        ]));`
+      : `import { a } from "./src/a.js"; console.log(JSON.stringify([{ id: "smoke", status: ${disposition} }]));`;
+    const argv = [process.execPath, "-e", script];
+    const structuredCommand: JsonObject = { argv, required_results: requiredResults };
+    if (regression !== undefined) structuredCommand.regression = regression;
     const ticket = behaviorTicket(dir, "structured-ticket", "implementation", {
-      structured_command: { argv, required_results: ["smoke"] },
+      structured_command: structuredCommand,
     });
     const bound = attachKb(dir, "on");
     git(dir, "add", ".");
     git(dir, "commit", "-m", "accept structured check fixture");
     const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound);
     const { evidence, runId, privateDir } = started;
-    const unattended = outcome === "unattended-pass" || outcome === "unattended-missing";
+    const unattended = outcome.startsWith("unattended");
     const policy = unattended
       ? { name: "unattended" as const, source: "environment" as const, supervisor: "firstmate" }
       : undefined;
@@ -576,7 +620,7 @@ test.each([
           implementer_seat: "implementer-1",
           excluded_lineage: ["implementer-1"],
           environment: { id: "test", secrets_policy: "none" },
-          checks: { "project-check": { argv, supports: ["AC-1"], required_results: ["smoke"] } },
+          checks: { "project-check": { argv, supports: ["AC-1"], required_results: requiredResults } },
         },
         env: process.env,
         spawn: async (command, cwd, env) => {
@@ -584,10 +628,15 @@ test.each([
           return { exitCode: executed.exitCode, stdout: executed.stdout, stderr: executed.stderr };
         },
       });
-      if (outcome === "untrusted") unlinkSync(verification.attestation.path);
-      if (outcome === "wrong-policy") {
+      if (outcome === "untrusted" || outcome === "paired-untrusted") unlinkSync(verification.attestation.path);
+      if (outcome === "wrong-policy" || outcome === "paired-wrong-baseline") {
         const observed = parseObject(readFileSync(verification.attestation.path, "utf8"));
-        const bytes = JSON.stringify({ ...observed, behavior_binding: HASH });
+        if (outcome === "wrong-policy") observed.behavior_binding = HASH;
+        else {
+          const baseline = asJsonObject(observed.regression_baseline) ? observed.regression_baseline : {};
+          observed.regression_baseline = { ...baseline, revision: verification.source_revision.revision };
+        }
+        const bytes = JSON.stringify(observed);
         const digest = createHash("sha256").update(bytes).digest("hex");
         writeFileSync(join(privateDir, "attestations", `${digest}.json`), bytes);
         const id = verification.receipt.id;
@@ -600,30 +649,62 @@ test.each([
         });
         expect(recordGate({ dir: evidence, run: runId, gate: "verify", project: dir, receipts: [path] }).ok).toBe(true);
       }
-      if (outcome === "stale") git(dir, "commit", "--allow-empty", "-m", "move candidate");
+      if (outcome === "stale" || outcome === "paired-stale")
+        git(dir, "commit", "--allow-empty", "-m", "move candidate");
     }
     if (unattended) {
       const checked = checkGates({ dir: evidence, run: runId, project: dir, gates });
-      expect(checked.ok, checked.refusals.join("\n")).toBe(outcome === "unattended-pass");
+      expect(checked.ok, checked.refusals.join("\n")).toBe(allowed);
       if (outcome === "unattended-missing")
         expect(checked.decision?.reasons.map(({ code }) => code)).toContain("structured-obligation");
       return;
     }
     const checked = ak(dir, "check", "--dir", evidence, "--run", runId);
-    expect(checked.code, checked.err).toBe(outcome === "passed" ? 0 : 1);
-    if (outcome !== "passed") expect(checked.err).toContain("structured-obligation");
-    if (outcome === "passed" || outcome === "failed") {
+    expect(checked.code, checked.err).toBe(allowed ? 0 : 1);
+    if (!allowed) expect(checked.err).toContain("structured-obligation");
+    if (outcome === "passed" || outcome === "failed" || outcome === "paired-pass" || outcome === "paired-setup-fail") {
       const demoRoot = process.env.AK_REVIEWER_DEMO_OUTPUT;
       const destination = join(demoRoot ?? processScratch("ak-reviewer-evidence-"), outcome);
       const args = ["check", "--dir", evidence, "--run", runId, "--reviewer-evidence", destination];
+      if (outcome === "paired-pass") {
+        const ledger = new Script();
+        ledger.open(1).verdict();
+        const sourceFinding = ledger.finding();
+        const exceptionFinding = ledger.finding({ theme: 2 });
+        ledger
+          .close()
+          .fixed(sourceFinding)
+          .open(2)
+          .verdict()
+          .line({
+            kind: "closure",
+            id: sourceFinding,
+            seat: "a",
+            vote: "addressed",
+            basis: { kind: "reading", ref: "src/a.js:1", head: head(2), sha256: reviewDigest(71) },
+          })
+          .close()
+          .line({
+            kind: "owner",
+            id: exceptionFinding,
+            order: "demo-owner-order",
+            status: "closed",
+            exception: { head: head(2), sha256: reviewDigest(72), reason: "Accept the documented fixture risk" },
+          });
+        const ledgerPath = join(privateDir, "review-ledger.jsonl");
+        const revision = git(dir, "rev-parse", "HEAD");
+        const lines = ledger.events.map((event) => JSON.stringify(event).replaceAll(head(2), revision));
+        writeFileSync(ledgerPath, `${lines.join("\n")}\n`);
+        args.push("--reviewer-ledger", ledgerPath);
+      }
       const exported =
         demoRoot === undefined ? ak(dir, ...args) : nodeGate((demoGate ??= bundledGate()), dir, undefined, ...args);
-      expect(exported.code, exported.err).toBe(outcome === "passed" ? 0 : 1);
+      expect(exported.code, exported.err).toBe(allowed ? 0 : 1);
       const bundle = parseObject(readFileSync(join(destination, "evidence.json"), "utf8"));
       expect(bundle).toMatchObject({
         schema_version: 1,
-        outcome: outcome === "passed" ? "allowed" : "refused",
-        executions: [{ state: outcome === "passed" ? "admitted" : "observed", status: outcome }],
+        outcome: allowed ? "allowed" : "refused",
+        executions: [{ state: allowed ? "admitted" : "observed", status: outcome === "failed" ? "failed" : "passed" }],
         criteria: [{ id: "AC-1", text: "The behavior is verified." }],
       });
       const scenario =
@@ -634,9 +715,25 @@ test.each([
       expect(scenario).toMatchObject({
         id: `scenario-${textField(execution?.id)}`,
         criteria: ["AC-1"],
-        steps: [{ execution: execution?.id }],
+        steps: paired
+          ? [
+              { execution: execution?.id, role: "baseline", revision: regression?.baseline },
+              { execution: execution?.id, role: "candidate" },
+            ]
+          : [{ execution: execution?.id }],
       });
+      if (outcome === "paired-pass")
+        expect(bundle.review_ledger).toMatchObject({
+          trust: "ledger-attested",
+          closures: [{ basis: { kind: "source-rule" } }, { basis: { kind: "authorized-exception" } }],
+        });
       expect(readFileSync(join(destination, "index.html"), "utf8")).toContain("Machine-readable evidence");
+    }
+    if (outcome === "paired-stale") {
+      const destination = join(processScratch("ak-stale-pair-"), "report");
+      expect(ak(dir, "check", "--dir", evidence, "--run", runId, "--reviewer-evidence", destination).code).toBe(1);
+      const report = readFileSync(join(destination, "index.html"), "utf8");
+      expect(report).toContain("Stale snapshot");
     }
     expect(ticket.id).toBe("structured-ticket");
   },

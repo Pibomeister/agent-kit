@@ -6,6 +6,7 @@
  * project after an enabled open cannot turn the run off. A worker field named
  * legacy is ignored.
  */
+import { isAbsolute } from "node:path";
 import { artifactHash, canonicalJson, sha256Hex } from "../util/hash.ts";
 
 export const RUN_SCHEMA_VERSION = 2;
@@ -32,7 +33,11 @@ export interface FrozenBehaviorCheck {
   evidence_required?: string[];
   recipe?: { id: string; hash: string };
   surfaces: { [criterion: string]: string };
-  structured_command?: { argv: string[]; required_results: string[] };
+  structured_command?: {
+    argv: string[];
+    required_results: string[];
+    regression?: { baseline: string; reproduction: string; setup: string; neighbor: string };
+  };
 }
 
 export interface BehaviorBinding {
@@ -126,7 +131,19 @@ function structuredCommand(value: Json | undefined): FrozenBehaviorCheck["struct
   if (argv === undefined || argv.length === 0 || !argv.every(nonempty)) return undefined;
   if (required === undefined || required.length === 0 || !required.every(nonempty)) return undefined;
   if (new Set(required).size !== required.length) return undefined;
-  return { argv, required_results: required };
+  const definition: NonNullable<FrozenBehaviorCheck["structured_command"]> = { argv, required_results: required };
+  if (value.regression !== undefined) {
+    if (argv.length !== 3 || argv[1] !== "-e" || !isAbsolute(argv[0] ?? "")) return undefined;
+    const pair = value.regression;
+    if (!isObject(pair)) return undefined;
+    const { baseline, reproduction, setup, neighbor } = pair;
+    if (!nonempty(baseline) || !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(baseline)) return undefined;
+    if (!nonempty(reproduction) || !nonempty(setup) || !nonempty(neighbor)) return undefined;
+    if (new Set([reproduction, setup, neighbor]).size !== 3) return undefined;
+    if (![reproduction, setup, neighbor].every((id) => required.includes(id))) return undefined;
+    definition.regression = { baseline, reproduction, setup, neighbor };
+  }
+  return definition;
 }
 
 function freezeCheck(

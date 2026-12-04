@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ArtifactRef, DecisionRecord, Snapshot } from "./gate.ts";
+import type { Row } from "../review/types.ts";
 
 interface ReviewReason {
   code: string;
@@ -39,6 +40,11 @@ interface ReviewSummary {
   executions: ReviewExecution[];
   artifacts: ReviewArtifact[];
   limitations: string[];
+  review_ledger?: { closures: { finding: string; basis: NonNullable<Row["closure_basis"]> }[] };
+  evidence_changes?: {
+    stale_attempts: NonNullable<ReviewerContext["staleAttempts"]>;
+    refused_references: { receipt: string; code: string; detail: string }[];
+  };
 }
 
 const htmlText = (value: string): string =>
@@ -79,6 +85,27 @@ export function renderReviewerEvidence(bundle: ReviewSummary) {
       ),
     },
     { heading: "Limitations", lines: bundle.limitations },
+    {
+      heading: "Evidence changes",
+      lines: [
+        ...(bundle.evidence_changes?.stale_attempts ?? []).map(
+          ({ revision, receipts }) => `Stale snapshot ${revision} — ${receipts.map(({ id }) => id).join(", ")}`,
+        ),
+        ...(bundle.evidence_changes?.refused_references ?? []).map(({ receipt, code }) => `${receipt} — ${code}`),
+      ],
+    },
+    {
+      heading: "Review ledger closure",
+      lines: (bundle.review_ledger?.closures ?? []).map(({ finding, basis }) => {
+        const citation =
+          basis.kind === "authorized-exception"
+            ? `${basis.order} — ${basis.reason}`
+            : basis.kind === "source-rule"
+              ? [basis.rule, ...basis.seats.map(({ evidence }) => evidence.ref)].filter(Boolean).join(", ")
+              : basis.evidence.ref;
+        return `${finding} — ${basis.kind} — ${basis.head} — ${citation}`;
+      }),
+    },
   ];
   const html =
     [
@@ -133,7 +160,14 @@ export interface ReviewerContext {
   ticket?: { id: string; hash: string };
   baseline?: string;
   policyBinding?: string;
-  obligations?: { id: string; definition: string; criteria: string[]; required_results: string[] }[];
+  obligations?: {
+    id: string;
+    definition: string;
+    criteria: string[];
+    required_results: string[];
+    regression?: { baseline: string; reproduction: string; setup: string; neighbor: string };
+  }[];
+  staleAttempts?: { revision: string; diff_hash: string; receipts: ArtifactRef[] }[];
 }
 
 export interface ReviewerEvidenceInput extends ReviewerContext {
@@ -141,13 +175,20 @@ export interface ReviewerEvidenceInput extends ReviewerContext {
   readArtifact: (digest: string) => Buffer | undefined;
   describeReceipt: (ref: ArtifactRef) => ReceiptObservation | undefined;
   entrypoint?: string;
+  reviewLedger?: {
+    sha256: string;
+    bytes: Buffer;
+    closures: { finding: string; basis: NonNullable<Row["closure_basis"]> }[];
+  };
 }
 
 const digest = (bytes: Buffer): string => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 const EXTENSIONS = new Map([
   ["ticket", "json"],
+  ["review-ledger", "jsonl"],
   ["receipt", "json"],
   ["result", "json"],
+  ["baseline-result", "json"],
   ["log", "log"],
   ["gate-entrypoint", "mjs"],
 ]);
@@ -224,6 +265,13 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
     "Lifecycle attestations depend on supervisor control of runner state. Content hashes identify bytes.",
     "This bundle describes the local ship decision. Deployment, publication and uncaptured artifacts are unavailable.",
   ];
+  const reviewLedger = input.reviewLedger;
+  const ledgerArtifact =
+    reviewLedger === undefined ? undefined : addArtifact("review-ledger", reviewLedger.sha256, reviewLedger.bytes);
+  if (reviewLedger !== undefined)
+    limitations.push(
+      "Review ledger closure bases reflect the ledger writer's attestations and do not change the ship decision.",
+    );
   const ticketArtifact =
     input.ticket === undefined
       ? undefined
@@ -254,18 +302,48 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
     },
     policy_binding: input.policyBinding,
     obligations: input.obligations ?? [],
+    evidence_changes: {
+      stale_attempts: input.staleAttempts ?? [],
+      refused_references: decision.reasons.flatMap(({ evidence, code, detail }) =>
+        evidence === undefined ? [] : [{ receipt: evidence, code, detail }],
+      ),
+    },
     lifecycle_policy: decision.policy?.name ?? "interactive",
     trust: decision.trust,
+    review_ledger:
+      reviewLedger === undefined
+        ? undefined
+        : {
+            artifact: ledgerArtifact,
+            trust: "ledger-attested",
+            closures: reviewLedger.closures,
+          },
     decided_at: decision.decided_at,
     outcome: decision.outcome,
     reasons: decision.reasons,
     criteria: input.criteria,
-    scenarios: executions.map(({ id, check, supports, artifacts: references }) => ({
-      id: `scenario-${id}`,
-      check,
-      criteria: supports,
-      steps: [{ execution: id, artifacts: references }],
-    })),
+    scenarios: executions.map(({ id, check, state, supports, artifacts: references }) => {
+      const pair = input.obligations?.find((obligation) => obligation.id === check)?.regression;
+      const baseline = references.filter((ref) => ref.startsWith("baseline-"));
+      return {
+        id: `scenario-${id}`,
+        check,
+        criteria: supports,
+        closure_basis: state === "admitted" ? "executed-behavior" : undefined,
+        steps:
+          pair === undefined
+            ? [{ execution: id, artifacts: references }]
+            : [
+                { execution: id, role: "baseline", revision: pair.baseline, artifacts: baseline },
+                {
+                  execution: id,
+                  role: "candidate",
+                  revision: decision.head.revision,
+                  artifacts: references.filter((ref) => !baseline.includes(ref)),
+                },
+              ],
+      };
+    }),
     executions,
     artifacts: [...artifacts.values()],
     limitations,

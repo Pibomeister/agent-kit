@@ -225,15 +225,20 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   const work = join(a.stateDir, "lifecycle-verify", a.runId, receiptId);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true, mode: 0o700 });
-  const tree = exportRevision(a.stateDir, a.workerRoot, before.revision);
-  const startedAt = now();
-  let result: SpawnResult;
-  try {
-    result = await a.spawn(check.argv, tree, childEnvironment(a.env), check.timeout_ms ?? DEFAULT_TIMEOUT_MS);
-  } finally {
-    rmSync(join(tree, ".."), { recursive: true, force: true });
+  const { argv, timeout_ms: timeoutMs = DEFAULT_TIMEOUT_MS } = check;
+  async function executeRevision(revision: string) {
+    const tree = exportRevision(a.stateDir, a.workerRoot, revision);
+    const startedAt = now();
+    try {
+      const result = await a.spawn(argv, tree, childEnvironment(a.env), timeoutMs);
+      return { result, startedAt, finishedAt: now() };
+    } finally {
+      rmSync(join(tree, ".."), { recursive: true, force: true });
+    }
   }
-  const finishedAt = now();
+  const regression = definition?.regression;
+  const baseline = regression === undefined ? undefined : await executeRevision(regression.baseline);
+  const { result, startedAt, finishedAt } = await executeRevision(before.revision);
   const after = takeSnapshot(a.workerRoot);
   if (!isSnapshot(after) || after.revision !== before.revision || after.diff_hash !== before.diff_hash)
     throw new Error("the worker checkout moved while the runner verified it; nothing was recorded");
@@ -248,6 +253,16 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   const { status, reason } = outcome;
   const resultDigest = sha256(result.stdout);
   if (check.required_results !== undefined) writeFileSync(join(work, "result.json"), result.stdout, { mode: 0o600 });
+  const baselineArtifacts: { path: string; digest: string; kind: string }[] = [];
+  if (baseline !== undefined) {
+    const raw = Buffer.concat([baseline.result.stdout, baseline.result.stderr]);
+    writeFileSync(join(work, "baseline-output.log"), raw, { mode: 0o600 });
+    writeFileSync(join(work, "baseline-result.json"), baseline.result.stdout, { mode: 0o600 });
+    baselineArtifacts.push(
+      { path: "baseline-output.log", digest: sha256(raw), kind: "log" },
+      { path: "baseline-result.json", digest: sha256(baseline.result.stdout), kind: "report" },
+    );
+  }
   const host = { platform: platform(), arch: arch(), release: release() };
 
   const attestation = {
@@ -281,6 +296,23 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
       check_definition: artifactHash(frozen),
       baseline: run.base,
     });
+  if (regression !== undefined && definition !== undefined && baseline !== undefined)
+    Object.assign(attestation, {
+      regression_baseline: {
+        revision: regression.baseline,
+        started_at: baseline.startedAt.toISOString(),
+        finished_at: baseline.finishedAt.toISOString(),
+        exit_status: baseline.result.exitCode,
+        report_digest: sha256(baseline.result.stdout),
+        output_digest: sha256(Buffer.concat([baseline.result.stdout, baseline.result.stderr])),
+        outcome: structuredOutcome(
+          baseline.result.stdout,
+          baseline.result.exitCode,
+          definition.required_results,
+          regression.reproduction,
+        ),
+      },
+    });
   const attestationBytes = Buffer.from(`${JSON.stringify(attestation, null, 2)}\n`);
   const attestationHash = sha256(attestationBytes);
   const attestationDir = join(a.stateDir, "attestations");
@@ -313,6 +345,7 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
     artifacts: [
       { path: "output.log", digest: outputDigest, kind: "log" },
       ...(check.required_results === undefined ? [] : [{ path: "result.json", digest: resultDigest, kind: "report" }]),
+      ...baselineArtifacts,
     ],
     environment: {
       id: a.config.environment.id,
