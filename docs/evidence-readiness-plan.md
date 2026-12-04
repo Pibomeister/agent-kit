@@ -12,6 +12,15 @@ admitted verification receipt for it. Unattended runs also retain their existing
 phase command requirements. A passing phase command alone cannot discharge the
 structured obligation.
 
+For protected Runner delivery, set the lifecycle verification config's
+`evidence_dir` to the runner state directory's `evidence/` child. Run the
+configured verification before recording readiness. The Runner rechecks these
+receipts at readiness, ship, and delivery even if a separate Runner evidence
+item says the command finished. Firstmate-bound structured runs also check
+receipts at lifecycle preflight. Use the registered run and evidence directory
+for checks and exports. A standalone legacy marker in a different directory
+has no authority over the protected run.
+
 Admission checks the frozen policy and check digests, run and receipt identities,
 candidate snapshot, opened-run baseline, and the runner's recorded execution.
 It recomputes the disposition using the stored native report. Attestations are

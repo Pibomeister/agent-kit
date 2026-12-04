@@ -197,8 +197,8 @@ charter or standing grant is needed for this mode.
 The worker names a configured check and, optionally, a receipt id. It never supplies an argv. For
 each call the runner:
 
-1. refuses a run opened under the unattended policy (that run judges verify by its recorded commands,
-   so record it with `ak lifecycle record --gate verify`), a closed run, a dirty worker tree, an unknown
+1. refuses a run opened under the unattended policy unless verifying a frozen structured obligation.
+   Unattended runs still require their recorded phase commands. It also refuses a closed run, a dirty worker tree, an unknown
    check, a verifier seat that any `build-checks` record of the run names as its implementer, and an
    `implementer_seat` that none of those records names. A run with no seat-bearing `build-checks`
    record, such as one that only bypasses, cannot use runner verify;
@@ -212,13 +212,16 @@ each call the runner:
    seats, the excluded lineage, the argv, the exit status, the output digest, the revision and diff hash,
    the environment id, plus the host's platform, arch and release;
 5. records a receipt with `created_by.role` `verifier`, `isolation` `runner-attested` and the
-   attestation's id and hash, `passed` or `failed` by exit status, on the run's verify gate. It checks
+   attestation's id and hash on the run's verify gate. A check with `required_results` derives its
+   disposition from its structured report and raw exit. It checks
    again that the run is still open, then records through the same gate function `ak lifecycle record
    --gate verify` uses, without that command's lane lock.
 
 The reply names the receipt, the attestation path and hash, the exit status and the gate record. A
 receipt that reuses an earlier receipt's id replaces it on the verify marker, unless the earlier one is
 a failure recorded at the same snapshot. The attestation adds no
-key or secret. The gate checks the reference for shape only, and the command runs under the runner's
+key or secret. An enforcing structured obligation checks the attestation and report bytes against
+the frozen policy, check definition, and current subject. Runner readiness, ship, and delivery
+recheck the same obligation. The command runs under the runner's
 OS identity, so the same-user limits in [§9](CONTRACT.md#9-local-service-under-firstmate) apply. The
 evidence store also stays worker-writable on a same-user install.

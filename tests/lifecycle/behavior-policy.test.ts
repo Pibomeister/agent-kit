@@ -802,6 +802,52 @@ test.each([
       const report = readFileSync(join(destination, "index.html"), "utf8");
       expect(report).toContain("Stale snapshot");
     }
+    if (outcome === "paired-pass" || outcome === "paired-setup-fail") {
+      const reduced = ak(dir, "check", "--dir", evidence, "--run", runId, "--gates", "verify");
+      expect(reduced.code).toBe(1);
+      expect(reduced.err).toContain("ship decision did not check required gate review-readiness");
+      const statePath = join(privateDir, `${runId}.json`);
+      const state = parseObject(readFileSync(statePath, "utf8"));
+      writeJson(statePath, { ...state, run_state: "reviewing", next_permitted_action: "review.readiness" });
+      const runner = new Runner(privateDir, dir, ROOT);
+      const observation = join(privateDir, "raw-exit-zero.txt");
+      writeFileSync(observation, "process exited zero");
+      const run = runner.status(runId);
+      runner.collect(runId, "raw-exit-zero", observation, run.revision, "verify");
+      runner.prepare(runId, {
+        id: "structured-readiness",
+        operation: "review.readiness",
+        grant: { charter_hash: run.charter_hash, covers: "finding-adjudication" },
+        question: "Is the structured check current?",
+        options: ["yes", "no"],
+        approve: "yes",
+        evidence: ["raw-exit-zero"],
+        artifact_hash: HASH,
+      });
+      runner.judge(runId, "structured-readiness", "seat-a", "supervisor-a", "dispatch-a", "yes", []);
+      runner.judge(runId, "structured-readiness", "seat-b", "supervisor-b", "dispatch-b", "yes", []);
+      const decision = runner.decide(runId, "structured-readiness");
+      expect(decision.status).toBe(allowed ? "complete" : "needs-input");
+      if (!allowed) {
+        expect(() => runner.answer(runId, "structured-readiness", "yes", "captain", "reviewed")).toThrow(
+          "Structured verification refused",
+        );
+        let performed = false;
+        expect(() =>
+          runner.effect(
+            runId,
+            "remote-push",
+            "example",
+            HASH,
+            () => null,
+            () => {
+              performed = true;
+            },
+          ),
+        ).toThrow("Structured verification refused");
+        expect(performed).toBe(false);
+      }
+    }
     expect(ticket.id).toBe("structured-ticket");
   },
   180_000,
@@ -2413,6 +2459,23 @@ describe("BV-T01 policy binding at open, resume and check", () => {
     const shipped = ak(dir, "record", "--dir", started.evidence, "--run", "child-skip", "--gate", "ship-preflight");
     expect(shipped.code).toBe(0);
     expect(readRecords(started.evidence, "child-skip", "ship-preflight")).toHaveLength(1);
+  });
+
+  test("a protected structured child and unknown selector cannot ship without current evidence", () => {
+    const dir = repo();
+    const ticket = behaviorTicket(dir, "structured-child", "implementation", {
+      structured_command: { argv: ["bun", "test"], required_results: ["smoke"] },
+    });
+    const started = startMandatory(dir, ticketPath(dir, "structured-child"), attachKb(dir, "on"));
+    plantBoundChild(started, ticket, "child-structured");
+    for (const run of ["child-structured", "unknown-run"]) {
+      const args = ["--dir", started.evidence, "--run", run];
+      const shipped = ak(dir, "record", ...args, "--gate", "ship-preflight");
+      expect(shipped.code, shipped.err).toBe(1);
+      expect(readRecords(started.evidence, run, "ship-preflight")).toEqual([]);
+      expect(ak(dir, "record", ...args, "--gate", "review-readiness").code).toBe(1);
+      expect(ak(dir, "check", ...args, "--gates", "verify").code).toBe(1);
+    }
   });
 });
 

@@ -49,6 +49,8 @@ def main():
         "src/runner/structured-result.ts",
         "tests/lifecycle/behavior-policy.test.ts",
         "tools/evidence/record_replay.py",
+        "src/runner/core.ts",
+        "tools/evidence/admission_pilot.sh",
     ]
     data["implementation_replay"] = {
         "completed": True,

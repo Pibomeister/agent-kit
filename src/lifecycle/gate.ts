@@ -2758,7 +2758,7 @@ export function checkGates(a: CheckArgs): CheckResult {
 
   const policy = readRunRecord(a.dir, a.run)?.policy;
   if (policy !== undefined) for (const gate of a.gates) refusals.push(...commandRefusals(a, gate, head, fork));
-  const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined;
+  const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined || runnerOwnedEvidence(a.dir);
   if (!strengthened) return { ok: refusals.length === 0, head, refusals, notes: refusals.length === 0 ? notes : [] };
 
   const judged = evaluateEvidence(a, head, notes);
@@ -2804,6 +2804,15 @@ export function checkGates(a: CheckArgs): CheckResult {
     decisionPath,
     reviewerContext: judged.reviewerContext,
   };
+}
+
+/** Runner checkpoints already own phase sequencing. Reuse the lifecycle predicate for their structured receipts. */
+export function structuredShipEvidenceRefusal(dir: string, run: string, project: string): string | undefined {
+  const head = takeSnapshot(project);
+  if (!isSnapshot(head)) return head;
+  const judged = evaluateEvidence({ dir, run, project, gates: PRE_SHIP_GATES }, head, []);
+  if (judged.outcome === "allowed") return undefined;
+  return judged.reasons.map(({ detail }) => detail).join("; ") || "structured evidence is unavailable";
 }
 
 // ── the command ──────────────────────────────────────────────────────────────
@@ -4573,6 +4582,24 @@ export function main(
           attestation: str("attestation"),
           body: str("body-file"),
         });
+      const classification =
+        (gate === "review-readiness" || gate === "ship-preflight") && openedNow !== undefined
+          ? classifyOpenedRun(openedNow, creationTicketForRun(dir, openedNow), dir, project)
+          : undefined;
+      const structured =
+        classification?.kind === "bound" &&
+        classification.binding.mode === "on" &&
+        classification.binding.required_checks.some((check) => check.structured_command !== undefined);
+      if (
+        gate === "review-readiness" &&
+        (structured || classification?.kind === "incomplete" || (openedNow === undefined && runnerOwnedEvidence(dir)))
+      ) {
+        const refusal = structuredShipEvidenceRefusal(dir, run, project);
+        if (refusal !== undefined) {
+          io.err(`ak lifecycle record: refused: ${refusal}`);
+          return 1;
+        }
+      }
       // The ship handoff itself judges the receipts, not only a `check` a caller remembered to run:
       // an opened run whose ticket declares evidence may not record ship-preflight (and so may not
       // close, merge or publish) until the pre-ship gates hold for the exact head. Runs with no
@@ -4580,13 +4607,14 @@ export function main(
       // keep the routes they had.
       // A Firstmate-bound run whose binding_run_id names a parent that passes Runner.start's
       // charter checks, and whose child classifies as bound against that parent with a matching
-      // ticket hash, is audited by `firstmate status`; that audit, not this record, is its merge
-      // boundary. A forged or weaker parent is not a skip, so the re-check still runs.
+      // ticket hash can use the Firstmate audit for ordinary evidence. A frozen structured
+      // obligation is checked before lifecycle preflight as well.
       if (
         policy === undefined &&
         gate === "ship-preflight" &&
-        ticketDeclaresEvidence(dir, run, opened) &&
-        !validatedBoundParent(opened, dir, project)
+        ((openedNow === undefined && runnerOwnedEvidence(dir)) ||
+          (ticketDeclaresEvidence(dir, run, openedNow) &&
+            (structured || !validatedBoundParent(openedNow, dir, project))))
       ) {
         const pre = checkGates({ dir, run, gates: PRE_SHIP_GATES, project, forkBound });
         if (!pre.ok) {

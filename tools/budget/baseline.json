@@ -38,8 +38,8 @@
     },
     "bundle/claude-code:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 20814,
+      "tokens": 5204
     },
     "bundle/claude-code:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -468,8 +468,8 @@
     },
     "bundle/claude-code:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/claude-code:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -503,8 +503,8 @@
     },
     "bundle/claude-code:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/claude-code:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -943,8 +943,8 @@
     },
     "bundle/codex:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 20814,
+      "tokens": 5204
     },
     "bundle/codex:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -1373,8 +1373,8 @@
     },
     "bundle/codex:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/codex:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -1408,8 +1408,8 @@
     },
     "bundle/codex:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/codex:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -1848,8 +1848,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20659,
-      "tokens": 5165
+      "bytes": 20886,
+      "tokens": 5222
     },
     "bundle/cursor:.cursor/references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -2278,8 +2278,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/cursor:.cursor/references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -2313,8 +2313,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/cursor:.cursor/references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -2753,8 +2753,8 @@
     },
     "bundle/droid:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 20814,
+      "tokens": 5204
     },
     "bundle/droid:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -3183,8 +3183,8 @@
     },
     "bundle/droid:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/droid:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -3218,8 +3218,8 @@
     },
     "bundle/droid:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/droid:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -3658,8 +3658,8 @@
     },
     "bundle/grok:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 20814,
+      "tokens": 5204
     },
     "bundle/grok:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -4088,8 +4088,8 @@
     },
     "bundle/grok:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/grok:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -4123,8 +4123,8 @@
     },
     "bundle/grok:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/grok:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -4563,8 +4563,8 @@
     },
     "bundle/kimi:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 20814,
+      "tokens": 5204
     },
     "bundle/kimi:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -4993,8 +4993,8 @@
     },
     "bundle/kimi:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/kimi:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -5028,8 +5028,8 @@
     },
     "bundle/kimi:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/kimi:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",

@@ -44061,9 +44061,9 @@ import { dirname as dirname28, isAbsolute as isAbsolute21, relative as relative1
 // src/runner/core.ts
 init_dist();
 init_hash();
-import { createHash as createHash13 } from "crypto";
-import { existsSync as existsSync41, mkdirSync as mkdirSync25, readFileSync as readFileSync35, realpathSync as realpathSync15, renameSync as renameSync6, writeFileSync as writeFileSync17 } from "fs";
-import { basename as basename22, dirname as dirname24, isAbsolute as isAbsolute18, join as join49, relative as relative14, resolve as resolve18 } from "path";
+import { createHash as createHash18 } from "crypto";
+import { existsSync as existsSync45, mkdirSync as mkdirSync28, readFileSync as readFileSync40, realpathSync as realpathSync17, renameSync as renameSync8, writeFileSync as writeFileSync20 } from "fs";
+import { basename as basename24, dirname as dirname26, isAbsolute as isAbsolute20, join as join54, relative as relative15, resolve as resolve20 } from "path";
 
 // src/lifecycle/design-report.ts
 function isNonArrayObject(value) {
@@ -44073,2461 +44073,30 @@ function isDesignReport(value) {
   return isNonArrayObject(value) && "schema" in value && value.schema === "review";
 }
 
-// src/lifecycle/persist-run.ts
-import { createHash as createHash12 } from "crypto";
-import { lstatSync as lstatSync8, mkdirSync as mkdirSync23, readFileSync as readFileSync33, renameSync as renameSync5, unlinkSync as unlinkSync2, writeFileSync as writeFileSync15 } from "fs";
-import { dirname as dirname23, join as join47 } from "path";
-var safeRunId = (id) => id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 128);
-var toBytes = (value) => new Uint8Array(value);
-var sameBytes = (left, right) => left.byteLength === right.byteLength && Buffer.from(left).equals(Buffer.from(right));
-var confirmBytes = (path, expected, observed) => {
-  if (!sameBytes(observed, expected))
-    throw new Error(`lifecycle persist: read-back mismatch: ${path}`);
-};
-var stagingFor = (path) => `${path}.partial-${process.pid}`;
-var sha256 = (value) => `sha256:${createHash12("sha256").update(value).digest("hex")}`;
-var isEnoent = (cause) => cause instanceof Error && ("code" in cause) && cause.code === "ENOENT";
-var removeRegularFile = (path) => {
-  let st;
-  try {
-    st = lstatSync8(path);
-  } catch (error2) {
-    if (isEnoent(error2))
-      return;
-    throw error2;
-  }
-  if (!st.isFile())
-    return;
-  unlinkSync2(path);
-};
-var ignoreCleanupFailure = (cleanup) => {
-  try {
-    cleanup();
-  } catch {
-    return;
-  }
-};
-var stillOurBytes = (path, expected) => {
-  let st;
-  try {
-    st = lstatSync8(path);
-  } catch (error2) {
-    if (isEnoent(error2))
-      return false;
-    throw error2;
-  }
-  if (!st.isFile())
-    return false;
-  return sameBytes(new Uint8Array(readFileSync33(path)), expected);
-};
-function persistFrozenRun(dir, record, ticketBytes, read2 = (path) => new Uint8Array(readFileSync33(path))) {
-  const hash = sha256(ticketBytes);
-  const ticketPath = join47(dir, safeRunId(record.run_id), "artifacts", hash.slice("sha256:".length));
-  const jsonPath = join47(dir, "runs", safeRunId(record.run_id), "run.json");
-  const jsonBytes = new TextEncoder().encode(`${JSON.stringify(record, null, 2)}
-`);
-  const jsonStaging = stagingFor(jsonPath);
-  const ticketStaging = stagingFor(ticketPath);
-  if (hash !== record.ticket.hash)
-    throw new Error(`lifecycle persist: ticket hash mismatch: ${ticketPath}`);
-  const skipTicket = lstatSync8(ticketPath, { throwIfNoEntry: false })?.isFile() === true && sha256(readFileSync33(ticketPath)) === hash;
-  let usedJsonStaging = false;
-  let usedTicketStaging = false;
-  let wroteJson = false;
-  let wroteTicket = false;
-  try {
-    mkdirSync23(dirname23(jsonPath), { recursive: true });
-    usedJsonStaging = true;
-    writeFileSync15(jsonStaging, jsonBytes);
-    renameSync5(jsonStaging, jsonPath);
-    wroteJson = true;
-    confirmBytes(jsonPath, jsonBytes, toBytes(read2(jsonPath)));
-    if (!skipTicket) {
-      mkdirSync23(dirname23(ticketPath), { recursive: true });
-      usedTicketStaging = true;
-      writeFileSync15(ticketStaging, ticketBytes);
-      renameSync5(ticketStaging, ticketPath);
-      wroteTicket = true;
-      confirmBytes(ticketPath, ticketBytes, toBytes(read2(ticketPath)));
-    }
-    const observedJson = new Uint8Array(readFileSync33(jsonPath));
-    if (!sameBytes(observedJson, jsonBytes))
-      throw new Error(`lifecycle persist: read-back mismatch: ${jsonPath}`);
-    const observedTicket = new Uint8Array(readFileSync33(ticketPath));
-    if (!sameBytes(observedTicket, ticketBytes))
-      throw new Error(`lifecycle persist: read-back mismatch: ${ticketPath}`);
-  } catch (error2) {
-    ignoreCleanupFailure(() => {
-      if (usedJsonStaging)
-        removeRegularFile(jsonStaging);
-    });
-    ignoreCleanupFailure(() => {
-      if (usedTicketStaging)
-        removeRegularFile(ticketStaging);
-    });
-    ignoreCleanupFailure(() => {
-      if (wroteTicket && stillOurBytes(ticketPath, ticketBytes))
-        removeRegularFile(ticketPath);
-    });
-    ignoreCleanupFailure(() => {
-      if (wroteJson && stillOurBytes(jsonPath, jsonBytes))
-        removeRegularFile(jsonPath);
-    });
-    throw error2;
-  }
-}
-
-// src/runner/core.ts
-init_binding();
-init_local_git();
-init_behavior_policy();
-
-// src/lifecycle/protected-start.ts
-init_behavior_policy();
-import { realpathSync as realpathSync13 } from "fs";
-var STANDING_CAPABILITIES = ["runner-grants", "trusted-evidence", "independent-context"];
-function isText4(value) {
-  return Object.prototype.toString.call(value) === "[object String]";
-}
-function text4(value) {
-  return isText4(value) && value !== "" ? value : undefined;
-}
-function locationMatches(charter, charterPath) {
-  const immutability = asJsonObject(charter.immutability) ? charter.immutability : undefined;
-  const location = immutability === undefined ? undefined : text4(immutability.location);
-  if (location === undefined)
-    return false;
-  try {
-    return realpathSync13(location) === realpathSync13(charterPath);
-  } catch {
-    return false;
-  }
-}
-function charterAllowsProtectedStart(charter, hash, extras = {}) {
-  const immutability = asJsonObject(charter.immutability) ? charter.immutability : undefined;
-  const declared = immutability === undefined ? undefined : text4(immutability.hash);
-  if (charter.status !== "active" || declared !== hash || extras.charterPath !== undefined && !locationMatches(charter, extras.charterPath))
-    return { ok: false, reason: "charter is inactive, moved or has a mismatched hash" };
-  const approvals = Array.isArray(charter.approvals) ? charter.approvals : [];
-  const human = approvals.some((row) => asJsonObject(row) && row.by === "human" && row.authority === "explicit" && row.artifact_hash === hash);
-  if (!human)
-    return { ok: false, reason: "active charter lacks a human approval bound to its hash" };
-  const grants = Array.isArray(charter.sensitive_grants) ? charter.sensitive_grants : [];
-  for (const row of grants) {
-    const grant = asJsonObject(row) ? row : undefined;
-    const approval = grant !== undefined && asJsonObject(grant.approval) ? grant.approval : undefined;
-    if (approval === undefined || approval.artifact_hash !== hash || approval.by !== "human" || approval.authority !== "explicit")
-      return { ok: false, reason: "sensitive grant lacks human approval bound to this charter" };
-  }
-  if (extras.runId !== undefined && charter.run_id !== extras.runId)
-    return { ok: false, reason: "run id does not match charter" };
-  const capabilities = Array.isArray(charter.allowed_capabilities) ? charter.allowed_capabilities : [];
-  if (!STANDING_CAPABILITIES.every((capability) => capabilities.includes(capability)))
-    return {
-      ok: false,
-      reason: "standing start requires charter-approved runner grants, trusted evidence and independent context"
-    };
-  const standing = Array.isArray(charter.standing_grants) ? charter.standing_grants : [];
-  const listed = standing.some((row) => asJsonObject(row) && row.covers === "autopilot.start" && row.controller === "firstmate");
-  if (!listed)
-    return { ok: false, reason: "standing grant is absent, forged or unbound to the approved charter" };
-  const granted = extras.standingGrant;
-  if (granted !== undefined) {
-    if (granted.charter_hash !== hash || extras.runId !== undefined && granted.run_id !== extras.runId || granted.covers !== "autopilot.start" || granted.controller !== "firstmate")
-      return { ok: false, reason: "standing grant is absent, forged or unbound to the approved charter" };
-  }
-  return { ok: true };
-}
-
-// src/runner/evidence.ts
-import { mkdirSync as mkdirSync24, readFileSync as readFileSync34, realpathSync as realpathSync14, writeFileSync as writeFileSync16 } from "fs";
-import { isAbsolute as isAbsolute17, join as join48, relative as relative13 } from "path";
-
-class PrivateFileEvidenceStore {
-  root;
-  constructor(stateDir) {
-    this.root = join48(stateDir, "evidence");
-    mkdirSync24(this.root, { recursive: true, mode: 448 });
-    const resolved = realpathSync14(this.root);
-    const rel = relative13(stateDir, resolved);
-    if (rel === "" || rel.startsWith("..") || isAbsolute17(rel))
-      throw new Error("evidence store escapes runner state directory");
-  }
-  put(runId, evidenceId, bytes) {
-    const ref = join48(this.root, `${runId}-${evidenceId}.evidence`);
-    writeFileSync16(ref, bytes, { flag: "wx", mode: 384 });
-    return ref;
-  }
-  read(ref) {
-    const resolved = realpathSync14(ref);
-    const rel = relative13(this.root, resolved);
-    if (rel === "" || rel.startsWith("..") || isAbsolute17(rel))
-      throw new Error("evidence ref escapes runner store");
-    return readFileSync34(resolved);
-  }
-}
-
-// src/runner/lineage.ts
-function sharesLineage(a, b) {
-  return a.actor === b.actor || a.lineage.includes(b.actor) || b.lineage.includes(a.actor);
-}
-
-// src/council/rule.ts
-function workerVeto(veto) {
-  return veto.status === "answered" ? { status: veto.status, choice: veto.choice } : { status: veto.status };
-}
-function vetoRefusal(approve, veto, pair, excluded) {
-  if (veto === undefined)
-    return "The charter requires a blind veto seat judgment and none was recorded";
-  if (veto.status === "unavailable")
-    return "The blind veto seat was unavailable";
-  if (pair.some((judgment) => sharesLineage(judgment, veto)) || excluded.some((actor) => veto.actor === actor || veto.lineage.includes(actor)) || !veto.lineage.includes(veto.actor))
-    return "The blind veto seat is not independent of the supervisor pair";
-  if (veto.choice !== approve)
-    return `The blind veto seat did not approve; it chose ${veto.choice}`;
-  return null;
-}
-function councilOutcome(approve, pair, veto) {
-  const [first, second] = pair;
-  if (pair.length !== 2 || first === undefined || second === undefined)
-    return { outcome: "escalate", choice: null, causes: ["the council needs exactly two primary seats"] };
-  if (first === null || second === null)
-    return { outcome: "escalate", choice: null, causes: ["a primary seat was unavailable"] };
-  if (first !== second)
-    return { outcome: "escalate", choice: null, causes: ["the primary seats disagreed"] };
-  if (first !== approve)
-    return { outcome: "decline", choice: first, causes: [] };
-  if (veto === undefined)
-    return { outcome: "escalate", choice: null, causes: ["the blind veto seat was not asked"] };
-  if (veto === null)
-    return { outcome: "escalate", choice: null, causes: ["the blind veto seat was unavailable"] };
-  if (veto !== approve)
-    return { outcome: "escalate", choice: null, causes: [`the blind veto seat did not approve; it chose ${veto}`] };
-  return { outcome: "approve", choice: approve, causes: [] };
-}
-
-// src/runner/wire.ts
-var import__202011 = __toESM(require_2020(), 1);
-var grant = {
-  type: "object",
-  required: ["charter_hash", "covers"],
-  additionalProperties: false,
-  properties: { charter_hash: { type: "string" }, covers: { type: "string" }, decision: { type: "string" } }
-};
-var stringArray = { type: "array", items: { type: "string" } };
-var stringFields = [
-  "run",
-  "charter",
-  "implementer",
-  "revision",
-  "id",
-  "source",
-  "kind",
-  "card_id",
-  "seat",
-  "actor",
-  "dispatch",
-  "choice",
-  "rationale",
-  "evidence",
-  "key",
-  "payload",
-  "effect",
-  "target",
-  "input_hash",
-  "limit",
-  "subject",
-  "parent",
-  "check",
-  "receipt_id"
-];
-var argsSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    ...Object.fromEntries(stringFields.map((field2) => [field2, { type: "string" }])),
-    amount: { type: "integer", minimum: 1 },
-    excluded_actors: stringArray,
-    input_dispatches: stringArray,
-    lineage: stringArray,
-    standing_grant: {
-      type: "object",
-      additionalProperties: false,
-      required: ["charter_hash", "covers", "controller", "run_id"],
-      properties: {
-        charter_hash: { type: "string" },
-        covers: { const: "autopilot.start" },
-        controller: { const: "firstmate" },
-        run_id: { type: "string" }
-      }
-    },
-    card: {
-      type: "object",
-      additionalProperties: false,
-      required: ["id", "operation", "grant", "question", "options", "approve", "evidence", "artifact_hash"],
-      properties: {
-        id: { type: "string" },
-        operation: { type: "string" },
-        grant,
-        additional_grants: { type: "array", items: grant },
-        emits_tickets: { type: "boolean" },
-        question: { type: "string" },
-        options: stringArray,
-        approve: { type: "string" },
-        evidence: stringArray,
-        artifact_hash: { type: "string" },
-        human_experience: { type: "boolean" }
-      }
-    }
-  }
-};
-var ajv6 = new import__202011.default({ strict: false });
-var isArgs = ajv6.compile(argsSchema);
-var isRequest = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["token", "verb", "args"],
-  properties: { token: { type: "string" }, verb: { type: "string" }, args: argsSchema }
-});
-var isResponse = ajv6.compile({
-  type: "object",
-  required: ["ok"],
-  properties: { ok: { type: "boolean" }, result: true, error: { type: "string" } }
-});
-var isSeatConfig = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["launchers"],
-  properties: {
-    launchers: {
-      type: "array",
-      minItems: 2,
-      maxItems: 2,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["seat", "actor", "lineage", "command"],
-        properties: { seat: { type: "string" }, actor: { type: "string" }, lineage: stringArray, command: stringArray }
-      }
-    }
-  }
-});
-var isSeatAnswer = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["choice", "rationale"],
-  properties: { choice: { type: "string" }, rationale: { type: "string" } }
-});
-var argvSchema = { type: "array", minItems: 1, items: { type: "string", minLength: 1 } };
-var lifecycleVerifySchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["verifier_seat", "implementer_seat", "excluded_lineage", "environment", "checks"],
-  properties: {
-    evidence_dir: { type: "string", minLength: 1 },
-    project: {
-      type: "object",
-      additionalProperties: false,
-      required: ["id"],
-      properties: { id: { type: "string", minLength: 1 }, repo: { type: "string", minLength: 1 } }
-    },
-    verifier_seat: { type: "string", minLength: 1 },
-    implementer_seat: { type: "string", minLength: 1 },
-    excluded_lineage: stringArray,
-    environment: {
-      type: "object",
-      additionalProperties: false,
-      required: ["id", "secrets_policy"],
-      properties: {
-        id: { type: "string", pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
-        secrets_policy: { enum: ["none", "test-only"] }
-      }
-    },
-    checks: {
-      type: "object",
-      minProperties: 1,
-      additionalProperties: {
-        type: "object",
-        additionalProperties: false,
-        required: ["argv", "supports"],
-        properties: {
-          argv: argvSchema,
-          supports: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
-          timeout_ms: { type: "integer", minimum: 1 },
-          required_results: {
-            type: "array",
-            minItems: 1,
-            uniqueItems: true,
-            items: { type: "string", minLength: 1 }
-          }
-        }
-      }
-    }
-  }
-};
-var isVerifyConfig = ajv6.compile({
-  oneOf: [
-    { type: "object", additionalProperties: false, required: ["command"], properties: { command: argvSchema } },
-    {
-      type: "object",
-      additionalProperties: false,
-      required: ["lifecycle"],
-      properties: { lifecycle: lifecycleVerifySchema }
-    }
-  ]
-});
-var isEventConfig = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["command", "timeout_ms"],
-  properties: {
-    command: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
-    timeout_ms: { type: "integer", minimum: 1 }
-  }
-});
-var isEventAck = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["run", "key"],
-  properties: { run: { type: "string" }, key: { type: "string" } }
-});
-var isAuditProbeReply = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["probed", "progress"],
-  properties: {
-    probed: stringArray,
-    progress: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["delegate", "kind", "ref"],
-        properties: {
-          delegate: { type: "string" },
-          kind: { enum: ["commit", "push", "pr", "check", "store-report"] },
-          ref: { type: "string" }
-        }
-      }
-    }
-  }
-});
-var isAuditReplacementReply = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["key", "stood_down", "replacement", "expected_runtime_seconds"],
-  properties: {
-    key: { type: "string" },
-    stood_down: { const: true },
-    replacement: { type: "string" },
-    expected_runtime_seconds: { type: "integer", minimum: 1 }
-  }
-});
-var isAutonomyStatus = ajv6.compile({
-  type: "object",
-  required: ["autonomy"],
-  properties: {
-    autonomy: {
-      type: "object",
-      additionalProperties: false,
-      required: ["mode", "missing"],
-      properties: { mode: { enum: ["autonomous", "guided"] }, missing: stringArray }
-    }
-  }
-});
-var isVersionManifest = ajv6.compile({
-  type: "object",
-  required: ["version"],
-  properties: { version: { type: "string", minLength: 1 } }
-});
-var isEffectConfig = ajv6.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["adapters"],
-  properties: {
-    adapters: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["effect", "read_back", "perform"],
-        properties: {
-          effect: { type: "string" },
-          read_back: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
-          perform: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } }
-        }
-      }
-    }
-  }
-});
-
-// src/runner/core.ts
-var STAGE = new Map([
-  [
-    "align.run",
-    { from: ["created", "grounding", "alignment"], to: "alignment", next: "bound.run", budget: "alignment_questions" }
-  ],
-  ["bound.run", { from: ["alignment", "planning"], to: "planning", next: "build.dispatch", budget: "tickets" }],
-  ["build.dispatch", { from: ["planning"], to: "building", next: "verify.record" }],
-  [
-    "review.full",
-    { from: ["verifying", "repairing"], to: "reviewing", next: "review.readiness", budget: "review_rounds" }
-  ],
-  ["review.readiness", { from: ["reviewing"], to: "ready-to-ship", next: "ship.prepare" }],
-  ["ship.prepare", { from: ["ready-to-ship"], to: "ready-to-ship", next: "pr-open" }]
-]);
-var LIMIT_NAME = new Map([
-  ["alignment_questions", "alignment-questions"],
-  ["tickets", "tickets"],
-  ["review_rounds", "review-rounds"]
-]);
-var RUNNER_SCHEMA_IDS = ["common", "charter", "decision", "run-ledger"];
-var HASH = /^sha256:[a-f0-9]{64}$/;
-var REVISION = /^[a-f0-9]{40}([a-f0-9]{24})?$/;
-var ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-var EVENT_KEY = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
-var PRIORITY_QUESTION_MS = 600000;
-var HUMAN_REFUSAL = "no";
-var HUMAN_RETRY = "retry";
-function isJsonText(value) {
-  return Object.prototype.toString.call(value) === "[object String]";
-}
-function isDesignReportBytes(bytes) {
-  try {
-    return isDesignReport(JSON.parse(bytes.toString()));
-  } catch {
-    return false;
-  }
-}
-var EFFECTS = new Set([
-  "remote-push",
-  "pr-open",
-  "pr-comment",
-  "pr-thread-resolve",
-  "kb-publish",
-  "tracker-write",
-  "local-commit",
-  "branch-create"
-]);
-var EFFECT_ACTION = new Map([
-  ["remote-push", "push-branch"],
-  ["pr-open", "open-pr"],
-  ["pr-comment", "reply-pr-comment"],
-  ["pr-thread-resolve", "resolve-pr-thread"],
-  ["kb-publish", "publish-lesson"],
-  ["tracker-write", "approve-ticket"],
-  ["local-commit", "local-commit"],
-  ["branch-create", "local-commit"]
-]);
-var STOPPED = new Set(["needs-input", "cap-reached", "failed", "cancelled", "complete"]);
-var TERMINAL = new Set(["cap-reached", "failed", "cancelled", "complete"]);
-function isProgressKind(kind) {
-  return kind === "commit" || kind === "push" || kind === "pr" || kind === "check" || kind === "store-report";
-}
-var RUNTIME_SCRATCH_DIRS = [".omc", ".omx"];
-var ACTION_FOR = new Map([
-  ["spec-approval", "approve-spec"],
-  ["ticket-approval", "approve-ticket"],
-  ["build-go", "start-implementation-ticket"],
-  ["finding-adjudication", "adjudicate-finding"],
-  ["ship-pr", "open-pr"]
-]);
-function inside(path, root) {
-  return relativeInsideRoot(relative14(root, path));
-}
-function canonicalFuturePath(path) {
-  let existing = resolve18(path);
-  const missing2 = [];
-  while (!existsSync41(existing)) {
-    missing2.unshift(basename22(existing));
-    existing = dirname24(existing);
-  }
-  return join49(realpathSync15(existing), ...missing2);
-}
-function digest(bytes) {
-  return `sha256:${createHash13("sha256").update(bytes).digest("hex")}`;
-}
-function unjudged(card) {
-  const frozen = { ...card, judgments: [] };
-  delete frozen.veto;
-  return frozen;
-}
-function approved(decision) {
-  const choice = decision.answer?.choice ?? decision.card.judgments[0]?.choice;
-  return decision.result.status === "complete" && choice === decision.card.approve && choice !== HUMAN_REFUSAL && choice !== HUMAN_RETRY;
-}
-function optionsFor(card) {
-  const options = card.options.map((option) => ({
-    id: option,
-    summary: option === HUMAN_REFUSAL ? `${option} (refuses ${card.operation})` : option === card.approve ? `${option} (approves ${card.operation})` : option === HUMAN_RETRY ? `${option} (reopens ${card.operation})` : `${option} (does not approve ${card.operation})`
-  }));
-  if (!card.options.includes(HUMAN_REFUSAL))
-    options.push({ id: HUMAN_REFUSAL, summary: `${HUMAN_REFUSAL} (refuses ${card.operation})` });
-  return options;
-}
-function unknownCard(run2, cardId) {
-  return unknownSelector("checkpoint card", cardId, Object.keys(run2.cards));
-}
-function charterDigest(charter) {
-  const blanked = structuredClone(charter);
-  blanked.immutability.hash = "";
-  return artifactHash(blanked);
-}
-
-class Runner {
-  stateDir;
-  workerRoot;
-  kitRoot;
-  covers;
-  decisionSchema;
-  ledgerSchema;
-  runSchema;
-  validateCharter;
-  enforceSnapshot;
-  sharedGitDir;
-  gitContext;
-  evidenceStore;
-  constructor(stateDir, workerRoot, kitRoot, enforceSnapshot = false) {
-    const requestedStateDir = canonicalFuturePath(stateDir);
-    this.workerRoot = realpathSync15(workerRoot);
-    this.kitRoot = realpathSync15(kitRoot);
-    if (inside(this.kitRoot, this.workerRoot))
-      throw new Error("runner bundle is worker-writable");
-    this.enforceSnapshot = enforceSnapshot;
-    if (inside(requestedStateDir, this.workerRoot))
-      throw new Error("runner state is worker-writable");
-    const gitContext = resolveRunnerGit(this.workerRoot);
-    const commonDir2 = runnerGit(gitContext, this.workerRoot, ["rev-parse", "--git-common-dir"]);
-    this.sharedGitDir = commonDir2.code === 0 ? realpathSync15(isAbsolute18(commonDir2.text) ? commonDir2.text : join49(this.workerRoot, commonDir2.text)) : null;
-    if (this.sharedGitDir !== null && inside(this.kitRoot, this.sharedGitDir))
-      throw new Error("runner bundle cannot use the shared git common directory");
-    if (this.sharedGitDir !== null && inside(requestedStateDir, this.sharedGitDir))
-      throw new Error("runner state cannot use the shared git common directory");
-    mkdirSync25(requestedStateDir, { recursive: true, mode: 448 });
-    this.stateDir = realpathSync15(requestedStateDir);
-    if (inside(this.stateDir, this.workerRoot))
-      throw new Error("runner state resolves into worker root");
-    if (this.sharedGitDir !== null && inside(this.stateDir, this.sharedGitDir))
-      throw new Error("runner state resolves into the shared git common directory");
-    this.gitContext = { ...gitContext, home: this.stateDir };
-    this.evidenceStore = new PrivateFileEvidenceStore(this.stateDir);
-    const schemas = compileSchemas(kitRoot, RUNNER_SCHEMA_IDS);
-    if (schemas.issues.some((issue) => issue.severity === "error"))
-      throw new Error("runner cannot compile charter schema");
-    const charterSchema = schemas.ajv.getSchema("https://agent-kit.local/schemas/charter.schema.json");
-    const decisionSchema = schemas.ajv.getSchema("https://agent-kit.local/schemas/decision.schema.json");
-    const ledgerSchema = schemas.ajv.getSchema("https://agent-kit.local/schemas/run-ledger.schema.json");
-    if (charterSchema === undefined || decisionSchema === undefined || ledgerSchema === undefined)
-      throw new Error("runner cannot compile ledger schemas");
-    this.validateCharter = charterSchema;
-    this.decisionSchema = decisionSchema;
-    this.ledgerSchema = ledgerSchema;
-    this.runSchema = schemas.ajv.compile({
-      type: "object",
-      required: [
-        "id",
-        "charter_path",
-        "charter_hash",
-        "charter",
-        "start_authority",
-        "implementer",
-        "excluded_actors",
-        "revision",
-        "diff_hash",
-        "created_at",
-        "run_state",
-        "next_permitted_action",
-        "cards",
-        "evidence",
-        "decisions",
-        "budget_consumption",
-        "effects",
-        "events",
-        "open_escalation"
-      ],
-      properties: {
-        id: { type: "string" },
-        charter_path: { type: "string" },
-        charter_hash: { type: "string" },
-        charter: { $ref: "https://agent-kit.local/schemas/charter.schema.json" },
-        start_authority: { type: "object", required: ["kind", "grant"] },
-        implementer: { type: "string" },
-        excluded_actors: { type: "array", items: { type: "string" } },
-        revision: { type: "string" },
-        diff_hash: { type: "string" },
-        created_at: { type: "string" },
-        run_state: { type: "string" },
-        next_permitted_action: { type: ["string", "null"] },
-        cards: { type: "object" },
-        evidence: { type: "object" },
-        decisions: { type: "array" },
-        budget_consumption: { type: "object" },
-        effects: { type: "object" },
-        events: { type: "object" },
-        delegates: { type: "object" },
-        procedure: { type: "object", required: ["bundle_version", "hash"] },
-        verified_base_revision: { type: "string" },
-        verdict: { type: "object", required: ["head_revision", "patch_id", "verified_base_revision"] },
-        open_escalation: { type: ["object", "null"] },
-        cancellation: {
-          type: "object",
-          required: ["by", "rationale", "at"],
-          properties: { by: { type: "string" }, rationale: { type: "string" }, at: { type: "string" } }
-        },
-        behavior: { type: "object" },
-        audit_adapter_failure: {
-          type: "object",
-          required: ["started_at", "real_started_at"],
-          properties: { started_at: { type: "number" }, real_started_at: { type: "number" } }
-        },
-        audit_tick_halted: { const: true }
-      }
-    });
-    const policySchema = schemas.ajv.compile({
-      type: "object",
-      required: ["operations"],
-      properties: {
-        operations: {
-          type: "array",
-          items: {
-            type: "object",
-            required: ["id", "authority"],
-            properties: {
-              id: { type: "string" },
-              authority: { type: "string" },
-              grant: { type: "object", required: ["covers"], properties: { covers: { type: "string" } } }
-            }
-          }
-        }
-      }
-    });
-    const policyValue = $parse(readFileSync35(join49(kitRoot, "policies", "invocation.yaml"), "utf8"));
-    if (!policySchema(policyValue))
-      throw new Error("runner cannot parse invocation policy");
-    this.covers = new Map;
-    for (const operation of policyValue.operations) {
-      if (operation.grant === undefined)
-        continue;
-      this.covers.set(operation.id, { authority: operation.authority, covers: operation.grant.covers });
-    }
-    this.covers.set("build.dispatch", { authority: "delegated-grant", covers: "build-go" });
-  }
-  path(id) {
-    if (!ID.test(id))
-      throw new Error("invalid run id");
-    return join49(this.stateDir, `${id}.json`);
-  }
-  assertPrivatePath(path) {
-    const canonical = canonicalFuturePath(path);
-    if (inside(canonical, this.workerRoot))
-      throw new Error("path is inside the worker root");
-    if (this.sharedGitDir !== null && inside(canonical, this.sharedGitDir))
-      throw new Error("path is inside the shared git common directory");
-  }
-  observedSnapshot() {
-    if (!this.enforceSnapshot)
-      return null;
-    const snapshot = takeRunnerSnapshot(this.gitContext, this.workerRoot, RUNTIME_SCRATCH_DIRS);
-    if (snapshot instanceof Object)
-      return snapshot;
-    throw new Error(`runner cannot observe worker revision: ${snapshot}`);
-  }
-  current(run2) {
-    const observed = this.observedSnapshot();
-    return observed === null || observed.revision === run2.revision && observed.diff_hash === run2.diff_hash;
-  }
-  governingProcedure() {
-    const cursorManifest = basename22(this.kitRoot) === ".cursor" ? [join49(this.kitRoot, "..", ".cursor-plugin/plugin.json")] : [];
-    const manifestPath = [
-      "package.json",
-      ".codex-plugin/plugin.json",
-      ".claude-plugin/plugin.json",
-      ".kimi-plugin/plugin.json",
-      ".factory-plugin/plugin.json"
-    ].map((path) => join49(this.kitRoot, path)).concat(cursorManifest).find((path) => existsSync41(path));
-    if (manifestPath === undefined)
-      throw new Error("recorded bundle version is unavailable");
-    const readPath = cursorManifest.includes(manifestPath) ? this.trustInstalledManifest(manifestPath) : manifestPath;
-    const manifest = JSON.parse(readFileSync35(readPath, "utf8"));
-    if (!isVersionManifest(manifest))
-      throw new Error("recorded bundle version is invalid");
-    const files2 = ["skills/autopilot/SKILL.md", "skills/autopilot/references/checkpoints.md"];
-    const bytes = files2.map((file) => `${file}\x00${readFileSync35(join49(this.kitRoot, file), "utf8")}`).join("\x00");
-    return { bundle_version: manifest.version, hash: `sha256:${sha256Hex(bytes)}` };
-  }
-  trustInstalledManifest(path) {
-    const real = realpathSync15(path);
-    if (inside(real, this.workerRoot))
-      throw new Error("runner bundle manifest is worker-writable");
-    if (this.sharedGitDir !== null && inside(real, this.sharedGitDir))
-      throw new Error("runner bundle manifest cannot use the shared git common directory");
-    if (!inside(real, dirname24(this.kitRoot)))
-      throw new Error("runner bundle manifest is outside the bundle installation");
-    return real;
-  }
-  load(id) {
-    const runValue = JSON.parse(readFileSync35(this.path(id), "utf8"));
-    if (!this.runSchema(runValue))
-      throw new Error(`runner state is invalid: ${JSON.stringify(this.runSchema.errors)}`);
-    const run2 = runValue;
-    if (run2.behavior !== undefined) {
-      const raw = run2.behavior;
-      const binding = asJson(raw) ? parseBehaviorBinding(raw) : undefined;
-      if (binding === undefined)
-        throw new Error("behavior policy snapshot is incomplete");
-      if (binding.run_id !== run2.id)
-        throw new Error("behavior policy snapshot is for a different run");
-    }
-    if (run2.run_state === "cancelled")
-      return run2;
-    const charterValue = JSON.parse(readFileSync35(run2.charter_path, "utf8"));
-    if (!this.validateCharter(charterValue))
-      throw new Error("charter no longer validates");
-    const charter = charterValue;
-    if (charterDigest(charter) !== run2.charter_hash || JSON.stringify(charter) !== JSON.stringify(run2.charter))
-      throw new Error("charter changed; this run cannot resume");
-    return run2;
-  }
-  save(run2) {
-    const entries = run2.decisions.map((decision) => {
-      const doc = this.decisionArtifact(run2, decision);
-      if (!this.decisionSchema(doc))
-        throw new Error(`runner decision artifact invalid: ${JSON.stringify(this.decisionSchema.errors)}`);
-      this.atomic(join49(this.stateDir, `${run2.id}-${decision.card.id}.decision.json`), doc);
-      const outcome = (decision.answer?.refusal ?? decision.result).status === "complete" ? "ruling" : "escalation";
-      const entry = {
-        checkpoint: this.covers.get(decision.card.operation)?.covers ?? "align-answer",
-        decision: { id: decision.card.id, schema: "decision", hash: artifactHash(doc) },
-        outcome,
-        ruling: {
-          what: decision.card.judgments[0]?.choice ?? "unavailable",
-          why: "Independent seats agreed under a validated grant",
-          cost_if_wrong: "The approved artifact would need correction"
-        },
-        answered: decision.answer !== undefined
-      };
-      if (outcome === "ruling")
-        return { checkpoint: entry.checkpoint, decision: entry.decision, outcome: entry.outcome, ruling: entry.ruling };
-      const answer2 = decision.answer;
-      const escalation = {
-        checkpoint: entry.checkpoint,
-        decision: entry.decision,
-        outcome: entry.outcome,
-        answered: entry.answered
-      };
-      if (answer2 !== undefined)
-        escalation.answer = { choice: answer2.choice, by: answer2.by, rationale: answer2.rationale, at: answer2.at };
-      return escalation;
-    });
-    const ledger = {
-      schema: "run-ledger",
-      schema_version: 1,
-      id: `${run2.id}-ledger`,
-      project: run2.charter.project,
-      run_id: run2.id,
-      created_by: { role: "runner" },
-      inputs: [{ id: run2.charter.id, hash: run2.charter_hash }],
-      source_revision: {
-        repo: run2.charter.repos[0]?.repo ?? "unavailable",
-        revision: run2.revision,
-        diff_hash: run2.diff_hash
-      },
-      created_at: run2.created_at,
-      status: run2.run_state,
-      cancellation: run2.cancellation ?? null,
-      charter: { hash: run2.charter_hash },
-      entries
-    };
-    if (!this.ledgerSchema(ledger))
-      throw new Error(`runner ledger invalid: ${JSON.stringify(this.ledgerSchema.errors)}`);
-    this.atomic(join49(this.stateDir, `${run2.id}.ledger.json`), ledger);
-    const target = this.path(run2.id);
-    this.atomic(target, run2);
-  }
-  atomic(target, value) {
-    const partial = `${target}.partial-${process.pid}`;
-    writeFileSync17(partial, `${JSON.stringify(value, null, 2)}
-`, { mode: 384 });
-    renameSync6(partial, target);
-  }
-  seatsIndependent(run2, card) {
-    const seats = run2.charter.supervisors.seats.map((s) => s.id);
-    return card.judgments.length === 2 && new Set(card.judgments.map((j) => j.seat)).size === 2 && new Set(card.judgments.map((j) => j.dispatch)).size === 2 && !card.judgments.some((j, i) => card.judgments.slice(i + 1).some((k) => sharesLineage(j, k))) && card.judgments.every((j) => seats.includes(j.seat) && ID.test(j.dispatch) && j.lineage.includes(j.actor) && !run2.excluded_actors.some((excluded) => j.actor === excluded || j.lineage.includes(excluded)) && j.input_dispatches.length === 0);
-  }
-  decisionArtifact(run2, decision) {
-    const { card, at } = decision;
-    const result2 = decision.answer?.refusal ?? decision.result;
-    const charterSeats = run2.charter.supervisors.seats;
-    const evidence = card.evidence.flatMap((id) => {
-      const found = run2.evidence[id];
-      return found === undefined ? [] : [{ ref: id, kind: "receipt", hash: found.hash }];
-    });
-    const charterPermits = this.covers.get(card.operation)?.covers === card.grant.covers && card.grant.charter_hash === run2.charter_hash;
-    const declaredCheckpoint = this.covers.get(card.operation)?.covers ?? "align-answer";
-    const checkpointInCharter = run2.charter.checkpoints.includes(declaredCheckpoint);
-    const evidencePresent = evidence.length === card.evidence.length && card.evidence.length > 0;
-    const seatsIndependent = this.seatsIndependent(run2, card) && result2.escalation?.charter_rule !== "runner:seat-independence";
-    const checks = {
-      charter_permits: charterPermits,
-      required_evidence_present: evidencePresent,
-      seats_independent: seatsIndependent,
-      checkpoint_in_charter: checkpointInCharter
-    };
-    const failedChecks = Object.entries(checks).filter(([, value]) => !value).map(([key]) => key);
-    const decided = result2.status === "complete";
-    const escalation = result2.escalation ?? {
-      need: "Runner cap was reached",
-      options: optionsFor(card),
-      tried: [{ ref: card.evidence[0] ?? run2.charter_hash, kind: "receipt" }],
-      default: HUMAN_REFUSAL,
-      charter_rule: `runner:budget/${result2.cap?.limit ?? "unknown"}`,
-      blocked: [card.id],
-      operation: card.operation,
-      approve: card.approve
-    };
-    const document = {
-      schema: "decision",
-      schema_version: 1,
-      id: card.id,
-      project: run2.charter.project,
-      run_id: run2.id,
-      created_by: { role: "runner" },
-      inputs: [{ id: run2.charter.id, hash: run2.charter_hash }],
-      source_revision: {
-        repo: run2.charter.repos[0]?.repo ?? "unavailable",
-        revision: decision.revision,
-        diff_hash: decision.diff_hash
-      },
-      created_at: at,
-      status: decided ? "ruled" : "blocked",
-      checkpoint: declaredCheckpoint,
-      question: card.question,
-      options: card.options.map((option) => ({ id: option, summary: option })),
-      evidence,
-      required_evidence: card.evidence,
-      affected_artifacts: [{ id: `${card.id}-subject`, hash: card.artifact_hash }],
-      charter: { hash: run2.charter_hash, rule: `charter:checkpoints/${declaredCheckpoint}`, grant: card.grant },
-      seats: charterSeats.map((seat) => ({
-        id: seat.id,
-        filled_by: seat.filled_by,
-        independent: true,
-        may_implement: false
-      })),
-      judgments: card.judgments.length === 0 ? undefined : card.judgments.map((j) => ({
-        seat: j.seat,
-        by: j.actor,
-        choice: j.choice,
-        rationale: j.rationale,
-        unresolved_assumptions: [],
-        escalate: false,
-        saw_other_judgment: false
-      })),
-      agreement: card.judgments.length === 2 && card.judgments[0]?.choice === card.judgments[1]?.choice,
-      authority_check: {
-        deterministic: true,
-        ...checks,
-        both_judgments_returned: card.judgments.length === 2,
-        result: failedChecks.length === 0 ? "pass" : "fail",
-        failed_checks: failedChecks.length === 0 ? undefined : failedChecks
-      },
-      ruling: {
-        outcome: decided ? "decided" : "blocked",
-        chosen_option: decided ? card.judgments[0]?.choice : null,
-        at,
-        recorded_by: "runner",
-        note: result2.status
-      },
-      grants_issued: decided && card.judgments[0]?.choice === card.approve ? [card.grant] : [],
-      escalation: decided ? undefined : escalation,
-      result: result2
-    };
-    return document;
-  }
-  ledger(id) {
-    this.save(this.load(id));
-    const value = JSON.parse(readFileSync35(join49(this.stateDir, `${id}.ledger.json`), "utf8"));
-    if (!this.ledgerSchema(value))
-      throw new Error("runner ledger no longer validates");
-    return value;
-  }
-  packet(id, cardId) {
-    const run2 = this.load(id);
-    const card = run2.cards[cardId];
-    if (card === undefined)
-      throw new Error(unknownCard(run2, cardId));
-    return {
-      run: run2.id,
-      charter_hash: run2.charter_hash,
-      revision: run2.revision,
-      diff_hash: run2.diff_hash,
-      card: {
-        id: card.id,
-        operation: card.operation,
-        question: card.question,
-        options: card.options,
-        approve: card.approve,
-        artifact_hash: card.artifact_hash,
-        evidence: card.evidence.map((evidenceId) => ({ id: evidenceId, hash: run2.evidence[evidenceId]?.hash ?? null }))
-      }
-    };
-  }
-  start(id, charterPath, implementer, revision, standingGrant, excludedActors = []) {
-    if (!REVISION.test(revision))
-      throw new Error("revision must be a full version-control object id");
-    const observed = this.observedSnapshot();
-    if (observed !== null && observed.revision !== revision)
-      throw new Error("start revision differs from worker checkout");
-    const source = realpathSync15(charterPath);
-    this.assertPrivatePath(source);
-    const charterValue = JSON.parse(readFileSync35(source, "utf8"));
-    if (!this.validateCharter(charterValue))
-      throw new Error(`invalid charter: ${JSON.stringify(this.validateCharter.errors)}`);
-    const charter = charterValue;
-    const hash = charterDigest(charter);
-    if (!asJsonObject(charter))
-      throw new Error("charter is not an object");
-    const allowed = charterAllowsProtectedStart(charter, hash, {
-      charterPath: source,
-      runId: id,
-      standingGrant
-    });
-    if (!allowed.ok)
-      throw new Error(allowed.reason);
-    try {
-      this.load(id);
-      throw new Error("run already exists");
-    } catch (cause) {
-      if (!(cause instanceof Error && ("code" in cause) && cause.code === "ENOENT"))
-        throw cause;
-    }
-    const createdAt = new Date().toISOString();
-    const gitFn = this.kbGit();
-    const bindingRevision = this.bindingBaseRevision(charter, revision);
-    const ticketSource = asJsonObject(charter) && asJsonObject(charter.work_source) ? charter.work_source : undefined;
-    const ticketCharter = ticketSource !== undefined && ticketSource.kind === "ticket";
-    if (ticketSource !== undefined && ticketSource.kind === "ticket" && bindingRevision !== null) {
-      const tip = this.charterBaseCommit(charter);
-      if (tip !== undefined) {
-        if (this.hasCommittedBinding(tip, gitFn) && !this.hasCommittedBinding(bindingRevision, gitFn))
-          throw new Error("the charter base tip has a knowledgebase binding the merge-base does not");
-        const ref = asJsonObject(ticketSource.ref) ? ticketSource.ref : undefined;
-        const ticketId = ref !== undefined && isJsonText(ref.id) ? ref.id : undefined;
-        if (ticketId !== undefined && this.tipRecordsDiverge(charter.project.id, ticketId, tip, bindingRevision, gitFn))
-          throw new Error("the charter base tip has a knowledgebase record the merge-base does not");
-      }
-    }
-    const work = bindingRevision === null ? undefined : this.tryWorkTicket(charter, bindingRevision, gitFn);
-    const looked = bindingRevision === null ? { lookup: "unbound" } : this.projectLookup(charter.project.id, bindingRevision, gitFn, !ticketCharter);
-    const run2 = {
-      id,
-      charter_path: source,
-      charter_hash: hash,
-      charter,
-      start_authority: { kind: "standing-grant", grant: standingGrant },
-      implementer,
-      excluded_actors: [...new Set([implementer, ...excludedActors])],
-      revision,
-      diff_hash: observed?.diff_hash ?? `sha256:${sha256Hex("")}`,
-      created_at: createdAt,
-      run_state: "created",
-      next_permitted_action: "align.run",
-      cards: {},
-      evidence: {},
-      decisions: [],
-      budget_consumption: {},
-      effects: {},
-      events: {},
-      delegates: {},
-      procedure: this.governingProcedure(),
-      open_escalation: null,
-      behavior: this.bindBehavior(id, charter, hash, createdAt, work, looked)
-    };
-    this.save(run2);
-    this.persistBehaviorEvidence(run2, work);
-    return run2;
-  }
-  kbGit() {
-    return (root, args, input) => {
-      const result2 = runnerGit(this.gitContext, root, args, input === undefined ? undefined : Buffer.from(input));
-      return {
-        status: result2.code,
-        stdout: new TextDecoder().decode(result2.stdout),
-        stderr: result2.stderr
-      };
-    };
-  }
-  charterBaseCommit(charter) {
-    const branch = charter.repos[0]?.base_branch;
-    if (branch === undefined || branch === "")
-      return;
-    const origin = runnerGit(this.gitContext, this.workerRoot, [
-      "rev-parse",
-      "--verify",
-      `refs/remotes/origin/${branch}^{commit}`
-    ]);
-    if (origin.code === 0 && origin.text !== "")
-      return origin.text;
-    const local = runnerGit(this.gitContext, this.workerRoot, [
-      "rev-parse",
-      "--verify",
-      `refs/heads/${branch}^{commit}`
-    ]);
-    if (local.code === 0 && local.text !== "")
-      return local.text;
-    return;
-  }
-  verdictBase(run2) {
-    const base2 = this.charterBaseCommit(run2.charter);
-    if (base2 === undefined)
-      throw new Error("cannot resolve charter verdict base branch");
-    return base2;
-  }
-  hasCommittedBinding(revision, gitFn) {
-    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
-    const loaded = loadKbBinding(projectRoot, revision, gitFn, false);
-    const bindingError = loaded.issues.find((issue) => issue.severity === "error");
-    if (bindingError !== undefined)
-      throw new Error(bindingError.message);
-    return loaded.binding !== null;
-  }
-  committedKbView(projectId, ticketId, revision, gitFn) {
-    const none = [];
-    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
-    const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
-    if (resolved.resolved === null)
-      return { mode: "absent", project: false, ticket: false, required_checks: none };
-    const published = lookupPublishedProject(resolved.resolved, projectId, { revision, git: gitFn });
-    const project = published.status === "found";
-    const reviewed = project ? reviewMode(published.project) : "absent";
-    const mode = reviewed === "on" || reviewed === "shadow" || reviewed === "off" ? reviewed : "absent";
-    const looked = lookupCommittedArtifact(resolved.resolved, ticketId, {
-      schema: "ticket",
-      revision,
-      git: gitFn
-    });
-    const ticket = looked.status === "found";
-    return {
-      mode,
-      project,
-      ticket,
-      required_checks: ticket ? this.frozenRequiredChecks(looked.artifact, project ? published.project : undefined) : none
-    };
-  }
-  frozenRequiredChecks(ticket, project) {
-    const bound2 = bindBehaviorPolicy({
-      runId: "floor",
-      ticket,
-      ticketHash: `sha256:${"0".repeat(64)}`,
-      project,
-      lookup: project === undefined ? "absent" : "resolved",
-      capturedAt: "1970-01-01T00:00:00Z"
-    });
-    if (bound2.ok)
-      return bound2.binding.required_checks;
-    return reviewMode(project) === "on" ? "unknown" : [];
-  }
-  tipRecordsDiverge(projectId, ticketId, tip, mergeBase, gitFn) {
-    const atTip = this.committedKbView(projectId, ticketId, tip, gitFn);
-    const atBase = this.committedKbView(projectId, ticketId, mergeBase, gitFn);
-    if (atTip.required_checks === "unknown")
-      return true;
-    const baseList = atBase.required_checks === "unknown" ? [] : atBase.required_checks;
-    const baseChecks = new Set(baseList.map((check2) => canonicalJson(check2)));
-    return atTip.mode === "on" && atBase.mode !== "on" || atTip.project && !atBase.project || atTip.ticket && !atBase.ticket || atTip.required_checks.some((check2) => !baseChecks.has(canonicalJson(check2)));
-  }
-  bindingBaseRevision(charter, revision) {
-    const raw = charter;
-    const source = asJsonObject(raw) && asJsonObject(raw.work_source) ? raw.work_source : undefined;
-    const needed = source !== undefined && source.kind === "ticket";
-    const branch = charter.repos[0]?.base_branch;
-    if (branch === undefined || branch === "") {
-      if (needed)
-        throw new Error("charter names no base branch for the knowledgebase binding");
-      return null;
-    }
-    const base2 = this.charterBaseCommit(charter);
-    if (base2 === undefined) {
-      if (needed)
-        throw new Error(`cannot resolve charter base branch ${branch}`);
-      return null;
-    }
-    const mergeBase = runnerGit(this.gitContext, this.workerRoot, ["merge-base", revision, base2]);
-    if (mergeBase.code !== 0 || mergeBase.text.trim() === "") {
-      if (needed)
-        throw new Error("cannot compute merge-base of the start revision and the charter base branch");
-      return null;
-    }
-    return mergeBase.text.trim();
-  }
-  persistBehaviorEvidence(run2, work) {
-    if (run2.behavior === undefined)
-      return;
-    if (work === undefined)
-      return;
-    const ticketId = isJsonText(work.ticket.id) ? work.ticket.id : undefined;
-    if (ticketId === undefined)
-      throw new Error("approved ticket is unnamed");
-    const ticketBytes = new TextEncoder().encode(canonicalJson(Object.fromEntries(Object.entries(work.ticket).filter(([key]) => key !== "approvals"))));
-    persistFrozenRun(join49(this.stateDir, "evidence"), {
-      run_id: run2.id,
-      ticket: { id: ticketId, hash: work.hash },
-      opened_at: run2.created_at,
-      branch: run2.id,
-      base: run2.revision,
-      schema_version: RUN_SCHEMA_VERSION,
-      behavior: run2.behavior
-    }, ticketBytes);
-  }
-  tryWorkTicket(charter, revision, gitFn) {
-    if (!asJsonObject(charter))
-      throw new Error("charter is not an object");
-    const source = charter.work_source;
-    if (!asJsonObject(source) || source.kind !== "ticket")
-      return;
-    return this.loadTicket(charter, revision, gitFn);
-  }
-  loadTicket(charter, revision, gitFn) {
-    if (!asJsonObject(charter))
-      throw new Error("charter is not an object");
-    const source = charter.work_source;
-    if (!asJsonObject(source) || source.kind !== "ticket")
-      throw new Error("run work source is not an approved ticket");
-    const ref = source.ref;
-    if (!asJsonObject(ref))
-      throw new Error("approved ticket is unnamed");
-    const ticketId = isJsonText(ref.id) ? ref.id : undefined;
-    const expected = isJsonText(ref.hash) ? ref.hash : undefined;
-    if (ticketId === undefined)
-      throw new Error("approved ticket is unnamed");
-    const path = join49(this.stateDir, `${ticketId}.json`);
-    if (existsSync41(path)) {
-      this.assertPrivatePath(path);
-      let parsed;
-      try {
-        parsed = JSON.parse(readFileSync35(path, "utf8"));
-      } catch {
-        throw new Error("approved ticket is malformed");
-      }
-      if (!asJsonObject(parsed) || parsed.schema !== "ticket" || parsed.id !== ticketId)
-        throw new Error("approved ticket is malformed");
-      const hash = artifactHash(parsed);
-      if (expected !== undefined && expected !== hash)
-        throw new Error("approved ticket does not match the charter work source");
-      return { ticket: parsed, hash };
-    }
-    return this.loadCommittedTicket(ticketId, expected, revision, gitFn);
-  }
-  loadCommittedTicket(ticketId, expected, revision, gitFn) {
-    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
-    const loaded = loadKbBinding(projectRoot, revision, gitFn, false);
-    if (loaded.binding === null)
-      return;
-    const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
-    if (resolved.resolved === null || resolved.state !== "available")
-      throw new Error("the authoritative project record is unavailable; missing project cannot turn this run off");
-    const looked = expected === undefined ? lookupCommittedArtifact(resolved.resolved, ticketId, { schema: "ticket", revision, git: gitFn }) : lookupCommittedArtifact(resolved.resolved, ticketId, {
-      schema: "ticket",
-      hash: expected,
-      revision,
-      git: gitFn
-    });
-    if (looked.status === "unavailable")
-      throw new Error(looked.reason);
-    if (looked.status === "absent")
-      return;
-    if (looked.artifact.schema !== "ticket" || looked.artifact.id !== ticketId)
-      throw new Error("approved ticket is malformed");
-    const hash = artifactHash(looked.artifact);
-    if (expected !== undefined && expected !== hash)
-      throw new Error("approved ticket does not match the charter work source");
-    return { ticket: looked.artifact, hash };
-  }
-  projectLookup(projectId, revision, gitFn, workingFile = true) {
-    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
-    const loaded = loadKbBinding(projectRoot, revision, gitFn, workingFile);
-    const bindingError = loaded.issues.find((issue) => issue.severity === "error");
-    if (bindingError !== undefined)
-      throw new Error(bindingError.message);
-    if (loaded.binding === null) {
-      const unbound = loaded.issues.length === 0 || loaded.issues.every((issue) => issue.rule === "kb.unbound");
-      if (unbound)
-        return { lookup: "unbound" };
-      const first = loaded.issues[0];
-      throw new Error(first === undefined ? "the knowledgebase binding is unusable" : first.message);
-    }
-    const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
-    if (resolved.resolved === null || resolved.state !== "available")
-      return { lookup: "unavailable" };
-    const published = lookupPublishedProject(resolved.resolved, projectId, { revision, git: gitFn });
-    if (published.status === "unavailable")
-      return { lookup: "unavailable" };
-    if (published.status === "absent")
-      return { lookup: "absent" };
-    return {
-      lookup: "resolved",
-      project: published.project,
-      projectHash: projectHashOf(published.project)
-    };
-  }
-  bindBehavior(id, charter, charterHash, createdAt, work, looked) {
-    const raw = charter;
-    const source = asJsonObject(raw) && asJsonObject(raw.work_source) ? raw.work_source : undefined;
-    if (looked.lookup === "unavailable" && source !== undefined && source.kind === "ticket")
-      throw new Error("the authoritative project record is unavailable; missing project cannot turn this run off");
-    let ticketResolution;
-    if (work === undefined && source !== undefined && source.kind === "ticket") {
-      if (looked.lookup === "resolved" && reviewMode(looked.project) !== "off")
-        throw new Error("approved ticket is absent from the runner store");
-      const ref = asJsonObject(source.ref) ? source.ref : undefined;
-      const ticketId = ref !== undefined && isJsonText(ref.id) ? ref.id : "unnamed";
-      process.stderr.write(`Runner.start: ticket ${ticketId} is unresolved
-`);
-      ticketResolution = "unresolved";
-    }
-    const bound2 = bindBehaviorPolicy({
-      runId: id,
-      ticket: work?.ticket ?? {},
-      ticketHash: work?.hash ?? charterHash,
-      project: looked.project,
-      projectHash: looked.projectHash,
-      lookup: looked.lookup,
-      capturedAt: createdAt,
-      ticketResolution
-    });
-    if (!bound2.ok)
-      throw new Error(bound2.reason);
-    return bound2.binding;
-  }
-  status(id) {
-    return this.load(id);
-  }
-  question(id, questionId, need, answer2, now = Date.now()) {
-    const run2 = this.load(id);
-    if (STOPPED.has(run2.run_state) && run2.run_state !== "needs-input" || !ID.test(questionId) || !need.trim())
-      throw new Error("priority question needs an active run, id and blocker text");
-    const previous = run2.priority_question;
-    if (previous !== undefined && previous.id !== questionId && previous.answer === undefined)
-      throw new Error("resolve the open priority question before replacing it");
-    if (previous?.id === questionId && previous.need !== need)
-      throw new Error("priority question changed");
-    const question = previous?.id === questionId ? previous : { id: questionId, need, started_at: new Date(now).toISOString() };
-    const resolution = answer2 ?? question.answer;
-    if (resolution !== undefined) {
-      if (!["order", "code", "evidence"].includes(resolution.source) || !resolution.text.trim() || !resolution.ref.trim())
-        throw new Error("priority answer needs text and a reference to the order, code or authorized evidence");
-      question.answer = resolution;
-      run2.priority_question = question;
-      this.save(run2);
-      return { action: "continue", answer: resolution.text, evidence: resolution.ref };
-    }
-    run2.priority_question = question;
-    this.save(run2);
-    const deadline = Date.parse(question.started_at) + PRIORITY_QUESTION_MS;
-    return { action: now >= deadline ? "blocked" : "investigate", need, deadline_at: new Date(deadline).toISOString() };
-  }
-  questionDeadline(id) {
-    const run2 = this.load(id);
-    const question = run2.priority_question;
-    return run2.run_state === "complete" || run2.run_state === "cancelled" || question === undefined || question.answer !== undefined ? null : Date.parse(question.started_at) + PRIORITY_QUESTION_MS;
-  }
-  emitQuestionBlocker(id, emit, now = Date.now()) {
-    const deadline = this.questionDeadline(id);
-    const question = this.load(id).priority_question;
-    if (deadline !== null && now >= deadline && question !== undefined)
-      emit(question.need);
-  }
-  collect(id, evidenceId, sourcePath, revision, kind) {
-    const run2 = this.load(id);
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; no new gate evidence can be collected");
-    if (!ID.test(evidenceId))
-      throw new Error("invalid evidence id");
-    const source = realpathSync15(sourcePath);
-    try {
-      this.assertPrivatePath(source);
-    } catch {
-      throw new Error("worker-written evidence is not trusted");
-    }
-    if (revision !== run2.revision || !this.current(run2))
-      throw new Error("evidence is stale for current revision");
-    const bytes = readFileSync35(source);
-    const ref = this.evidenceStore.put(id, evidenceId, bytes);
-    const hash = digest(bytes);
-    if (digest(this.evidenceStore.read(ref)) !== hash)
-      throw new Error("evidence store read-back did not match");
-    const evidence = { id: evidenceId, hash, revision, diff_hash: run2.diff_hash, kind, ref };
-    run2.evidence[evidenceId] = evidence;
-    this.save(run2);
-    return evidence;
-  }
-  revision(id, revision) {
-    if (!REVISION.test(revision))
-      throw new Error("revision must be a full version-control object id");
-    const run2 = this.load(id);
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; revision cannot advance");
-    if (run2.verdict !== undefined)
-      cleanCommittedTree(this.gitContext, this.workerRoot);
-    const observed = this.observedSnapshot();
-    if (observed !== null && observed.revision !== revision)
-      throw new Error("revision differs from worker checkout");
-    const diffHash = observed?.diff_hash ?? run2.diff_hash;
-    const changed = run2.revision !== revision || run2.diff_hash !== diffHash;
-    let reuse = false;
-    const verdict = run2.verdict;
-    if (changed && verdict !== undefined && verdict.invalidated_by === undefined && verdict.head_revision === run2.revision && run2.run_state === "ready-to-ship") {
-      const reason = this.verdictInvalidation(run2, verdict, revision);
-      if (reason === null || reason === "merge-conflict") {
-        reuse = true;
-        const oldRevision = run2.revision;
-        const oldDiff = run2.diff_hash;
-        for (const evidence of Object.values(run2.evidence)) {
-          if (evidence.revision === oldRevision && evidence.diff_hash === oldDiff) {
-            evidence.revision = revision;
-            evidence.diff_hash = diffHash;
-          }
-        }
-        for (const decision of run2.decisions) {
-          if (decision.revision === oldRevision && decision.diff_hash === oldDiff) {
-            decision.revision = revision;
-            decision.diff_hash = diffHash;
-          }
-        }
-        verdict.reused_from = oldRevision;
-        verdict.head_revision = revision;
-      }
-      if (reason !== null)
-        this.invalidate(run2, verdict, reason);
-    }
-    run2.revision = revision;
-    run2.diff_hash = diffHash;
-    if (changed && !reuse && ["verifying", "reviewing", "ready-to-ship", "pr-open"].includes(run2.run_state)) {
-      run2.run_state = "repairing";
-      run2.next_permitted_action = "verify.record";
-    }
-    this.save(run2);
-    return run2;
-  }
-  bindVerdict(id) {
-    const run2 = this.load(id);
-    if (run2.run_state !== "ready-to-ship" || !this.current(run2) || !run2.decisions.some((decision) => decision.card.operation === "review.full" && approved(decision)) || !run2.decisions.some((decision) => decision.card.operation === "review.readiness" && approved(decision)))
-      throw new Error("a completed review round and current head are required before verdict binding");
-    const baseRef = this.verdictBase(run2);
-    const verifiedBase = run2.verified_base_revision;
-    if (verifiedBase === undefined)
-      throw new Error("verification recorded no trunk base");
-    if (!cleanCommittedTree(this.gitContext, this.workerRoot))
-      throw new Error("verdict needs a clean committed worktree");
-    if (!mergeTreeClean(this.gitContext, this.workerRoot, baseRef, run2.revision))
-      throw new Error("merge-tree reports a conflict");
-    const patchId = patchIdentity(this.gitContext, this.workerRoot, baseRef, run2.revision);
-    if (patchId === null)
-      throw new Error("verdict needs a nonempty committed patch");
-    run2.verdict = { head_revision: run2.revision, patch_id: patchId, verified_base_revision: verifiedBase };
-    this.save(run2);
-    return run2.verdict;
-  }
-  verdictInvalidation(run2, verdict, head) {
-    const baseRef = this.verdictBase(run2);
-    const clean2 = cleanCommittedTree(this.gitContext, this.workerRoot);
-    if ((clean2 ? patchIdentity(this.gitContext, this.workerRoot, baseRef, head) : null) !== verdict.patch_id)
-      return "patch-changed";
-    if (ciConfigDrift(this.gitContext, this.workerRoot, verdict.verified_base_revision, baseRef))
-      return "ci-config-drift";
-    return mergeTreeClean(this.gitContext, this.workerRoot, baseRef, head) ? null : "merge-conflict";
-  }
-  invalidate(run2, verdict, reason) {
-    verdict.invalidated_by = reason;
-    if (reason === "merge-conflict")
-      return;
-    run2.run_state = "repairing";
-    run2.next_permitted_action = "verify.record";
-  }
-  requireCurrentVerdict(run2) {
-    const verdict = run2.verdict;
-    if (verdict === undefined) {
-      if (run2.charter.audit_cadence_seconds === undefined)
-        return;
-      throw new Error("current patch verdict required before unattended ship");
-    }
-    if (verdict.invalidated_by === undefined && verdict.head_revision === run2.revision) {
-      const reason = this.verdictInvalidation(run2, verdict, run2.revision);
-      if (reason === null)
-        return;
-      this.invalidate(run2, verdict, reason);
-      this.save(run2);
-      if (reason !== "merge-conflict")
-        throw new Error(`verdict invalidated by ${reason}; verification is required`);
-    }
-    if (verdict.invalidated_by === "merge-conflict")
-      throw new Error(`verdict invalidated by merge-conflict; rebase onto ${run2.charter.repos[0]?.base_branch} is required`);
-    throw new Error("current patch verdict required before unattended ship");
-  }
-  syncRevision(id) {
-    const observed = this.observedSnapshot();
-    if (observed === null)
-      throw new Error("runner checkout observation is unavailable");
-    return this.revision(id, observed.revision);
-  }
-  recordOutput(id, evidenceId, output, kind) {
-    const run2 = this.load(id);
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; no new gate evidence can be recorded");
-    if (!ID.test(evidenceId) || !this.current(run2))
-      throw new Error("runner output cannot be recorded for a stale snapshot");
-    const hash = digest(output);
-    const existing = run2.evidence[evidenceId];
-    if (existing !== undefined) {
-      if (existing.hash !== hash || existing.revision !== run2.revision || existing.diff_hash !== run2.diff_hash)
-        throw new Error("evidence id was reused for different output");
-      return existing;
-    }
-    const ref = this.evidenceStore.put(id, evidenceId, output);
-    if (digest(this.evidenceStore.read(ref)) !== hash)
-      throw new Error("evidence store read-back did not match");
-    const evidence = { id: evidenceId, hash, revision: run2.revision, diff_hash: run2.diff_hash, kind, ref };
-    run2.evidence[evidenceId] = evidence;
-    this.save(run2);
-    return evidence;
-  }
-  prepare(id, card) {
-    const run2 = this.load(id);
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; no new checkpoint can be prepared");
-    if (card.operation === "ship.prepare")
-      this.requireCurrentVerdict(run2);
-    if (!ID.test(card.id) || !HASH.test(card.artifact_hash) || !card.question || card.options.length < 2 || card.options.length > 6 || card.options.length === 6 && !card.options.includes(HUMAN_REFUSAL) || card.options.some((option) => !ID.test(option)) || new Set(card.options).size !== card.options.length || !card.options.includes(card.approve) || card.approve === HUMAN_REFUSAL || card.approve === HUMAN_RETRY)
-      throw new Error("invalid checkpoint card: options must leave room for refusal and name a non-reserved approving option");
-    const existing = run2.cards[card.id];
-    if (existing !== undefined) {
-      if (JSON.stringify(unjudged(existing)) !== JSON.stringify(unjudged(card)))
-        throw new Error("checkpoint card changed");
-      return existing;
-    }
-    if (run2.decisions.some((d) => d.result.status === "complete" && !approved(d) && d.answer?.choice !== "retry" && d.card.operation === card.operation && d.card.artifact_hash === card.artifact_hash && d.revision === run2.revision && d.diff_hash === run2.diff_hash))
-      throw new Error("a non-approving ruling settled this artifact at this revision; revise it before preparing another");
-    const prepared = unjudged(card);
-    run2.cards[card.id] = prepared;
-    this.save(run2);
-    return prepared;
-  }
-  judge(id, cardId, seat, actor, dispatch2, choice, inputDispatches, lineage = [actor], rationale = "Independent supervisor judgment") {
-    const run2 = this.load(id);
-    const card = run2.cards[cardId];
-    if (card === undefined)
-      throw new Error(unknownCard(run2, cardId));
-    const prior = card.judgments.find((judgment) => judgment.seat === seat);
-    if (prior !== undefined) {
-      if (prior.actor === actor && prior.dispatch === dispatch2 && prior.choice === choice && prior.rationale === rationale && JSON.stringify(prior.lineage) === JSON.stringify(lineage) && JSON.stringify(prior.input_dispatches) === JSON.stringify(inputDispatches))
-        return card;
-      throw new Error("seat judgment changed after first submission");
-    }
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; no new judgment can be submitted");
-    const seats = run2.charter.supervisors.seats.map((s) => s.id);
-    if (!seats.includes(seat) || !card.options.includes(choice) || run2.excluded_actors.some((excluded) => actor === excluded || lineage.includes(excluded)) || !ID.test(dispatch2) || !lineage.includes(actor))
-      throw new Error("invalid or excluded seat");
-    if (card.judgments.some((j) => j.seat === seat || j.actor === actor || j.dispatch === dispatch2 || inputDispatches.includes(j.dispatch)))
-      throw new Error("seat is not independently dispatched");
-    if (card.judgments.some((j) => sharesLineage(j, { actor, lineage })))
-      throw new Error("invalid or excluded seat");
-    if (card.veto?.status === "answered" && sharesLineage(card.veto, { actor, lineage }))
-      throw new Error("seat shares a lineage with the blind veto seat");
-    if (inputDispatches.length > 0)
-      throw new Error("seat input includes another dispatch");
-    card.judgments.push({ seat, actor, dispatch: dispatch2, choice, rationale, input_dispatches: inputDispatches, lineage });
-    this.save(run2);
-    return card;
-  }
-  vetoDue(id, cardId) {
-    const run2 = this.load(id);
-    const card = run2.cards[cardId];
-    if (card === undefined)
-      throw new Error(unknownCard(run2, cardId));
-    return run2.charter.council?.blind_veto === "required" && card.veto === undefined && !run2.decisions.some((d) => d.card.id === cardId) && card.judgments.length === 2 && card.judgments.every((j) => j.choice === card.approve);
-  }
-  veto(id, cardId, record) {
-    const run2 = this.load(id);
-    const card = run2.cards[cardId];
-    if (card === undefined)
-      throw new Error(unknownCard(run2, cardId));
-    if (card.veto !== undefined) {
-      if (JSON.stringify(card.veto) === JSON.stringify(record))
-        return card;
-      throw new Error("blind veto changed after first submission");
-    }
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; no new veto can be submitted");
-    if (run2.charter.council?.blind_veto !== "required")
-      throw new Error("charter does not seat a blind veto");
-    if (run2.decisions.some((d) => d.card.id === cardId))
-      throw new Error("card is already decided");
-    if (!ID.test(record.seat) || run2.charter.supervisors.seats.some((seat) => seat.id === record.seat))
-      throw new Error("blind veto seat must not be a supervisor seat");
-    if (record.status === "answered") {
-      if (!card.options.includes(record.choice) || !ID.test(record.dispatch) || !record.lineage.includes(record.actor) || run2.excluded_actors.some((excluded) => record.actor === excluded || record.lineage.includes(excluded)))
-        throw new Error("invalid or excluded veto seat");
-      if (card.judgments.some((j) => j.dispatch === record.dispatch || sharesLineage(j, record)))
-        throw new Error("blind veto seat is not independent of the supervisor pair");
-    }
-    card.veto = record;
-    this.save(run2);
-    return card;
-  }
-  refuse(run2, card, rule, reason) {
-    const escalation = {
-      need: reason,
-      options: optionsFor(card),
-      tried: [{ ref: card.evidence[0] ?? run2.charter_hash, kind: "receipt" }],
-      default: HUMAN_REFUSAL,
-      charter_rule: rule,
-      blocked: [card.id],
-      operation: card.operation,
-      approve: card.approve
-    };
-    const result2 = {
-      operation: card.operation,
-      status: "needs-input",
-      next_permitted_action: null,
-      escalation
-    };
-    run2.resume = { run_state: run2.run_state, next_permitted_action: run2.next_permitted_action };
-    run2.run_state = "needs-input";
-    run2.next_permitted_action = null;
-    run2.open_escalation = escalation;
-    run2.decisions.push({
-      card,
-      result: result2,
-      at: new Date().toISOString(),
-      revision: run2.revision,
-      diff_hash: run2.diff_hash
-    });
-    this.save(run2);
-    return result2;
-  }
-  authorize(id, cardId) {
-    const run2 = this.load(id);
-    const prior = run2.decisions.find((d) => d.card.id === cardId);
-    if (prior !== undefined)
-      return prior.result;
-    const card = run2.cards[cardId];
-    if (card === undefined)
-      throw new Error(unknownCard(run2, cardId));
-    if (card.operation === "ship.prepare")
-      this.requireCurrentVerdict(run2);
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; no new checkpoint can be decided");
-    const step = STAGE.get(card.operation);
-    if (step === undefined || !step.from.includes(run2.run_state) || run2.next_permitted_action !== card.operation)
-      throw new Error(`${card.operation} is not the next permitted action; next is ${run2.next_permitted_action}`);
-    const policy = this.covers.get(card.operation);
-    if (policy === undefined || policy.authority === "explicit" || policy.authority === "model" || policy.covers !== card.grant.covers || card.grant.charter_hash !== run2.charter_hash || card.grant.decision !== undefined && card.grant.decision !== card.id)
-      return this.refuse(run2, card, "runner:grant", "Grant does not cover this delegated operation or charter");
-    const charter = run2.charter;
-    if (!charter.allowed_capabilities.includes("runner-grants") || !charter.allowed_capabilities.includes("trusted-evidence"))
-      return this.refuse(run2, card, "charter:allowed_capabilities", "Charter does not allow runner grants and trusted evidence");
-    if (charter.audit_cadence_seconds !== undefined && !charter.allowed_capabilities.includes("event-delivery"))
-      return this.refuse(run2, card, "charter:allowed_capabilities", "Charter does not allow unattended event delivery");
-    const checkpoints = charter.checkpoints;
-    const action = ACTION_FOR.get(card.grant.covers);
-    if (!checkpoints.includes(card.grant.covers) || charter.denied_actions.includes(card.grant.covers) || action !== undefined && !charter.default_grants.includes(action))
-      return this.refuse(run2, card, "charter:checkpoints", "Checkpoint is outside the approved charter");
-    if (card.operation === "bound.run" && card.emits_tickets && (!checkpoints.includes("ticket-approval") || !charter.default_grants.includes("approve-ticket") || !card.additional_grants?.some((grant2) => grant2.charter_hash === run2.charter_hash && grant2.covers === "ticket-approval")))
-      return this.refuse(run2, card, "policy:invocation/bound.run", "Emitting tickets requires a separate ticket-approval grant");
-    if (card.human_experience)
-      return this.refuse(run2, card, "policy:prototype-human-experience-needs-human", "A named human must judge the experience");
-    if (!this.current(run2))
-      return this.refuse(run2, card, "runner:evidence-freshness", "Worker revision or diff changed; sync and collect new evidence");
-    if (card.evidence.length === 0 || card.evidence.some((e2) => {
-      const found = run2.evidence[e2];
-      return found === undefined || found.revision !== run2.revision || found.diff_hash !== run2.diff_hash || digest(this.evidenceStore.read(found.ref)) !== found.hash;
-    }))
-      return this.refuse(run2, card, "runner:trusted-evidence", "Required trusted evidence is missing or stale");
-    if (card.operation === "ship.prepare") {
-      const verifyEvidence = card.evidence.flatMap((evidenceId) => {
-        const found = run2.evidence[evidenceId];
-        return found?.kind === "verify" ? [found] : [];
-      });
-      if (verifyEvidence.length === 0)
-        return this.refuse(run2, card, "runner:trusted-evidence", "Ship requires runner-collected verification evidence");
-      if (verifyEvidence.every((found) => isDesignReportBytes(this.evidenceStore.read(found.ref))))
-        return this.refuse(run2, card, "runner:design-report", "A design report is not a verifier receipt");
-    }
-    const reached = this.capReached(run2, step);
-    if (reached !== null)
-      return this.cap(run2, card, reached.limit, reached.value);
-    const lastHumanRuling = run2.decisions.findLast((decision) => decision.card.operation === card.operation && decision.answer !== undefined);
-    if (lastHumanRuling?.answer !== undefined && lastHumanRuling.answer.choice !== lastHumanRuling.card.approve)
-      return this.refuse(run2, card, "runner:human-ruling", "A previous human refusal keeps this operation human-gated until a human approves it");
-    return null;
-  }
-  capReached(run2, step) {
-    const elapsed = (Date.now() - Date.parse(run2.created_at)) / 60000;
-    const limits = run2.charter.limits;
-    if (elapsed >= limits.elapsed_minutes)
-      return { limit: "elapsed-minutes", value: limits.elapsed_minutes };
-    if (step.budget !== undefined) {
-      const used = run2.budget_consumption[step.budget] ?? 0;
-      const cap = step.budget === "alignment_questions" ? limits.alignment_questions : step.budget === "tickets" ? limits.tickets : limits.review_rounds;
-      if (cap !== undefined && used >= cap)
-        return { limit: LIMIT_NAME.get(step.budget) ?? step.budget, value: cap };
-    }
-    return null;
-  }
-  decide(id, cardId, seatFailures = []) {
-    const early = this.authorize(id, cardId);
-    if (early !== null)
-      return early;
-    const run2 = this.load(id);
-    const card = run2.cards[cardId];
-    if (card === undefined)
-      throw new Error(unknownCard(run2, cardId));
-    const step = STAGE.get(card.operation);
-    if (step === undefined)
-      throw new Error("phase is not declared");
-    if (seatFailures.length > 0)
-      return this.refuse(run2, card, "runner:seat-independence", `Supervisor seat dispatch failed: ${seatFailures.join("; ")}`.slice(0, 2000));
-    if (!this.seatsIndependent(run2, card))
-      return this.refuse(run2, card, "runner:seat-independence", "Two independent supervisor dispatches are required");
-    if (card.judgments[0]?.choice !== card.judgments[1]?.choice)
-      return this.refuse(run2, card, "runner:supervisor-disagreement", "Supervisor seats disagreed");
-    const approve = card.judgments[0]?.choice === card.approve;
-    if (approve && run2.charter.council?.blind_veto === "required") {
-      const blocked = vetoRefusal(card.approve, card.veto, card.judgments, run2.excluded_actors);
-      if (blocked !== null)
-        return this.refuse(run2, card, "runner:council-veto", blocked);
-    }
-    const result2 = {
-      operation: card.operation,
-      status: "complete",
-      next_permitted_action: approve ? step.next : card.operation
-    };
-    run2.decisions.push({
-      card,
-      result: result2,
-      at: new Date().toISOString(),
-      revision: run2.revision,
-      diff_hash: run2.diff_hash
-    });
-    if (approve)
-      this.advance(run2, step);
-    this.save(run2);
-    return result2;
-  }
-  answer(id, cardId, choice, by, rationale) {
-    const run2 = this.load(id);
-    const decision = run2.decisions.find((d) => d.card.id === cardId);
-    const resume = run2.resume;
-    if (run2.run_state !== "needs-input" || !run2.open_escalation?.blocked.includes(cardId) || decision?.result.status !== "needs-input" || resume === undefined)
-      throw new Error("card has no open escalation to answer");
-    const card = decision.card;
-    if (choice !== HUMAN_REFUSAL && !card.options.includes(choice) || !ID.test(by) || !rationale.trim())
-      throw new Error("answer must name the runner refusal or one of the card's options, who answered and why");
-    if (run2.excluded_actors.includes(by))
-      throw new Error("an excluded actor cannot answer the escalation");
-    const step = STAGE.get(card.operation);
-    if (step === undefined)
-      throw new Error("phase is not declared");
-    run2.run_state = resume.run_state;
-    run2.next_permitted_action = resume.next_permitted_action;
-    const approving = choice === card.approve && choice !== HUMAN_REFUSAL && choice !== HUMAN_RETRY;
-    const reached = approving ? this.capReached(run2, step) : null;
-    if (reached !== null) {
-      run2.run_state = "cap-reached";
-      run2.next_permitted_action = null;
-    } else if (approving)
-      this.advance(run2, step);
-    const result2 = reached === null ? { operation: card.operation, status: "complete", next_permitted_action: run2.next_permitted_action } : { operation: card.operation, status: "cap-reached", next_permitted_action: null, cap: reached };
-    decision.answer = { by, choice, rationale, at: new Date().toISOString(), refusal: decision.result };
-    decision.result = result2;
-    run2.open_escalation = null;
-    delete run2.resume;
-    this.save(run2);
-    return result2;
-  }
-  cancel(id, by, rationale) {
-    if (!ID.test(by) || !rationale.trim())
-      throw new Error("cancel needs a supervisor actor and rationale");
-    const runValue = JSON.parse(readFileSync35(this.path(id), "utf8"));
-    if (!this.runSchema(runValue))
-      throw new Error("runner state is invalid and cannot be cancelled");
-    const run2 = runValue;
-    if (run2.excluded_actors.includes(by))
-      throw new Error("an excluded actor cannot cancel the run");
-    if (run2.run_state === "complete")
-      throw new Error("completed run cannot be cancelled");
-    if (run2.run_state === "cancelled")
-      return run2;
-    run2.run_state = "cancelled";
-    run2.next_permitted_action = null;
-    run2.open_escalation = null;
-    run2.cancellation = { by, rationale, at: new Date().toISOString() };
-    delete run2.resume;
-    this.save(run2);
-    return run2;
-  }
-  advance(run2, step) {
-    if (step.budget !== undefined) {
-      const used = run2.budget_consumption[step.budget] ?? 0;
-      const limits = run2.charter.limits;
-      const cap = step.budget === "alignment_questions" ? limits.alignment_questions : step.budget === "tickets" ? limits.tickets : limits.review_rounds;
-      if (cap !== undefined)
-        run2.budget_consumption[step.budget] = used + 1;
-    }
-    run2.run_state = step.to;
-    run2.next_permitted_action = step.next;
-  }
-  cap(run2, card, limit, value) {
-    const result2 = {
-      operation: card.operation,
-      status: "cap-reached",
-      next_permitted_action: null,
-      cap: { limit, value }
-    };
-    run2.run_state = "cap-reached";
-    run2.next_permitted_action = null;
-    run2.decisions.push({
-      card,
-      result: result2,
-      at: new Date().toISOString(),
-      revision: run2.revision,
-      diff_hash: run2.diff_hash
-    });
-    this.save(run2);
-    return result2;
-  }
-  charge(id, limit, amount, subject) {
-    const run2 = this.load(id);
-    if (STOPPED.has(run2.run_state))
-      throw new Error("run is stopped; no new budget charge is allowed");
-    if (!Number.isInteger(amount) || amount < 1)
-      throw new Error("budget charge must be a positive integer");
-    const caps = run2.charter.limits;
-    const cap = limit === "fix_cycles" ? caps.fix_cycles : limit === "ci_repair_attempts" ? caps.ci_repair_attempts : limit === "alignment_questions" ? caps.alignment_questions : limit === "tickets" ? caps.tickets : limit === "review_rounds" ? caps.review_rounds : limit === "resource_units" ? caps.resource_units : undefined;
-    if (cap === undefined)
-      throw new Error("runner was not given this budget cap");
-    if (limit === "fix_cycles" && !subject)
-      throw new Error("fix-cycle charge needs a finding id");
-    const key = subject === undefined ? limit : `${limit}:${subject}`;
-    const used = run2.budget_consumption[key] ?? 0;
-    if (used + amount > cap) {
-      run2.run_state = "cap-reached";
-      run2.next_permitted_action = null;
-      this.save(run2);
-      return {
-        operation: "runner.charge",
-        status: "cap-reached",
-        next_permitted_action: null,
-        cap: { limit: LIMIT_NAME.get(limit) ?? limit.replaceAll("_", "-"), value: cap }
-      };
-    }
-    run2.budget_consumption[key] = used + amount;
-    this.save(run2);
-    return { operation: "runner.charge", status: "complete", next_permitted_action: run2.next_permitted_action };
-  }
-  verify(id, evidenceId) {
-    const run2 = this.load(id);
-    const evidence = run2.evidence[evidenceId];
-    if (!["building", "repairing"].includes(run2.run_state) || run2.next_permitted_action !== "verify.record" || evidence?.kind !== "verify" || evidence.revision !== run2.revision || evidence.diff_hash !== run2.diff_hash || !this.current(run2) || digest(this.evidenceStore.read(evidence.ref)) !== evidence.hash)
-      throw new Error("current runner-collected verification receipt required");
-    const raw = run2.behavior;
-    const binding = asJson(raw) ? parseBehaviorBinding(raw) : undefined;
-    if (run2.behavior !== undefined && binding === undefined)
-      throw new Error("frozen behavior obligations are unavailable");
-    if (binding !== undefined && binding.mode === "on") {
-      for (const check2 of binding.required_checks) {
-        if (check2.property_ids.length === 0)
-          throw new Error(`required behavior check ${check2.id} is missing its frozen definition`);
-      }
-    }
-    const base2 = this.charterBaseCommit(run2.charter);
-    if (base2 !== undefined)
-      run2.verified_base_revision = base2;
-    else
-      delete run2.verified_base_revision;
-    run2.run_state = "verifying";
-    run2.next_permitted_action = "review.full";
-    this.save(run2);
-    return run2;
-  }
-  event(id, key, payload) {
-    if (!EVENT_KEY.test(key) || ["__proto__", "prototype", "constructor"].includes(key))
-      throw new Error("invalid event key");
-    const run2 = this.load(id);
-    const duplicate = run2.events[key] !== undefined;
-    const payloadHash = `sha256:${sha256Hex(payload)}`;
-    if (duplicate && run2.events[key]?.payload_hash !== payloadHash)
-      throw new Error("event key was reused with a different payload");
-    const terminal = TERMINAL.has(run2.run_state);
-    if (!duplicate)
-      run2.events[key] = {
-        payload_hash: payloadHash,
-        payload,
-        received_at: new Date().toISOString(),
-        acted: false,
-        terminal
-      };
-    this.save(run2);
-    return { duplicate, terminal };
-  }
-  pendingEvents(id) {
-    const run2 = this.load(id);
-    if (TERMINAL.has(run2.run_state))
-      return [];
-    return Object.entries(run2.events).flatMap(([key, event]) => {
-      if (event.acted || event.terminal)
-        return [];
-      if (event.payload === undefined || `sha256:${sha256Hex(event.payload)}` !== event.payload_hash)
-        throw new Error(`event ${key} cannot be delivered: payload is missing or changed`);
-      return [{ key, payload: event.payload }];
-    });
-  }
-  ackEvent(id, key) {
-    const run2 = this.load(id);
-    const event = run2.events[key];
-    if (event === undefined || event.terminal)
-      throw new Error("event is not deliverable");
-    if (event.acted)
-      return;
-    if (event.payload === undefined || `sha256:${sha256Hex(event.payload)}` !== event.payload_hash)
-      throw new Error("event payload is missing or changed");
-    event.acted = true;
-    this.save(run2);
-  }
-  registerDelegate(id, delegateId, expectedSeconds, parent, now = Date.now()) {
-    const run2 = this.load(id);
-    if (STOPPED.has(run2.run_state) || !ID.test(delegateId) || !Number.isSafeInteger(expectedSeconds) || expectedSeconds < 1)
-      throw new Error("invalid active delegate");
-    const delegates = run2.delegates ?? (run2.delegates = {});
-    if (delegates[delegateId] !== undefined)
-      throw new Error("delegate id already registered");
-    if (parent !== undefined && delegates[parent]?.state !== "active")
-      throw new Error("parent delegate is not active");
-    const delegate = {
-      id: delegateId,
-      started_at: new Date(now).toISOString(),
-      expected_runtime_seconds: expectedSeconds,
-      state: "active",
-      progress: []
-    };
-    if (parent !== undefined)
-      delegate.parent = parent;
-    delegates[delegateId] = delegate;
-    this.save(run2);
-    return delegate;
-  }
-  recordProgress(id, delegateId, kind, ref, now = Date.now()) {
-    this.recordProgressBatch(id, [{ delegate: delegateId, kind, ref }], now);
-  }
-  recordProgressBatch(id, entries, now = Date.now()) {
-    const run2 = this.load(id);
-    for (const { delegate: delegateId, kind, ref } of entries) {
-      const delegate = run2.delegates?.[delegateId];
-      if (delegate?.state !== "active" || !isProgressKind(kind) || !ref)
-        throw new Error("progress must identify an active delegate and a side effect");
-      if (kind === "commit") {
-        const observed = runnerGit(this.gitContext, this.workerRoot, ["cat-file", "-t", ref]);
-        if (observed.code !== 0 || observed.text !== "commit")
-          throw new Error("commit side effect was not observed");
-      }
-      if (!delegate.progress.some((entry) => entry.kind === kind && entry.ref === ref))
-        delegate.progress.push({ kind, ref, at: new Date(now).toISOString() });
-    }
-    this.save(run2);
-  }
-  auditTick(id, now = Date.now()) {
-    const run2 = this.load(id);
-    if (run2.charter.audit_cadence_seconds === undefined || run2.procedure === undefined)
-      throw new Error("audit loop is not configured for this charter");
-    const procedure = this.governingProcedure();
-    if (procedure.bundle_version !== run2.procedure.bundle_version || procedure.hash !== run2.procedure.hash)
-      throw new Error("recorded bundle procedure changed; audit cannot continue");
-    const active = Object.values(run2.delegates ?? {}).filter((delegate) => delegate.state === "active");
-    const replace = active.filter((delegate) => now - Date.parse(delegate.progress.at(-1)?.at ?? delegate.started_at) > delegate.expected_runtime_seconds * 1000).map((delegate) => delegate.id);
-    return {
-      run: id,
-      at: new Date(now).toISOString(),
-      procedure,
-      active: active.map((delegate) => delegate.id),
-      replace,
-      drained: active.length === 0
-    };
-  }
-  replaceDelegate(id, oldId, replacementId, expectedSeconds, now = Date.now()) {
-    const run2 = this.load(id);
-    const old = run2.delegates?.[oldId];
-    if (old?.state !== "active")
-      throw new Error("delegate is not eligible for replacement");
-    if (!ID.test(replacementId) || !Number.isSafeInteger(expectedSeconds) || expectedSeconds < 1 || run2.delegates?.[replacementId] !== undefined)
-      throw new Error("replacement id or expected runtime is invalid");
-    const tick2 = this.auditTick(id, now);
-    if (!tick2.replace.includes(oldId))
-      throw new Error("delegate has not exceeded its expected runtime");
-    const replacement = {
-      id: replacementId,
-      started_at: new Date(now).toISOString(),
-      expected_runtime_seconds: expectedSeconds,
-      state: "active",
-      progress: []
-    };
-    if (old.parent !== undefined)
-      replacement.parent = old.parent;
-    old.state = "replaced";
-    old.replacement = replacementId;
-    const delegates = run2.delegates;
-    if (delegates === undefined)
-      throw new Error("delegate registry is unavailable");
-    for (const child of Object.values(delegates))
-      if (child.parent === oldId && child.state === "active")
-        child.parent = replacementId;
-    delegates[replacementId] = replacement;
-    this.save(run2);
-    return replacement;
-  }
-  recordAuditAdapterFailure(id, streak) {
-    const run2 = this.load(id);
-    const cap = run2.charter.limits.delegate_replacements;
-    const backoff = run2.charter.limits.outage_backoff_seconds;
-    if (backoff !== undefined) {
-      run2.audit_adapter_failure = {
-        started_at: streak?.startedAt ?? Date.now(),
-        real_started_at: streak?.realStartedAt ?? Date.now()
-      };
-    }
-    if (cap === undefined) {
-      if (backoff !== undefined)
-        this.save(run2);
-      return { cap, spent: 0, exhausted: true };
-    }
-    const current = run2.budget_consumption["delegate_replacements"] ?? 0;
-    if (!Number.isSafeInteger(current) || current < 0)
-      throw new Error("delegate replacement count is corrupt");
-    const spent = current + 1;
-    run2.budget_consumption["delegate_replacements"] = spent;
-    this.save(run2);
-    return { cap, spent, exhausted: spent >= cap };
-  }
-  recordAuditTickHalt(id) {
-    const run2 = this.load(id);
-    if (run2.charter.limits.outage_backoff_seconds === undefined)
-      return;
-    if (run2.audit_tick_halted === true)
-      return;
-    run2.audit_tick_halted = true;
-    this.save(run2);
-  }
-  clearAuditAdapterFailure(id) {
-    const run2 = this.load(id);
-    if (run2.audit_adapter_failure === undefined && run2.audit_tick_halted === undefined)
-      return;
-    delete run2.audit_adapter_failure;
-    delete run2.audit_tick_halted;
-    this.save(run2);
-  }
-  finishDelegate(id, delegateId) {
-    const run2 = this.load(id);
-    const delegate = run2.delegates?.[delegateId];
-    if (delegate?.state !== "active")
-      throw new Error("delegate is not active");
-    delegate.state = "finished";
-    this.save(run2);
-  }
-  effect(id, operation, target, inputHash, readBack, perform) {
-    if (!HASH.test(inputHash) || !EFFECTS.has(operation) || !target)
-      throw new Error("invalid remote effect request");
-    const run2 = this.load(id);
-    if (operation === "pr-open")
-      this.requireCurrentVerdict(run2);
-    const key = sha256Hex(`${id}\x00${operation}\x00${target}\x00${inputHash}`);
-    const old = run2.effects[key];
-    const action = EFFECT_ACTION.get(operation);
-    if (action === undefined || !run2.charter.default_grants.includes(action) || !this.current(run2))
-      throw new Error("effect lacks a charter grant or current revision");
-    const repoEffect = ["remote-push", "pr-open", "pr-comment", "pr-thread-resolve"].includes(operation);
-    if (repoEffect) {
-      if (!run2.charter.repos.some((repo) => target === repo.repo || target.startsWith(`${repo.repo}/`) || target.startsWith(`${repo.repo}#`) || target.startsWith(`${repo.repo}:`)))
-        throw new Error("remote target is outside charter repositories");
-    }
-    if (old?.confirmed)
-      return old;
-    if (repoEffect) {
-      const ship = run2.decisions.findLast((decision) => decision.card.operation === "ship.prepare");
-      const permitted = operation === "pr-open" ? run2.run_state === "ready-to-ship" && run2.next_permitted_action === "pr-open" : operation === "remote-push" ? ["ready-to-ship", "pr-open"].includes(run2.run_state) : ["pr-open", "complete"].includes(run2.run_state);
-      if (!permitted || ship === undefined || !approved(ship) || ship.revision !== run2.revision || ship.diff_hash !== run2.diff_hash)
-        throw new Error("remote effect requires a current ship checkpoint");
-    }
-    if (["local-commit", "branch-create"].includes(operation) && !["building", "repairing"].includes(run2.run_state))
-      throw new Error("local history effect requires an active build or repair");
-    if (["kb-publish", "tracker-write"].includes(operation) && ["needs-input", "cap-reached", "failed", "cancelled"].includes(run2.run_state))
-      throw new Error("new writes stop while the run is blocked");
-    const observed = readBack();
-    if (observed !== null && observed !== inputHash)
-      throw new Error("remote target contains different input");
-    if (observed === null) {
-      run2.effects[key] = {
-        key,
-        effect: operation,
-        target,
-        input_hash: inputHash,
-        revision: run2.revision,
-        diff_hash: run2.diff_hash,
-        confirmed: false
-      };
-      this.save(run2);
-      perform();
-    }
-    const after = readBack();
-    if (after !== inputHash)
-      throw new Error("remote read-back did not confirm effect");
-    const effect = {
-      key,
-      effect: operation,
-      target,
-      input_hash: inputHash,
-      revision: run2.revision,
-      diff_hash: run2.diff_hash,
-      confirmed: true,
-      observed: after
-    };
-    run2.effects[key] = effect;
-    if (operation === "pr-open") {
-      run2.run_state = "pr-open";
-      run2.next_permitted_action = null;
-    }
-    this.save(run2);
-    return effect;
-  }
-  complete(id) {
-    const run2 = this.load(id);
-    const ship = run2.decisions.findLast((decision) => decision.card.operation === "ship.prepare" && approved(decision));
-    const verification = Object.values(run2.evidence).find((evidence) => evidence.kind === "verify" && evidence.revision === run2.revision && evidence.diff_hash === run2.diff_hash);
-    if (run2.run_state !== "pr-open" || !this.current(run2) || ship?.revision !== run2.revision || ship.diff_hash !== run2.diff_hash || verification === undefined || digest(this.evidenceStore.read(verification.ref)) !== verification.hash || !Object.values(run2.effects).some((effect) => ["pr-open", "remote-push"].includes(effect.effect) && effect.confirmed && effect.revision === run2.revision && effect.diff_hash === run2.diff_hash))
-      throw new Error("a read-back-confirmed open pull request is required");
-    run2.run_state = "complete";
-    run2.next_permitted_action = null;
-    this.save(run2);
-    return run2;
-  }
-}
-
-// src/council/config.ts
-var import__202012 = __toESM(require_2020(), 1);
-import { readFileSync as readFileSync36, realpathSync as realpathSync16, statSync as statSync19 } from "fs";
-var DEFAULT_TIMEOUT_MS = 900000;
-var ajv7 = new import__202012.default({ strict: false });
-var nonEmpty = { type: "string", minLength: 1 };
-var launcher = {
-  type: "object",
-  additionalProperties: false,
-  required: ["actor", "lineage", "command"],
-  properties: {
-    actor: nonEmpty,
-    lineage: { type: "array", minItems: 1, items: nonEmpty },
-    command: { type: "array", minItems: 1, items: nonEmpty },
-    requested: nonEmpty,
-    env: { type: "array", items: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$" } }
-  }
-};
-var seat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["seat", "chain"],
-  properties: {
-    seat: { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$" },
-    chain: { type: "array", minItems: 1, items: launcher }
-  }
-};
-var isCouncilConfig = ajv7.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["veto"],
-  properties: {
-    pair: { type: "array", minItems: 2, maxItems: 2, items: seat },
-    veto: seat
-  }
-});
-var isCouncilAnswer = ajv7.compile({
-  type: "object",
-  additionalProperties: false,
-  required: ["choice", "rationale"],
-  properties: { choice: { type: "string" }, rationale: { type: "string" }, model_served: nonEmpty }
-});
-function rosterProblems(seats) {
-  const problems = [];
-  if (new Set(seats.map((s) => s.seat)).size !== seats.length)
-    problems.push("council seats must have distinct ids");
-  for (const [i, a] of seats.entries()) {
-    if (new Set(a.chain.map((l) => l.actor)).size !== a.chain.length)
-      problems.push(`seat ${a.seat} names an actor twice in its chain`);
-    for (const l of a.chain)
-      if (!l.lineage.includes(l.actor))
-        problems.push(`seat ${a.seat} launcher ${l.actor} omits itself from its lineage`);
-    for (const b of seats.slice(i + 1))
-      if (a.chain.some((l) => b.chain.some((m) => sharesLineage(l, m))))
-        problems.push(`seats ${a.seat} and ${b.seat} share a lineage`);
-  }
-  return problems;
-}
-function readCouncilConfig(path) {
-  const real = realpathSync16(path);
-  const stat = statSync19(real);
-  if (!stat.isFile())
-    throw new Error("council configuration is not a regular file");
-  if ((stat.mode & 63) !== 0)
-    throw new Error("council configuration must be owner only: no group or other permission bits");
-  const uid = process.getuid?.();
-  if (uid !== undefined && stat.uid !== uid)
-    throw new Error("council configuration must be owned by the operator running the council");
-  const value = JSON.parse(readFileSync36(real, "utf8"));
-  if (!isCouncilConfig(value))
-    throw new Error(`invalid council configuration: ${JSON.stringify(isCouncilConfig.errors)}`);
-  return value;
-}
-
-// src/council/outbound.ts
-init_secrets();
-import { realpathSync as realpathSync17 } from "fs";
-import { basename as basename23 } from "path";
-var DEFAULT_MAX_BYTES = 262144;
-var BUILT_IN_DENY = [
-  ".env",
-  ".env.*",
-  "*.pem",
-  "*.key",
-  "*.p12",
-  "*.pfx",
-  "*.keystore",
-  "*.jks",
-  "id_rsa*",
-  "id_dsa*",
-  "id_ecdsa*",
-  "id_ed25519*",
-  ".ssh",
-  ".aws",
-  ".gnupg",
-  ".docker",
-  ".kube",
-  ".git",
-  ".npmrc",
-  ".netrc",
-  ".pypirc",
-  "credentials*",
-  "secrets*"
-];
-var REFUSING_KINDS = SECRET_KINDS.filter((kind) => kind !== "home-path");
-function segmentPattern(entry) {
-  const escaped = entry.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
-  return new RegExp(`^${escaped}$`, "i");
-}
-function deniedSegment(path) {
-  const segments = path.split(/[\\/]+/).filter((segment) => segment.length > 0);
-  const name = basename23(path);
-  for (const entry of BUILT_IN_DENY) {
-    const pattern = segmentPattern(entry);
-    if (pattern.test(name) || segments.some((segment) => pattern.test(segment)))
-      return entry;
-  }
-  return null;
-}
-function deniedBy(path) {
-  const given = deniedSegment(path);
-  if (given !== null)
-    return given;
-  try {
-    return deniedSegment(realpathSync17(path));
-  } catch {
-    return null;
-  }
-}
-var JSON_ESCAPE = /\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g;
-var JSON_ESCAPED = new Map([
-  ["b", "\b"],
-  ["f", "\f"],
-  ["n", `
-`],
-  ["r", "\r"],
-  ["t", "\t"]
-]);
-function jsonDecoded(text5) {
-  const once = text5.replace(JSON_ESCAPE, (_, hex2, char) => hex2 === undefined ? JSON_ESCAPED.get(char) ?? char : String.fromCharCode(Number.parseInt(hex2, 16)));
-  return once === text5 ? text5 : jsonDecoded(once);
-}
-function checkOutbound(items2, sent) {
-  const refusals = [];
-  for (const item of items2) {
-    if (item.path !== undefined) {
-      const entry = deniedBy(item.path);
-      if (entry !== null)
-        refusals.push({ kind: "deny-listed", label: item.label, detail: `path matches deny-list entry ${entry}` });
-    }
-    const raw = scrubSecrets(item.text).found;
-    const decoded = scrubSecrets(jsonDecoded(item.text)).found;
-    const kinds = REFUSING_KINDS.filter((kind) => (raw[kind] ?? 0) + (decoded[kind] ?? 0) > 0);
-    if (kinds.length > 0)
-      refusals.push({ kind: "secret", label: item.label, detail: `detected credential kinds: ${kinds.join(", ")}` });
-  }
-  const bytes = sent === undefined ? items2.reduce((sum, item) => sum + Buffer.byteLength(item.text, "utf8"), 0) : Buffer.byteLength(sent, "utf8");
-  if (bytes > DEFAULT_MAX_BYTES)
-    refusals.push({
-      kind: "too-large",
-      label: "payload",
-      detail: `payload is ${bytes} bytes; the cap is ${DEFAULT_MAX_BYTES}`
-    });
-  return refusals;
-}
-function describeRefusals(refusals) {
-  return refusals.map((refusal) => `outbound ${refusal.kind}: ${refusal.label}: ${refusal.detail}`);
-}
-
-// src/verdict.ts
-var ADVERSARIAL_VERDICTS = ["WORTHY", "REJECT"];
-var FIELD_PREFIX = "VERDICT:";
-var FIELD_LINE = /^VERDICT:[ \t]+(\S+)[ \t]*$/;
-function fail2(reason) {
-  return { ok: false, verdict: null, reason };
-}
-function parseFinalVerdict(text5, allowed) {
-  if (allowed.length === 0)
-    return fail2("no verdict values are allowed, so no verdict can stand");
-  const lines = text5.split(/\r\n|\r|\n/);
-  let last = lines.length - 1;
-  while (last >= 0 && (lines[last] ?? "").trim() === "")
-    last -= 1;
-  if (last < 0)
-    return fail2("the transcript is empty; there is no final verdict field");
-  const candidates = [];
-  for (const [index, line] of lines.entries())
-    if (line.startsWith(FIELD_PREFIX))
-      candidates.push(index);
-  if (candidates.length === 0)
-    return fail2("there is no structured final verdict field (VERDICT: <value>)");
-  if (candidates.length > 1)
-    return fail2(`there are ${candidates.length} verdict fields; exactly one final verdict field is required`);
-  const at = candidates[0] ?? -1;
-  if (at !== last)
-    return fail2("the verdict field is not the final line; text after it makes the verdict ambiguous");
-  const matched = FIELD_LINE.exec(lines[at] ?? "");
-  if (matched === null)
-    return fail2("the verdict field is malformed; it must be exactly VERDICT: <value> with one value and nothing else");
-  const value = matched[1] ?? "";
-  const verdict = allowed.find((candidate) => candidate === value);
-  if (verdict === undefined)
-    return fail2(`the verdict value ${JSON.stringify(value)} is not one of the allowed verdicts`);
-  return { ok: true, verdict };
-}
-function parseAdversarialVerdict(text5) {
-  return parseFinalVerdict(text5, ADVERSARIAL_VERDICTS);
-}
-function failClosedAdversarialVerdict(text5) {
-  const parsed = parseAdversarialVerdict(text5);
-  return parsed.ok ? parsed.verdict : "REJECT";
-}
-
-// src/council/seat.ts
-var UNSPECIFIED = "unspecified";
-var UNVERIFIED = "unverified";
-function reason(cause) {
-  return (cause instanceof Error ? cause.message : String(cause)).slice(0, 500);
-}
-function killGroup(pid, signal = "SIGKILL") {
-  try {
-    process.kill(-pid, signal);
-  } catch {}
-}
-async function collectDetached(child, live, timeoutMs, what) {
-  live.add(child.pid);
-  const output = Promise.all([
-    new Response(child.stdout).arrayBuffer(),
-    new Response(child.stderr).arrayBuffer(),
-    child.exited
-  ]).then(([stdout, stderr, exitCode]) => ({ exitCode, stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) }));
-  let timer;
-  const pending = [output];
-  if (timeoutMs !== undefined)
-    pending.push(new Promise((_, reject) => {
-      timer = setTimeout(() => {
-        killGroup(child.pid);
-        reject(new Error(`${what} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-    }));
-  try {
-    return await Promise.race(pending);
-  } finally {
-    clearTimeout(timer);
-    live.delete(child.pid);
-  }
-}
-async function launchSeat(seat2, payload, options, spawn2, approve) {
-  const attempts = [];
-  for (const launcher2 of seat2.chain) {
-    const attempt = { actor: launcher2.actor, model_requested: launcher2.requested ?? UNSPECIFIED };
-    attempts.push(attempt);
-    try {
-      const child = await spawn2(launcher2, payload);
-      if (child.exitCode !== 0)
-        throw new Error(`launcher exited ${child.exitCode}: ${child.stderr.toString().trim().slice(0, 300)}`);
-      try {
-        const value = JSON.parse(child.stdout.toString());
-        if (!isCouncilAnswer(value))
-          throw new Error("launcher returned an invalid answer");
-        if (!options.includes(value.choice))
-          throw new Error(`launcher chose ${value.choice}, which is not an option`);
-        return { ok: true, launcher: launcher2, answer: value, attempts };
-      } catch (cause) {
-        if (cause instanceof SyntaxError) {
-          const text5 = child.stdout.toString();
-          const verdict = failClosedAdversarialVerdict(text5);
-          if (verdict === "REJECT" && parseAdversarialVerdict(text5).ok && options.includes(verdict) && verdict !== approve)
-            return {
-              ok: true,
-              launcher: launcher2,
-              answer: { choice: verdict, rationale: "structured final verdict field" },
-              attempts
-            };
-        }
-        throw cause instanceof Error ? cause : new Error("launcher returned an invalid answer");
-      }
-    } catch (cause) {
-      attempt.error = reason(cause);
-    }
-  }
-  return { ok: false, attempts };
-}
-function chainFailures(seat2, attempts) {
-  return attempts.map((attempt) => `seat ${seat2} ${attempt.actor}: ${attempt.error ?? "no answer"}`);
-}
-
-// src/runner/lifecycle-verify.ts
-import { spawnSync as spawnSync11 } from "child_process";
-import { createHash as createHash19 } from "crypto";
-import { mkdirSync as mkdirSync29, mkdtempSync as mkdtempSync5, rmSync as rmSync18, writeFileSync as writeFileSync21 } from "fs";
-import { arch, platform, release } from "os";
-import { basename as basename26, join as join55 } from "path";
-
 // src/lifecycle/gate.ts
 init_hash();
 import { spawnSync as spawnSync10 } from "child_process";
-import { createHash as createHash18, randomBytes as randomBytes5 } from "crypto";
+import { createHash as createHash17, randomBytes as randomBytes5 } from "crypto";
 import {
   closeSync as closeSync5,
   copyFileSync as copyFileSync2,
-  existsSync as existsSync45,
+  existsSync as existsSync44,
   fstatSync,
   lstatSync as lstatSync9,
-  mkdirSync as mkdirSync28,
+  mkdirSync as mkdirSync26,
   mkdtempSync as mkdtempSync4,
   openSync as openSync5,
   readdirSync as readdirSync15,
-  readFileSync as readFileSync41,
-  realpathSync as realpathSync19,
-  renameSync as renameSync8,
+  readFileSync as readFileSync38,
+  realpathSync as realpathSync15,
+  renameSync as renameSync7,
   rmSync as rmSync17,
-  statSync as statSync22,
+  statSync as statSync21,
   utimesSync as utimesSync2,
-  writeFileSync as writeFileSync20
+  writeFileSync as writeFileSync18
 } from "fs";
 import { hostname as hostname2, tmpdir as tmpdir4, userInfo as userInfo3 } from "os";
-import { basename as basename25, dirname as dirname26, isAbsolute as isAbsolute20, join as join54, relative as relative15, resolve as resolve20, sep as sep11 } from "path";
+import { basename as basename23, dirname as dirname25, isAbsolute as isAbsolute18, join as join52, relative as relative13, resolve as resolve19, sep as sep11 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
 // src/runner/structured-result.ts
@@ -46572,9 +44141,9 @@ function structuredOutcome(stdout, exitCode, required, expectedFailure) {
 }
 
 // src/lifecycle/reviewer-evidence.ts
-import { createHash as createHash14 } from "crypto";
-import { mkdirSync as mkdirSync26, readFileSync as readFileSync37, writeFileSync as writeFileSync18 } from "fs";
-import { basename as basename24, join as join50 } from "path";
+import { createHash as createHash12 } from "crypto";
+import { mkdirSync as mkdirSync23, readFileSync as readFileSync33, writeFileSync as writeFileSync15 } from "fs";
+import { basename as basename22, join as join47 } from "path";
 var htmlText = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 var markdownText = (value) => htmlText(value.replaceAll(/[\r\n]+/g, " ")).replaceAll(/[\\\x60*_[\]()!#|]/g, "\\$&");
 function renderReviewerEvidence(bundle) {
@@ -46595,7 +44164,7 @@ function renderReviewerEvidence(bundle) {
       ]
     },
     { heading: "Decision reasons", lines: bundle.reasons.map(({ code, detail }) => `${code} \u2014 ${detail}`) },
-    { heading: "Criteria", lines: bundle.criteria.map(({ id, text: text5 }) => `${id} \u2014 ${text5}`) },
+    { heading: "Criteria", lines: bundle.criteria.map(({ id, text: text4 }) => `${id} \u2014 ${text4}`) },
     {
       heading: "Executions",
       lines: bundle.executions.map((entry) => [
@@ -46650,7 +44219,7 @@ function renderReviewerEvidence(bundle) {
 `);
   return { html, markdown };
 }
-var digest2 = (bytes) => `sha256:${createHash14("sha256").update(bytes).digest("hex")}`;
+var digest = (bytes) => `sha256:${createHash12("sha256").update(bytes).digest("hex")}`;
 var EXTENSIONS = new Map([
   ["ticket", "json"],
   ["review-ledger", "jsonl"],
@@ -46668,11 +44237,11 @@ function writeReviewerEvidence(directory, input) {
   const files2 = new Map;
   function addArtifact(kind, expected, bytes, extension) {
     const safeKind = /^[a-z][a-z0-9-]{0,47}$/.test(kind) ? kind : "artifact";
-    const hash = /^sha256:[a-f0-9]{64}$/.test(expected) ? expected : digest2(Buffer.from(expected));
+    const hash = /^sha256:[a-f0-9]{64}$/.test(expected) ? expected : digest(Buffer.from(expected));
     const id = `${safeKind}-${hash.slice(7)}`;
     if (artifacts.has(id))
       return id;
-    if (bytes === undefined || digest2(bytes) !== expected) {
+    if (bytes === undefined || digest(bytes) !== expected) {
       artifacts.set(id, { id, kind: safeKind, sha256: hash, unavailable: "missing or digest mismatch" });
     } else {
       const suffix = extension !== undefined && /^(json|jsonl|xml|txt|log|png|jpe?g|webp|zip|har|tla|lean)$/.test(extension) ? extension : EXTENSIONS.get(safeKind) ?? "bin";
@@ -46689,7 +44258,7 @@ function writeReviewerEvidence(directory, input) {
     const receiptBytes = input.readArtifact(ref.hash);
     const receiptArtifact = addArtifact("receipt", ref.hash, receiptBytes);
     const id = `execution-${receiptArtifact}`;
-    if (receipt === undefined || receiptBytes === undefined || digest2(receiptBytes) !== ref.hash || subject?.revision !== decision.head.revision || subject.diff_hash !== decision.head.diff_hash) {
+    if (receipt === undefined || receiptBytes === undefined || digest(receiptBytes) !== ref.hash || subject?.revision !== decision.head.revision || subject.diff_hash !== decision.head.diff_hash) {
       executions.push({
         id,
         receipt: ref.id,
@@ -46730,7 +44299,7 @@ function writeReviewerEvidence(directory, input) {
       completed,
       scope: "bounded model only",
       implementation_matches: implementationMatches,
-      artifact: addArtifact("formal-pilot", digest2(bytes), bytes)
+      artifact: addArtifact("formal-pilot", digest(bytes), bytes)
     };
     limitations.push("The supplied formal pilot is contextual evidence. It neither proves the implementation nor changes ship eligibility.");
   }
@@ -46742,8 +44311,8 @@ function writeReviewerEvidence(directory, input) {
   let installation;
   if (input.entrypoint !== undefined) {
     try {
-      const bytes = readFileSync37(input.entrypoint);
-      installation = { entrypoint: basename24(input.entrypoint), sha256: digest2(bytes) };
+      const bytes = readFileSync33(input.entrypoint);
+      installation = { entrypoint: basename22(input.entrypoint), sha256: digest(bytes) };
       if (input.entrypoint.endsWith(".mjs"))
         installation.artifact = addArtifact("gate-entrypoint", installation.sha256, bytes);
       else
@@ -46806,23 +44375,23 @@ function writeReviewerEvidence(directory, input) {
     limitations
   };
   const { html, markdown } = renderReviewerEvidence(bundle);
-  mkdirSync26(directory, { mode: 448 });
-  mkdirSync26(join50(directory, "artifacts"));
+  mkdirSync23(directory, { mode: 448 });
+  mkdirSync23(join47(directory, "artifacts"));
   for (const [file, bytes] of files2)
-    writeFileSync18(join50(directory, file), bytes);
-  writeFileSync18(join50(directory, "evidence.json"), `${JSON.stringify(bundle, null, 2)}
+    writeFileSync15(join47(directory, file), bytes);
+  writeFileSync15(join47(directory, "evidence.json"), `${JSON.stringify(bundle, null, 2)}
 `);
-  writeFileSync18(join50(directory, "summary.md"), markdown);
-  writeFileSync18(join50(directory, "index.html"), html);
+  writeFileSync15(join47(directory, "summary.md"), markdown);
+  writeFileSync15(join47(directory, "index.html"), html);
 }
 
 // src/review/ledger.ts
 init_common_schema();
-var import__202013 = __toESM(require_2020(), 1);
+var import__202011 = __toESM(require_2020(), 1);
 var import_ajv_formats5 = __toESM(require_dist(), 1);
-import { createHash as createHash15 } from "crypto";
-import { appendFileSync as appendFileSync5, existsSync as existsSync42, readFileSync as readFileSync38, realpathSync as realpathSync18, statSync as statSync20 } from "fs";
-import { join as join51, sep as sep10 } from "path";
+import { createHash as createHash13 } from "crypto";
+import { appendFileSync as appendFileSync5, existsSync as existsSync41, readFileSync as readFileSync34, realpathSync as realpathSync13, statSync as statSync19 } from "fs";
+import { join as join48, sep as sep10 } from "path";
 // schemas/review-ledger.schema.json
 var review_ledger_schema_default = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -47333,7 +44902,7 @@ function ordinal(id) {
   return Number(id.slice(1));
 }
 function reviewHeld(row) {
-  return row.seats.some((seat2) => seat2 !== PIPELINE_SEAT);
+  return row.seats.some((seat) => seat !== PIPELINE_SEAT);
 }
 function awaitsBoundedRound(state) {
   return state.rows.some((row) => isUnresolved(row) && (row.ruling === "fix" || row.ruling === "escalate"));
@@ -47641,10 +45210,10 @@ function applyRepeat(state, event, open, policy) {
   const row = rowOf(state, event.id);
   if (row === undefined)
     return;
-  const reason2 = reopenReason(row, event, policy);
-  if (reason2 === null)
+  const reason = reopenReason(row, event, policy);
+  if (reason === null)
     return;
-  if (reason2 === "always-block") {
+  if (reason === "always-block") {
     row.risk = event.risk ?? null;
     row.always_block = true;
     row.form_error = false;
@@ -47680,7 +45249,7 @@ function resolveRow(row, open, seats) {
     return;
   }
   if (row.always_block) {
-    const every = open.seats.every((seat2) => row.votes.some((vote) => vote.seat === seat2 && vote.vote === "addressed"));
+    const every = open.seats.every((seat) => row.votes.some((vote) => vote.seat === seat && vote.vote === "addressed"));
     if (every) {
       row.disposition = row.status === "disputed" ? row.claim ?? "unsupported" : "fixed";
       row.status = row.status === "disputed" ? "dropped" : "closed";
@@ -47739,7 +45308,7 @@ function applyRoundClose(state, open) {
     resolveRow(row, open, state.full_seats.length);
     if (row.status !== "closed" && row.status !== "dropped")
       continue;
-    const seats = row.votes.flatMap(({ seat: seat2, seq, basis }) => basis === undefined || seq === undefined ? [] : [{ seat: seat2, seq, evidence: basis }]);
+    const seats = row.votes.flatMap(({ seat, seq, basis }) => basis === undefined || seq === undefined ? [] : [{ seat, seq, evidence: basis }]);
     if (seats.length > 0)
       row.closure_basis = { kind: "source-rule", head: open.head, rule: row.rule, seats };
   }
@@ -47753,7 +45322,7 @@ function applyInRound(state, event, open, policy) {
       open.seats.push(event.seat);
       if (open.mode === "full")
         state.full_seats.push(event.seat);
-      state.approving = state.approving.filter((seat2) => seat2 !== event.seat);
+      state.approving = state.approving.filter((seat) => seat !== event.seat);
       if (event.word === "approve")
         state.approving.push(event.seat);
       return;
@@ -47793,9 +45362,9 @@ function applyInRound(state, event, open, policy) {
       if (later === undefined || earlier === undefined)
         return;
       if (isUnresolved(earlier)) {
-        for (const seat2 of later.seats)
-          if (!earlier.seats.includes(seat2))
-            earlier.seats.push(seat2);
+        for (const seat of later.seats)
+          if (!earlier.seats.includes(seat))
+            earlier.seats.push(seat);
         for (const ref of later.red)
           if (!earlier.red.includes(ref))
             earlier.red.push(ref);
@@ -48019,28 +45588,28 @@ function decide3(events, policy, context) {
 
 // src/review/ledger.ts
 var SCHEMA_ID = review_ledger_schema_default.$id;
-function sha2562(text5) {
-  return `sha256:${createHash15("sha256").update(text5).digest("hex")}`;
+function sha256(text4) {
+  return `sha256:${createHash13("sha256").update(text4).digest("hex")}`;
 }
 function fingerprint(category, file, symbol, causeKey) {
-  return sha2562(JSON.stringify([category, file, symbol, causeKey]));
+  return sha256(JSON.stringify([category, file, symbol, causeKey]));
 }
 function themeOf(category, file, symbol) {
-  return sha2562(JSON.stringify([category, file, symbol]));
+  return sha256(JSON.stringify([category, file, symbol]));
 }
 var compiled2;
 function guards() {
   if (compiled2 !== undefined)
     return compiled2;
-  const ajv8 = new import__202013.default({ strict: false, allErrors: true, validateFormats: true });
-  import_ajv_formats5.default(ajv8);
-  ajv8.addSchema(common_schema_default);
-  const event = ajv8.compile(review_ledger_schema_default);
+  const ajv6 = new import__202011.default({ strict: false, allErrors: true, validateFormats: true });
+  import_ajv_formats5.default(ajv6);
+  ajv6.addSchema(common_schema_default);
+  const event = ajv6.compile(review_ledger_schema_default);
   compiled2 = {
     event,
-    report: ajv8.compile({ $ref: `${SCHEMA_ID}#/$defs/finding_report` }),
-    item: ajv8.compile({ type: "object", required: ["kind"], properties: { kind: { type: "string" } } }),
-    roundOpen: ajv8.compile({
+    report: ajv6.compile({ $ref: `${SCHEMA_ID}#/$defs/finding_report` }),
+    item: ajv6.compile({ type: "object", required: ["kind"], properties: { kind: { type: "string" } } }),
+    roundOpen: ajv6.compile({
       type: "object",
       additionalProperties: false,
       required: ["kind", "head"],
@@ -48051,7 +45620,7 @@ function guards() {
         max_rounds: { type: "integer" }
       }
     }),
-    roundClose: ajv8.compile({
+    roundClose: ajv6.compile({
       type: "object",
       additionalProperties: false,
       required: ["kind"],
@@ -48060,7 +45629,7 @@ function guards() {
         anchors: { $ref: `${SCHEMA_ID}#/$defs/round-close/properties/anchors` }
       }
     }),
-    byKind: (kind) => (kind in review_ledger_schema_default.$defs) ? ajv8.getSchema(`${SCHEMA_ID}#/$defs/${kind}`) : undefined
+    byKind: (kind) => (kind in review_ledger_schema_default.$defs) ? ajv6.getSchema(`${SCHEMA_ID}#/$defs/${kind}`) : undefined
   };
   return compiled2;
 }
@@ -48110,8 +45679,8 @@ function symbolName(file, line) {
     return line.replace(/^#+\s*/, "").trim();
   return (line.match(WORD) ?? []).find((word) => !KEYWORDS2.has(word)) ?? "";
 }
-function symbolsOf(file, text5) {
-  const lines = text5.split(`
+function symbolsOf(file, text4) {
+  const lines = text4.split(`
 `);
   const spans = [{ name: "", start: 0, end: lines.length }];
   lines.forEach((line, index) => {
@@ -48124,46 +45693,46 @@ function symbolsOf(file, text5) {
   });
   return spans;
 }
-function bodyBlob(text5, span2) {
-  return sha2562(text5.split(`
+function bodyBlob(text4, span2) {
+  return sha256(text4.split(`
 `).slice(span2.start, span2.end).join(`
 `));
 }
-function anchorAt(file, text5, line) {
-  const spans = symbolsOf(file, text5);
+function anchorAt(file, text4, line) {
+  const spans = symbolsOf(file, text4);
   const index = Math.max(0, line - 1);
   const span2 = spans.findLast((candidate) => candidate.start <= index) ?? spans[0];
   if (span2 === undefined)
-    return { symbol: "", blob: sha2562("") };
-  return { symbol: span2.name, blob: bodyBlob(text5, span2) };
+    return { symbol: "", blob: sha256("") };
+  return { symbol: span2.name, blob: bodyBlob(text4, span2) };
 }
-function blobOf(file, text5, symbol) {
-  const span2 = symbolsOf(file, text5).find((candidate) => candidate.name === symbol);
-  return span2 === undefined ? null : bodyBlob(text5, span2);
+function blobOf(file, text4, symbol) {
+  const span2 = symbolsOf(file, text4).find((candidate) => candidate.name === symbol);
+  return span2 === undefined ? null : bodyBlob(text4, span2);
 }
 function snapshotText(snapshot, file) {
-  const root = realpathSync18(snapshot);
-  const target = join51(root, file);
-  if (!existsSync42(target))
+  const root = realpathSync13(snapshot);
+  const target = join48(root, file);
+  if (!existsSync41(target))
     return null;
-  const real = realpathSync18(target);
+  const real = realpathSync13(target);
   if (!real.startsWith(`${root}${sep10}`))
     throw new Error(`${file} resolves outside the snapshot`);
-  return statSync20(real).isFile() ? readFileSync38(real, "utf8") : null;
+  return statSync19(real).isFile() ? readFileSync34(real, "utf8") : null;
 }
 function anchorOf(report, snapshot) {
   if (snapshot === undefined)
-    return { file: report.file, symbol: report.symbol ?? "", line: report.line, blob: report.blob ?? sha2562("") };
-  const text5 = snapshotText(snapshot, report.file) ?? "";
-  return { file: report.file, line: report.line, ...anchorAt(report.file, text5, report.line) };
+    return { file: report.file, symbol: report.symbol ?? "", line: report.line, blob: report.blob ?? sha256("") };
+  const text4 = snapshotText(snapshot, report.file) ?? "";
+  return { file: report.file, line: report.line, ...anchorAt(report.file, text4, report.line) };
 }
 function readLedger(path) {
-  if (!existsSync42(path))
-    return { events: [], torn: 0, unterminated: false, sha256: sha2562("") };
-  const text5 = readFileSync38(path, "utf8");
+  if (!existsSync41(path))
+    return { events: [], torn: 0, unterminated: false, sha256: sha256("") };
+  const text4 = readFileSync34(path, "utf8");
   const events = [];
   let torn = 0;
-  text5.split(`
+  text4.split(`
 `).forEach((line, index) => {
     if (line.trim() === "")
       return;
@@ -48180,8 +45749,8 @@ function readLedger(path) {
       throw new Error(`${path}:${index + 1}: seq is ${value.seq} and the next line is ${events.length + 1}`);
     events.push(value);
   });
-  return { events, torn, unterminated: text5 !== "" && !text5.endsWith(`
-`), sha256: sha2562(text5) };
+  return { events, torn, unterminated: text4 !== "" && !text4.endsWith(`
+`), sha256: sha256(text4) };
 }
 function appendLedger(path, events, unterminated) {
   if (events.length === 0)
@@ -48210,7 +45779,7 @@ function openRound(adding, input, kind) {
   return adding.state.open;
 }
 function knownRow(adding, input, row, report, anchor) {
-  if (isUnresolved(row) || row.status === "observation" && row.seats.every((seat2) => seat2 === PIPELINE_SEAT)) {
+  if (isUnresolved(row) || row.status === "observation" && row.seats.every((seat) => seat === PIPELINE_SEAT)) {
     if (row.seats.includes(report.seat))
       return {
         input,
@@ -48335,8 +45904,8 @@ function closeAnchors(adding) {
     return [];
   const anchors = [];
   for (const row of adding.state.rows) {
-    const text5 = snapshotText(snapshot, row.anchor.file);
-    const blob = text5 === null ? null : blobOf(row.anchor.file, text5, row.anchor.symbol);
+    const text4 = snapshotText(snapshot, row.anchor.file);
+    const blob = text4 === null ? null : blobOf(row.anchor.file, text4, row.anchor.symbol);
     if (blob !== null)
       anchors.push({ id: row.id, blob });
   }
@@ -48371,8 +45940,8 @@ function addOne(adding, input, item) {
     outcome.id = line.id;
   return outcome;
 }
-function parseInput(text5) {
-  const value = JSON.parse(text5);
+function parseInput(text4) {
+  const value = JSON.parse(text4);
   const list3 = Array.isArray(value) ? value : [value];
   const validate = guards().item;
   return list3.map((entry, index) => {
@@ -48394,16 +45963,16 @@ function addEvents(existing, items2, options) {
 
 // src/lifecycle/publish-scan.ts
 import { spawnSync as spawnSync7 } from "child_process";
-import { existsSync as existsSync43, readFileSync as readFileSync39 } from "fs";
+import { existsSync as existsSync42, readFileSync as readFileSync35 } from "fs";
 import { userInfo as userInfo2 } from "os";
-import { dirname as dirname25, isAbsolute as isAbsolute19, join as join52, resolve as resolve19 } from "path";
+import { dirname as dirname23, isAbsolute as isAbsolute17, join as join49, resolve as resolve18 } from "path";
 var INSTRUCTION_WORDS = 8;
 function defaultMarkersPath(env = process.env) {
-  return env.AK_PUBLISH_MARKERS ?? join52(userInfo2().homedir, ".agent-kit", "publish-markers");
+  return env.AK_PUBLISH_MARKERS ?? join49(userInfo2().homedir, ".agent-kit", "publish-markers");
 }
-var words2 = (text5) => text5.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-function wordRuns(text5) {
-  const all = words2(text5);
+var words2 = (text4) => text4.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+function wordRuns(text4) {
+  const all = words2(text4);
   const runs = [];
   for (let i = 0;i + INSTRUCTION_WORDS <= all.length; i += 1)
     runs.push(all.slice(i, i + INSTRUCTION_WORDS).join(" "));
@@ -48426,8 +45995,8 @@ function isTrailer(line) {
   const value = line.slice(colon + 2).trim();
   return colon > 0 && TRAILER_KEYS.has(line.slice(0, colon).toLowerCase()) && value !== "" && value.length < TRAILER_VALUE_MAX;
 }
-function matchable(text5, commit, allow) {
-  const lines = text5.split(`
+function matchable(text4, commit, allow) {
+  const lines = text4.split(`
 `);
   if (commit) {
     let end = lines.length;
@@ -48449,10 +46018,10 @@ function matchable(text5, commit, allow) {
 `);
 }
 function loadMarkers(path) {
-  if (!existsSync43(path))
+  if (!existsSync42(path))
     return;
   const markers = { owners: [], markers: [], instructions: new Map, allow: [] };
-  for (const [i, raw] of readFileSync39(path, "utf8").split(`
+  for (const [i, raw] of readFileSync35(path, "utf8").split(`
 `).entries()) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#"))
@@ -48471,9 +46040,9 @@ function loadMarkers(path) {
         throw new Error(`line ${i + 1}: allow text has no words`);
       markers.allow.push(words2(value).join(" "));
     } else if (kind === "instructions") {
-      const home = value === "~" || value.startsWith("~/") ? join52(userInfo2().homedir, value.slice(1)) : value;
-      const text5 = readFileSync39(isAbsolute19(home) ? home : resolve19(dirname25(path), home), "utf8");
-      for (const run2 of wordRuns(text5))
+      const home = value === "~" || value.startsWith("~/") ? join49(userInfo2().homedir, value.slice(1)) : value;
+      const text4 = readFileSync35(isAbsolute17(home) ? home : resolve18(dirname23(path), home), "utf8");
+      for (const run2 of wordRuns(text4))
         if (!markers.instructions.has(run2))
           markers.instructions.set(run2, value);
     } else
@@ -48488,13 +46057,13 @@ function scanApplies(markers, repo, visibility) {
 }
 function scanText(markers, texts) {
   const hits = [];
-  for (const { source, text: text5 } of texts) {
-    const lower = text5.toLowerCase();
+  for (const { source, text: text4 } of texts) {
+    const lower = text4.toLowerCase();
     for (const marker of markers.markers)
       if (lower.includes(marker.toLowerCase()))
         hits.push({ source, kind: "marker", match: marker });
     const seen = new Set;
-    for (const run2 of matchable(text5, source.startsWith("commit "), markers.allow).flatMap(wordRuns)) {
+    for (const run2 of matchable(text4, source.startsWith("commit "), markers.allow).flatMap(wordRuns)) {
       const file = markers.instructions.get(run2);
       if (file === undefined || seen.has(file))
         continue;
@@ -48548,7 +46117,7 @@ function runPublishScan(a) {
     texts.push({ source: "title", text: a.title });
   if (a.bodyFile !== undefined) {
     try {
-      texts.push({ source: "body", text: readFileSync39(resolve19(a.project, a.bodyFile), "utf8") });
+      texts.push({ source: "body", text: readFileSync35(resolve18(a.project, a.bodyFile), "utf8") });
     } catch (e2) {
       a.io.err(`${sub}: cannot read --body-file: ${e2 instanceof Error ? e2.message : String(e2)}`);
       return 1;
@@ -48575,7 +46144,7 @@ function runPublishScan(a) {
 
 // src/lifecycle/unattended.ts
 import { spawnSync as spawnSync8 } from "child_process";
-import { createHash as createHash16 } from "crypto";
+import { createHash as createHash14 } from "crypto";
 var POLICY_ENV = "AK_LIFECYCLE_POLICY";
 var SUPERVISOR_ENV = "AK_LIFECYCLE_SUPERVISOR";
 var SUPERVISOR_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -48597,7 +46166,7 @@ function unattendedDisclosure(supervisor) {
   return `Unattended lifecycle policy (supervisor: ${supervisor}, in place of a human): no human approved the align or bound artifacts, phase evidence is worker-attested and kept in the runner's evidence store, the supervisor attests its validation gate and independent review at the head, which agent-kit checks but cannot authenticate, and agent-kit does not merge: whoever the human authorized merges.`;
 }
 var kind = (v) => Object.prototype.toString.call(v);
-var isText5 = (v) => kind(v) === "[object String]";
+var isText4 = (v) => kind(v) === "[object String]";
 var isObject2 = (v) => kind(v) === "[object Object]";
 var JSON_KINDS2 = new Set(["Null", "Boolean", "Number", "String", "Array", "Object"].map((k) => `[object ${k}]`));
 var isJson = (value) => JSON_KINDS2.has(Object.prototype.toString.call(value));
@@ -48611,7 +46180,7 @@ var parseJson3 = (source) => {
   }
   return isJson(value) ? value : undefined;
 };
-var sha256Digest = (bytes) => `sha256:${createHash16("sha256").update(bytes).digest("hex")}`;
+var sha256Digest = (bytes) => `sha256:${createHash14("sha256").update(bytes).digest("hex")}`;
 var exec = (cmd, args, cwd, env) => {
   const r = spawnSync8(cmd, args, { cwd, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return { code: r.status ?? 1, out: r.stdout ?? "" };
@@ -48639,7 +46208,7 @@ function resolvePolicy(project, env = process.env, gitOptions = [], gitEnv4) {
 var SINGLE_LINE = /^[^\r\n\u2028\u2029]*\S[^\r\n\u2028\u2029]*$/;
 var IDENTITY = new RegExp("^[^\\s/\\p{Lu}\\p{Lt}]+/[^\\s\\p{Lu}\\p{Lt}]+$", "u");
 var HEAD = /^[0-9a-f]{40}$/;
-var singleLine = (v) => isText5(v) && SINGLE_LINE.test(v);
+var singleLine = (v) => isText4(v) && SINGLE_LINE.test(v);
 var shown = (v) => JSON.stringify(v) ?? "undefined";
 function isCanonicalIdentity(id) {
   return IDENTITY.test(id);
@@ -48652,7 +46221,7 @@ function declarationFailures(value, supervisor) {
   if (value.contract !== CONTRACT)
     failures.push(`contract must be ${JSON.stringify(CONTRACT)}, not ${shown(value.contract)}`);
   const named = value.supervisor;
-  if (!isText5(named) || !SUPERVISOR_PATTERN.test(named))
+  if (!isText4(named) || !SUPERVISOR_PATTERN.test(named))
     failures.push(`supervisor must match ${SUPERVISOR_PATTERN.source}`);
   else if (named !== supervisor)
     failures.push(`supervisor ${JSON.stringify(named)} differs from the supervisor named by ${SUPERVISOR_ENV} (${JSON.stringify(supervisor)})`);
@@ -48670,7 +46239,7 @@ function declarationFailures(value, supervisor) {
   }
   return failures;
 }
-var identityFailure = (where, id) => isText5(id) && isCanonicalIdentity(id) ? [] : [`${where} ${shown(id)} is not a canonical provider/model identity (lower-case, no whitespace, provider/model)`];
+var identityFailure = (where, id) => isText4(id) && isCanonicalIdentity(id) ? [] : [`${where} ${shown(id)} is not a canonical provider/model identity (lower-case, no whitespace, provider/model)`];
 function readAttestation(value, supervisor) {
   if (!isObject2(value))
     return { ok: false, failures: ["attestation must be a JSON object"] };
@@ -48687,7 +46256,7 @@ function readAttestation(value, supervisor) {
   if (value.supervisor !== supervisor)
     failures.push(`supervisor ${shown(value.supervisor)} differs from the run's supervisor ${JSON.stringify(supervisor)}`);
   let head = "";
-  if (isText5(value.head) && HEAD.test(value.head))
+  if (isText4(value.head) && HEAD.test(value.head))
     head = value.head;
   else
     failures.push("head must be 40 lower-case hex characters");
@@ -48722,14 +46291,14 @@ function readAttestation(value, supervisor) {
     if (review.result !== "approve")
       failures.push(`review.result must be "approve", not ${shown(review.result)}`);
     failures.push(...identityFailure("review.reviewer", review.reviewer));
-    if (isText5(review.reviewer))
+    if (isText4(review.reviewer))
       reviewer = review.reviewer;
     if (!Array.isArray(review.authors) || review.authors.length === 0)
       failures.push("review.authors must be a non-empty list of identities");
     else
       review.authors.forEach((author, i) => {
         failures.push(...identityFailure(`review.authors[${i}]`, author));
-        if (isText5(author))
+        if (isText4(author))
           authors.push(author);
       });
     if (singleLine(review.ref))
@@ -48774,29 +46343,29 @@ function bodyCarriesDisclosure(body, supervisor) {
 
 // src/lifecycle/gate-lanes.ts
 import { spawnSync as spawnSync9 } from "child_process";
-import { createHash as createHash17, randomBytes as randomBytes4 } from "crypto";
+import { createHash as createHash15, randomBytes as randomBytes4 } from "crypto";
 import {
   chmodSync as chmodSync4,
-  existsSync as existsSync44,
+  existsSync as existsSync43,
   linkSync as linkSync3,
-  mkdirSync as mkdirSync27,
+  mkdirSync as mkdirSync24,
   readdirSync as readdirSync14,
-  readFileSync as readFileSync40,
-  renameSync as renameSync7,
+  readFileSync as readFileSync36,
+  renameSync as renameSync5,
   rmSync as rmSync16,
-  statSync as statSync21,
-  writeFileSync as writeFileSync19
+  statSync as statSync20,
+  writeFileSync as writeFileSync16
 } from "fs";
 import { hostname } from "os";
-import { join as join53 } from "path";
+import { join as join50 } from "path";
 var DEFAULT_POLL_MS = 250;
 var UNPARSEABLE_GRACE_MS2 = 30000;
 var DEFAULT_LANES_WAIT_MINUTES = 30;
 var LANE_HOLDER_ENV = "AK_GATE_LANE_HOLDER";
 var PUBLICATION_REMOTE = "origin";
 var DEFAULT_UNPUBLISHED_MAX_AGE_MINUTES = 30;
-function sha(text5) {
-  return createHash17("sha256").update(text5).digest("hex");
+function sha(text4) {
+  return createHash15("sha256").update(text4).digest("hex");
 }
 function laneKey(identity3) {
   const slug = identity3.branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -48887,26 +46456,26 @@ function isWaiter(value) {
 }
 function readHolder(path) {
   try {
-    const parsed = JSON.parse(readFileSync40(path, "utf8"));
-    return isHolder(parsed) ? { value: parsed, mtimeMs: statSync21(path).mtimeMs } : null;
+    const parsed = JSON.parse(readFileSync36(path, "utf8"));
+    return isHolder(parsed) ? { value: parsed, mtimeMs: statSync20(path).mtimeMs } : null;
   } catch {
     return null;
   }
 }
 function listHolders(dir) {
-  if (!existsSync44(dir))
+  if (!existsSync43(dir))
     return [];
   return readdirSync14(dir).filter((name) => name.endsWith(".json")).flatMap((name) => {
-    const read2 = readHolder(join53(dir, name));
+    const read2 = readHolder(join50(dir, name));
     return read2 === null ? [] : [read2.value];
   });
 }
 function listWaiters(dir) {
-  if (!existsSync44(dir))
+  if (!existsSync43(dir))
     return [];
   return readdirSync14(dir).filter((name) => name.endsWith(".json")).flatMap((name) => {
     try {
-      const parsed = JSON.parse(readFileSync40(join53(dir, name), "utf8"));
+      const parsed = JSON.parse(readFileSync36(join50(dir, name), "utf8"));
       return isWaiter(parsed) ? [parsed] : [];
     } catch {
       return [];
@@ -48914,7 +46483,7 @@ function listWaiters(dir) {
   });
 }
 function writeHolderRecord(path, record) {
-  writeFileSync19(path, JSON.stringify(record), { mode: 384 });
+  writeFileSync16(path, JSON.stringify(record), { mode: 384 });
   chmodSync4(path, 384);
 }
 function claim3(path, record, host) {
@@ -48939,7 +46508,7 @@ function claim3(path, record, host) {
     return false;
   const aside = `${path}.stale-${process.pid}-${Date.now()}`;
   try {
-    renameSync7(path, aside);
+    renameSync5(path, aside);
   } catch {
     return false;
   }
@@ -48963,31 +46532,31 @@ function claim3(path, record, host) {
   }
 }
 function claimMutex(dir, record) {
-  const path = join53(dir, "claim.lock.json");
+  const path = join50(dir, "claim.lock.json");
   if (!claim3(path, record, record.host))
     return null;
   return () => rmSync16(path, { force: true });
 }
 function holdersDir(dir) {
-  return join53(dir, "holders");
+  return join50(dir, "holders");
 }
 function waitersDir(dir) {
-  return join53(dir, "waiters");
+  return join50(dir, "waiters");
 }
 function pruneStaleHolders(dir, host) {
   const holders = holdersDir(dir);
-  if (!existsSync44(holders))
+  if (!existsSync43(holders))
     return;
   for (const name of readdirSync14(holders)) {
     if (!name.endsWith(".json"))
       continue;
-    const path = join53(holders, name);
+    const path = join50(holders, name);
     const seen = readHolder(path);
     if (seen === null || seen.value.host !== host || alive2(seen.value.pid))
       continue;
     const aside = `${path}.stale-${process.pid}-${Date.now()}`;
     try {
-      renameSync7(path, aside);
+      renameSync5(path, aside);
     } catch {
       continue;
     }
@@ -49043,15 +46612,15 @@ function acquireLane(dir, identity3, options = {}) {
   const timeoutMs = options.timeoutMs ?? 0;
   const started = now();
   const key = laneKey(identity3);
-  const holderPath = join53(holdersDir(dir), `${key}.json`);
+  const holderPath = join50(holdersDir(dir), `${key}.json`);
   const already = reenteredHolder(holderPath, key, options.inherited ?? process.env[LANE_HOLDER_ENV], host);
   if (already !== undefined)
     return { ok: true, holder: already, waited_ms: 0, release: () => {
       return;
     } };
-  mkdirSync27(holdersDir(dir), { recursive: true });
-  mkdirSync27(waitersDir(dir), { recursive: true });
-  const waiterPath = join53(waitersDir(dir), `${key}-${pid}.json`);
+  mkdirSync24(holdersDir(dir), { recursive: true });
+  mkdirSync24(waitersDir(dir), { recursive: true });
+  const waiterPath = join50(waitersDir(dir), `${key}-${pid}.json`);
   let registered = false;
   const registerWaiter = (at) => {
     if (registered)
@@ -49061,7 +46630,7 @@ function acquireLane(dir, identity3, options = {}) {
     if (options.label !== undefined)
       waiter.label = options.label;
     try {
-      writeFileSync19(waiterPath, JSON.stringify(waiter), { flag: "wx" });
+      writeFileSync16(waiterPath, JSON.stringify(waiter), { flag: "wx" });
     } catch {}
   };
   try {
@@ -49101,15 +46670,15 @@ function acquireLane(dir, identity3, options = {}) {
             };
           }
           const waited = at - started;
-          const reason2 = laneHolder !== undefined ? `lane ${identity3.lane} (${identity3.branch}) is held by pid ${laneHolder.pid} on ${laneHolder.host} since ${laneHolder.acquired_at}` : poolFull ? `gate pool is full (${holders.length}/${options.pool ?? 0} lanes holding)` : `lane ${identity3.lane} (${identity3.branch}) has an unreadable holder record at ${holderPath}`;
+          const reason = laneHolder !== undefined ? `lane ${identity3.lane} (${identity3.branch}) is held by pid ${laneHolder.pid} on ${laneHolder.host} since ${laneHolder.acquired_at}` : poolFull ? `gate pool is full (${holders.length}/${options.pool ?? 0} lanes holding)` : `lane ${identity3.lane} (${identity3.branch}) has an unreadable holder record at ${holderPath}`;
           if (waited >= timeoutMs) {
-            const failure = { ok: false, reason: reason2, waited_ms: waited };
+            const failure = { ok: false, reason, waited_ms: waited };
             if (laneHolder !== undefined)
               failure.holder = laneHolder;
             return failure;
           }
           registerWaiter(at);
-          options.onWait?.(reason2, waited);
+          options.onWait?.(reason, waited);
         } finally {
           unlock();
         }
@@ -49124,7 +46693,7 @@ function acquireLane(dir, identity3, options = {}) {
   }
 }
 function releaseLane(dir, identity3, options = {}) {
-  const path = join53(holdersDir(dir), `${laneKey(identity3)}.json`);
+  const path = join50(holdersDir(dir), `${laneKey(identity3)}.json`);
   const current = readHolder(path);
   if (current === null)
     return { ok: false, reason: `lane ${identity3.lane} (${identity3.branch}) holds no gate lock` };
@@ -54771,6 +52340,169 @@ function checkInteractiveAuthPrompt(input) {
 
 // src/lifecycle/gate.ts
 init_behavior_policy();
+
+// src/lifecycle/protected-start.ts
+init_behavior_policy();
+import { realpathSync as realpathSync14 } from "fs";
+var STANDING_CAPABILITIES = ["runner-grants", "trusted-evidence", "independent-context"];
+function isText5(value) {
+  return Object.prototype.toString.call(value) === "[object String]";
+}
+function text4(value) {
+  return isText5(value) && value !== "" ? value : undefined;
+}
+function locationMatches(charter, charterPath) {
+  const immutability = asJsonObject(charter.immutability) ? charter.immutability : undefined;
+  const location = immutability === undefined ? undefined : text4(immutability.location);
+  if (location === undefined)
+    return false;
+  try {
+    return realpathSync14(location) === realpathSync14(charterPath);
+  } catch {
+    return false;
+  }
+}
+function charterAllowsProtectedStart(charter, hash, extras = {}) {
+  const immutability = asJsonObject(charter.immutability) ? charter.immutability : undefined;
+  const declared = immutability === undefined ? undefined : text4(immutability.hash);
+  if (charter.status !== "active" || declared !== hash || extras.charterPath !== undefined && !locationMatches(charter, extras.charterPath))
+    return { ok: false, reason: "charter is inactive, moved or has a mismatched hash" };
+  const approvals = Array.isArray(charter.approvals) ? charter.approvals : [];
+  const human = approvals.some((row) => asJsonObject(row) && row.by === "human" && row.authority === "explicit" && row.artifact_hash === hash);
+  if (!human)
+    return { ok: false, reason: "active charter lacks a human approval bound to its hash" };
+  const grants = Array.isArray(charter.sensitive_grants) ? charter.sensitive_grants : [];
+  for (const row of grants) {
+    const grant = asJsonObject(row) ? row : undefined;
+    const approval = grant !== undefined && asJsonObject(grant.approval) ? grant.approval : undefined;
+    if (approval === undefined || approval.artifact_hash !== hash || approval.by !== "human" || approval.authority !== "explicit")
+      return { ok: false, reason: "sensitive grant lacks human approval bound to this charter" };
+  }
+  if (extras.runId !== undefined && charter.run_id !== extras.runId)
+    return { ok: false, reason: "run id does not match charter" };
+  const capabilities = Array.isArray(charter.allowed_capabilities) ? charter.allowed_capabilities : [];
+  if (!STANDING_CAPABILITIES.every((capability) => capabilities.includes(capability)))
+    return {
+      ok: false,
+      reason: "standing start requires charter-approved runner grants, trusted evidence and independent context"
+    };
+  const standing = Array.isArray(charter.standing_grants) ? charter.standing_grants : [];
+  const listed = standing.some((row) => asJsonObject(row) && row.covers === "autopilot.start" && row.controller === "firstmate");
+  if (!listed)
+    return { ok: false, reason: "standing grant is absent, forged or unbound to the approved charter" };
+  const granted = extras.standingGrant;
+  if (granted !== undefined) {
+    if (granted.charter_hash !== hash || extras.runId !== undefined && granted.run_id !== extras.runId || granted.covers !== "autopilot.start" || granted.controller !== "firstmate")
+      return { ok: false, reason: "standing grant is absent, forged or unbound to the approved charter" };
+  }
+  return { ok: true };
+}
+
+// src/lifecycle/persist-run.ts
+import { createHash as createHash16 } from "crypto";
+import { lstatSync as lstatSync8, mkdirSync as mkdirSync25, readFileSync as readFileSync37, renameSync as renameSync6, unlinkSync as unlinkSync2, writeFileSync as writeFileSync17 } from "fs";
+import { dirname as dirname24, join as join51 } from "path";
+var safeRunId = (id) => id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 128);
+var toBytes = (value) => new Uint8Array(value);
+var sameBytes = (left, right) => left.byteLength === right.byteLength && Buffer.from(left).equals(Buffer.from(right));
+var confirmBytes = (path, expected, observed) => {
+  if (!sameBytes(observed, expected))
+    throw new Error(`lifecycle persist: read-back mismatch: ${path}`);
+};
+var stagingFor = (path) => `${path}.partial-${process.pid}`;
+var sha2562 = (value) => `sha256:${createHash16("sha256").update(value).digest("hex")}`;
+var isEnoent = (cause) => cause instanceof Error && ("code" in cause) && cause.code === "ENOENT";
+var removeRegularFile = (path) => {
+  let st;
+  try {
+    st = lstatSync8(path);
+  } catch (error2) {
+    if (isEnoent(error2))
+      return;
+    throw error2;
+  }
+  if (!st.isFile())
+    return;
+  unlinkSync2(path);
+};
+var ignoreCleanupFailure = (cleanup) => {
+  try {
+    cleanup();
+  } catch {
+    return;
+  }
+};
+var stillOurBytes = (path, expected) => {
+  let st;
+  try {
+    st = lstatSync8(path);
+  } catch (error2) {
+    if (isEnoent(error2))
+      return false;
+    throw error2;
+  }
+  if (!st.isFile())
+    return false;
+  return sameBytes(new Uint8Array(readFileSync37(path)), expected);
+};
+function persistFrozenRun(dir, record, ticketBytes, read2 = (path) => new Uint8Array(readFileSync37(path))) {
+  const hash = sha2562(ticketBytes);
+  const ticketPath = join51(dir, safeRunId(record.run_id), "artifacts", hash.slice("sha256:".length));
+  const jsonPath = join51(dir, "runs", safeRunId(record.run_id), "run.json");
+  const jsonBytes = new TextEncoder().encode(`${JSON.stringify(record, null, 2)}
+`);
+  const jsonStaging = stagingFor(jsonPath);
+  const ticketStaging = stagingFor(ticketPath);
+  if (hash !== record.ticket.hash)
+    throw new Error(`lifecycle persist: ticket hash mismatch: ${ticketPath}`);
+  const skipTicket = lstatSync8(ticketPath, { throwIfNoEntry: false })?.isFile() === true && sha2562(readFileSync37(ticketPath)) === hash;
+  let usedJsonStaging = false;
+  let usedTicketStaging = false;
+  let wroteJson = false;
+  let wroteTicket = false;
+  try {
+    mkdirSync25(dirname24(jsonPath), { recursive: true });
+    usedJsonStaging = true;
+    writeFileSync17(jsonStaging, jsonBytes);
+    renameSync6(jsonStaging, jsonPath);
+    wroteJson = true;
+    confirmBytes(jsonPath, jsonBytes, toBytes(read2(jsonPath)));
+    if (!skipTicket) {
+      mkdirSync25(dirname24(ticketPath), { recursive: true });
+      usedTicketStaging = true;
+      writeFileSync17(ticketStaging, ticketBytes);
+      renameSync6(ticketStaging, ticketPath);
+      wroteTicket = true;
+      confirmBytes(ticketPath, ticketBytes, toBytes(read2(ticketPath)));
+    }
+    const observedJson = new Uint8Array(readFileSync37(jsonPath));
+    if (!sameBytes(observedJson, jsonBytes))
+      throw new Error(`lifecycle persist: read-back mismatch: ${jsonPath}`);
+    const observedTicket = new Uint8Array(readFileSync37(ticketPath));
+    if (!sameBytes(observedTicket, ticketBytes))
+      throw new Error(`lifecycle persist: read-back mismatch: ${ticketPath}`);
+  } catch (error2) {
+    ignoreCleanupFailure(() => {
+      if (usedJsonStaging)
+        removeRegularFile(jsonStaging);
+    });
+    ignoreCleanupFailure(() => {
+      if (usedTicketStaging)
+        removeRegularFile(ticketStaging);
+    });
+    ignoreCleanupFailure(() => {
+      if (wroteTicket && stillOurBytes(ticketPath, ticketBytes))
+        removeRegularFile(ticketPath);
+    });
+    ignoreCleanupFailure(() => {
+      if (wroteJson && stillOurBytes(jsonPath, jsonBytes))
+        removeRegularFile(jsonPath);
+    });
+    throw error2;
+  }
+}
+
+// src/lifecycle/gate.ts
 var LIST_WHOLE2 = 6;
 function distance2(a, b) {
   let twoBack = [];
@@ -54825,7 +52557,7 @@ function git5(cwd, args, extra, input) {
   let pinned = sessionGit;
   if (pinned === undefined) {
     try {
-      pinned = resolveTrustedGit(existsSync45(join54(cwd, ".git")) ? cwd : workTreeHoldingGit(cwd));
+      pinned = resolveTrustedGit(existsSync44(join52(cwd, ".git")) ? cwd : workTreeHoldingGit(cwd));
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       return { code: -1, stdout: new Uint8Array, text: "", stderr: `cannot run git in ${cwd}: ${message}` };
@@ -54873,10 +52605,10 @@ function gitignoresExcludedByCommittedRules(list3, extras) {
   const tracked = list3(["ls-files", "-z"]);
   if (tracked.code !== 0)
     return dropped;
-  const committed2 = nulPaths(tracked.stdout).filter((path) => basename25(path) === ".gitignore");
+  const committed2 = nulPaths(tracked.stdout).filter((path) => basename23(path) === ".gitignore");
   if (committed2.length === 0)
     return dropped;
-  const scratch = mkdtempSync4(join54(tmpdir4(), "ak-cgi-"));
+  const scratch = mkdtempSync4(join52(tmpdir4(), "ak-cgi-"));
   try {
     if (git5(scratch, ["init", "-q", "-b", "main"]).code !== 0)
       return dropped;
@@ -54884,9 +52616,9 @@ function gitignoresExcludedByCommittedRules(list3, extras) {
       const shown2 = list3(["show", `HEAD:${rel}`]);
       if (shown2.code !== 0)
         continue;
-      const dest = join54(scratch, rel);
-      mkdirSync28(dirname26(dest), { recursive: true });
-      writeFileSync20(dest, shown2.stdout);
+      const dest = join52(scratch, rel);
+      mkdirSync26(dirname25(dest), { recursive: true });
+      writeFileSync18(dest, shown2.stdout);
     }
     for (const extra of extras) {
       const check2 = git5(scratch, [
@@ -54914,7 +52646,7 @@ function untrackedWorktreePaths(list3, ignoreUntrackedDirs = []) {
   const others = list3(["ls-files", "--others", "-z"]);
   if (others.code !== 0)
     return { ok: false, stderr: others.stderr };
-  const extras = nulPaths(others.stdout).filter((entry) => basename25(entry) === ".gitignore");
+  const extras = nulPaths(others.stdout).filter((entry) => basename23(entry) === ".gitignore");
   const dropped = gitignoresExcludedByCommittedRules(list3, extras);
   const seen = new Set;
   const paths2 = [];
@@ -54955,13 +52687,13 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
   const indexPath = gitMustPrint(workTree, isolate(["rev-parse", "--git-path", "index"]), env);
   if (indexPath.code !== 0 || indexPath.text === "")
     return indexPath.stderr === "" ? `cannot locate the index of ${project}` : `cannot locate the index of ${project}: ${indexPath.stderr}`;
-  const index = isAbsolute20(indexPath.text) ? indexPath.text : join54(workTree, indexPath.text);
-  const scratch = mkdtempSync4(join54(tmpdir4(), "ak-index-"));
-  const temp = join54(scratch, "index");
+  const index = isAbsolute18(indexPath.text) ? indexPath.text : join52(workTree, indexPath.text);
+  const scratch = mkdtempSync4(join52(tmpdir4(), "ak-index-"));
+  const temp = join52(scratch, "index");
   try {
-    if (existsSync45(index)) {
+    if (existsSync44(index)) {
       copyFileSync2(index, temp);
-      const { atime, mtime: mtime2 } = statSync22(index);
+      const { atime, mtime: mtime2 } = statSync21(index);
       utimesSync2(temp, atime, mtime2);
     }
     env.GIT_INDEX_FILE = temp;
@@ -55016,25 +52748,25 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
           return `cannot diff ${project} against ${head.text}: ${diff.stderr}`;
       }
     }
-    let digest3 = createHash18("sha256").update(diff.stdout).digest("hex");
+    let digest2 = createHash17("sha256").update(diff.stdout).digest("hex");
     if (diff.stdout.length === 0) {
       const staged = raw(["ls-files", "-s", "-z"]);
       if (staged.code !== 0)
         return `cannot list tracked files in ${project}: ${staged.stderr}`;
       const hidden = unfilteredTrackedDirt(workTree, staged.stdout, nestedGitWalker());
       if (hidden !== undefined)
-        digest3 = hidden.digest;
+        digest2 = hidden.digest;
     } else if (settled.size > 0) {
       const rows2 = new TextEncoder().encode([...settled.values()].map((row) => `${row}\x00`).join(""));
       const moved = unfilteredTrackedDirt(workTree, rows2);
       if (moved !== undefined)
-        digest3 = createHash18("sha256").update(diff.stdout).update(moved.digest).digest("hex");
+        digest2 = createHash17("sha256").update(diff.stdout).update(moved.digest).digest("hex");
     }
     const remote = git5(workTree, isolate(["config", "--get", "remote.origin.url"]), env);
     return {
       repo: remote.code === 0 && remote.text !== "" ? remote.text : project,
       revision: head.text,
-      diff_hash: `sha256:${digest3}`
+      diff_hash: `sha256:${digest2}`
     };
   } finally {
     rmSync17(scratch, { recursive: true, force: true });
@@ -55072,7 +52804,7 @@ function settleByteIdenticalPaths(project, workTree, raw, revision) {
   return settled;
 }
 function shipDirtPath(path) {
-  if (path === undefined || path === "" || isAbsolute20(path))
+  if (path === undefined || path === "" || isAbsolute18(path))
     return;
   if (path.split(/[/\\]/).includes(".."))
     return;
@@ -55121,8 +52853,8 @@ var GATE_ENTRY = false;
 function adapterIds() {
   if (BUNDLED_ADAPTER_IDS.length > 0)
     return BUNDLED_ADAPTER_IDS;
-  const at = join54(dirname26(fileURLToPath(import.meta.url)), "..", "..", "adapters");
-  const ids = existsSync45(at) ? readdirSync15(at, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? [entry.name] : []) : [];
+  const at = join52(dirname25(fileURLToPath(import.meta.url)), "..", "..", "adapters");
+  const ids = existsSync44(at) ? readdirSync15(at, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? [entry.name] : []) : [];
   if (ids.length === 0)
     throw new Error(`cannot read the adapter list: no adapter directory at ${at}, so a record that names an implementer cannot be judged`);
   return ids.toSorted();
@@ -55139,32 +52871,32 @@ function defaultEvidenceDir(project) {
   const common = gitMustPrint(project, ["rev-parse", "--git-common-dir"]);
   if (common.code !== 0 || common.text === "")
     throw new Error(`${project} is not a git checkout: ${common.stderr}`);
-  const dir = isAbsolute20(common.text) ? common.text : join54(project, common.text);
-  return join54(dir, "agent-kit", "evidence");
+  const dir = isAbsolute18(common.text) ? common.text : join52(project, common.text);
+  return join52(dir, "agent-kit", "evidence");
 }
 var safeRunId2 = (id) => id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 128);
 var atomicJson = (path, value) => {
-  mkdirSync28(dirname26(path), { recursive: true });
+  mkdirSync26(dirname25(path), { recursive: true });
   const staging = `${path}.partial-${process.pid}`;
-  writeFileSync20(staging, `${JSON.stringify(value, null, 2)}
+  writeFileSync18(staging, `${JSON.stringify(value, null, 2)}
 `);
-  renameSync8(staging, path);
+  renameSync7(staging, path);
 };
 var atomicBytes = (path, value) => {
-  mkdirSync28(dirname26(path), { recursive: true });
+  mkdirSync26(dirname25(path), { recursive: true });
   const staging = `${path}.partial-${process.pid}`;
-  writeFileSync20(staging, value);
-  renameSync8(staging, path);
+  writeFileSync18(staging, value);
+  renameSync7(staging, path);
 };
 var hashHex = (hash) => /^sha256:([0-9a-f]{64})$/.exec(hash)?.[1];
 var artifactPath = (dir, run2, hash) => {
   const hex2 = hashHex(hash);
-  return hex2 === undefined ? undefined : join54(dir, safeRunId2(run2), "artifacts", hex2);
+  return hex2 === undefined ? undefined : join52(dir, safeRunId2(run2), "artifacts", hex2);
 };
 function storeArtifact(dir, run2, bytes) {
   const hash = sha256Digest(bytes);
   const path = artifactPath(dir, run2, hash);
-  if (!existsSync45(path) || sha256Digest(readFileSync41(path)) !== hash)
+  if (!existsSync44(path) || sha256Digest(readFileSync38(path)) !== hash)
     atomicBytes(path, bytes);
   return hash;
 }
@@ -55178,9 +52910,9 @@ function canonicalJson2(value) {
 }
 function storedReceipt(dir, run2, ref) {
   const path = artifactPath(dir, run2, ref.hash);
-  if (path === undefined || !existsSync45(path))
+  if (path === undefined || !existsSync44(path))
     return;
-  const bytes = readFileSync41(path);
+  const bytes = readFileSync38(path);
   if (sha256Digest(bytes) !== ref.hash)
     return;
   try {
@@ -55197,13 +52929,13 @@ function storedFailure(dir, run2, ref, snapshot) {
   const receipt = storedReceipt(dir, run2, ref);
   return receipt !== undefined && receipt.status === "failed" && boundTo(receipt, snapshot);
 }
-var runRecordPath = (dir, run2) => join54(dir, "runs", safeRunId2(run2), "run.json");
-var branchPointerPath = (dir, branch) => join54(dir, "branches", `${safeRunId2(branch)}-${createHash18("sha256").update(branch).digest("hex").slice(0, 12)}.json`);
+var runRecordPath = (dir, run2) => join52(dir, "runs", safeRunId2(run2), "run.json");
+var branchPointerPath = (dir, branch) => join52(dir, "branches", `${safeRunId2(branch)}-${createHash17("sha256").update(branch).digest("hex").slice(0, 12)}.json`);
 function readObject3(path) {
-  if (!existsSync45(path))
+  if (!existsSync44(path))
     return;
   try {
-    const value = JSON.parse(readFileSync41(path, "utf8"));
+    const value = JSON.parse(readFileSync38(path, "utf8"));
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
   } catch {
     return;
@@ -55229,17 +52961,17 @@ function readRunRecord(dir, run2) {
     Reflect.deleteProperty(value, "supervisor");
   return value;
 }
-function inside2(child, parent) {
-  const rel = relative15(parent, child);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute20(rel);
+function inside(child, parent) {
+  const rel = relative13(parent, child);
+  return rel === "" || !rel.startsWith("..") && !isAbsolute18(rel);
 }
 function bindingLedgerDir() {
-  return join54(userInfo3().homedir, ".agent-kit", "firstmate", "bindings");
+  return join52(userInfo3().homedir, ".agent-kit", "firstmate", "bindings");
 }
 function realExisting(path) {
-  const at = resolve20(path);
+  const at = resolve19(path);
   try {
-    return existsSync45(at) ? realpathSync19(at) : at;
+    return existsSync44(at) ? realpathSync15(at) : at;
   } catch {
     return at;
   }
@@ -55248,12 +52980,12 @@ function workerWritable(path, project) {
   if (project === undefined)
     return false;
   const at = realExisting(path);
-  if (inside2(at, resolve20(project)))
+  if (inside(at, resolve19(project)))
     return true;
   const repo = repoOf2(project);
   if ("error" in repo)
     return true;
-  return repo.writable.some((root) => inside2(at, root));
+  return repo.writable.some((root) => inside(at, root));
 }
 function isProtectedRunnerRecord(raw, runId) {
   return raw.id === runId && nonempty2(raw.charter_path) && nonempty2(raw.charter_hash) && object3(raw.charter) !== undefined && object3(raw.start_authority) !== undefined && nonempty2(raw.implementer) && Array.isArray(raw.excluded_actors) && nonempty2(raw.revision) && nonempty2(raw.diff_hash) && nonempty2(raw.created_at) && nonempty2(raw.run_state) && object3(raw.cards) !== undefined && object3(raw.evidence) !== undefined && Array.isArray(raw.decisions) && object3(raw.budget_consumption) !== undefined && object3(raw.effects) !== undefined && object3(raw.events) !== undefined && (raw.open_escalation === null || object3(raw.open_escalation) !== undefined);
@@ -55274,7 +53006,7 @@ function charterContentHash(charter) {
   return artifactHash(copy);
 }
 function loadRunnerBinding(path, runId, project) {
-  if (!existsSync45(path))
+  if (!existsSync44(path))
     return;
   if (workerWritable(path, project))
     return;
@@ -55283,7 +53015,7 @@ function loadRunnerBinding(path, runId, project) {
     return;
   let charterPath;
   try {
-    charterPath = realpathSync19(raw.charter_path);
+    charterPath = realpathSync15(raw.charter_path);
   } catch {
     return;
   }
@@ -55301,17 +53033,17 @@ function loadRunnerBinding(path, runId, project) {
   const authority = object3(raw.start_authority);
   if (authority === undefined || authority.kind !== "standing-grant")
     return;
-  const grant2 = object3(authority.grant);
-  if (grant2 === undefined)
+  const grant = object3(authority.grant);
+  if (grant === undefined)
     return;
   const allowed = charterAllowsProtectedStart(charter, recomputed, {
     charterPath,
     runId,
     standingGrant: {
-      charter_hash: grant2.charter_hash,
-      run_id: grant2.run_id,
-      covers: grant2.covers,
-      controller: grant2.controller
+      charter_hash: grant.charter_hash,
+      run_id: grant.run_id,
+      covers: grant.covers,
+      controller: grant.controller
     }
   });
   if (!allowed.ok)
@@ -55325,12 +53057,12 @@ function loadRunnerBinding(path, runId, project) {
   return binding;
 }
 function loadProtectedParentRun(runId, evidenceDir, project) {
-  return loadRunnerBinding(join54(dirname26(evidenceDir), `${runId}.json`), runId, project);
+  return loadRunnerBinding(join52(dirname25(evidenceDir), `${runId}.json`), runId, project);
 }
 function validatedBoundParent(run2, evidenceDir, project) {
   if (run2?.binding_run_id === undefined || run2.binding_evidence_location === undefined)
     return false;
-  if (resolve20(run2.binding_evidence_location) !== resolve20(evidenceDir))
+  if (resolve19(run2.binding_evidence_location) !== resolve19(evidenceDir))
     return false;
   const parent = loadProtectedParentRun(run2.binding_run_id, evidenceDir, project);
   if (parent === undefined)
@@ -55342,13 +53074,13 @@ function validatedBoundParent(run2, evidenceDir, project) {
   return classifyFromParent(run2, run2, parent, creationTicketForRun(evidenceDir, run2)).kind === "bound";
 }
 function runnerOwnedEvidence(evidenceDir) {
-  const stateDir = dirname26(evidenceDir);
-  if (!existsSync45(stateDir))
+  const stateDir = dirname25(evidenceDir);
+  if (!existsSync44(stateDir))
     return false;
   for (const name of readdirSync15(stateDir)) {
     if (!name.endsWith(".json"))
       continue;
-    const raw = readObject3(join54(stateDir, name));
+    const raw = readObject3(join52(stateDir, name));
     if (raw !== undefined && nonempty2(raw.id) && nonempty2(raw.charter_path))
       return true;
   }
@@ -55359,24 +53091,24 @@ function registeredFirstmateBinding(bindingPath, ledgerDir, project) {
   const location = object3(binding?.evidence)?.location;
   if (binding?.schema !== "firstmate-binding" || !nonempty2(binding.run_id) || !nonempty2(location))
     return { ok: false, reason: `${bindingPath} is not a Firstmate binding` };
-  if (workerWritable(resolve20(bindingPath), project))
+  if (workerWritable(resolve19(bindingPath), project))
     return { ok: false, reason: `binding ${bindingPath} is in a worker-writable location` };
-  const entry = join54(ledgerDir, `${binding.run_id}.json`);
-  if (!existsSync45(entry))
+  const entry = join52(ledgerDir, `${binding.run_id}.json`);
+  if (!existsSync44(entry))
     return {
       ok: false,
       reason: `${bindingPath} names run ${binding.run_id}, which ak firstmate bind never registered`
     };
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync41(entry, "utf8"));
+    parsed = JSON.parse(readFileSync38(entry, "utf8"));
   } catch {
     return { ok: false, reason: `ledger record ${entry} is unreadable` };
   }
   if (!asJsonObject(parsed))
     return { ok: false, reason: `ledger record ${entry} is unreadable` };
-  const at = realpathSync19(bindingPath);
-  const sha2 = sha256Digest(readFileSync41(bindingPath));
+  const at = realpathSync15(bindingPath);
+  const sha2 = sha256Digest(readFileSync38(bindingPath));
   const namedPath = nonempty2(parsed.binding_path) ? parsed.binding_path : "unknown";
   const namedSha = nonempty2(parsed.binding_sha256) ? parsed.binding_sha256 : "unknown";
   if (parsed.binding_path !== at)
@@ -55404,8 +53136,8 @@ function parseTicketBytes(bytes, hash) {
 }
 function creationTicketForRun(dir, run2) {
   const namedPath = artifactPath(dir, run2.run_id, run2.ticket.hash);
-  if (namedPath !== undefined && existsSync45(namedPath))
-    return parseTicketBytes(readFileSync41(namedPath), run2.ticket.hash);
+  if (namedPath !== undefined && existsSync44(namedPath))
+    return parseTicketBytes(readFileSync38(namedPath), run2.ticket.hash);
   return;
 }
 function classifyFromParent(run2, record, parent, ticket) {
@@ -55427,11 +53159,11 @@ function classifyOpenedRun(run2, ticket, evidenceDir, project) {
   const record = asJsonObject(run2) ? run2 : undefined;
   if (record === undefined)
     return { kind: "incomplete", reason: `run ${run2.run_id} is not a JSON object` };
-  const own = loadRunnerBinding(join54(dirname26(evidenceDir), `${run2.run_id}.json`), run2.run_id, project);
+  const own = loadRunnerBinding(join52(dirname25(evidenceDir), `${run2.run_id}.json`), run2.run_id, project);
   if (own !== undefined)
     return classifyFromParent(run2, record, own, ticket);
   if (run2.binding_run_id !== undefined) {
-    if (run2.binding_evidence_location === undefined || resolve20(run2.binding_evidence_location) !== resolve20(evidenceDir))
+    if (run2.binding_evidence_location === undefined || resolve19(run2.binding_evidence_location) !== resolve19(evidenceDir))
       return {
         kind: "incomplete",
         reason: `run ${run2.run_id} binding evidence location is not this store`
@@ -55456,11 +53188,11 @@ function openedBehaviorBinding(run2, dir, project) {
   return classified.kind === "bound" && classified.binding.mode === "on" ? classified.binding : undefined;
 }
 function hasProtectedBehaviorSource(run2, dir, project) {
-  return loadRunnerBinding(join54(dirname26(dir), `${run2.run_id}.json`), run2.run_id, project) !== undefined || validatedBoundParent(run2, dir, project);
+  return loadRunnerBinding(join52(dirname25(dir), `${run2.run_id}.json`), run2.run_id, project) !== undefined || validatedBoundParent(run2, dir, project);
 }
 function callerProject(path) {
   try {
-    const parsed = JSON.parse(readFileSync41(path, "utf8"));
+    const parsed = JSON.parse(readFileSync38(path, "utf8"));
     if (!asJsonObject(parsed))
       return { ok: false, reason: `project record ${path} is not an object` };
     return { ok: true, doc: parsed, hash: projectHashOf(parsed) };
@@ -55506,8 +53238,8 @@ function resolveAuthoritativeProject(worktree, ticket, registry, bindingProjectI
 }
 function importPhaseRecords(dir, run2, now) {
   const from = safeRunId2(run2.branch);
-  const runs = join54(dir, "runs");
-  const since = (existsSync45(runs) ? readdirSync15(runs) : []).flatMap((name) => readRunRecord(dir, name) ?? []).filter((other) => other.branch === run2.branch && other.run_id !== run2.run_id).map((other) => other.opened_at).toSorted().at(-1) ?? "";
+  const runs = join52(dir, "runs");
+  const since = (existsSync44(runs) ? readdirSync15(runs) : []).flatMap((name) => readRunRecord(dir, name) ?? []).filter((other) => other.branch === run2.branch && other.run_id !== run2.run_id).map((other) => other.opened_at).toSorted().at(-1) ?? "";
   for (const gate of PHASE_GATES) {
     for (const record of readRecords(dir, from, gate)) {
       if (record.snapshot.revision !== run2.base || record.imported_from !== undefined || record.recorded_at <= since)
@@ -55517,15 +53249,15 @@ function importPhaseRecords(dir, run2, now) {
         continue;
       for (const entry of commands) {
         const stored2 = artifactPath(dir, from, entry.output);
-        if (stored2 !== undefined && existsSync45(stored2))
-          storeArtifact(dir, run2.run_id, readFileSync41(stored2));
+        if (stored2 !== undefined && existsSync44(stored2))
+          storeArtifact(dir, run2.run_id, readFileSync38(stored2));
       }
       const copy = {
         ...record,
         commands,
         run_id: run2.run_id,
         recorded_at: now,
-        imported_from: { run: from, sha256: sha256Digest(readFileSync41(recordPath(dir, from, record))) }
+        imported_from: { run: from, sha256: sha256Digest(readFileSync38(recordPath(dir, from, record))) }
       };
       atomicJson(recordPath(dir, run2.run_id, copy), copy);
     }
@@ -55546,7 +53278,7 @@ function openRun(a) {
     };
   let ticket;
   try {
-    ticket = JSON.parse(readFileSync41(a.ticket, "utf8"));
+    ticket = JSON.parse(readFileSync38(a.ticket, "utf8"));
   } catch (e2) {
     return { ok: false, reason: `cannot read ticket ${a.ticket}: ${e2.message}` };
   }
@@ -55556,7 +53288,7 @@ function openRun(a) {
   let bound2;
   let bindingProjectId;
   if (a.binding !== undefined) {
-    if (workerWritable(resolve20(a.binding), a.project))
+    if (workerWritable(resolve19(a.binding), a.project))
       return { ok: false, reason: `binding ${a.binding} is in a worker-writable location` };
     const binding = readObject3(a.binding);
     const location = object3(binding?.evidence)?.location;
@@ -55565,9 +53297,9 @@ function openRun(a) {
     const registered = registeredFirstmateBinding(a.binding, a.ledger ?? bindingLedgerDir(), a.project);
     if (!registered.ok)
       return { ok: false, reason: registered.reason };
-    if (workerWritable(resolve20(location), a.project) || workerWritable(resolve20(a.dir), a.project))
+    if (workerWritable(resolve19(location), a.project) || workerWritable(resolve19(a.dir), a.project))
       return { ok: false, reason: `evidence store ${location} is in a worker-writable location` };
-    if (resolve20(a.dir) !== resolve20(location))
+    if (resolve19(a.dir) !== resolve19(location))
       return {
         ok: false,
         reason: "a protected runner parent opens into the evidence store the Firstmate binding names"
@@ -55612,7 +53344,7 @@ function openRun(a) {
   const canonical = new TextEncoder().encode(canonicalJson2(Object.fromEntries(Object.entries(ticketDoc).filter(([key]) => key !== "approvals"))));
   const ticketHash = sha256Digest(canonical);
   const nonce = randomBytes5(16).toString("hex");
-  const suffix = createHash18("sha256").update(JSON.stringify([id, ticketHash, head.text, openedAt, nonce])).digest("hex").slice(0, 12);
+  const suffix = createHash17("sha256").update(JSON.stringify([id, ticketHash, head.text, openedAt, nonce])).digest("hex").slice(0, 12);
   const branchId = safeRunId2(branch.text).replace(/^[^A-Za-z0-9]+/, "").slice(0, 128 - suffix.length - 1);
   const runId = branchId === "" ? suffix : `${branchId}-${suffix}`;
   const run2 = {
@@ -55657,8 +53389,8 @@ function openRun(a) {
   return { ok: true, run: run2 };
 }
 function boundRun(dir, bindingRunId) {
-  const runs = join54(dir, "runs");
-  if (!existsSync45(runs))
+  const runs = join52(dir, "runs");
+  if (!existsSync44(runs))
     return;
   return readdirSync15(runs).flatMap((name) => readRunRecord(dir, name) ?? []).filter((run2) => run2.binding_run_id === bindingRunId).toSorted((x, y) => y.opened_at.localeCompare(x.opened_at))[0]?.run_id;
 }
@@ -55670,7 +53402,7 @@ function closeRun(dir, run2, closedAt) {
 }
 function pointerRun(dir, branch) {
   const path = branchPointerPath(dir, branch);
-  if (!existsSync45(path))
+  if (!existsSync44(path))
     return {};
   const pointer = readObject3(path);
   if (pointer === undefined || typeof pointer.run_id !== "string" || pointer.run_id === "") {
@@ -55752,7 +53484,7 @@ function recordGate(a) {
     let bytes;
     let receipt;
     try {
-      bytes = readFileSync41(receiptPath);
+      bytes = readFileSync38(receiptPath);
       const parsed = JSON.parse(new TextDecoder().decode(bytes));
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
         throw new Error("receipt is not an object");
@@ -55779,7 +53511,7 @@ function recordGate(a) {
       if (entry === undefined || !nonempty2(entry.path) || !nonempty2(entry.digest)) {
         return { ok: false, reason: `receipt ${receiptPath} has a malformed artifact entry` };
       }
-      const artifactBytes = [resolve20(dirname26(receiptPath), entry.path), resolve20(a.project, entry.path)].flatMap((candidate) => existsSync45(candidate) && statSync22(candidate).isFile() ? [readFileSync41(candidate)] : []).find((candidate) => sha256Digest(candidate) === entry.digest);
+      const artifactBytes = [resolve19(dirname25(receiptPath), entry.path), resolve19(a.project, entry.path)].flatMap((candidate) => existsSync44(candidate) && statSync21(candidate).isFile() ? [readFileSync38(candidate)] : []).find((candidate) => sha256Digest(candidate) === entry.digest);
       if (artifactBytes === undefined) {
         return {
           ok: false,
@@ -55814,7 +53546,7 @@ function recordGate(a) {
   if (retained.length > 0)
     record.retained = retained;
   const name = `${snapshot.revision}-${snapshot.diff_hash.replace(/^sha256:/, "").slice(0, 16)}.json`;
-  const path = join54(a.dir, safeRunId2(a.run), a.gate, name);
+  const path = join52(a.dir, safeRunId2(a.run), a.gate, name);
   const previous = readObject3(path);
   if (previous !== undefined && previous.run_id !== a.run)
     return refuse(`${a.gate} at this snapshot was recorded for run ${String(previous.run_id)}, not ${a.run}`);
@@ -55869,8 +53601,8 @@ function recordGate(a) {
   return evidence !== undefined && evidence.exit_status !== 0 ? { ok: true, path, record, skipped: skipped2, failed: true } : { ok: true, path, record, skipped: skipped2 };
 }
 function readRecords(dir, run2, gate) {
-  const at = join54(dir, safeRunId2(run2), gate);
-  if (!existsSync45(at))
+  const at = join52(dir, safeRunId2(run2), gate);
+  if (!existsSync44(at))
     return [];
   const out = [];
   for (const name of readdirSync15(at).sort()) {
@@ -55878,7 +53610,7 @@ function readRecords(dir, run2, gate) {
       continue;
     let r;
     try {
-      r = JSON.parse(readFileSync41(join54(at, name), "utf8"));
+      r = JSON.parse(readFileSync38(join52(at, name), "utf8"));
     } catch {
       continue;
     }
@@ -55892,7 +53624,7 @@ function readRecords(dir, run2, gate) {
   return out;
 }
 var isAncestor = (project, older, newer) => older === newer || git5(project, ["merge-base", "--is-ancestor", older, newer]).code === 0;
-var EMPTY_DIFF = `sha256:${createHash18("sha256").digest("hex")}`;
+var EMPTY_DIFF = `sha256:${createHash17("sha256").digest("hex")}`;
 var gitFailed = (r) => r.code === -1 || r.code >= 128;
 function forkPoint(project, head) {
   const branchRef = gitMustPrint(project, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -55964,7 +53696,7 @@ function verificationShapeReasons(value) {
 }
 function recordPath(dir, run2, record) {
   const name = `${record.snapshot.revision}-${record.snapshot.diff_hash.replace(/^sha256:/, "").slice(0, 16)}.json`;
-  return join54(dir, safeRunId2(run2), record.gate, name);
+  return join52(dir, safeRunId2(run2), record.gate, name);
 }
 function overlayFrozenChecks(live, frozen) {
   for (const check2 of frozen) {
@@ -55995,16 +53727,16 @@ function evidenceUnavailable(code, detail2) {
   };
 }
 function runnerReceiptAttestation(a, receipt) {
-  const seat2 = object3(receipt.verifier_seat);
-  const ref = object3(seat2?.attestation);
-  if (seat2?.isolation !== "runner-attested" || !nonempty2(ref?.hash) || !/^sha256:[a-f0-9]{64}$/.test(ref.hash))
+  const seat = object3(receipt.verifier_seat);
+  const ref = object3(seat?.attestation);
+  if (seat?.isolation !== "runner-attested" || !nonempty2(ref?.hash) || !/^sha256:[a-f0-9]{64}$/.test(ref.hash))
     return;
-  const path = resolve20(dirname26(a.dir), "attestations", `${ref.hash.slice(7)}.json`);
+  const path = resolve19(dirname25(a.dir), "attestations", `${ref.hash.slice(7)}.json`);
   const attestation = readOutsideRepo(a.project, path, "structured verification attestation");
   if (!attestation.ok || sha256Digest(attestation.bytes) !== ref.hash)
     return;
   const observed = object3(attestation.value);
-  if (observed?.schema !== "runner-verifier-attestation" || observed.id !== ref.id || observed.run_id !== a.run || observed.receipt_id !== receipt.id || observed.verifier_seat !== seat2.id || observed.implementer_seat !== seat2.implementer_seat)
+  if (observed?.schema !== "runner-verifier-attestation" || observed.id !== ref.id || observed.run_id !== a.run || observed.receipt_id !== receipt.id || observed.verifier_seat !== seat.id || observed.implementer_seat !== seat.implementer_seat)
     return;
   return { observed, digest: ref.hash, bytes: attestation.bytes };
 }
@@ -56020,9 +53752,9 @@ function structuredReceiptPasses(a, run2, binding, check2, head, receipt) {
   if (observed.check !== check2.id || observed.output_digest !== receipt.output_digest || observed.exit_status !== 0 || observed.started_at !== object3(receipt.command)?.started_at || observed.finished_at !== receipt.created_at || object3(observed.environment)?.id !== object3(receipt.environment)?.id || canonicalJson2(observed.source_revision) !== canonicalJson2(head) || canonicalJson2(observed.argv) !== canonicalJson2(definition.argv) || canonicalJson2(object3(receipt.command)?.argv) !== canonicalJson2(definition.argv) || canonicalJson2(receipt.supports) !== canonicalJson2(check2.supports) || observed.behavior_binding !== binding.binding_hash || observed.check_definition !== artifactHash(check2) || observed.baseline !== run2.base || report?.status !== "passed" || canonicalJson2(report.required) !== canonicalJson2(definition.required_results) || !nonempty2(report.digest))
     return false;
   const resultPath = artifactPath(a.dir, a.run, report.digest);
-  if (resultPath === undefined || !existsSync45(resultPath))
+  if (resultPath === undefined || !existsSync44(resultPath))
     return false;
-  const bytes = readFileSync41(resultPath);
+  const bytes = readFileSync38(resultPath);
   if (sha256Digest(bytes) !== report.digest || structuredOutcome(bytes, 0, definition.required_results).status !== "passed")
     return false;
   const pair = definition.regression;
@@ -56036,9 +53768,9 @@ function structuredReceiptPasses(a, run2, binding, check2, head, receipt) {
   if (!artifacts.some((item) => item?.path === "baseline-result.json" && item.digest === baseline.report_digest) || !artifacts.some((item) => item?.path === "baseline-output.log" && item.digest === baseline.output_digest))
     return false;
   const baselinePath = artifactPath(a.dir, a.run, baseline.report_digest);
-  if (baselinePath === undefined || !existsSync45(baselinePath))
+  if (baselinePath === undefined || !existsSync44(baselinePath))
     return false;
-  const baselineBytes = readFileSync41(baselinePath);
+  const baselineBytes = readFileSync38(baselinePath);
   return sha256Digest(baselineBytes) === baseline.report_digest && structuredOutcome(baselineBytes, 0, definition.required_results, pair.reproduction).status === "passed";
 }
 function evaluateEvidence(a, head, notes) {
@@ -56089,10 +53821,10 @@ function evaluateEvidence(a, head, notes) {
     const detail2 = `ticket ${run2.ticket.id} has no acceptance criteria or named verification`;
     const limit = run2.policy !== undefined && !declaresEvidence(ticket);
     const selfVerified = readRecords(a.dir, a.run, "verify").filter((record) => same(record.snapshot, head)).flatMap((record) => {
-      const seat2 = record.implementer?.seat_id;
-      if (seat2 === undefined)
+      const seat = record.implementer?.seat_id;
+      if (seat === undefined)
         return ["verify names no verifier seat"];
-      return buildSeats.has(seat2) ? [`verify was recorded by implementer seat ${seat2}`] : [];
+      return buildSeats.has(seat) ? [`verify was recorded by implementer seat ${seat}`] : [];
     });
     if (limit)
       notes.push(`note: coverage limit: ${detail2}; under the unattended policy verify counts the recorded repository checks, each with its argv, exit status and output digest`);
@@ -56126,18 +53858,18 @@ function evaluateEvidence(a, head, notes) {
     }
   }
   const grantRecord = [
-    join54(a.dir, safeRunId2(a.run)),
-    ...run2.binding_run_id !== undefined && run2.binding_evidence_location !== undefined ? [join54(run2.binding_evidence_location, safeRunId2(run2.binding_run_id))] : []
-  ].flatMap((at) => ["bypass", "grants"].map((kind2) => join54(at, kind2))).flatMap((at) => existsSync45(at) ? readdirSync15(at).map((name) => join54(at, name)) : []).toSorted()[0];
+    join52(a.dir, safeRunId2(a.run)),
+    ...run2.binding_run_id !== undefined && run2.binding_evidence_location !== undefined ? [join52(run2.binding_evidence_location, safeRunId2(run2.binding_run_id))] : []
+  ].flatMap((at) => ["bypass", "grants"].map((kind2) => join52(at, kind2))).flatMap((at) => existsSync44(at) ? readdirSync15(at).map((name) => join52(at, name)) : []).toSorted()[0];
   if (refs.length === 0)
     reasons.push({ code: "missing", detail: "the current verify marker has no verification evidence references" });
   for (const ref of refs) {
     const path = artifactPath(a.dir, a.run, ref.hash);
-    if (path === undefined || !existsSync45(path)) {
+    if (path === undefined || !existsSync44(path)) {
       reasons.push({ code: "missing", detail: `receipt ${ref.id} is absent from the run store`, evidence: ref.id });
       continue;
     }
-    const bytes = readFileSync41(path);
+    const bytes = readFileSync38(path);
     if (sha256Digest(bytes) !== ref.hash) {
       reasons.push({
         code: "digest-mismatch",
@@ -56211,7 +53943,7 @@ function evaluateEvidence(a, head, notes) {
     const output = receipt.output_digest;
     if (output !== undefined) {
       const outputPath = artifactPath(a.dir, a.run, output);
-      if (outputPath === undefined || !existsSync45(outputPath) || sha256Digest(readFileSync41(outputPath)) !== output) {
+      if (outputPath === undefined || !existsSync44(outputPath) || sha256Digest(readFileSync38(outputPath)) !== output) {
         reasons.push({
           code: "output-missing",
           detail: `receipt ${ref.id} output ${output} is absent or changed`,
@@ -56247,22 +53979,22 @@ function evaluateEvidence(a, head, notes) {
           evidence: ref.id
         });
       }
-      const seat2 = object3(receipt.verifier_seat);
-      const seatId = nonempty2(seat2?.id) ? seat2.id : undefined;
+      const seat = object3(receipt.verifier_seat);
+      const seatId = nonempty2(seat?.id) ? seat.id : undefined;
       if (seatId === undefined) {
         reasons.push({
           code: "self-verification",
           detail: `receipt ${ref.id} names no verifier seat; an independent verifier seat is required`,
           evidence: ref.id
         });
-      } else if (seatId === seat2?.implementer_seat || buildSeats.has(seatId)) {
+      } else if (seatId === seat?.implementer_seat || buildSeats.has(seatId)) {
         reasons.push({
           code: "self-verification",
           detail: `receipt ${ref.id} was produced by implementer seat ${seatId}; an independent verifier seat is required`,
           evidence: ref.id
         });
       }
-      if (seatId !== undefined && seat2?.isolation !== "runner-attested") {
+      if (seatId !== undefined && seat?.isolation !== "runner-attested") {
         if (run2.policy !== undefined)
           notes.push(`note: verifier seat ${seatId} on receipt ${ref.id} is host-unattested: worker-attested evidence, counted under the unattended policy, whose boundary is the declared run supervisor`);
         else if (buildSeats.size > 0 || grantRecord !== undefined)
@@ -56279,7 +54011,7 @@ function evaluateEvidence(a, head, notes) {
       if (artifact === undefined || !nonempty2(artifact.digest))
         continue;
       const stored2 = artifactPath(a.dir, a.run, artifact.digest);
-      if (stored2 === undefined || !existsSync45(stored2) || sha256Digest(readFileSync41(stored2)) !== artifact.digest) {
+      if (stored2 === undefined || !existsSync44(stored2) || sha256Digest(readFileSync38(stored2)) !== artifact.digest) {
         reasons.push({
           code: "artifact-missing",
           detail: `receipt ${ref.id} artifact ${artifact.digest} is absent or changed`,
@@ -56449,7 +54181,7 @@ function entryRefusals(a, gate, record) {
   const latest = new Map;
   for (const entry of entries) {
     const stored2 = artifactPath(a.dir, a.run, entry.output);
-    if (stored2 === undefined || !existsSync45(stored2) || sha256Digest(readFileSync41(stored2)) !== entry.output)
+    if (stored2 === undefined || !existsSync44(stored2) || sha256Digest(readFileSync38(stored2)) !== entry.output)
       out.push(`refused: gate ${gate} evidence output ${entry.output} is absent or changed`);
     if (!same(entry.snapshot, record.snapshot))
       out.push(`refused: gate ${gate} evidence command ${JSON.stringify(entry.argv)} ran at another snapshot`);
@@ -56470,7 +54202,7 @@ function exportReviewerEvidence(a, decision, directory, context = { criteria: []
     if (!placed.ok)
       throw new Error(placed.reason);
     const ledger = readLedger(placed.real);
-    const bytes = readFileSync41(placed.real);
+    const bytes = readFileSync38(placed.real);
     const state = fold(ledger.events, DEFAULT_POLICY);
     if (ledger.torn > 0 || ledger.unterminated || sha256Digest(bytes) !== ledger.sha256 || state.problems.length > 0)
       throw new Error("review ledger is incomplete, invalid or changed while being read");
@@ -56511,7 +54243,7 @@ function exportReviewerEvidence(a, decision, directory, context = { criteria: []
       if (path === undefined)
         return;
       try {
-        return readFileSync41(path);
+        return readFileSync38(path);
       } catch {
         return;
       }
@@ -56534,7 +54266,7 @@ function exportReviewerEvidence(a, decision, directory, context = { criteria: []
           }
         ];
       });
-      if (nonempty2(receipt.output_digest) && !artifacts.some(({ digest: digest3 }) => digest3 === receipt.output_digest))
+      if (nonempty2(receipt.output_digest) && !artifacts.some(({ digest: digest2 }) => digest2 === receipt.output_digest))
         artifacts.push({ kind: "log", digest: receipt.output_digest, extension: "log" });
       const provenance = object3(receipt.verifier_seat)?.isolation;
       const disagreement = object3(receipt.exit_disagreement)?.output_reports;
@@ -56555,9 +54287,9 @@ function exportReviewerEvidence(a, decision, directory, context = { criteria: []
   });
 }
 function writeDecision(a, decision) {
-  const base2 = join54(a.dir, safeRunId2(a.run), "decisions", `${decision.decided_at}-ship`);
+  const base2 = join52(a.dir, safeRunId2(a.run), "decisions", `${decision.decided_at}-ship`);
   let path = `${base2}.json`;
-  for (let suffix = 1;existsSync45(path); suffix += 1)
+  for (let suffix = 1;existsSync44(path); suffix += 1)
     path = `${base2}-${suffix}.json`;
   atomicJson(path, decision);
   return path;
@@ -56566,9 +54298,9 @@ function ticketDeclaresEvidence(dir, run2, record) {
   if (record === undefined)
     return false;
   const path = artifactPath(dir, run2, record.ticket.hash);
-  if (path === undefined || !existsSync45(path))
+  if (path === undefined || !existsSync44(path))
     return true;
-  const bytes = readFileSync41(path);
+  const bytes = readFileSync38(path);
   if (sha256Digest(bytes) !== record.ticket.hash)
     return true;
   let ticket;
@@ -56643,7 +54375,7 @@ function checkGates(a) {
   if (policy !== undefined)
     for (const gate of a.gates)
       refusals.push(...commandRefusals(a, gate, head, fork));
-  const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined;
+  const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined || runnerOwnedEvidence(a.dir);
   if (!strengthened)
     return { ok: refusals.length === 0, head, refusals, notes: refusals.length === 0 ? notes : [] };
   const judged = evaluateEvidence(a, head, notes);
@@ -56674,8 +54406,8 @@ function checkGates(a) {
     decision.policy = policy;
   const decisionPath = writeDecision(a, decision);
   const directRefusal = new Set(["surface-evidence", "self-verification", "unattested-verifier"]);
-  for (const reason2 of judged.reasons.filter((r) => r.code !== "coverage-limit"))
-    refusals.push(directRefusal.has(reason2.code) ? `refused: ${reason2.detail}` : `refused: evidence ${reason2.code}: ${reason2.detail}`);
+  for (const reason of judged.reasons.filter((r) => r.code !== "coverage-limit"))
+    refusals.push(directRefusal.has(reason.code) ? `refused: ${reason.detail}` : `refused: evidence ${reason.code}: ${reason.detail}`);
   return {
     ok: outcome === "allowed",
     head,
@@ -56685,6 +54417,15 @@ function checkGates(a) {
     decisionPath,
     reviewerContext: judged.reviewerContext
   };
+}
+function structuredShipEvidenceRefusal(dir, run2, project) {
+  const head = takeSnapshot(project);
+  if (!isSnapshot(head))
+    return head;
+  const judged = evaluateEvidence({ dir, run: run2, project, gates: PRE_SHIP_GATES }, head, []);
+  if (judged.outcome === "allowed")
+    return;
+  return judged.reasons.map(({ detail: detail2 }) => detail2).join("; ") || "structured evidence is unavailable";
 }
 var BYPASS_PHASES = [
   "super-align",
@@ -56701,23 +54442,23 @@ var BYPASS_GATE_PHASE = {
 };
 var BYPASS_MAX_HOURS = 12;
 function defaultBypassLedger() {
-  return join54(userInfo3().homedir, ".agent-kit", "bypass");
+  return join52(userInfo3().homedir, ".agent-kit", "bypass");
 }
 var realOr = (path) => {
-  const at = resolve20(path);
-  if (existsSync45(at))
-    return realpathSync19(at);
-  return dirname26(at) === at ? at : join54(realOr(dirname26(at)), basename25(at));
+  const at = resolve19(path);
+  if (existsSync44(at))
+    return realpathSync15(at);
+  return dirname25(at) === at ? at : join52(realOr(dirname25(at)), basename23(at));
 };
 var within = (path, dir) => {
-  const rel = relative15(dir, path);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute20(rel);
+  const rel = relative13(dir, path);
+  return rel === "" || !rel.startsWith("..") && !isAbsolute18(rel);
 };
 function firstmateHome(path) {
-  for (let dir = path;; dir = dirname26(dir)) {
-    if (["data", "state", "projects"].every((sub) => existsSync45(join54(dir, sub))))
+  for (let dir = path;; dir = dirname25(dir)) {
+    if (["data", "state", "projects"].every((sub) => existsSync44(join52(dir, sub))))
       return dir;
-    if (dirname26(dir) === dir)
+    if (dirname25(dir) === dir)
       return;
   }
 }
@@ -56732,19 +54473,19 @@ function repoOf2(project) {
     return { error: common.stderr };
   if (trees.code !== 0)
     return { error: trees.stderr };
-  const real = realOr(isAbsolute20(common.text) ? common.text : join54(project, common.text));
+  const real = realOr(isAbsolute18(common.text) ? common.text : join52(project, common.text));
   const worktrees = trees.text.split(`
 `).flatMap((line) => line.startsWith("worktree ") ? [realOr(line.slice(9))] : []);
   return { common: real, writable: [real, ...worktrees] };
 }
 function workTreeHoldingGit(start) {
-  let dir = existsSync45(start) ? realpathSync19(start) : resolve20(start);
+  let dir = existsSync44(start) ? realpathSync15(start) : resolve19(start);
   for (;; ) {
     try {
-      lstatSync9(join54(dir, ".git"));
+      lstatSync9(join52(dir, ".git"));
       return dir;
     } catch {
-      const parent = dirname26(dir);
+      const parent = dirname25(dir);
       if (parent === dir)
         return dir;
       dir = parent;
@@ -56759,14 +54500,14 @@ function placeGit(dir, args) {
   return run2.code === 0 ? run2.text : undefined;
 }
 var realNative = (path) => {
-  const at = resolve20(path);
-  if (existsSync45(at))
-    return realpathSync19.native(at);
-  return dirname26(at) === at ? at : join54(realNative(dirname26(at)), basename25(at));
+  const at = resolve19(path);
+  if (existsSync44(at))
+    return realpathSync15.native(at);
+  return dirname25(at) === at ? at : join52(realNative(dirname25(at)), basename23(at));
 };
 var containedIn = (path, dir) => {
-  const rel = relative15(dir, path);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${sep11}`) && !isAbsolute20(rel);
+  const rel = relative13(dir, path);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${sep11}`) && !isAbsolute18(rel);
 };
 function checkoutPlaces(dir, gitDir) {
   const named = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];
@@ -56777,7 +54518,7 @@ function checkoutPlaces(dir, gitDir) {
   const top = placeGit(dir, [...named, "rev-parse", "--show-toplevel"]);
   const worktrees = trees.split(`
 `).flatMap((line) => line.startsWith("worktree ") ? [line.slice(9)] : []);
-  const realCommon = realNative(isAbsolute20(common) ? common : join54(dir, common));
+  const realCommon = realNative(isAbsolute18(common) ? common : join52(dir, common));
   return {
     common: realCommon,
     top: top === undefined || top === "" ? undefined : realNative(top),
@@ -56791,8 +54532,8 @@ function supervisorWritable(project) {
     return { ok: false, reason: `${project} is not a git repository` };
   const real = realNative(project);
   const places = [...own.writable, real, ...tops(own)].map((path) => ({ path }));
-  for (let dir = real;; dir = dirname26(dir)) {
-    const entry = join54(dir, ".git");
+  for (let dir = real;; dir = dirname25(dir)) {
+    const entry = join52(dir, ".git");
     if (lstatSync9(entry, { throwIfNoEntry: false }) !== undefined) {
       const found = checkoutPlaces(dir, entry);
       if (found === undefined)
@@ -56801,7 +54542,7 @@ function supervisorWritable(project) {
       for (const path of [dir, ...found.writable, ...tops(found)])
         places.push(enclosing === undefined ? { path } : { path, enclosing });
     }
-    if (dirname26(dir) === dir)
+    if (dirname25(dir) === dir)
       return { ok: true, places };
   }
 }
@@ -56830,7 +54571,7 @@ function readOutsideRepo(project, path, what) {
     return placed;
   let bytes;
   try {
-    bytes = readFileSync41(placed.real);
+    bytes = readFileSync38(placed.real);
   } catch {
     return { ok: false, reason: `${what} ${path} cannot be read` };
   }
@@ -56848,7 +54589,7 @@ function loadDeclaration(project, env = process.env) {
     return { state: "absent", reason: `${DECLARATION_ENV} is not set` };
   if (name === undefined)
     return { state: "invalid", reason: `${SUPERVISOR_ENV} is not set` };
-  if (!isAbsolute20(raw))
+  if (!isAbsolute18(raw))
     return { state: "invalid", reason: `${DECLARATION_ENV} must be an absolute path` };
   const read2 = readOutsideRepo(project, raw, DECLARATION_ENV);
   if (!read2.ok)
@@ -56859,7 +54600,7 @@ function loadDeclaration(project, env = process.env) {
   return { state: "valid", supervisor: name, path: read2.real, digest: sha256Digest(read2.bytes) };
 }
 var bypassWellFormed = (authority) => authority === undefined || authority?.mode === "bypass" || authority?.mode === "explicit";
-var bypassUsePath = (dir, run2, phase) => join54(dir, safeRunId2(run2), "bypass", `${phase.replace(":", "-")}.json`);
+var bypassUsePath = (dir, run2, phase) => join52(dir, safeRunId2(run2), "bypass", `${phase.replace(":", "-")}.json`);
 var endedGrants = (started) => strings5(started?.ended_grant_ids) ?? [];
 var heldGrants = (started) => [
   ...new Set([
@@ -56892,7 +54633,7 @@ function continueBypass(started, bypass, what) {
     authority: superseded === undefined ? bypass : { ...bypass, superseded_grant_id: superseded }
   };
 }
-var refuse = (reason2) => ({ ok: false, reason: reason2 });
+var refuse = (reason) => ({ ok: false, reason });
 function foreignRun(dir, project, run2) {
   const branch = gitMustPrint(project, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (branch.code !== 0 || branch.text === "")
@@ -56929,7 +54670,7 @@ function grantBypass(a) {
   const cwd = realOr(a.cwd);
   const home = firstmateHome(cwd);
   const cwdRepo = repoOf2(a.cwd);
-  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => within(cwd, dir)) || home !== undefined && within(cwd, join54(home, "projects")))
+  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => within(cwd, dir)) || home !== undefined && within(cwd, join52(home, "projects")))
     return no(`a bypass grant is the supervisor's to issue, and ${a.cwd} is a task checkout`);
   const worktree = realOr(a.worktree);
   if (!repo.writable.slice(1).includes(worktree))
@@ -56940,7 +54681,7 @@ function grantBypass(a) {
       return no(`${a.out} is inside ${dir}, which a worker in that repository can write`);
   const now = (a.now ?? (() => new Date))();
   const created = now.toISOString();
-  const grant2 = {
+  const grant = {
     schema: "bypass-grant",
     schema_version: 1,
     grant_id: `bypass-${safeRunId2(a.task)}-${sha256Digest(`${a.task}
@@ -56957,30 +54698,30 @@ ${created}`).slice(7, 19)}`.slice(0, 128),
     expires_at: new Date(now.getTime() + a.hours * 3600000).toISOString(),
     issued: { cwd, host: hostname2(), supervisor_home: firstmateHome(out) ?? null }
   };
-  const text5 = `${JSON.stringify(grant2, null, 2)}
+  const text5 = `${JSON.stringify(grant, null, 2)}
 `;
   atomicBytes(out, new TextEncoder().encode(text5));
   const ledgered = {
-    grant_id: grant2.grant_id,
-    grant_path: realpathSync19(out),
+    grant_id: grant.grant_id,
+    grant_path: realpathSync15(out),
     grant_sha256: sha256Digest(text5),
-    issued: grant2.issued
+    issued: grant.issued
   };
-  atomicJson(join54(a.ledger, `${grant2.grant_id}.json`), ledgered);
-  return { ok: true, grant: grant2, path: realpathSync19(out) };
+  atomicJson(join52(a.ledger, `${grant.grant_id}.json`), ledgered);
+  return { ok: true, grant, path: realpathSync15(out) };
 }
 function checkBypass(a) {
   const no = refuse;
   if (a.phase !== undefined && !isBypassPhase(a.phase))
     return no(`${a.phase} is not a phase a bypass grant starts; it starts only ${BYPASS_PHASES.join(", ")}. Approvals, merge and deploy stop with needs-decision for the supervisor`);
-  const path = resolve20(a.grant);
+  const path = resolve19(a.grant);
   let bytes;
   let opened;
   try {
     const fd = openSync5(path, "r");
     try {
       opened = fstatSync(fd);
-      bytes = readFileSync41(fd);
+      bytes = readFileSync38(fd);
     } finally {
       closeSync5(fd);
     }
@@ -56996,13 +54737,13 @@ function checkBypass(a) {
   if (g === undefined || g.schema !== "bypass-grant")
     return no(`bypass grant ${path} is not a bypass-grant record`);
   const id = String(g.grant_id);
-  const entry = readObject3(join54(a.ledger, `${safeRunId2(id)}.json`));
+  const entry = readObject3(join52(a.ledger, `${safeRunId2(id)}.json`));
   if (entry === undefined)
     return no(`bypass grant ${id} was never registered in ${a.ledger}`);
   const at = String(entry.grant_path);
   let registered;
   try {
-    registered = statSync22(at);
+    registered = statSync21(at);
   } catch {
     registered = undefined;
   }
@@ -57061,18 +54802,18 @@ var gateCommand = () => {
   return self.endsWith(".mjs") ? `node ${shellWord(self)}` : "node <agent-kit bundle>/bin/ak-gate.mjs";
 };
 var shellWord = (word) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-function bypassBrief(grant2, path) {
+function bypassBrief(grant, path) {
   return [
     "## agent-kit bypass",
     "",
-    `Bypass grant: \`${path}\`, authorized by ${grant2.authorized_by} for task ${grant2.task_id} until ${grant2.expires_at}.`,
+    `Bypass grant: \`${path}\`, authorized by ${grant.authorized_by} for task ${grant.task_id} until ${grant.expires_at}.`,
     "It stands in for the typed command of super-align, super-bound, super-review full and readiness, and",
-    `super-ship. Before starting one, run \`${gateCommand()} bypass check --grant ${shellWord(path)} --task ${shellWord(grant2.task_id)} --phase <phase>\`;`,
+    `super-ship. Before starting one, run \`${gateCommand()} bypass check --grant ${shellWord(path)} --task ${shellWord(grant.task_id)} --phase <phase>\`;`,
     "exit 0 is the start, anything else is a stop.",
-    `Run it from the task's worktree, ${grant2.worktree}; a check from any other worktree is refused.`,
+    `Run it from the task's worktree, ${grant.worktree}; a check from any other worktree is refused.`,
     "It starts phases only. Every approval inside a phase stops with needs-decision for the supervisor;",
     "never approve your own design, spec, tickets or publish. Merge and deploy are never covered.",
-    `Pass \`--bypass ${shellWord(path)} --task ${shellWord(grant2.task_id)}\` when you record review-full, review-readiness or ship-preflight.`,
+    `Pass \`--bypass ${shellWord(path)} --task ${shellWord(grant.task_id)}\` when you record review-full, review-readiness or ship-preflight.`,
     "This grant holds in each run of the task while that run is its branch's current run, until it expires;",
     "the ticket's run after `open --ticket` is included, and only a new run from `open --ticket` restarts a phase",
     "a typed record ended.",
@@ -57312,9 +55053,9 @@ function graftsRefusal(project) {
   const common = gitFinal(project, ["rev-parse", "--git-common-dir"]);
   if (common.code !== 0 || common.text === "")
     return "cannot locate info/grafts, so descent from the shipped revision cannot be read";
-  const grafts = join54(isAbsolute20(common.text) ? common.text : join54(project, common.text), "info", "grafts");
+  const grafts = join52(isAbsolute18(common.text) ? common.text : join52(project, common.text), "info", "grafts");
   try {
-    const info = statSync22(grafts, { throwIfNoEntry: false });
+    const info = statSync21(grafts, { throwIfNoEntry: false });
     if (info === undefined || info.isFile() && info.size === 0)
       return;
   } catch {
@@ -57323,8 +55064,8 @@ function graftsRefusal(project) {
   return "info/grafts is present and non-empty, so descent from the shipped revision cannot be read";
 }
 function shipUnattended(io, dir, run2, project, policy, cwd, flags) {
-  const deny2 = (reason2, recovery) => {
-    io.err(`ak lifecycle record: refused: ${reason2}`);
+  const deny2 = (reason, recovery) => {
+    io.err(`ak lifecycle record: refused: ${reason}`);
     if (recovery)
       io.err(RECOVERY);
     return 1;
@@ -57383,9 +55124,9 @@ function shipUnattended(io, dir, run2, project, policy, cwd, flags) {
       io.err(line);
     io.out(`recorded ship-preflight for run ${run2} at ${short(r.record.snapshot)}: ${r.path}`);
     io.out(unattendedDisclosure(supervisor));
-    for (const reason2 of pre.decision?.reasons ?? [])
-      if (reason2.code === "coverage-limit")
-        io.out(`coverage limit: ${reason2.detail}`);
+    for (const reason of pre.decision?.reasons ?? [])
+      if (reason.code === "coverage-limit")
+        io.out(`coverage limit: ${reason.detail}`);
     io.out("phase evidence (worker-attested, gate: command -> exit):");
     for (const line of commandSummary(dir, run2))
       io.out(line);
@@ -57394,7 +55135,7 @@ function shipUnattended(io, dir, run2, project, policy, cwd, flags) {
   const shipped = readRecords(dir, run2, "ship-preflight").toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1);
   if (opened?.closed_at === undefined || shipped === undefined || !(shipped.commands ?? []).some((c) => c.builtin === "supervisor"))
     return deny2(`run ${run2} was not closed by a ship-preflight record; record ship-preflight first`, false);
-  if (!isAbsolute20(attestationPath))
+  if (!isAbsolute18(attestationPath))
     return deny2(`attestation ${attestationPath} must be an absolute path`, false);
   const placed = readOutsideRepo(project, attestationPath, "attestation");
   if (!placed.ok)
@@ -57418,7 +55159,7 @@ function shipUnattended(io, dir, run2, project, policy, cwd, flags) {
     return deny2(`head ${head} does not descend from the shipped revision ${shippedRevision}`, true);
   let bodyBytes;
   try {
-    bodyBytes = readFileSync41(resolve20(cwd, flags.body ?? ""));
+    bodyBytes = readFileSync38(resolve19(cwd, flags.body ?? ""));
   } catch {
     return deny2(`the body file ${flags.body ?? ""} cannot be read`, false);
   }
@@ -57502,14 +55243,14 @@ function holdLane(io, sub, project, evidenceDir, lanesFlag, timeoutFlag, poolFla
     return { ok: false, code: 1 };
   }
   let announced = false;
-  const acquired = acquireLane(join54(evidenceDir, "gate-lanes"), identity3, {
+  const acquired = acquireLane(join52(evidenceDir, "gate-lanes"), identity3, {
     pool,
     timeoutMs,
-    onWait: (reason2, waitedMs) => {
+    onWait: (reason, waitedMs) => {
       if (announced)
         return;
       announced = true;
-      io.err(`queued: lane ${identity3.lane} (${identity3.branch}) waiting: ${reason2}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
+      io.err(`queued: lane ${identity3.lane} (${identity3.branch}) waiting: ${reason}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
     }
   });
   if (!acquired.ok) {
@@ -57567,7 +55308,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
   };
   if (sub === "human-step")
     return runHumanStep(io, flags);
-  const project = resolve20(cwd, str4("project") ?? ".");
+  const project = resolve19(cwd, str4("project") ?? ".");
   if (sub === "publish-scan") {
     const repo = str4("repo");
     if (repo === undefined || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
@@ -57581,7 +55322,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
       title: str4("title"),
       bodyFile: str4("body-file"),
       commits: str4("commits"),
-      markersPath: markers === undefined ? defaultMarkersPath() : resolve20(cwd, markers),
+      markersPath: markers === undefined ? defaultMarkersPath() : resolve19(cwd, markers),
       project,
       io
     });
@@ -57628,7 +55369,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
     let identity3;
     try {
       const dirFlag = str4("dir");
-      dir2 = join54(dirFlag !== undefined ? resolve20(cwd, dirFlag) : defaultEvidenceDir(project), "gate-lanes");
+      dir2 = join52(dirFlag !== undefined ? resolve19(cwd, dirFlag) : defaultEvidenceDir(project), "gate-lanes");
       if (sub !== "lanes status")
         identity3 = laneIdentity(project, str4("lane"));
     } catch (error2) {
@@ -57671,11 +55412,11 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
     const acquireOptions = {
       pool,
       timeoutMs,
-      onWait: (reason2, waitedMs) => {
+      onWait: (reason, waitedMs) => {
         if (announced)
           return;
         announced = true;
-        io.err(`queued: lane ${identity3.lane} (${identity3.branch}) waiting: ${reason2}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
+        io.err(`queued: lane ${identity3.lane} (${identity3.branch}) waiting: ${reason}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
       }
     };
     if (label !== undefined)
@@ -57760,7 +55501,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
   }
   let dir;
   try {
-    dir = str4("dir") !== undefined ? resolve20(cwd, str4("dir")) : sub === "bypass grant" ? "" : defaultEvidenceDir(project);
+    dir = str4("dir") !== undefined ? resolve19(cwd, str4("dir")) : sub === "bypass grant" ? "" : defaultEvidenceDir(project);
   } catch (e2) {
     io.err(`ak lifecycle ${sub}: ${e2.message}`);
     return 1;
@@ -57771,18 +55512,18 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
     return 1;
   }
   if (sub === "bypass grant") {
-    const [task, by, reason2, out, worktree] = ["task", "by", "reason", "out", "worktree"].map(str4);
-    if (task === undefined || by === undefined || reason2 === undefined || out === undefined || worktree === undefined || !flags.has("project")) {
+    const [task, by, reason, out, worktree] = ["task", "by", "reason", "out", "worktree"].map(str4);
+    if (task === undefined || by === undefined || reason === undefined || out === undefined || worktree === undefined || !flags.has("project")) {
       io.err("ak lifecycle bypass grant: --task, --by, --reason, --out, --project and --worktree are required");
       return 2;
     }
     const granted = grantBypass({
       task,
       project,
-      worktree: resolve20(cwd, worktree),
+      worktree: resolve19(cwd, worktree),
       by,
-      reason: reason2,
-      out: resolve20(cwd, out),
+      reason,
+      out: resolve19(cwd, out),
       hours: Number(str4("hours") ?? String(BYPASS_MAX_HOURS)),
       cwd,
       ledger: bypassLedger ?? defaultBypassLedger(),
@@ -57802,12 +55543,12 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
       return 2;
     }
     const binding = str4("binding");
-    const openArgs = { dir, project, ticket: resolve20(cwd, ticket) };
+    const openArgs = { dir, project, ticket: resolve19(cwd, ticket) };
     if (binding !== undefined)
-      openArgs.binding = resolve20(cwd, binding);
+      openArgs.binding = resolve19(cwd, binding);
     const projectRecord = str4("project-record");
     if (projectRecord !== undefined)
-      openArgs.projectRecord = resolve20(cwd, projectRecord);
+      openArgs.projectRecord = resolve19(cwd, projectRecord);
     let note2;
     if (policy !== undefined) {
       openArgs.policy = policy;
@@ -57881,7 +55622,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
     const phase = str4("phase");
     const foreign = phase === undefined ? undefined : foreignRun(dir, project, run2);
     const checked = checkBypass({
-      grant: resolve20(cwd, grantPath),
+      grant: resolve19(cwd, grantPath),
       task,
       phase,
       cwd,
@@ -57889,8 +55630,8 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
       ledger: bypassLedger ?? defaultBypassLedger(),
       now
     });
-    const stop = (reason2, overlong = false) => {
-      io.err(`ak lifecycle bypass check: refused: ${reason2}`);
+    const stop = (reason, overlong = false) => {
+      io.err(`ak lifecycle bypass check: refused: ${reason}`);
       io.err(overlong ? OVERLONG_HINT : "hint: stop and report needs-decision; the phase needs its typed command");
       return 1;
     };
@@ -57959,7 +55700,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
         return 1;
       }
       const checked = checkBypass({
-        grant: resolve20(cwd, bypassPath),
+        grant: resolve19(cwd, bypassPath),
         task,
         phase: covered,
         cwd,
@@ -58062,7 +55803,16 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
           attestation: str4("attestation"),
           body: str4("body-file")
         });
-      if (policy === undefined && gate === "ship-preflight" && ticketDeclaresEvidence(dir, run2, opened) && !validatedBoundParent(opened, dir, project)) {
+      const classification = (gate === "review-readiness" || gate === "ship-preflight") && openedNow !== undefined ? classifyOpenedRun(openedNow, creationTicketForRun(dir, openedNow), dir, project) : undefined;
+      const structured = classification?.kind === "bound" && classification.binding.mode === "on" && classification.binding.required_checks.some((check2) => check2.structured_command !== undefined);
+      if (gate === "review-readiness" && (structured || classification?.kind === "incomplete" || openedNow === undefined && runnerOwnedEvidence(dir))) {
+        const refusal2 = structuredShipEvidenceRefusal(dir, run2, project);
+        if (refusal2 !== undefined) {
+          io.err(`ak lifecycle record: refused: ${refusal2}`);
+          return 1;
+        }
+      }
+      if (policy === undefined && gate === "ship-preflight" && (openedNow === undefined && runnerOwnedEvidence(dir) || ticketDeclaresEvidence(dir, run2, openedNow) && (structured || !validatedBoundParent(openedNow, dir, project)))) {
         const pre = checkGates({ dir, run: run2, gates: PRE_SHIP_GATES, project, forkBound });
         if (!pre.ok) {
           for (const refusal2 of pre.refusals)
@@ -58077,7 +55827,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
         run: run2,
         gate,
         project,
-        receipts: receipts.map((path) => resolve20(cwd, path)),
+        receipts: receipts.map((path) => resolve19(cwd, path)),
         delegationClass,
         implementer,
         verdict,
@@ -58138,11 +55888,11 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
         return 1;
       }
       try {
-        const destination = resolve20(cwd, reviewerDirectory);
+        const destination = resolve19(cwd, reviewerDirectory);
         const ledger = str4("reviewer-ledger");
         const proof = str4("reviewer-proof");
-        exportReviewerEvidence(checks, result2.decision, destination, result2.reviewerContext, ledger === undefined ? undefined : resolve20(cwd, ledger), proof === undefined ? undefined : resolve20(cwd, proof));
-        io.err(`Reviewer report: ${join54(destination, "index.html")}`);
+        exportReviewerEvidence(checks, result2.decision, destination, result2.reviewerContext, ledger === undefined ? undefined : resolve19(cwd, ledger), proof === undefined ? undefined : resolve19(cwd, proof));
+        io.err(`Reviewer report: ${join52(destination, "index.html")}`);
       } catch (error2) {
         io.err(`ak lifecycle check: reviewer export failed: ${String(error2)}`);
         return 1;
@@ -58165,11 +55915,11 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
     held.release();
   }
 }
-var subdirectories = (at) => existsSync45(at) ? readdirSync15(at, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
+var subdirectories = (at) => existsSync44(at) ? readdirSync15(at, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
 function knownRuns(dir) {
   const reserved = new Set(["runs", "branches", "grant-runs"]);
   return [
-    ...new Set([...subdirectories(dir).filter((name) => !reserved.has(name)), ...subdirectories(join54(dir, "runs"))])
+    ...new Set([...subdirectories(dir).filter((name) => !reserved.has(name)), ...subdirectories(join52(dir, "runs"))])
   ].toSorted();
 }
 function invokedDirectly() {
@@ -58177,10 +55927,10 @@ function invokedDirectly() {
   if (script === undefined)
     return false;
   try {
-    const self = realpathSync19(new URL(import.meta.url));
-    if (pathToFileURL(realpathSync19(script)).href !== pathToFileURL(self).href)
+    const self = realpathSync15(new URL(import.meta.url));
+    if (pathToFileURL(realpathSync15(script)).href !== pathToFileURL(self).href)
       return false;
-    return GATE_ENTRY || basename25(self) === "gate.ts";
+    return GATE_ENTRY || basename23(self) === "gate.ts";
   } catch {
     return false;
   }
@@ -58189,7 +55939,2304 @@ if (invokedDirectly()) {
   process.exitCode = main(process.argv.slice(2), { out: (l) => console.log(l), err: (l) => console.error(l) });
 }
 
+// src/runner/core.ts
+init_binding();
+init_local_git();
+init_behavior_policy();
+
+// src/runner/evidence.ts
+import { mkdirSync as mkdirSync27, readFileSync as readFileSync39, realpathSync as realpathSync16, writeFileSync as writeFileSync19 } from "fs";
+import { isAbsolute as isAbsolute19, join as join53, relative as relative14 } from "path";
+
+class PrivateFileEvidenceStore {
+  root;
+  constructor(stateDir) {
+    this.root = join53(stateDir, "evidence");
+    mkdirSync27(this.root, { recursive: true, mode: 448 });
+    const resolved = realpathSync16(this.root);
+    const rel = relative14(stateDir, resolved);
+    if (rel === "" || rel.startsWith("..") || isAbsolute19(rel))
+      throw new Error("evidence store escapes runner state directory");
+  }
+  put(runId, evidenceId, bytes) {
+    const ref = join53(this.root, `${runId}-${evidenceId}.evidence`);
+    writeFileSync19(ref, bytes, { flag: "wx", mode: 384 });
+    return ref;
+  }
+  read(ref) {
+    const resolved = realpathSync16(ref);
+    const rel = relative14(this.root, resolved);
+    if (rel === "" || rel.startsWith("..") || isAbsolute19(rel))
+      throw new Error("evidence ref escapes runner store");
+    return readFileSync39(resolved);
+  }
+}
+
+// src/runner/lineage.ts
+function sharesLineage(a, b) {
+  return a.actor === b.actor || a.lineage.includes(b.actor) || b.lineage.includes(a.actor);
+}
+
+// src/council/rule.ts
+function workerVeto(veto) {
+  return veto.status === "answered" ? { status: veto.status, choice: veto.choice } : { status: veto.status };
+}
+function vetoRefusal(approve, veto, pair, excluded) {
+  if (veto === undefined)
+    return "The charter requires a blind veto seat judgment and none was recorded";
+  if (veto.status === "unavailable")
+    return "The blind veto seat was unavailable";
+  if (pair.some((judgment) => sharesLineage(judgment, veto)) || excluded.some((actor) => veto.actor === actor || veto.lineage.includes(actor)) || !veto.lineage.includes(veto.actor))
+    return "The blind veto seat is not independent of the supervisor pair";
+  if (veto.choice !== approve)
+    return `The blind veto seat did not approve; it chose ${veto.choice}`;
+  return null;
+}
+function councilOutcome(approve, pair, veto) {
+  const [first, second] = pair;
+  if (pair.length !== 2 || first === undefined || second === undefined)
+    return { outcome: "escalate", choice: null, causes: ["the council needs exactly two primary seats"] };
+  if (first === null || second === null)
+    return { outcome: "escalate", choice: null, causes: ["a primary seat was unavailable"] };
+  if (first !== second)
+    return { outcome: "escalate", choice: null, causes: ["the primary seats disagreed"] };
+  if (first !== approve)
+    return { outcome: "decline", choice: first, causes: [] };
+  if (veto === undefined)
+    return { outcome: "escalate", choice: null, causes: ["the blind veto seat was not asked"] };
+  if (veto === null)
+    return { outcome: "escalate", choice: null, causes: ["the blind veto seat was unavailable"] };
+  if (veto !== approve)
+    return { outcome: "escalate", choice: null, causes: [`the blind veto seat did not approve; it chose ${veto}`] };
+  return { outcome: "approve", choice: approve, causes: [] };
+}
+
+// src/runner/wire.ts
+var import__202012 = __toESM(require_2020(), 1);
+var grant = {
+  type: "object",
+  required: ["charter_hash", "covers"],
+  additionalProperties: false,
+  properties: { charter_hash: { type: "string" }, covers: { type: "string" }, decision: { type: "string" } }
+};
+var stringArray = { type: "array", items: { type: "string" } };
+var stringFields = [
+  "run",
+  "charter",
+  "implementer",
+  "revision",
+  "id",
+  "source",
+  "kind",
+  "card_id",
+  "seat",
+  "actor",
+  "dispatch",
+  "choice",
+  "rationale",
+  "evidence",
+  "key",
+  "payload",
+  "effect",
+  "target",
+  "input_hash",
+  "limit",
+  "subject",
+  "parent",
+  "check",
+  "receipt_id"
+];
+var argsSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    ...Object.fromEntries(stringFields.map((field3) => [field3, { type: "string" }])),
+    amount: { type: "integer", minimum: 1 },
+    excluded_actors: stringArray,
+    input_dispatches: stringArray,
+    lineage: stringArray,
+    standing_grant: {
+      type: "object",
+      additionalProperties: false,
+      required: ["charter_hash", "covers", "controller", "run_id"],
+      properties: {
+        charter_hash: { type: "string" },
+        covers: { const: "autopilot.start" },
+        controller: { const: "firstmate" },
+        run_id: { type: "string" }
+      }
+    },
+    card: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "operation", "grant", "question", "options", "approve", "evidence", "artifact_hash"],
+      properties: {
+        id: { type: "string" },
+        operation: { type: "string" },
+        grant,
+        additional_grants: { type: "array", items: grant },
+        emits_tickets: { type: "boolean" },
+        question: { type: "string" },
+        options: stringArray,
+        approve: { type: "string" },
+        evidence: stringArray,
+        artifact_hash: { type: "string" },
+        human_experience: { type: "boolean" }
+      }
+    }
+  }
+};
+var ajv6 = new import__202012.default({ strict: false });
+var isArgs = ajv6.compile(argsSchema);
+var isRequest = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["token", "verb", "args"],
+  properties: { token: { type: "string" }, verb: { type: "string" }, args: argsSchema }
+});
+var isResponse = ajv6.compile({
+  type: "object",
+  required: ["ok"],
+  properties: { ok: { type: "boolean" }, result: true, error: { type: "string" } }
+});
+var isSeatConfig = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["launchers"],
+  properties: {
+    launchers: {
+      type: "array",
+      minItems: 2,
+      maxItems: 2,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["seat", "actor", "lineage", "command"],
+        properties: { seat: { type: "string" }, actor: { type: "string" }, lineage: stringArray, command: stringArray }
+      }
+    }
+  }
+});
+var isSeatAnswer = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["choice", "rationale"],
+  properties: { choice: { type: "string" }, rationale: { type: "string" } }
+});
+var argvSchema = { type: "array", minItems: 1, items: { type: "string", minLength: 1 } };
+var lifecycleVerifySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["verifier_seat", "implementer_seat", "excluded_lineage", "environment", "checks"],
+  properties: {
+    evidence_dir: { type: "string", minLength: 1 },
+    project: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id"],
+      properties: { id: { type: "string", minLength: 1 }, repo: { type: "string", minLength: 1 } }
+    },
+    verifier_seat: { type: "string", minLength: 1 },
+    implementer_seat: { type: "string", minLength: 1 },
+    excluded_lineage: stringArray,
+    environment: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "secrets_policy"],
+      properties: {
+        id: { type: "string", pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        secrets_policy: { enum: ["none", "test-only"] }
+      }
+    },
+    checks: {
+      type: "object",
+      minProperties: 1,
+      additionalProperties: {
+        type: "object",
+        additionalProperties: false,
+        required: ["argv", "supports"],
+        properties: {
+          argv: argvSchema,
+          supports: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+          timeout_ms: { type: "integer", minimum: 1 },
+          required_results: {
+            type: "array",
+            minItems: 1,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1 }
+          }
+        }
+      }
+    }
+  }
+};
+var isVerifyConfig = ajv6.compile({
+  oneOf: [
+    { type: "object", additionalProperties: false, required: ["command"], properties: { command: argvSchema } },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["lifecycle"],
+      properties: { lifecycle: lifecycleVerifySchema }
+    }
+  ]
+});
+var isEventConfig = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["command", "timeout_ms"],
+  properties: {
+    command: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+    timeout_ms: { type: "integer", minimum: 1 }
+  }
+});
+var isEventAck = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["run", "key"],
+  properties: { run: { type: "string" }, key: { type: "string" } }
+});
+var isAuditProbeReply = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["probed", "progress"],
+  properties: {
+    probed: stringArray,
+    progress: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["delegate", "kind", "ref"],
+        properties: {
+          delegate: { type: "string" },
+          kind: { enum: ["commit", "push", "pr", "check", "store-report"] },
+          ref: { type: "string" }
+        }
+      }
+    }
+  }
+});
+var isAuditReplacementReply = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["key", "stood_down", "replacement", "expected_runtime_seconds"],
+  properties: {
+    key: { type: "string" },
+    stood_down: { const: true },
+    replacement: { type: "string" },
+    expected_runtime_seconds: { type: "integer", minimum: 1 }
+  }
+});
+var isAutonomyStatus = ajv6.compile({
+  type: "object",
+  required: ["autonomy"],
+  properties: {
+    autonomy: {
+      type: "object",
+      additionalProperties: false,
+      required: ["mode", "missing"],
+      properties: { mode: { enum: ["autonomous", "guided"] }, missing: stringArray }
+    }
+  }
+});
+var isVersionManifest = ajv6.compile({
+  type: "object",
+  required: ["version"],
+  properties: { version: { type: "string", minLength: 1 } }
+});
+var isEffectConfig = ajv6.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["adapters"],
+  properties: {
+    adapters: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["effect", "read_back", "perform"],
+        properties: {
+          effect: { type: "string" },
+          read_back: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+          perform: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } }
+        }
+      }
+    }
+  }
+});
+
+// src/runner/core.ts
+var STAGE = new Map([
+  [
+    "align.run",
+    { from: ["created", "grounding", "alignment"], to: "alignment", next: "bound.run", budget: "alignment_questions" }
+  ],
+  ["bound.run", { from: ["alignment", "planning"], to: "planning", next: "build.dispatch", budget: "tickets" }],
+  ["build.dispatch", { from: ["planning"], to: "building", next: "verify.record" }],
+  [
+    "review.full",
+    { from: ["verifying", "repairing"], to: "reviewing", next: "review.readiness", budget: "review_rounds" }
+  ],
+  ["review.readiness", { from: ["reviewing"], to: "ready-to-ship", next: "ship.prepare" }],
+  ["ship.prepare", { from: ["ready-to-ship"], to: "ready-to-ship", next: "pr-open" }]
+]);
+var LIMIT_NAME = new Map([
+  ["alignment_questions", "alignment-questions"],
+  ["tickets", "tickets"],
+  ["review_rounds", "review-rounds"]
+]);
+var RUNNER_SCHEMA_IDS = ["common", "charter", "decision", "run-ledger"];
+var HASH = /^sha256:[a-f0-9]{64}$/;
+var REVISION = /^[a-f0-9]{40}([a-f0-9]{24})?$/;
+var ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+var EVENT_KEY = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
+var PRIORITY_QUESTION_MS = 600000;
+var HUMAN_REFUSAL = "no";
+var HUMAN_RETRY = "retry";
+function isJsonText(value) {
+  return Object.prototype.toString.call(value) === "[object String]";
+}
+function isDesignReportBytes(bytes) {
+  try {
+    return isDesignReport(JSON.parse(bytes.toString()));
+  } catch {
+    return false;
+  }
+}
+var EFFECTS = new Set([
+  "remote-push",
+  "pr-open",
+  "pr-comment",
+  "pr-thread-resolve",
+  "kb-publish",
+  "tracker-write",
+  "local-commit",
+  "branch-create"
+]);
+var EFFECT_ACTION = new Map([
+  ["remote-push", "push-branch"],
+  ["pr-open", "open-pr"],
+  ["pr-comment", "reply-pr-comment"],
+  ["pr-thread-resolve", "resolve-pr-thread"],
+  ["kb-publish", "publish-lesson"],
+  ["tracker-write", "approve-ticket"],
+  ["local-commit", "local-commit"],
+  ["branch-create", "local-commit"]
+]);
+var STOPPED = new Set(["needs-input", "cap-reached", "failed", "cancelled", "complete"]);
+var TERMINAL = new Set(["cap-reached", "failed", "cancelled", "complete"]);
+function isProgressKind(kind2) {
+  return kind2 === "commit" || kind2 === "push" || kind2 === "pr" || kind2 === "check" || kind2 === "store-report";
+}
+var RUNTIME_SCRATCH_DIRS = [".omc", ".omx"];
+var ACTION_FOR = new Map([
+  ["spec-approval", "approve-spec"],
+  ["ticket-approval", "approve-ticket"],
+  ["build-go", "start-implementation-ticket"],
+  ["finding-adjudication", "adjudicate-finding"],
+  ["ship-pr", "open-pr"]
+]);
+function inside2(path, root) {
+  return relativeInsideRoot(relative15(root, path));
+}
+function canonicalFuturePath(path) {
+  let existing = resolve20(path);
+  const missing2 = [];
+  while (!existsSync45(existing)) {
+    missing2.unshift(basename24(existing));
+    existing = dirname26(existing);
+  }
+  return join54(realpathSync17(existing), ...missing2);
+}
+function digest2(bytes) {
+  return `sha256:${createHash18("sha256").update(bytes).digest("hex")}`;
+}
+function unjudged(card2) {
+  const frozen = { ...card2, judgments: [] };
+  delete frozen.veto;
+  return frozen;
+}
+function approved(decision) {
+  const choice = decision.answer?.choice ?? decision.card.judgments[0]?.choice;
+  return decision.result.status === "complete" && choice === decision.card.approve && choice !== HUMAN_REFUSAL && choice !== HUMAN_RETRY;
+}
+function optionsFor(card2) {
+  const options = card2.options.map((option) => ({
+    id: option,
+    summary: option === HUMAN_REFUSAL ? `${option} (refuses ${card2.operation})` : option === card2.approve ? `${option} (approves ${card2.operation})` : option === HUMAN_RETRY ? `${option} (reopens ${card2.operation})` : `${option} (does not approve ${card2.operation})`
+  }));
+  if (!card2.options.includes(HUMAN_REFUSAL))
+    options.push({ id: HUMAN_REFUSAL, summary: `${HUMAN_REFUSAL} (refuses ${card2.operation})` });
+  return options;
+}
+function unknownCard(run2, cardId) {
+  return unknownSelector("checkpoint card", cardId, Object.keys(run2.cards));
+}
+function charterDigest(charter) {
+  const blanked = structuredClone(charter);
+  blanked.immutability.hash = "";
+  return artifactHash(blanked);
+}
+
+class Runner {
+  stateDir;
+  workerRoot;
+  kitRoot;
+  covers;
+  decisionSchema;
+  ledgerSchema;
+  runSchema;
+  validateCharter;
+  enforceSnapshot;
+  sharedGitDir;
+  gitContext;
+  evidenceStore;
+  constructor(stateDir, workerRoot, kitRoot, enforceSnapshot = false) {
+    const requestedStateDir = canonicalFuturePath(stateDir);
+    this.workerRoot = realpathSync17(workerRoot);
+    this.kitRoot = realpathSync17(kitRoot);
+    if (inside2(this.kitRoot, this.workerRoot))
+      throw new Error("runner bundle is worker-writable");
+    this.enforceSnapshot = enforceSnapshot;
+    if (inside2(requestedStateDir, this.workerRoot))
+      throw new Error("runner state is worker-writable");
+    const gitContext = resolveRunnerGit(this.workerRoot);
+    const commonDir2 = runnerGit(gitContext, this.workerRoot, ["rev-parse", "--git-common-dir"]);
+    this.sharedGitDir = commonDir2.code === 0 ? realpathSync17(isAbsolute20(commonDir2.text) ? commonDir2.text : join54(this.workerRoot, commonDir2.text)) : null;
+    if (this.sharedGitDir !== null && inside2(this.kitRoot, this.sharedGitDir))
+      throw new Error("runner bundle cannot use the shared git common directory");
+    if (this.sharedGitDir !== null && inside2(requestedStateDir, this.sharedGitDir))
+      throw new Error("runner state cannot use the shared git common directory");
+    mkdirSync28(requestedStateDir, { recursive: true, mode: 448 });
+    this.stateDir = realpathSync17(requestedStateDir);
+    if (inside2(this.stateDir, this.workerRoot))
+      throw new Error("runner state resolves into worker root");
+    if (this.sharedGitDir !== null && inside2(this.stateDir, this.sharedGitDir))
+      throw new Error("runner state resolves into the shared git common directory");
+    this.gitContext = { ...gitContext, home: this.stateDir };
+    this.evidenceStore = new PrivateFileEvidenceStore(this.stateDir);
+    const schemas = compileSchemas(kitRoot, RUNNER_SCHEMA_IDS);
+    if (schemas.issues.some((issue) => issue.severity === "error"))
+      throw new Error("runner cannot compile charter schema");
+    const charterSchema = schemas.ajv.getSchema("https://agent-kit.local/schemas/charter.schema.json");
+    const decisionSchema = schemas.ajv.getSchema("https://agent-kit.local/schemas/decision.schema.json");
+    const ledgerSchema = schemas.ajv.getSchema("https://agent-kit.local/schemas/run-ledger.schema.json");
+    if (charterSchema === undefined || decisionSchema === undefined || ledgerSchema === undefined)
+      throw new Error("runner cannot compile ledger schemas");
+    this.validateCharter = charterSchema;
+    this.decisionSchema = decisionSchema;
+    this.ledgerSchema = ledgerSchema;
+    this.runSchema = schemas.ajv.compile({
+      type: "object",
+      required: [
+        "id",
+        "charter_path",
+        "charter_hash",
+        "charter",
+        "start_authority",
+        "implementer",
+        "excluded_actors",
+        "revision",
+        "diff_hash",
+        "created_at",
+        "run_state",
+        "next_permitted_action",
+        "cards",
+        "evidence",
+        "decisions",
+        "budget_consumption",
+        "effects",
+        "events",
+        "open_escalation"
+      ],
+      properties: {
+        id: { type: "string" },
+        charter_path: { type: "string" },
+        charter_hash: { type: "string" },
+        charter: { $ref: "https://agent-kit.local/schemas/charter.schema.json" },
+        start_authority: { type: "object", required: ["kind", "grant"] },
+        implementer: { type: "string" },
+        excluded_actors: { type: "array", items: { type: "string" } },
+        revision: { type: "string" },
+        diff_hash: { type: "string" },
+        created_at: { type: "string" },
+        run_state: { type: "string" },
+        next_permitted_action: { type: ["string", "null"] },
+        cards: { type: "object" },
+        evidence: { type: "object" },
+        decisions: { type: "array" },
+        budget_consumption: { type: "object" },
+        effects: { type: "object" },
+        events: { type: "object" },
+        delegates: { type: "object" },
+        procedure: { type: "object", required: ["bundle_version", "hash"] },
+        verified_base_revision: { type: "string" },
+        verdict: { type: "object", required: ["head_revision", "patch_id", "verified_base_revision"] },
+        open_escalation: { type: ["object", "null"] },
+        cancellation: {
+          type: "object",
+          required: ["by", "rationale", "at"],
+          properties: { by: { type: "string" }, rationale: { type: "string" }, at: { type: "string" } }
+        },
+        behavior: { type: "object" },
+        audit_adapter_failure: {
+          type: "object",
+          required: ["started_at", "real_started_at"],
+          properties: { started_at: { type: "number" }, real_started_at: { type: "number" } }
+        },
+        audit_tick_halted: { const: true }
+      }
+    });
+    const policySchema = schemas.ajv.compile({
+      type: "object",
+      required: ["operations"],
+      properties: {
+        operations: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "authority"],
+            properties: {
+              id: { type: "string" },
+              authority: { type: "string" },
+              grant: { type: "object", required: ["covers"], properties: { covers: { type: "string" } } }
+            }
+          }
+        }
+      }
+    });
+    const policyValue = $parse(readFileSync40(join54(kitRoot, "policies", "invocation.yaml"), "utf8"));
+    if (!policySchema(policyValue))
+      throw new Error("runner cannot parse invocation policy");
+    this.covers = new Map;
+    for (const operation of policyValue.operations) {
+      if (operation.grant === undefined)
+        continue;
+      this.covers.set(operation.id, { authority: operation.authority, covers: operation.grant.covers });
+    }
+    this.covers.set("build.dispatch", { authority: "delegated-grant", covers: "build-go" });
+  }
+  path(id) {
+    if (!ID.test(id))
+      throw new Error("invalid run id");
+    return join54(this.stateDir, `${id}.json`);
+  }
+  assertPrivatePath(path) {
+    const canonical = canonicalFuturePath(path);
+    if (inside2(canonical, this.workerRoot))
+      throw new Error("path is inside the worker root");
+    if (this.sharedGitDir !== null && inside2(canonical, this.sharedGitDir))
+      throw new Error("path is inside the shared git common directory");
+  }
+  observedSnapshot() {
+    if (!this.enforceSnapshot)
+      return null;
+    const snapshot = takeRunnerSnapshot(this.gitContext, this.workerRoot, RUNTIME_SCRATCH_DIRS);
+    if (snapshot instanceof Object)
+      return snapshot;
+    throw new Error(`runner cannot observe worker revision: ${snapshot}`);
+  }
+  current(run2) {
+    const observed = this.observedSnapshot();
+    return observed === null || observed.revision === run2.revision && observed.diff_hash === run2.diff_hash;
+  }
+  governingProcedure() {
+    const cursorManifest = basename24(this.kitRoot) === ".cursor" ? [join54(this.kitRoot, "..", ".cursor-plugin/plugin.json")] : [];
+    const manifestPath = [
+      "package.json",
+      ".codex-plugin/plugin.json",
+      ".claude-plugin/plugin.json",
+      ".kimi-plugin/plugin.json",
+      ".factory-plugin/plugin.json"
+    ].map((path) => join54(this.kitRoot, path)).concat(cursorManifest).find((path) => existsSync45(path));
+    if (manifestPath === undefined)
+      throw new Error("recorded bundle version is unavailable");
+    const readPath = cursorManifest.includes(manifestPath) ? this.trustInstalledManifest(manifestPath) : manifestPath;
+    const manifest = JSON.parse(readFileSync40(readPath, "utf8"));
+    if (!isVersionManifest(manifest))
+      throw new Error("recorded bundle version is invalid");
+    const files2 = ["skills/autopilot/SKILL.md", "skills/autopilot/references/checkpoints.md"];
+    const bytes = files2.map((file) => `${file}\x00${readFileSync40(join54(this.kitRoot, file), "utf8")}`).join("\x00");
+    return { bundle_version: manifest.version, hash: `sha256:${sha256Hex(bytes)}` };
+  }
+  trustInstalledManifest(path) {
+    const real = realpathSync17(path);
+    if (inside2(real, this.workerRoot))
+      throw new Error("runner bundle manifest is worker-writable");
+    if (this.sharedGitDir !== null && inside2(real, this.sharedGitDir))
+      throw new Error("runner bundle manifest cannot use the shared git common directory");
+    if (!inside2(real, dirname26(this.kitRoot)))
+      throw new Error("runner bundle manifest is outside the bundle installation");
+    return real;
+  }
+  load(id) {
+    const runValue = JSON.parse(readFileSync40(this.path(id), "utf8"));
+    if (!this.runSchema(runValue))
+      throw new Error(`runner state is invalid: ${JSON.stringify(this.runSchema.errors)}`);
+    const run2 = runValue;
+    if (run2.behavior !== undefined) {
+      const raw = run2.behavior;
+      const binding = asJson(raw) ? parseBehaviorBinding(raw) : undefined;
+      if (binding === undefined)
+        throw new Error("behavior policy snapshot is incomplete");
+      if (binding.run_id !== run2.id)
+        throw new Error("behavior policy snapshot is for a different run");
+    }
+    if (run2.run_state === "cancelled")
+      return run2;
+    const charterValue = JSON.parse(readFileSync40(run2.charter_path, "utf8"));
+    if (!this.validateCharter(charterValue))
+      throw new Error("charter no longer validates");
+    const charter = charterValue;
+    if (charterDigest(charter) !== run2.charter_hash || JSON.stringify(charter) !== JSON.stringify(run2.charter))
+      throw new Error("charter changed; this run cannot resume");
+    return run2;
+  }
+  save(run2) {
+    const entries = run2.decisions.map((decision) => {
+      const doc = this.decisionArtifact(run2, decision);
+      if (!this.decisionSchema(doc))
+        throw new Error(`runner decision artifact invalid: ${JSON.stringify(this.decisionSchema.errors)}`);
+      this.atomic(join54(this.stateDir, `${run2.id}-${decision.card.id}.decision.json`), doc);
+      const outcome = (decision.answer?.refusal ?? decision.result).status === "complete" ? "ruling" : "escalation";
+      const entry = {
+        checkpoint: this.covers.get(decision.card.operation)?.covers ?? "align-answer",
+        decision: { id: decision.card.id, schema: "decision", hash: artifactHash(doc) },
+        outcome,
+        ruling: {
+          what: decision.card.judgments[0]?.choice ?? "unavailable",
+          why: "Independent seats agreed under a validated grant",
+          cost_if_wrong: "The approved artifact would need correction"
+        },
+        answered: decision.answer !== undefined
+      };
+      if (outcome === "ruling")
+        return { checkpoint: entry.checkpoint, decision: entry.decision, outcome: entry.outcome, ruling: entry.ruling };
+      const answer2 = decision.answer;
+      const escalation = {
+        checkpoint: entry.checkpoint,
+        decision: entry.decision,
+        outcome: entry.outcome,
+        answered: entry.answered
+      };
+      if (answer2 !== undefined)
+        escalation.answer = { choice: answer2.choice, by: answer2.by, rationale: answer2.rationale, at: answer2.at };
+      return escalation;
+    });
+    const ledger = {
+      schema: "run-ledger",
+      schema_version: 1,
+      id: `${run2.id}-ledger`,
+      project: run2.charter.project,
+      run_id: run2.id,
+      created_by: { role: "runner" },
+      inputs: [{ id: run2.charter.id, hash: run2.charter_hash }],
+      source_revision: {
+        repo: run2.charter.repos[0]?.repo ?? "unavailable",
+        revision: run2.revision,
+        diff_hash: run2.diff_hash
+      },
+      created_at: run2.created_at,
+      status: run2.run_state,
+      cancellation: run2.cancellation ?? null,
+      charter: { hash: run2.charter_hash },
+      entries
+    };
+    if (!this.ledgerSchema(ledger))
+      throw new Error(`runner ledger invalid: ${JSON.stringify(this.ledgerSchema.errors)}`);
+    this.atomic(join54(this.stateDir, `${run2.id}.ledger.json`), ledger);
+    const target = this.path(run2.id);
+    this.atomic(target, run2);
+  }
+  atomic(target, value) {
+    const partial = `${target}.partial-${process.pid}`;
+    writeFileSync20(partial, `${JSON.stringify(value, null, 2)}
+`, { mode: 384 });
+    renameSync8(partial, target);
+  }
+  seatsIndependent(run2, card2) {
+    const seats = run2.charter.supervisors.seats.map((s) => s.id);
+    return card2.judgments.length === 2 && new Set(card2.judgments.map((j) => j.seat)).size === 2 && new Set(card2.judgments.map((j) => j.dispatch)).size === 2 && !card2.judgments.some((j, i) => card2.judgments.slice(i + 1).some((k) => sharesLineage(j, k))) && card2.judgments.every((j) => seats.includes(j.seat) && ID.test(j.dispatch) && j.lineage.includes(j.actor) && !run2.excluded_actors.some((excluded) => j.actor === excluded || j.lineage.includes(excluded)) && j.input_dispatches.length === 0);
+  }
+  decisionArtifact(run2, decision) {
+    const { card: card2, at } = decision;
+    const result2 = decision.answer?.refusal ?? decision.result;
+    const charterSeats = run2.charter.supervisors.seats;
+    const evidence = card2.evidence.flatMap((id) => {
+      const found = run2.evidence[id];
+      return found === undefined ? [] : [{ ref: id, kind: "receipt", hash: found.hash }];
+    });
+    const charterPermits = this.covers.get(card2.operation)?.covers === card2.grant.covers && card2.grant.charter_hash === run2.charter_hash;
+    const declaredCheckpoint = this.covers.get(card2.operation)?.covers ?? "align-answer";
+    const checkpointInCharter = run2.charter.checkpoints.includes(declaredCheckpoint);
+    const evidencePresent = evidence.length === card2.evidence.length && card2.evidence.length > 0;
+    const seatsIndependent = this.seatsIndependent(run2, card2) && result2.escalation?.charter_rule !== "runner:seat-independence";
+    const checks = {
+      charter_permits: charterPermits,
+      required_evidence_present: evidencePresent,
+      seats_independent: seatsIndependent,
+      checkpoint_in_charter: checkpointInCharter
+    };
+    const failedChecks = Object.entries(checks).filter(([, value]) => !value).map(([key]) => key);
+    const decided = result2.status === "complete";
+    const escalation = result2.escalation ?? {
+      need: "Runner cap was reached",
+      options: optionsFor(card2),
+      tried: [{ ref: card2.evidence[0] ?? run2.charter_hash, kind: "receipt" }],
+      default: HUMAN_REFUSAL,
+      charter_rule: `runner:budget/${result2.cap?.limit ?? "unknown"}`,
+      blocked: [card2.id],
+      operation: card2.operation,
+      approve: card2.approve
+    };
+    const document = {
+      schema: "decision",
+      schema_version: 1,
+      id: card2.id,
+      project: run2.charter.project,
+      run_id: run2.id,
+      created_by: { role: "runner" },
+      inputs: [{ id: run2.charter.id, hash: run2.charter_hash }],
+      source_revision: {
+        repo: run2.charter.repos[0]?.repo ?? "unavailable",
+        revision: decision.revision,
+        diff_hash: decision.diff_hash
+      },
+      created_at: at,
+      status: decided ? "ruled" : "blocked",
+      checkpoint: declaredCheckpoint,
+      question: card2.question,
+      options: card2.options.map((option) => ({ id: option, summary: option })),
+      evidence,
+      required_evidence: card2.evidence,
+      affected_artifacts: [{ id: `${card2.id}-subject`, hash: card2.artifact_hash }],
+      charter: { hash: run2.charter_hash, rule: `charter:checkpoints/${declaredCheckpoint}`, grant: card2.grant },
+      seats: charterSeats.map((seat) => ({
+        id: seat.id,
+        filled_by: seat.filled_by,
+        independent: true,
+        may_implement: false
+      })),
+      judgments: card2.judgments.length === 0 ? undefined : card2.judgments.map((j) => ({
+        seat: j.seat,
+        by: j.actor,
+        choice: j.choice,
+        rationale: j.rationale,
+        unresolved_assumptions: [],
+        escalate: false,
+        saw_other_judgment: false
+      })),
+      agreement: card2.judgments.length === 2 && card2.judgments[0]?.choice === card2.judgments[1]?.choice,
+      authority_check: {
+        deterministic: true,
+        ...checks,
+        both_judgments_returned: card2.judgments.length === 2,
+        result: failedChecks.length === 0 ? "pass" : "fail",
+        failed_checks: failedChecks.length === 0 ? undefined : failedChecks
+      },
+      ruling: {
+        outcome: decided ? "decided" : "blocked",
+        chosen_option: decided ? card2.judgments[0]?.choice : null,
+        at,
+        recorded_by: "runner",
+        note: result2.status
+      },
+      grants_issued: decided && card2.judgments[0]?.choice === card2.approve ? [card2.grant] : [],
+      escalation: decided ? undefined : escalation,
+      result: result2
+    };
+    return document;
+  }
+  ledger(id) {
+    this.save(this.load(id));
+    const value = JSON.parse(readFileSync40(join54(this.stateDir, `${id}.ledger.json`), "utf8"));
+    if (!this.ledgerSchema(value))
+      throw new Error("runner ledger no longer validates");
+    return value;
+  }
+  packet(id, cardId) {
+    const run2 = this.load(id);
+    const card2 = run2.cards[cardId];
+    if (card2 === undefined)
+      throw new Error(unknownCard(run2, cardId));
+    return {
+      run: run2.id,
+      charter_hash: run2.charter_hash,
+      revision: run2.revision,
+      diff_hash: run2.diff_hash,
+      card: {
+        id: card2.id,
+        operation: card2.operation,
+        question: card2.question,
+        options: card2.options,
+        approve: card2.approve,
+        artifact_hash: card2.artifact_hash,
+        evidence: card2.evidence.map((evidenceId) => ({ id: evidenceId, hash: run2.evidence[evidenceId]?.hash ?? null }))
+      }
+    };
+  }
+  start(id, charterPath, implementer, revision, standingGrant, excludedActors = []) {
+    if (!REVISION.test(revision))
+      throw new Error("revision must be a full version-control object id");
+    const observed = this.observedSnapshot();
+    if (observed !== null && observed.revision !== revision)
+      throw new Error("start revision differs from worker checkout");
+    const source = realpathSync17(charterPath);
+    this.assertPrivatePath(source);
+    const charterValue = JSON.parse(readFileSync40(source, "utf8"));
+    if (!this.validateCharter(charterValue))
+      throw new Error(`invalid charter: ${JSON.stringify(this.validateCharter.errors)}`);
+    const charter = charterValue;
+    const hash = charterDigest(charter);
+    if (!asJsonObject(charter))
+      throw new Error("charter is not an object");
+    const allowed = charterAllowsProtectedStart(charter, hash, {
+      charterPath: source,
+      runId: id,
+      standingGrant
+    });
+    if (!allowed.ok)
+      throw new Error(allowed.reason);
+    try {
+      this.load(id);
+      throw new Error("run already exists");
+    } catch (cause) {
+      if (!(cause instanceof Error && ("code" in cause) && cause.code === "ENOENT"))
+        throw cause;
+    }
+    const createdAt = new Date().toISOString();
+    const gitFn = this.kbGit();
+    const bindingRevision = this.bindingBaseRevision(charter, revision);
+    const ticketSource = asJsonObject(charter) && asJsonObject(charter.work_source) ? charter.work_source : undefined;
+    const ticketCharter = ticketSource !== undefined && ticketSource.kind === "ticket";
+    if (ticketSource !== undefined && ticketSource.kind === "ticket" && bindingRevision !== null) {
+      const tip = this.charterBaseCommit(charter);
+      if (tip !== undefined) {
+        if (this.hasCommittedBinding(tip, gitFn) && !this.hasCommittedBinding(bindingRevision, gitFn))
+          throw new Error("the charter base tip has a knowledgebase binding the merge-base does not");
+        const ref = asJsonObject(ticketSource.ref) ? ticketSource.ref : undefined;
+        const ticketId = ref !== undefined && isJsonText(ref.id) ? ref.id : undefined;
+        if (ticketId !== undefined && this.tipRecordsDiverge(charter.project.id, ticketId, tip, bindingRevision, gitFn))
+          throw new Error("the charter base tip has a knowledgebase record the merge-base does not");
+      }
+    }
+    const work = bindingRevision === null ? undefined : this.tryWorkTicket(charter, bindingRevision, gitFn);
+    const looked = bindingRevision === null ? { lookup: "unbound" } : this.projectLookup(charter.project.id, bindingRevision, gitFn, !ticketCharter);
+    const run2 = {
+      id,
+      charter_path: source,
+      charter_hash: hash,
+      charter,
+      start_authority: { kind: "standing-grant", grant: standingGrant },
+      implementer,
+      excluded_actors: [...new Set([implementer, ...excludedActors])],
+      revision,
+      diff_hash: observed?.diff_hash ?? `sha256:${sha256Hex("")}`,
+      created_at: createdAt,
+      run_state: "created",
+      next_permitted_action: "align.run",
+      cards: {},
+      evidence: {},
+      decisions: [],
+      budget_consumption: {},
+      effects: {},
+      events: {},
+      delegates: {},
+      procedure: this.governingProcedure(),
+      open_escalation: null,
+      behavior: this.bindBehavior(id, charter, hash, createdAt, work, looked)
+    };
+    this.save(run2);
+    this.persistBehaviorEvidence(run2, work);
+    return run2;
+  }
+  kbGit() {
+    return (root, args, input) => {
+      const result2 = runnerGit(this.gitContext, root, args, input === undefined ? undefined : Buffer.from(input));
+      return {
+        status: result2.code,
+        stdout: new TextDecoder().decode(result2.stdout),
+        stderr: result2.stderr
+      };
+    };
+  }
+  charterBaseCommit(charter) {
+    const branch = charter.repos[0]?.base_branch;
+    if (branch === undefined || branch === "")
+      return;
+    const origin = runnerGit(this.gitContext, this.workerRoot, [
+      "rev-parse",
+      "--verify",
+      `refs/remotes/origin/${branch}^{commit}`
+    ]);
+    if (origin.code === 0 && origin.text !== "")
+      return origin.text;
+    const local = runnerGit(this.gitContext, this.workerRoot, [
+      "rev-parse",
+      "--verify",
+      `refs/heads/${branch}^{commit}`
+    ]);
+    if (local.code === 0 && local.text !== "")
+      return local.text;
+    return;
+  }
+  verdictBase(run2) {
+    const base2 = this.charterBaseCommit(run2.charter);
+    if (base2 === undefined)
+      throw new Error("cannot resolve charter verdict base branch");
+    return base2;
+  }
+  hasCommittedBinding(revision, gitFn) {
+    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
+    const loaded = loadKbBinding(projectRoot, revision, gitFn, false);
+    const bindingError = loaded.issues.find((issue) => issue.severity === "error");
+    if (bindingError !== undefined)
+      throw new Error(bindingError.message);
+    return loaded.binding !== null;
+  }
+  committedKbView(projectId, ticketId, revision, gitFn) {
+    const none = [];
+    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
+    const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
+    if (resolved.resolved === null)
+      return { mode: "absent", project: false, ticket: false, required_checks: none };
+    const published = lookupPublishedProject(resolved.resolved, projectId, { revision, git: gitFn });
+    const project = published.status === "found";
+    const reviewed = project ? reviewMode(published.project) : "absent";
+    const mode = reviewed === "on" || reviewed === "shadow" || reviewed === "off" ? reviewed : "absent";
+    const looked = lookupCommittedArtifact(resolved.resolved, ticketId, {
+      schema: "ticket",
+      revision,
+      git: gitFn
+    });
+    const ticket = looked.status === "found";
+    return {
+      mode,
+      project,
+      ticket,
+      required_checks: ticket ? this.frozenRequiredChecks(looked.artifact, project ? published.project : undefined) : none
+    };
+  }
+  frozenRequiredChecks(ticket, project) {
+    const bound2 = bindBehaviorPolicy({
+      runId: "floor",
+      ticket,
+      ticketHash: `sha256:${"0".repeat(64)}`,
+      project,
+      lookup: project === undefined ? "absent" : "resolved",
+      capturedAt: "1970-01-01T00:00:00Z"
+    });
+    if (bound2.ok)
+      return bound2.binding.required_checks;
+    return reviewMode(project) === "on" ? "unknown" : [];
+  }
+  tipRecordsDiverge(projectId, ticketId, tip, mergeBase, gitFn) {
+    const atTip = this.committedKbView(projectId, ticketId, tip, gitFn);
+    const atBase = this.committedKbView(projectId, ticketId, mergeBase, gitFn);
+    if (atTip.required_checks === "unknown")
+      return true;
+    const baseList = atBase.required_checks === "unknown" ? [] : atBase.required_checks;
+    const baseChecks = new Set(baseList.map((check2) => canonicalJson(check2)));
+    return atTip.mode === "on" && atBase.mode !== "on" || atTip.project && !atBase.project || atTip.ticket && !atBase.ticket || atTip.required_checks.some((check2) => !baseChecks.has(canonicalJson(check2)));
+  }
+  bindingBaseRevision(charter, revision) {
+    const raw = charter;
+    const source = asJsonObject(raw) && asJsonObject(raw.work_source) ? raw.work_source : undefined;
+    const needed = source !== undefined && source.kind === "ticket";
+    const branch = charter.repos[0]?.base_branch;
+    if (branch === undefined || branch === "") {
+      if (needed)
+        throw new Error("charter names no base branch for the knowledgebase binding");
+      return null;
+    }
+    const base2 = this.charterBaseCommit(charter);
+    if (base2 === undefined) {
+      if (needed)
+        throw new Error(`cannot resolve charter base branch ${branch}`);
+      return null;
+    }
+    const mergeBase = runnerGit(this.gitContext, this.workerRoot, ["merge-base", revision, base2]);
+    if (mergeBase.code !== 0 || mergeBase.text.trim() === "") {
+      if (needed)
+        throw new Error("cannot compute merge-base of the start revision and the charter base branch");
+      return null;
+    }
+    return mergeBase.text.trim();
+  }
+  persistBehaviorEvidence(run2, work) {
+    if (run2.behavior === undefined)
+      return;
+    if (work === undefined)
+      return;
+    const ticketId = isJsonText(work.ticket.id) ? work.ticket.id : undefined;
+    if (ticketId === undefined)
+      throw new Error("approved ticket is unnamed");
+    const ticketBytes = new TextEncoder().encode(canonicalJson(Object.fromEntries(Object.entries(work.ticket).filter(([key]) => key !== "approvals"))));
+    persistFrozenRun(join54(this.stateDir, "evidence"), {
+      run_id: run2.id,
+      ticket: { id: ticketId, hash: work.hash },
+      opened_at: run2.created_at,
+      branch: run2.id,
+      base: run2.revision,
+      schema_version: RUN_SCHEMA_VERSION,
+      behavior: run2.behavior
+    }, ticketBytes);
+  }
+  tryWorkTicket(charter, revision, gitFn) {
+    if (!asJsonObject(charter))
+      throw new Error("charter is not an object");
+    const source = charter.work_source;
+    if (!asJsonObject(source) || source.kind !== "ticket")
+      return;
+    return this.loadTicket(charter, revision, gitFn);
+  }
+  loadTicket(charter, revision, gitFn) {
+    if (!asJsonObject(charter))
+      throw new Error("charter is not an object");
+    const source = charter.work_source;
+    if (!asJsonObject(source) || source.kind !== "ticket")
+      throw new Error("run work source is not an approved ticket");
+    const ref = source.ref;
+    if (!asJsonObject(ref))
+      throw new Error("approved ticket is unnamed");
+    const ticketId = isJsonText(ref.id) ? ref.id : undefined;
+    const expected = isJsonText(ref.hash) ? ref.hash : undefined;
+    if (ticketId === undefined)
+      throw new Error("approved ticket is unnamed");
+    const path = join54(this.stateDir, `${ticketId}.json`);
+    if (existsSync45(path)) {
+      this.assertPrivatePath(path);
+      let parsed;
+      try {
+        parsed = JSON.parse(readFileSync40(path, "utf8"));
+      } catch {
+        throw new Error("approved ticket is malformed");
+      }
+      if (!asJsonObject(parsed) || parsed.schema !== "ticket" || parsed.id !== ticketId)
+        throw new Error("approved ticket is malformed");
+      const hash = artifactHash(parsed);
+      if (expected !== undefined && expected !== hash)
+        throw new Error("approved ticket does not match the charter work source");
+      return { ticket: parsed, hash };
+    }
+    return this.loadCommittedTicket(ticketId, expected, revision, gitFn);
+  }
+  loadCommittedTicket(ticketId, expected, revision, gitFn) {
+    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
+    const loaded = loadKbBinding(projectRoot, revision, gitFn, false);
+    if (loaded.binding === null)
+      return;
+    const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
+    if (resolved.resolved === null || resolved.state !== "available")
+      throw new Error("the authoritative project record is unavailable; missing project cannot turn this run off");
+    const looked = expected === undefined ? lookupCommittedArtifact(resolved.resolved, ticketId, { schema: "ticket", revision, git: gitFn }) : lookupCommittedArtifact(resolved.resolved, ticketId, {
+      schema: "ticket",
+      hash: expected,
+      revision,
+      git: gitFn
+    });
+    if (looked.status === "unavailable")
+      throw new Error(looked.reason);
+    if (looked.status === "absent")
+      return;
+    if (looked.artifact.schema !== "ticket" || looked.artifact.id !== ticketId)
+      throw new Error("approved ticket is malformed");
+    const hash = artifactHash(looked.artifact);
+    if (expected !== undefined && expected !== hash)
+      throw new Error("approved ticket does not match the charter work source");
+    return { ticket: looked.artifact, hash };
+  }
+  projectLookup(projectId, revision, gitFn, workingFile = true) {
+    const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
+    const loaded = loadKbBinding(projectRoot, revision, gitFn, workingFile);
+    const bindingError = loaded.issues.find((issue) => issue.severity === "error");
+    if (bindingError !== undefined)
+      throw new Error(bindingError.message);
+    if (loaded.binding === null) {
+      const unbound = loaded.issues.length === 0 || loaded.issues.every((issue) => issue.rule === "kb.unbound");
+      if (unbound)
+        return { lookup: "unbound" };
+      const first = loaded.issues[0];
+      throw new Error(first === undefined ? "the knowledgebase binding is unusable" : first.message);
+    }
+    const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
+    if (resolved.resolved === null || resolved.state !== "available")
+      return { lookup: "unavailable" };
+    const published = lookupPublishedProject(resolved.resolved, projectId, { revision, git: gitFn });
+    if (published.status === "unavailable")
+      return { lookup: "unavailable" };
+    if (published.status === "absent")
+      return { lookup: "absent" };
+    return {
+      lookup: "resolved",
+      project: published.project,
+      projectHash: projectHashOf(published.project)
+    };
+  }
+  bindBehavior(id, charter, charterHash, createdAt, work, looked) {
+    const raw = charter;
+    const source = asJsonObject(raw) && asJsonObject(raw.work_source) ? raw.work_source : undefined;
+    if (looked.lookup === "unavailable" && source !== undefined && source.kind === "ticket")
+      throw new Error("the authoritative project record is unavailable; missing project cannot turn this run off");
+    let ticketResolution;
+    if (work === undefined && source !== undefined && source.kind === "ticket") {
+      if (looked.lookup === "resolved" && reviewMode(looked.project) !== "off")
+        throw new Error("approved ticket is absent from the runner store");
+      const ref = asJsonObject(source.ref) ? source.ref : undefined;
+      const ticketId = ref !== undefined && isJsonText(ref.id) ? ref.id : "unnamed";
+      process.stderr.write(`Runner.start: ticket ${ticketId} is unresolved
+`);
+      ticketResolution = "unresolved";
+    }
+    const bound2 = bindBehaviorPolicy({
+      runId: id,
+      ticket: work?.ticket ?? {},
+      ticketHash: work?.hash ?? charterHash,
+      project: looked.project,
+      projectHash: looked.projectHash,
+      lookup: looked.lookup,
+      capturedAt: createdAt,
+      ticketResolution
+    });
+    if (!bound2.ok)
+      throw new Error(bound2.reason);
+    return bound2.binding;
+  }
+  status(id) {
+    return this.load(id);
+  }
+  question(id, questionId, need, answer2, now = Date.now()) {
+    const run2 = this.load(id);
+    if (STOPPED.has(run2.run_state) && run2.run_state !== "needs-input" || !ID.test(questionId) || !need.trim())
+      throw new Error("priority question needs an active run, id and blocker text");
+    const previous = run2.priority_question;
+    if (previous !== undefined && previous.id !== questionId && previous.answer === undefined)
+      throw new Error("resolve the open priority question before replacing it");
+    if (previous?.id === questionId && previous.need !== need)
+      throw new Error("priority question changed");
+    const question = previous?.id === questionId ? previous : { id: questionId, need, started_at: new Date(now).toISOString() };
+    const resolution = answer2 ?? question.answer;
+    if (resolution !== undefined) {
+      if (!["order", "code", "evidence"].includes(resolution.source) || !resolution.text.trim() || !resolution.ref.trim())
+        throw new Error("priority answer needs text and a reference to the order, code or authorized evidence");
+      question.answer = resolution;
+      run2.priority_question = question;
+      this.save(run2);
+      return { action: "continue", answer: resolution.text, evidence: resolution.ref };
+    }
+    run2.priority_question = question;
+    this.save(run2);
+    const deadline = Date.parse(question.started_at) + PRIORITY_QUESTION_MS;
+    return { action: now >= deadline ? "blocked" : "investigate", need, deadline_at: new Date(deadline).toISOString() };
+  }
+  questionDeadline(id) {
+    const run2 = this.load(id);
+    const question = run2.priority_question;
+    return run2.run_state === "complete" || run2.run_state === "cancelled" || question === undefined || question.answer !== undefined ? null : Date.parse(question.started_at) + PRIORITY_QUESTION_MS;
+  }
+  emitQuestionBlocker(id, emit, now = Date.now()) {
+    const deadline = this.questionDeadline(id);
+    const question = this.load(id).priority_question;
+    if (deadline !== null && now >= deadline && question !== undefined)
+      emit(question.need);
+  }
+  collect(id, evidenceId, sourcePath, revision, kind2) {
+    const run2 = this.load(id);
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; no new gate evidence can be collected");
+    if (!ID.test(evidenceId))
+      throw new Error("invalid evidence id");
+    const source = realpathSync17(sourcePath);
+    try {
+      this.assertPrivatePath(source);
+    } catch {
+      throw new Error("worker-written evidence is not trusted");
+    }
+    if (revision !== run2.revision || !this.current(run2))
+      throw new Error("evidence is stale for current revision");
+    const bytes = readFileSync40(source);
+    const ref = this.evidenceStore.put(id, evidenceId, bytes);
+    const hash = digest2(bytes);
+    if (digest2(this.evidenceStore.read(ref)) !== hash)
+      throw new Error("evidence store read-back did not match");
+    const evidence = { id: evidenceId, hash, revision, diff_hash: run2.diff_hash, kind: kind2, ref };
+    run2.evidence[evidenceId] = evidence;
+    this.save(run2);
+    return evidence;
+  }
+  revision(id, revision) {
+    if (!REVISION.test(revision))
+      throw new Error("revision must be a full version-control object id");
+    const run2 = this.load(id);
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; revision cannot advance");
+    if (run2.verdict !== undefined)
+      cleanCommittedTree(this.gitContext, this.workerRoot);
+    const observed = this.observedSnapshot();
+    if (observed !== null && observed.revision !== revision)
+      throw new Error("revision differs from worker checkout");
+    const diffHash = observed?.diff_hash ?? run2.diff_hash;
+    const changed = run2.revision !== revision || run2.diff_hash !== diffHash;
+    let reuse = false;
+    const verdict = run2.verdict;
+    if (changed && verdict !== undefined && verdict.invalidated_by === undefined && verdict.head_revision === run2.revision && run2.run_state === "ready-to-ship") {
+      const reason = this.verdictInvalidation(run2, verdict, revision);
+      if (reason === null || reason === "merge-conflict") {
+        reuse = true;
+        const oldRevision = run2.revision;
+        const oldDiff = run2.diff_hash;
+        for (const evidence of Object.values(run2.evidence)) {
+          if (evidence.revision === oldRevision && evidence.diff_hash === oldDiff) {
+            evidence.revision = revision;
+            evidence.diff_hash = diffHash;
+          }
+        }
+        for (const decision of run2.decisions) {
+          if (decision.revision === oldRevision && decision.diff_hash === oldDiff) {
+            decision.revision = revision;
+            decision.diff_hash = diffHash;
+          }
+        }
+        verdict.reused_from = oldRevision;
+        verdict.head_revision = revision;
+      }
+      if (reason !== null)
+        this.invalidate(run2, verdict, reason);
+    }
+    run2.revision = revision;
+    run2.diff_hash = diffHash;
+    if (changed && !reuse && ["verifying", "reviewing", "ready-to-ship", "pr-open"].includes(run2.run_state)) {
+      run2.run_state = "repairing";
+      run2.next_permitted_action = "verify.record";
+    }
+    this.save(run2);
+    return run2;
+  }
+  bindVerdict(id) {
+    const run2 = this.load(id);
+    if (run2.run_state !== "ready-to-ship" || !this.current(run2) || !run2.decisions.some((decision) => decision.card.operation === "review.full" && approved(decision)) || !run2.decisions.some((decision) => decision.card.operation === "review.readiness" && approved(decision)))
+      throw new Error("a completed review round and current head are required before verdict binding");
+    const baseRef = this.verdictBase(run2);
+    const verifiedBase = run2.verified_base_revision;
+    if (verifiedBase === undefined)
+      throw new Error("verification recorded no trunk base");
+    if (!cleanCommittedTree(this.gitContext, this.workerRoot))
+      throw new Error("verdict needs a clean committed worktree");
+    if (!mergeTreeClean(this.gitContext, this.workerRoot, baseRef, run2.revision))
+      throw new Error("merge-tree reports a conflict");
+    const patchId = patchIdentity(this.gitContext, this.workerRoot, baseRef, run2.revision);
+    if (patchId === null)
+      throw new Error("verdict needs a nonempty committed patch");
+    run2.verdict = { head_revision: run2.revision, patch_id: patchId, verified_base_revision: verifiedBase };
+    this.save(run2);
+    return run2.verdict;
+  }
+  verdictInvalidation(run2, verdict, head) {
+    const baseRef = this.verdictBase(run2);
+    const clean2 = cleanCommittedTree(this.gitContext, this.workerRoot);
+    if ((clean2 ? patchIdentity(this.gitContext, this.workerRoot, baseRef, head) : null) !== verdict.patch_id)
+      return "patch-changed";
+    if (ciConfigDrift(this.gitContext, this.workerRoot, verdict.verified_base_revision, baseRef))
+      return "ci-config-drift";
+    return mergeTreeClean(this.gitContext, this.workerRoot, baseRef, head) ? null : "merge-conflict";
+  }
+  invalidate(run2, verdict, reason) {
+    verdict.invalidated_by = reason;
+    if (reason === "merge-conflict")
+      return;
+    run2.run_state = "repairing";
+    run2.next_permitted_action = "verify.record";
+  }
+  requireCurrentVerdict(run2) {
+    const verdict = run2.verdict;
+    if (verdict === undefined) {
+      if (run2.charter.audit_cadence_seconds === undefined)
+        return;
+      throw new Error("current patch verdict required before unattended ship");
+    }
+    if (verdict.invalidated_by === undefined && verdict.head_revision === run2.revision) {
+      const reason = this.verdictInvalidation(run2, verdict, run2.revision);
+      if (reason === null)
+        return;
+      this.invalidate(run2, verdict, reason);
+      this.save(run2);
+      if (reason !== "merge-conflict")
+        throw new Error(`verdict invalidated by ${reason}; verification is required`);
+    }
+    if (verdict.invalidated_by === "merge-conflict")
+      throw new Error(`verdict invalidated by merge-conflict; rebase onto ${run2.charter.repos[0]?.base_branch} is required`);
+    throw new Error("current patch verdict required before unattended ship");
+  }
+  structuredCheckpointRefusal(run2) {
+    if (run2.behavior?.mode !== "on" || !run2.behavior.required_checks.some((check2) => check2.structured_command !== undefined))
+      return;
+    return structuredShipEvidenceRefusal(join54(this.stateDir, "evidence"), run2.id, this.workerRoot);
+  }
+  syncRevision(id) {
+    const observed = this.observedSnapshot();
+    if (observed === null)
+      throw new Error("runner checkout observation is unavailable");
+    return this.revision(id, observed.revision);
+  }
+  recordOutput(id, evidenceId, output, kind2) {
+    const run2 = this.load(id);
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; no new gate evidence can be recorded");
+    if (!ID.test(evidenceId) || !this.current(run2))
+      throw new Error("runner output cannot be recorded for a stale snapshot");
+    const hash = digest2(output);
+    const existing = run2.evidence[evidenceId];
+    if (existing !== undefined) {
+      if (existing.hash !== hash || existing.revision !== run2.revision || existing.diff_hash !== run2.diff_hash)
+        throw new Error("evidence id was reused for different output");
+      return existing;
+    }
+    const ref = this.evidenceStore.put(id, evidenceId, output);
+    if (digest2(this.evidenceStore.read(ref)) !== hash)
+      throw new Error("evidence store read-back did not match");
+    const evidence = { id: evidenceId, hash, revision: run2.revision, diff_hash: run2.diff_hash, kind: kind2, ref };
+    run2.evidence[evidenceId] = evidence;
+    this.save(run2);
+    return evidence;
+  }
+  prepare(id, card2) {
+    const run2 = this.load(id);
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; no new checkpoint can be prepared");
+    if (card2.operation === "ship.prepare")
+      this.requireCurrentVerdict(run2);
+    if (!ID.test(card2.id) || !HASH.test(card2.artifact_hash) || !card2.question || card2.options.length < 2 || card2.options.length > 6 || card2.options.length === 6 && !card2.options.includes(HUMAN_REFUSAL) || card2.options.some((option) => !ID.test(option)) || new Set(card2.options).size !== card2.options.length || !card2.options.includes(card2.approve) || card2.approve === HUMAN_REFUSAL || card2.approve === HUMAN_RETRY)
+      throw new Error("invalid checkpoint card: options must leave room for refusal and name a non-reserved approving option");
+    const existing = run2.cards[card2.id];
+    if (existing !== undefined) {
+      if (JSON.stringify(unjudged(existing)) !== JSON.stringify(unjudged(card2)))
+        throw new Error("checkpoint card changed");
+      return existing;
+    }
+    if (run2.decisions.some((d) => d.result.status === "complete" && !approved(d) && d.answer?.choice !== "retry" && d.card.operation === card2.operation && d.card.artifact_hash === card2.artifact_hash && d.revision === run2.revision && d.diff_hash === run2.diff_hash))
+      throw new Error("a non-approving ruling settled this artifact at this revision; revise it before preparing another");
+    const prepared = unjudged(card2);
+    run2.cards[card2.id] = prepared;
+    this.save(run2);
+    return prepared;
+  }
+  judge(id, cardId, seat, actor, dispatch2, choice, inputDispatches, lineage = [actor], rationale = "Independent supervisor judgment") {
+    const run2 = this.load(id);
+    const card2 = run2.cards[cardId];
+    if (card2 === undefined)
+      throw new Error(unknownCard(run2, cardId));
+    const prior = card2.judgments.find((judgment) => judgment.seat === seat);
+    if (prior !== undefined) {
+      if (prior.actor === actor && prior.dispatch === dispatch2 && prior.choice === choice && prior.rationale === rationale && JSON.stringify(prior.lineage) === JSON.stringify(lineage) && JSON.stringify(prior.input_dispatches) === JSON.stringify(inputDispatches))
+        return card2;
+      throw new Error("seat judgment changed after first submission");
+    }
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; no new judgment can be submitted");
+    const seats = run2.charter.supervisors.seats.map((s) => s.id);
+    if (!seats.includes(seat) || !card2.options.includes(choice) || run2.excluded_actors.some((excluded) => actor === excluded || lineage.includes(excluded)) || !ID.test(dispatch2) || !lineage.includes(actor))
+      throw new Error("invalid or excluded seat");
+    if (card2.judgments.some((j) => j.seat === seat || j.actor === actor || j.dispatch === dispatch2 || inputDispatches.includes(j.dispatch)))
+      throw new Error("seat is not independently dispatched");
+    if (card2.judgments.some((j) => sharesLineage(j, { actor, lineage })))
+      throw new Error("invalid or excluded seat");
+    if (card2.veto?.status === "answered" && sharesLineage(card2.veto, { actor, lineage }))
+      throw new Error("seat shares a lineage with the blind veto seat");
+    if (inputDispatches.length > 0)
+      throw new Error("seat input includes another dispatch");
+    card2.judgments.push({ seat, actor, dispatch: dispatch2, choice, rationale, input_dispatches: inputDispatches, lineage });
+    this.save(run2);
+    return card2;
+  }
+  vetoDue(id, cardId) {
+    const run2 = this.load(id);
+    const card2 = run2.cards[cardId];
+    if (card2 === undefined)
+      throw new Error(unknownCard(run2, cardId));
+    return run2.charter.council?.blind_veto === "required" && card2.veto === undefined && !run2.decisions.some((d) => d.card.id === cardId) && card2.judgments.length === 2 && card2.judgments.every((j) => j.choice === card2.approve);
+  }
+  veto(id, cardId, record) {
+    const run2 = this.load(id);
+    const card2 = run2.cards[cardId];
+    if (card2 === undefined)
+      throw new Error(unknownCard(run2, cardId));
+    if (card2.veto !== undefined) {
+      if (JSON.stringify(card2.veto) === JSON.stringify(record))
+        return card2;
+      throw new Error("blind veto changed after first submission");
+    }
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; no new veto can be submitted");
+    if (run2.charter.council?.blind_veto !== "required")
+      throw new Error("charter does not seat a blind veto");
+    if (run2.decisions.some((d) => d.card.id === cardId))
+      throw new Error("card is already decided");
+    if (!ID.test(record.seat) || run2.charter.supervisors.seats.some((seat) => seat.id === record.seat))
+      throw new Error("blind veto seat must not be a supervisor seat");
+    if (record.status === "answered") {
+      if (!card2.options.includes(record.choice) || !ID.test(record.dispatch) || !record.lineage.includes(record.actor) || run2.excluded_actors.some((excluded) => record.actor === excluded || record.lineage.includes(excluded)))
+        throw new Error("invalid or excluded veto seat");
+      if (card2.judgments.some((j) => j.dispatch === record.dispatch || sharesLineage(j, record)))
+        throw new Error("blind veto seat is not independent of the supervisor pair");
+    }
+    card2.veto = record;
+    this.save(run2);
+    return card2;
+  }
+  refuse(run2, card2, rule, reason) {
+    const escalation = {
+      need: reason,
+      options: optionsFor(card2),
+      tried: [{ ref: card2.evidence[0] ?? run2.charter_hash, kind: "receipt" }],
+      default: HUMAN_REFUSAL,
+      charter_rule: rule,
+      blocked: [card2.id],
+      operation: card2.operation,
+      approve: card2.approve
+    };
+    const result2 = {
+      operation: card2.operation,
+      status: "needs-input",
+      next_permitted_action: null,
+      escalation
+    };
+    run2.resume = { run_state: run2.run_state, next_permitted_action: run2.next_permitted_action };
+    run2.run_state = "needs-input";
+    run2.next_permitted_action = null;
+    run2.open_escalation = escalation;
+    run2.decisions.push({
+      card: card2,
+      result: result2,
+      at: new Date().toISOString(),
+      revision: run2.revision,
+      diff_hash: run2.diff_hash
+    });
+    this.save(run2);
+    return result2;
+  }
+  authorize(id, cardId) {
+    const run2 = this.load(id);
+    const prior = run2.decisions.find((d) => d.card.id === cardId);
+    if (prior !== undefined) {
+      if (approved(prior) && ["review.readiness", "ship.prepare"].includes(prior.card.operation)) {
+        const refusal2 = this.structuredCheckpointRefusal(run2);
+        if (refusal2 !== undefined)
+          throw new Error(`Structured verification refused: ${refusal2}`);
+      }
+      return prior.result;
+    }
+    const card2 = run2.cards[cardId];
+    if (card2 === undefined)
+      throw new Error(unknownCard(run2, cardId));
+    if (card2.operation === "ship.prepare")
+      this.requireCurrentVerdict(run2);
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; no new checkpoint can be decided");
+    const step2 = STAGE.get(card2.operation);
+    if (step2 === undefined || !step2.from.includes(run2.run_state) || run2.next_permitted_action !== card2.operation)
+      throw new Error(`${card2.operation} is not the next permitted action; next is ${run2.next_permitted_action}`);
+    const policy = this.covers.get(card2.operation);
+    if (policy === undefined || policy.authority === "explicit" || policy.authority === "model" || policy.covers !== card2.grant.covers || card2.grant.charter_hash !== run2.charter_hash || card2.grant.decision !== undefined && card2.grant.decision !== card2.id)
+      return this.refuse(run2, card2, "runner:grant", "Grant does not cover this delegated operation or charter");
+    const charter = run2.charter;
+    if (!charter.allowed_capabilities.includes("runner-grants") || !charter.allowed_capabilities.includes("trusted-evidence"))
+      return this.refuse(run2, card2, "charter:allowed_capabilities", "Charter does not allow runner grants and trusted evidence");
+    if (charter.audit_cadence_seconds !== undefined && !charter.allowed_capabilities.includes("event-delivery"))
+      return this.refuse(run2, card2, "charter:allowed_capabilities", "Charter does not allow unattended event delivery");
+    const checkpoints = charter.checkpoints;
+    const action = ACTION_FOR.get(card2.grant.covers);
+    if (!checkpoints.includes(card2.grant.covers) || charter.denied_actions.includes(card2.grant.covers) || action !== undefined && !charter.default_grants.includes(action))
+      return this.refuse(run2, card2, "charter:checkpoints", "Checkpoint is outside the approved charter");
+    if (card2.operation === "bound.run" && card2.emits_tickets && (!checkpoints.includes("ticket-approval") || !charter.default_grants.includes("approve-ticket") || !card2.additional_grants?.some((grant2) => grant2.charter_hash === run2.charter_hash && grant2.covers === "ticket-approval")))
+      return this.refuse(run2, card2, "policy:invocation/bound.run", "Emitting tickets requires a separate ticket-approval grant");
+    if (card2.human_experience)
+      return this.refuse(run2, card2, "policy:prototype-human-experience-needs-human", "A named human must judge the experience");
+    if (!this.current(run2))
+      return this.refuse(run2, card2, "runner:evidence-freshness", "Worker revision or diff changed; sync and collect new evidence");
+    if (card2.operation === "review.readiness" || card2.operation === "ship.prepare") {
+      const refusal2 = this.structuredCheckpointRefusal(run2);
+      if (refusal2 !== undefined)
+        return this.refuse(run2, card2, "runner:structured-verification", refusal2);
+    }
+    if (card2.evidence.length === 0 || card2.evidence.some((e2) => {
+      const found = run2.evidence[e2];
+      return found === undefined || found.revision !== run2.revision || found.diff_hash !== run2.diff_hash || digest2(this.evidenceStore.read(found.ref)) !== found.hash;
+    }))
+      return this.refuse(run2, card2, "runner:trusted-evidence", "Required trusted evidence is missing or stale");
+    if (card2.operation === "ship.prepare") {
+      const verifyEvidence = card2.evidence.flatMap((evidenceId) => {
+        const found = run2.evidence[evidenceId];
+        return found?.kind === "verify" ? [found] : [];
+      });
+      if (verifyEvidence.length === 0)
+        return this.refuse(run2, card2, "runner:trusted-evidence", "Ship requires runner-collected verification evidence");
+      if (verifyEvidence.every((found) => isDesignReportBytes(this.evidenceStore.read(found.ref))))
+        return this.refuse(run2, card2, "runner:design-report", "A design report is not a verifier receipt");
+    }
+    const reached = this.capReached(run2, step2);
+    if (reached !== null)
+      return this.cap(run2, card2, reached.limit, reached.value);
+    const lastHumanRuling = run2.decisions.findLast((decision) => decision.card.operation === card2.operation && decision.answer !== undefined);
+    if (lastHumanRuling?.answer !== undefined && lastHumanRuling.answer.choice !== lastHumanRuling.card.approve)
+      return this.refuse(run2, card2, "runner:human-ruling", "A previous human refusal keeps this operation human-gated until a human approves it");
+    return null;
+  }
+  capReached(run2, step2) {
+    const elapsed = (Date.now() - Date.parse(run2.created_at)) / 60000;
+    const limits = run2.charter.limits;
+    if (elapsed >= limits.elapsed_minutes)
+      return { limit: "elapsed-minutes", value: limits.elapsed_minutes };
+    if (step2.budget !== undefined) {
+      const used = run2.budget_consumption[step2.budget] ?? 0;
+      const cap = step2.budget === "alignment_questions" ? limits.alignment_questions : step2.budget === "tickets" ? limits.tickets : limits.review_rounds;
+      if (cap !== undefined && used >= cap)
+        return { limit: LIMIT_NAME.get(step2.budget) ?? step2.budget, value: cap };
+    }
+    return null;
+  }
+  decide(id, cardId, seatFailures = []) {
+    const early = this.authorize(id, cardId);
+    if (early !== null)
+      return early;
+    const run2 = this.load(id);
+    const card2 = run2.cards[cardId];
+    if (card2 === undefined)
+      throw new Error(unknownCard(run2, cardId));
+    const step2 = STAGE.get(card2.operation);
+    if (step2 === undefined)
+      throw new Error("phase is not declared");
+    if (seatFailures.length > 0)
+      return this.refuse(run2, card2, "runner:seat-independence", `Supervisor seat dispatch failed: ${seatFailures.join("; ")}`.slice(0, 2000));
+    if (!this.seatsIndependent(run2, card2))
+      return this.refuse(run2, card2, "runner:seat-independence", "Two independent supervisor dispatches are required");
+    if (card2.judgments[0]?.choice !== card2.judgments[1]?.choice)
+      return this.refuse(run2, card2, "runner:supervisor-disagreement", "Supervisor seats disagreed");
+    const approve = card2.judgments[0]?.choice === card2.approve;
+    if (approve && run2.charter.council?.blind_veto === "required") {
+      const blocked = vetoRefusal(card2.approve, card2.veto, card2.judgments, run2.excluded_actors);
+      if (blocked !== null)
+        return this.refuse(run2, card2, "runner:council-veto", blocked);
+    }
+    const result2 = {
+      operation: card2.operation,
+      status: "complete",
+      next_permitted_action: approve ? step2.next : card2.operation
+    };
+    run2.decisions.push({
+      card: card2,
+      result: result2,
+      at: new Date().toISOString(),
+      revision: run2.revision,
+      diff_hash: run2.diff_hash
+    });
+    if (approve)
+      this.advance(run2, step2);
+    this.save(run2);
+    return result2;
+  }
+  answer(id, cardId, choice, by, rationale) {
+    const run2 = this.load(id);
+    const decision = run2.decisions.find((d) => d.card.id === cardId);
+    const resume = run2.resume;
+    if (run2.run_state !== "needs-input" || !run2.open_escalation?.blocked.includes(cardId) || decision?.result.status !== "needs-input" || resume === undefined)
+      throw new Error("card has no open escalation to answer");
+    const card2 = decision.card;
+    if (choice !== HUMAN_REFUSAL && !card2.options.includes(choice) || !ID.test(by) || !rationale.trim())
+      throw new Error("answer must name the runner refusal or one of the card's options, who answered and why");
+    if (run2.excluded_actors.includes(by))
+      throw new Error("an excluded actor cannot answer the escalation");
+    const step2 = STAGE.get(card2.operation);
+    if (step2 === undefined)
+      throw new Error("phase is not declared");
+    const approving = choice === card2.approve && choice !== HUMAN_REFUSAL && choice !== HUMAN_RETRY;
+    if (approving && (card2.operation === "review.readiness" || card2.operation === "ship.prepare")) {
+      const refusal2 = this.structuredCheckpointRefusal(run2);
+      if (refusal2 !== undefined)
+        throw new Error(`Structured verification refused: ${refusal2}`);
+    }
+    run2.run_state = resume.run_state;
+    run2.next_permitted_action = resume.next_permitted_action;
+    const reached = approving ? this.capReached(run2, step2) : null;
+    if (reached !== null) {
+      run2.run_state = "cap-reached";
+      run2.next_permitted_action = null;
+    } else if (approving)
+      this.advance(run2, step2);
+    const result2 = reached === null ? { operation: card2.operation, status: "complete", next_permitted_action: run2.next_permitted_action } : { operation: card2.operation, status: "cap-reached", next_permitted_action: null, cap: reached };
+    decision.answer = { by, choice, rationale, at: new Date().toISOString(), refusal: decision.result };
+    decision.result = result2;
+    run2.open_escalation = null;
+    delete run2.resume;
+    this.save(run2);
+    return result2;
+  }
+  cancel(id, by, rationale) {
+    if (!ID.test(by) || !rationale.trim())
+      throw new Error("cancel needs a supervisor actor and rationale");
+    const runValue = JSON.parse(readFileSync40(this.path(id), "utf8"));
+    if (!this.runSchema(runValue))
+      throw new Error("runner state is invalid and cannot be cancelled");
+    const run2 = runValue;
+    if (run2.excluded_actors.includes(by))
+      throw new Error("an excluded actor cannot cancel the run");
+    if (run2.run_state === "complete")
+      throw new Error("completed run cannot be cancelled");
+    if (run2.run_state === "cancelled")
+      return run2;
+    run2.run_state = "cancelled";
+    run2.next_permitted_action = null;
+    run2.open_escalation = null;
+    run2.cancellation = { by, rationale, at: new Date().toISOString() };
+    delete run2.resume;
+    this.save(run2);
+    return run2;
+  }
+  advance(run2, step2) {
+    if (step2.budget !== undefined) {
+      const used = run2.budget_consumption[step2.budget] ?? 0;
+      const limits = run2.charter.limits;
+      const cap = step2.budget === "alignment_questions" ? limits.alignment_questions : step2.budget === "tickets" ? limits.tickets : limits.review_rounds;
+      if (cap !== undefined)
+        run2.budget_consumption[step2.budget] = used + 1;
+    }
+    run2.run_state = step2.to;
+    run2.next_permitted_action = step2.next;
+  }
+  cap(run2, card2, limit, value) {
+    const result2 = {
+      operation: card2.operation,
+      status: "cap-reached",
+      next_permitted_action: null,
+      cap: { limit, value }
+    };
+    run2.run_state = "cap-reached";
+    run2.next_permitted_action = null;
+    run2.decisions.push({
+      card: card2,
+      result: result2,
+      at: new Date().toISOString(),
+      revision: run2.revision,
+      diff_hash: run2.diff_hash
+    });
+    this.save(run2);
+    return result2;
+  }
+  charge(id, limit, amount, subject) {
+    const run2 = this.load(id);
+    if (STOPPED.has(run2.run_state))
+      throw new Error("run is stopped; no new budget charge is allowed");
+    if (!Number.isInteger(amount) || amount < 1)
+      throw new Error("budget charge must be a positive integer");
+    const caps = run2.charter.limits;
+    const cap = limit === "fix_cycles" ? caps.fix_cycles : limit === "ci_repair_attempts" ? caps.ci_repair_attempts : limit === "alignment_questions" ? caps.alignment_questions : limit === "tickets" ? caps.tickets : limit === "review_rounds" ? caps.review_rounds : limit === "resource_units" ? caps.resource_units : undefined;
+    if (cap === undefined)
+      throw new Error("runner was not given this budget cap");
+    if (limit === "fix_cycles" && !subject)
+      throw new Error("fix-cycle charge needs a finding id");
+    const key = subject === undefined ? limit : `${limit}:${subject}`;
+    const used = run2.budget_consumption[key] ?? 0;
+    if (used + amount > cap) {
+      run2.run_state = "cap-reached";
+      run2.next_permitted_action = null;
+      this.save(run2);
+      return {
+        operation: "runner.charge",
+        status: "cap-reached",
+        next_permitted_action: null,
+        cap: { limit: LIMIT_NAME.get(limit) ?? limit.replaceAll("_", "-"), value: cap }
+      };
+    }
+    run2.budget_consumption[key] = used + amount;
+    this.save(run2);
+    return { operation: "runner.charge", status: "complete", next_permitted_action: run2.next_permitted_action };
+  }
+  verify(id, evidenceId) {
+    const run2 = this.load(id);
+    const evidence = run2.evidence[evidenceId];
+    if (!["building", "repairing"].includes(run2.run_state) || run2.next_permitted_action !== "verify.record" || evidence?.kind !== "verify" || evidence.revision !== run2.revision || evidence.diff_hash !== run2.diff_hash || !this.current(run2) || digest2(this.evidenceStore.read(evidence.ref)) !== evidence.hash)
+      throw new Error("current runner-collected verification receipt required");
+    const raw = run2.behavior;
+    const binding = asJson(raw) ? parseBehaviorBinding(raw) : undefined;
+    if (run2.behavior !== undefined && binding === undefined)
+      throw new Error("frozen behavior obligations are unavailable");
+    if (binding !== undefined && binding.mode === "on") {
+      for (const check2 of binding.required_checks) {
+        if (check2.property_ids.length === 0)
+          throw new Error(`required behavior check ${check2.id} is missing its frozen definition`);
+      }
+    }
+    const base2 = this.charterBaseCommit(run2.charter);
+    if (base2 !== undefined)
+      run2.verified_base_revision = base2;
+    else
+      delete run2.verified_base_revision;
+    run2.run_state = "verifying";
+    run2.next_permitted_action = "review.full";
+    this.save(run2);
+    return run2;
+  }
+  event(id, key, payload) {
+    if (!EVENT_KEY.test(key) || ["__proto__", "prototype", "constructor"].includes(key))
+      throw new Error("invalid event key");
+    const run2 = this.load(id);
+    const duplicate = run2.events[key] !== undefined;
+    const payloadHash = `sha256:${sha256Hex(payload)}`;
+    if (duplicate && run2.events[key]?.payload_hash !== payloadHash)
+      throw new Error("event key was reused with a different payload");
+    const terminal = TERMINAL.has(run2.run_state);
+    if (!duplicate)
+      run2.events[key] = {
+        payload_hash: payloadHash,
+        payload,
+        received_at: new Date().toISOString(),
+        acted: false,
+        terminal
+      };
+    this.save(run2);
+    return { duplicate, terminal };
+  }
+  pendingEvents(id) {
+    const run2 = this.load(id);
+    if (TERMINAL.has(run2.run_state))
+      return [];
+    return Object.entries(run2.events).flatMap(([key, event]) => {
+      if (event.acted || event.terminal)
+        return [];
+      if (event.payload === undefined || `sha256:${sha256Hex(event.payload)}` !== event.payload_hash)
+        throw new Error(`event ${key} cannot be delivered: payload is missing or changed`);
+      return [{ key, payload: event.payload }];
+    });
+  }
+  ackEvent(id, key) {
+    const run2 = this.load(id);
+    const event = run2.events[key];
+    if (event === undefined || event.terminal)
+      throw new Error("event is not deliverable");
+    if (event.acted)
+      return;
+    if (event.payload === undefined || `sha256:${sha256Hex(event.payload)}` !== event.payload_hash)
+      throw new Error("event payload is missing or changed");
+    event.acted = true;
+    this.save(run2);
+  }
+  registerDelegate(id, delegateId, expectedSeconds, parent, now = Date.now()) {
+    const run2 = this.load(id);
+    if (STOPPED.has(run2.run_state) || !ID.test(delegateId) || !Number.isSafeInteger(expectedSeconds) || expectedSeconds < 1)
+      throw new Error("invalid active delegate");
+    const delegates = run2.delegates ?? (run2.delegates = {});
+    if (delegates[delegateId] !== undefined)
+      throw new Error("delegate id already registered");
+    if (parent !== undefined && delegates[parent]?.state !== "active")
+      throw new Error("parent delegate is not active");
+    const delegate = {
+      id: delegateId,
+      started_at: new Date(now).toISOString(),
+      expected_runtime_seconds: expectedSeconds,
+      state: "active",
+      progress: []
+    };
+    if (parent !== undefined)
+      delegate.parent = parent;
+    delegates[delegateId] = delegate;
+    this.save(run2);
+    return delegate;
+  }
+  recordProgress(id, delegateId, kind2, ref, now = Date.now()) {
+    this.recordProgressBatch(id, [{ delegate: delegateId, kind: kind2, ref }], now);
+  }
+  recordProgressBatch(id, entries, now = Date.now()) {
+    const run2 = this.load(id);
+    for (const { delegate: delegateId, kind: kind2, ref } of entries) {
+      const delegate = run2.delegates?.[delegateId];
+      if (delegate?.state !== "active" || !isProgressKind(kind2) || !ref)
+        throw new Error("progress must identify an active delegate and a side effect");
+      if (kind2 === "commit") {
+        const observed = runnerGit(this.gitContext, this.workerRoot, ["cat-file", "-t", ref]);
+        if (observed.code !== 0 || observed.text !== "commit")
+          throw new Error("commit side effect was not observed");
+      }
+      if (!delegate.progress.some((entry) => entry.kind === kind2 && entry.ref === ref))
+        delegate.progress.push({ kind: kind2, ref, at: new Date(now).toISOString() });
+    }
+    this.save(run2);
+  }
+  auditTick(id, now = Date.now()) {
+    const run2 = this.load(id);
+    if (run2.charter.audit_cadence_seconds === undefined || run2.procedure === undefined)
+      throw new Error("audit loop is not configured for this charter");
+    const procedure = this.governingProcedure();
+    if (procedure.bundle_version !== run2.procedure.bundle_version || procedure.hash !== run2.procedure.hash)
+      throw new Error("recorded bundle procedure changed; audit cannot continue");
+    const active = Object.values(run2.delegates ?? {}).filter((delegate) => delegate.state === "active");
+    const replace = active.filter((delegate) => now - Date.parse(delegate.progress.at(-1)?.at ?? delegate.started_at) > delegate.expected_runtime_seconds * 1000).map((delegate) => delegate.id);
+    return {
+      run: id,
+      at: new Date(now).toISOString(),
+      procedure,
+      active: active.map((delegate) => delegate.id),
+      replace,
+      drained: active.length === 0
+    };
+  }
+  replaceDelegate(id, oldId, replacementId, expectedSeconds, now = Date.now()) {
+    const run2 = this.load(id);
+    const old = run2.delegates?.[oldId];
+    if (old?.state !== "active")
+      throw new Error("delegate is not eligible for replacement");
+    if (!ID.test(replacementId) || !Number.isSafeInteger(expectedSeconds) || expectedSeconds < 1 || run2.delegates?.[replacementId] !== undefined)
+      throw new Error("replacement id or expected runtime is invalid");
+    const tick2 = this.auditTick(id, now);
+    if (!tick2.replace.includes(oldId))
+      throw new Error("delegate has not exceeded its expected runtime");
+    const replacement = {
+      id: replacementId,
+      started_at: new Date(now).toISOString(),
+      expected_runtime_seconds: expectedSeconds,
+      state: "active",
+      progress: []
+    };
+    if (old.parent !== undefined)
+      replacement.parent = old.parent;
+    old.state = "replaced";
+    old.replacement = replacementId;
+    const delegates = run2.delegates;
+    if (delegates === undefined)
+      throw new Error("delegate registry is unavailable");
+    for (const child of Object.values(delegates))
+      if (child.parent === oldId && child.state === "active")
+        child.parent = replacementId;
+    delegates[replacementId] = replacement;
+    this.save(run2);
+    return replacement;
+  }
+  recordAuditAdapterFailure(id, streak) {
+    const run2 = this.load(id);
+    const cap = run2.charter.limits.delegate_replacements;
+    const backoff = run2.charter.limits.outage_backoff_seconds;
+    if (backoff !== undefined) {
+      run2.audit_adapter_failure = {
+        started_at: streak?.startedAt ?? Date.now(),
+        real_started_at: streak?.realStartedAt ?? Date.now()
+      };
+    }
+    if (cap === undefined) {
+      if (backoff !== undefined)
+        this.save(run2);
+      return { cap, spent: 0, exhausted: true };
+    }
+    const current = run2.budget_consumption["delegate_replacements"] ?? 0;
+    if (!Number.isSafeInteger(current) || current < 0)
+      throw new Error("delegate replacement count is corrupt");
+    const spent = current + 1;
+    run2.budget_consumption["delegate_replacements"] = spent;
+    this.save(run2);
+    return { cap, spent, exhausted: spent >= cap };
+  }
+  recordAuditTickHalt(id) {
+    const run2 = this.load(id);
+    if (run2.charter.limits.outage_backoff_seconds === undefined)
+      return;
+    if (run2.audit_tick_halted === true)
+      return;
+    run2.audit_tick_halted = true;
+    this.save(run2);
+  }
+  clearAuditAdapterFailure(id) {
+    const run2 = this.load(id);
+    if (run2.audit_adapter_failure === undefined && run2.audit_tick_halted === undefined)
+      return;
+    delete run2.audit_adapter_failure;
+    delete run2.audit_tick_halted;
+    this.save(run2);
+  }
+  finishDelegate(id, delegateId) {
+    const run2 = this.load(id);
+    const delegate = run2.delegates?.[delegateId];
+    if (delegate?.state !== "active")
+      throw new Error("delegate is not active");
+    delegate.state = "finished";
+    this.save(run2);
+  }
+  effect(id, operation, target, inputHash, readBack, perform) {
+    if (!HASH.test(inputHash) || !EFFECTS.has(operation) || !target)
+      throw new Error("invalid remote effect request");
+    const run2 = this.load(id);
+    if (operation === "pr-open")
+      this.requireCurrentVerdict(run2);
+    const key = sha256Hex(`${id}\x00${operation}\x00${target}\x00${inputHash}`);
+    const old = run2.effects[key];
+    const action = EFFECT_ACTION.get(operation);
+    if (action === undefined || !run2.charter.default_grants.includes(action) || !this.current(run2))
+      throw new Error("effect lacks a charter grant or current revision");
+    if (operation === "remote-push" || operation === "pr-open") {
+      const refusal2 = this.structuredCheckpointRefusal(run2);
+      if (refusal2 !== undefined)
+        throw new Error(`Structured verification refused: ${refusal2}`);
+    }
+    const repoEffect = ["remote-push", "pr-open", "pr-comment", "pr-thread-resolve"].includes(operation);
+    if (repoEffect) {
+      if (!run2.charter.repos.some((repo) => target === repo.repo || target.startsWith(`${repo.repo}/`) || target.startsWith(`${repo.repo}#`) || target.startsWith(`${repo.repo}:`)))
+        throw new Error("remote target is outside charter repositories");
+    }
+    if (old?.confirmed)
+      return old;
+    if (repoEffect) {
+      const ship = run2.decisions.findLast((decision) => decision.card.operation === "ship.prepare");
+      const permitted = operation === "pr-open" ? run2.run_state === "ready-to-ship" && run2.next_permitted_action === "pr-open" : operation === "remote-push" ? ["ready-to-ship", "pr-open"].includes(run2.run_state) : ["pr-open", "complete"].includes(run2.run_state);
+      if (!permitted || ship === undefined || !approved(ship) || ship.revision !== run2.revision || ship.diff_hash !== run2.diff_hash)
+        throw new Error("remote effect requires a current ship checkpoint");
+    }
+    if (["local-commit", "branch-create"].includes(operation) && !["building", "repairing"].includes(run2.run_state))
+      throw new Error("local history effect requires an active build or repair");
+    if (["kb-publish", "tracker-write"].includes(operation) && ["needs-input", "cap-reached", "failed", "cancelled"].includes(run2.run_state))
+      throw new Error("new writes stop while the run is blocked");
+    const observed = readBack();
+    if (observed !== null && observed !== inputHash)
+      throw new Error("remote target contains different input");
+    if (observed === null) {
+      run2.effects[key] = {
+        key,
+        effect: operation,
+        target,
+        input_hash: inputHash,
+        revision: run2.revision,
+        diff_hash: run2.diff_hash,
+        confirmed: false
+      };
+      this.save(run2);
+      perform();
+    }
+    const after = readBack();
+    if (after !== inputHash)
+      throw new Error("remote read-back did not confirm effect");
+    const effect = {
+      key,
+      effect: operation,
+      target,
+      input_hash: inputHash,
+      revision: run2.revision,
+      diff_hash: run2.diff_hash,
+      confirmed: true,
+      observed: after
+    };
+    run2.effects[key] = effect;
+    if (operation === "pr-open") {
+      run2.run_state = "pr-open";
+      run2.next_permitted_action = null;
+    }
+    this.save(run2);
+    return effect;
+  }
+  complete(id) {
+    const run2 = this.load(id);
+    const refusal2 = this.structuredCheckpointRefusal(run2);
+    if (refusal2 !== undefined)
+      throw new Error(`Structured verification refused: ${refusal2}`);
+    const ship = run2.decisions.findLast((decision) => decision.card.operation === "ship.prepare" && approved(decision));
+    const verification = Object.values(run2.evidence).find((evidence) => evidence.kind === "verify" && evidence.revision === run2.revision && evidence.diff_hash === run2.diff_hash);
+    if (run2.run_state !== "pr-open" || !this.current(run2) || ship?.revision !== run2.revision || ship.diff_hash !== run2.diff_hash || verification === undefined || digest2(this.evidenceStore.read(verification.ref)) !== verification.hash || !Object.values(run2.effects).some((effect) => ["pr-open", "remote-push"].includes(effect.effect) && effect.confirmed && effect.revision === run2.revision && effect.diff_hash === run2.diff_hash))
+      throw new Error("a read-back-confirmed open pull request is required");
+    run2.run_state = "complete";
+    run2.next_permitted_action = null;
+    this.save(run2);
+    return run2;
+  }
+}
+
+// src/council/config.ts
+var import__202013 = __toESM(require_2020(), 1);
+import { readFileSync as readFileSync41, realpathSync as realpathSync18, statSync as statSync22 } from "fs";
+var DEFAULT_TIMEOUT_MS = 900000;
+var ajv7 = new import__202013.default({ strict: false });
+var nonEmpty = { type: "string", minLength: 1 };
+var launcher = {
+  type: "object",
+  additionalProperties: false,
+  required: ["actor", "lineage", "command"],
+  properties: {
+    actor: nonEmpty,
+    lineage: { type: "array", minItems: 1, items: nonEmpty },
+    command: { type: "array", minItems: 1, items: nonEmpty },
+    requested: nonEmpty,
+    env: { type: "array", items: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$" } }
+  }
+};
+var seat = {
+  type: "object",
+  additionalProperties: false,
+  required: ["seat", "chain"],
+  properties: {
+    seat: { type: "string", pattern: "^[a-z0-9][a-z0-9-]*$" },
+    chain: { type: "array", minItems: 1, items: launcher }
+  }
+};
+var isCouncilConfig = ajv7.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["veto"],
+  properties: {
+    pair: { type: "array", minItems: 2, maxItems: 2, items: seat },
+    veto: seat
+  }
+});
+var isCouncilAnswer = ajv7.compile({
+  type: "object",
+  additionalProperties: false,
+  required: ["choice", "rationale"],
+  properties: { choice: { type: "string" }, rationale: { type: "string" }, model_served: nonEmpty }
+});
+function rosterProblems(seats) {
+  const problems = [];
+  if (new Set(seats.map((s) => s.seat)).size !== seats.length)
+    problems.push("council seats must have distinct ids");
+  for (const [i, a] of seats.entries()) {
+    if (new Set(a.chain.map((l) => l.actor)).size !== a.chain.length)
+      problems.push(`seat ${a.seat} names an actor twice in its chain`);
+    for (const l of a.chain)
+      if (!l.lineage.includes(l.actor))
+        problems.push(`seat ${a.seat} launcher ${l.actor} omits itself from its lineage`);
+    for (const b of seats.slice(i + 1))
+      if (a.chain.some((l) => b.chain.some((m) => sharesLineage(l, m))))
+        problems.push(`seats ${a.seat} and ${b.seat} share a lineage`);
+  }
+  return problems;
+}
+function readCouncilConfig(path) {
+  const real = realpathSync18(path);
+  const stat = statSync22(real);
+  if (!stat.isFile())
+    throw new Error("council configuration is not a regular file");
+  if ((stat.mode & 63) !== 0)
+    throw new Error("council configuration must be owner only: no group or other permission bits");
+  const uid = process.getuid?.();
+  if (uid !== undefined && stat.uid !== uid)
+    throw new Error("council configuration must be owned by the operator running the council");
+  const value = JSON.parse(readFileSync41(real, "utf8"));
+  if (!isCouncilConfig(value))
+    throw new Error(`invalid council configuration: ${JSON.stringify(isCouncilConfig.errors)}`);
+  return value;
+}
+
+// src/council/outbound.ts
+init_secrets();
+import { realpathSync as realpathSync19 } from "fs";
+import { basename as basename25 } from "path";
+var DEFAULT_MAX_BYTES = 262144;
+var BUILT_IN_DENY = [
+  ".env",
+  ".env.*",
+  "*.pem",
+  "*.key",
+  "*.p12",
+  "*.pfx",
+  "*.keystore",
+  "*.jks",
+  "id_rsa*",
+  "id_dsa*",
+  "id_ecdsa*",
+  "id_ed25519*",
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".docker",
+  ".kube",
+  ".git",
+  ".npmrc",
+  ".netrc",
+  ".pypirc",
+  "credentials*",
+  "secrets*"
+];
+var REFUSING_KINDS = SECRET_KINDS.filter((kind2) => kind2 !== "home-path");
+function segmentPattern(entry) {
+  const escaped = entry.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+  return new RegExp(`^${escaped}$`, "i");
+}
+function deniedSegment(path) {
+  const segments = path.split(/[\\/]+/).filter((segment) => segment.length > 0);
+  const name = basename25(path);
+  for (const entry of BUILT_IN_DENY) {
+    const pattern = segmentPattern(entry);
+    if (pattern.test(name) || segments.some((segment) => pattern.test(segment)))
+      return entry;
+  }
+  return null;
+}
+function deniedBy(path) {
+  const given = deniedSegment(path);
+  if (given !== null)
+    return given;
+  try {
+    return deniedSegment(realpathSync19(path));
+  } catch {
+    return null;
+  }
+}
+var JSON_ESCAPE = /\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))/g;
+var JSON_ESCAPED = new Map([
+  ["b", "\b"],
+  ["f", "\f"],
+  ["n", `
+`],
+  ["r", "\r"],
+  ["t", "\t"]
+]);
+function jsonDecoded(text5) {
+  const once = text5.replace(JSON_ESCAPE, (_, hex2, char) => hex2 === undefined ? JSON_ESCAPED.get(char) ?? char : String.fromCharCode(Number.parseInt(hex2, 16)));
+  return once === text5 ? text5 : jsonDecoded(once);
+}
+function checkOutbound(items2, sent) {
+  const refusals = [];
+  for (const item of items2) {
+    if (item.path !== undefined) {
+      const entry = deniedBy(item.path);
+      if (entry !== null)
+        refusals.push({ kind: "deny-listed", label: item.label, detail: `path matches deny-list entry ${entry}` });
+    }
+    const raw = scrubSecrets(item.text).found;
+    const decoded = scrubSecrets(jsonDecoded(item.text)).found;
+    const kinds = REFUSING_KINDS.filter((kind2) => (raw[kind2] ?? 0) + (decoded[kind2] ?? 0) > 0);
+    if (kinds.length > 0)
+      refusals.push({ kind: "secret", label: item.label, detail: `detected credential kinds: ${kinds.join(", ")}` });
+  }
+  const bytes = sent === undefined ? items2.reduce((sum, item) => sum + Buffer.byteLength(item.text, "utf8"), 0) : Buffer.byteLength(sent, "utf8");
+  if (bytes > DEFAULT_MAX_BYTES)
+    refusals.push({
+      kind: "too-large",
+      label: "payload",
+      detail: `payload is ${bytes} bytes; the cap is ${DEFAULT_MAX_BYTES}`
+    });
+  return refusals;
+}
+function describeRefusals(refusals) {
+  return refusals.map((refusal2) => `outbound ${refusal2.kind}: ${refusal2.label}: ${refusal2.detail}`);
+}
+
+// src/verdict.ts
+var ADVERSARIAL_VERDICTS = ["WORTHY", "REJECT"];
+var FIELD_PREFIX = "VERDICT:";
+var FIELD_LINE = /^VERDICT:[ \t]+(\S+)[ \t]*$/;
+function fail2(reason) {
+  return { ok: false, verdict: null, reason };
+}
+function parseFinalVerdict(text5, allowed) {
+  if (allowed.length === 0)
+    return fail2("no verdict values are allowed, so no verdict can stand");
+  const lines = text5.split(/\r\n|\r|\n/);
+  let last = lines.length - 1;
+  while (last >= 0 && (lines[last] ?? "").trim() === "")
+    last -= 1;
+  if (last < 0)
+    return fail2("the transcript is empty; there is no final verdict field");
+  const candidates = [];
+  for (const [index, line] of lines.entries())
+    if (line.startsWith(FIELD_PREFIX))
+      candidates.push(index);
+  if (candidates.length === 0)
+    return fail2("there is no structured final verdict field (VERDICT: <value>)");
+  if (candidates.length > 1)
+    return fail2(`there are ${candidates.length} verdict fields; exactly one final verdict field is required`);
+  const at = candidates[0] ?? -1;
+  if (at !== last)
+    return fail2("the verdict field is not the final line; text after it makes the verdict ambiguous");
+  const matched = FIELD_LINE.exec(lines[at] ?? "");
+  if (matched === null)
+    return fail2("the verdict field is malformed; it must be exactly VERDICT: <value> with one value and nothing else");
+  const value = matched[1] ?? "";
+  const verdict = allowed.find((candidate) => candidate === value);
+  if (verdict === undefined)
+    return fail2(`the verdict value ${JSON.stringify(value)} is not one of the allowed verdicts`);
+  return { ok: true, verdict };
+}
+function parseAdversarialVerdict(text5) {
+  return parseFinalVerdict(text5, ADVERSARIAL_VERDICTS);
+}
+function failClosedAdversarialVerdict(text5) {
+  const parsed = parseAdversarialVerdict(text5);
+  return parsed.ok ? parsed.verdict : "REJECT";
+}
+
+// src/council/seat.ts
+var UNSPECIFIED = "unspecified";
+var UNVERIFIED = "unverified";
+function reason(cause) {
+  return (cause instanceof Error ? cause.message : String(cause)).slice(0, 500);
+}
+function killGroup(pid, signal = "SIGKILL") {
+  try {
+    process.kill(-pid, signal);
+  } catch {}
+}
+async function collectDetached(child, live, timeoutMs, what) {
+  live.add(child.pid);
+  const output = Promise.all([
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).arrayBuffer(),
+    child.exited
+  ]).then(([stdout, stderr, exitCode]) => ({ exitCode, stdout: Buffer.from(stdout), stderr: Buffer.from(stderr) }));
+  let timer;
+  const pending = [output];
+  if (timeoutMs !== undefined)
+    pending.push(new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        killGroup(child.pid);
+        reject(new Error(`${what} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    }));
+  try {
+    return await Promise.race(pending);
+  } finally {
+    clearTimeout(timer);
+    live.delete(child.pid);
+  }
+}
+async function launchSeat(seat2, payload, options, spawn2, approve) {
+  const attempts = [];
+  for (const launcher2 of seat2.chain) {
+    const attempt = { actor: launcher2.actor, model_requested: launcher2.requested ?? UNSPECIFIED };
+    attempts.push(attempt);
+    try {
+      const child = await spawn2(launcher2, payload);
+      if (child.exitCode !== 0)
+        throw new Error(`launcher exited ${child.exitCode}: ${child.stderr.toString().trim().slice(0, 300)}`);
+      try {
+        const value = JSON.parse(child.stdout.toString());
+        if (!isCouncilAnswer(value))
+          throw new Error("launcher returned an invalid answer");
+        if (!options.includes(value.choice))
+          throw new Error(`launcher chose ${value.choice}, which is not an option`);
+        return { ok: true, launcher: launcher2, answer: value, attempts };
+      } catch (cause) {
+        if (cause instanceof SyntaxError) {
+          const text5 = child.stdout.toString();
+          const verdict = failClosedAdversarialVerdict(text5);
+          if (verdict === "REJECT" && parseAdversarialVerdict(text5).ok && options.includes(verdict) && verdict !== approve)
+            return {
+              ok: true,
+              launcher: launcher2,
+              answer: { choice: verdict, rationale: "structured final verdict field" },
+              attempts
+            };
+        }
+        throw cause instanceof Error ? cause : new Error("launcher returned an invalid answer");
+      }
+    } catch (cause) {
+      attempt.error = reason(cause);
+    }
+  }
+  return { ok: false, attempts };
+}
+function chainFailures(seat2, attempts) {
+  return attempts.map((attempt) => `seat ${seat2} ${attempt.actor}: ${attempt.error ?? "no answer"}`);
+}
+
 // src/runner/lifecycle-verify.ts
+import { spawnSync as spawnSync11 } from "child_process";
+import { createHash as createHash19 } from "crypto";
+import { mkdirSync as mkdirSync29, mkdtempSync as mkdtempSync5, rmSync as rmSync18, writeFileSync as writeFileSync21 } from "fs";
+import { arch, platform, release } from "os";
+import { basename as basename26, join as join55 } from "path";
 init_hash();
 var ATTESTATION_SCHEMA = "runner-verifier-attestation";
 var ARTIFACT_ID3 = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -62395,7 +62442,7 @@ function fileDigest(flags, name) {
     return null;
   if (!existsSync57(path))
     throw new UsageError(`${name} ${path} does not exist`);
-  return sha2562(readFileSync53(path));
+  return sha256(readFileSync53(path));
 }
 function requireAgain(flags, name, held) {
   if (held !== null && flags.one.get(name) === undefined)
