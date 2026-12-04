@@ -204,7 +204,8 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
       check: receipt.check,
       supports: receipt.supports,
       state:
-        decision.inputs.admitted?.some(({ id, hash }) => id === ref.id && hash === ref.hash) === true
+        decision.inputs.admitted?.some(({ id: admittedId, hash }) => admittedId === ref.id && hash === ref.hash) ===
+        true
           ? "admitted"
           : "observed",
       status: receipt.status,

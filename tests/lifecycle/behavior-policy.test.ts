@@ -626,13 +626,16 @@ test.each([
         executions: [{ state: outcome === "passed" ? "admitted" : "observed", status: outcome }],
         criteria: [{ id: "AC-1", text: "The behavior is verified." }],
       });
-      expect(bundle.scenarios).toMatchObject([
-        {
-          id: expect.stringMatching(/^scenario-execution-receipt-/),
-          criteria: ["AC-1"],
-          steps: [{ execution: expect.stringMatching(/^execution-receipt-/) }],
-        },
-      ]);
+      const scenario =
+        Array.isArray(bundle.scenarios) && asJsonObject(bundle.scenarios[0]) ? bundle.scenarios[0] : undefined;
+      const execution =
+        Array.isArray(bundle.executions) && asJsonObject(bundle.executions[0]) ? bundle.executions[0] : undefined;
+      expect(textField(execution?.id)).toMatch(/^execution-receipt-/);
+      expect(scenario).toMatchObject({
+        id: `scenario-${textField(execution?.id)}`,
+        criteria: ["AC-1"],
+        steps: [{ execution: execution?.id }],
+      });
       expect(readFileSync(join(destination, "index.html"), "utf8")).toContain("Machine-readable evidence");
     }
     expect(ticket.id).toBe("structured-ticket");

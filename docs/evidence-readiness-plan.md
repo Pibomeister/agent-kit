@@ -28,7 +28,8 @@ checkout use `bun run ak lifecycle check` with those arguments. Open
 `index.html` or read `summary.md`. The normal ship exit status still applies to
 the exported decision. The package contains `evidence.json` and local native
 artifact downloads, each indexed by digest and byte size. Use a new destination
-for each export.
+for each export. An ignored or external destination keeps the export out of
+subsequent candidate snapshots.
 
 To execute the passing and blocked examples from this repository on a Unix
 host with Bun, Node and Git, run these commands from the repository root.
