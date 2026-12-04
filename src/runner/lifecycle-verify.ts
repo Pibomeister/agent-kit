@@ -7,14 +7,15 @@
  * configuration; the worker names only a configured check and a receipt id. The attestation is unsigned
  * JSON under the runner's state directory. This adds no key, secret or trust root. Structured obligations
  * require the gate to read the document from supervisor state and compare it to the frozen definition.
- * The command runs as the runner's own user, so this
- * separates context and lineage, not operating-system identity.
+ * Structured commands run in isolated exports. The supervisor calculates their verdicts outside
+ * that environment. Ordinary commands still run with the runner's OS identity.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { arch, platform, release } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { isolatedObservation, observationReport, type ObservationOracle } from "./observation-oracle.ts";
 
 import {
   defaultEvidenceDir,
@@ -39,6 +40,7 @@ export interface LifecycleCheck {
   supports: string[];
   timeout_ms?: number;
   required_results?: string[];
+  oracle?: ObservationOracle;
 }
 
 export interface LifecycleVerifyConfig {
@@ -182,7 +184,10 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   const check = a.config.checks[a.check];
   if (check === undefined || !Object.hasOwn(a.config.checks, a.check))
     throw new Error(`check ${a.check} is not in the runner's verification configuration`);
-  const dir = a.config.evidence_dir ?? defaultEvidenceDir(a.workerRoot);
+  const protectedDir = join(a.stateDir, "evidence");
+  const dir =
+    a.config.evidence_dir ??
+    (readRunRecord(protectedDir, a.runId) === undefined ? defaultEvidenceDir(a.workerRoot) : protectedDir);
   const run = readRunRecord(dir, a.runId);
   if (run === undefined) throw new Error(`run ${a.runId} has no task-bound run record in ${dir}`);
   const binding = lifecycleGate.openedBehaviorBinding(run, dir, a.workerRoot);
@@ -197,6 +202,34 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
       JSON.stringify(frozen?.supports) !== JSON.stringify(check.supports))
   )
     throw new Error("runner configuration does not match the frozen structured command");
+
+  const oracle = check.oracle;
+  if (!structured && (check.required_results !== undefined || oracle !== undefined))
+    throw new Error(
+      "structured result configuration requires a protected frozen check; candidate reports cannot attest outcomes",
+    );
+  const regression = definition?.regression;
+  const required = definition?.required_results;
+  if (structured) {
+    if (resolve(dir) !== resolve(a.stateDir, "evidence"))
+      throw new Error("structured verification requires the supervisor runner evidence directory");
+    if (
+      oracle?.version !== 2 ||
+      required === undefined ||
+      required.length !== Object.keys(oracle.expected).length ||
+      required.some((id) => !Object.hasOwn(oracle.expected, id))
+    )
+      throw new Error("structured verification requires a version-2 supervisor oracle matching the required results");
+    if (a.config.environment.secrets_policy !== "none")
+      throw new Error("isolated structured verification requires secrets_policy none");
+    if (!lifecycleGate.hasProtectedBehaviorSource(run, dir, a.workerRoot))
+      throw new Error("structured verification requires runner-grants, trusted-evidence and independent-context");
+    if (
+      regression !== undefined &&
+      (oracle.baseline === undefined || oracle.baseline === oracle.expected[regression.reproduction])
+    )
+      throw new Error("the supervisor oracle must specify a distinct observed baseline reproduction value");
+  }
 
   const before = takeSnapshot(a.workerRoot);
   if (!isSnapshot(before)) throw new Error(before);
@@ -222,28 +255,39 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
     );
   const excluded = [...new Set([...a.config.excluded_lineage, ...buildSeats])];
 
-  const work = join(a.stateDir, "lifecycle-verify", a.runId, receiptId);
-  rmSync(work, { recursive: true, force: true });
-  mkdirSync(work, { recursive: true, mode: 0o700 });
+  const parent = join(a.stateDir, "lifecycle-verify");
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const work = structured ? mkdtempSync(join(parent, "receipt-")) : join(parent, a.runId, receiptId);
+  if (!structured) mkdirSync(work, { recursive: true, mode: 0o700 });
   const { argv, timeout_ms: timeoutMs = DEFAULT_TIMEOUT_MS } = check;
-  async function executeRevision(revision: string) {
+  async function executeRevision(revision: string, baseline = false) {
     const tree = exportRevision(a.stateDir, a.workerRoot, revision);
     const startedAt = now();
     try {
-      const result = await a.spawn(argv, tree, childEnvironment(a.env), timeoutMs);
-      return { result, startedAt, finishedAt: now() };
+      if (!structured || oracle === undefined) {
+        const result = await a.spawn(argv, tree, childEnvironment(a.env), timeoutMs);
+        return { result, observation: undefined, startedAt, finishedAt: now() };
+      }
+      rmSync(join(tree, ".git"), { recursive: true, force: true });
+      const observation = await isolatedObservation(a, argv, tree, timeoutMs);
+      const stdout = observationReport(
+        observation.stdout,
+        observation.exitCode,
+        oracle,
+        baseline ? regression?.reproduction : undefined,
+      );
+      return { result: { ...observation, stdout }, observation, startedAt, finishedAt: now() };
     } finally {
       rmSync(join(tree, ".."), { recursive: true, force: true });
     }
   }
-  const regression = definition?.regression;
-  const baseline = regression === undefined ? undefined : await executeRevision(regression.baseline);
-  const { result, startedAt, finishedAt } = await executeRevision(before.revision);
+  const baseline = regression === undefined ? undefined : await executeRevision(regression.baseline, true);
+  const { result, observation, startedAt, finishedAt } = await executeRevision(before.revision);
   const after = takeSnapshot(a.workerRoot);
   if (!isSnapshot(after) || after.revision !== before.revision || after.diff_hash !== before.diff_hash)
     throw new Error("the worker checkout moved while the runner verified it; nothing was recorded");
 
-  const output = Buffer.concat([result.stdout, result.stderr]);
+  const output = Buffer.concat([observation?.stdout ?? result.stdout, result.stderr]);
   const outputDigest = sha256(output);
   writeFileSync(join(work, "output.log"), output, { mode: 0o600 });
   const outcome =
@@ -255,7 +299,7 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   if (check.required_results !== undefined) writeFileSync(join(work, "result.json"), result.stdout, { mode: 0o600 });
   const baselineArtifacts: { path: string; digest: string; kind: string }[] = [];
   if (baseline !== undefined) {
-    const raw = Buffer.concat([baseline.result.stdout, baseline.result.stderr]);
+    const raw = Buffer.concat([baseline.observation?.stdout ?? baseline.result.stdout, baseline.result.stderr]);
     writeFileSync(join(work, "baseline-output.log"), raw, { mode: 0o600 });
     writeFileSync(join(work, "baseline-result.json"), baseline.result.stdout, { mode: 0o600 });
     baselineArtifacts.push(
@@ -267,7 +311,9 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
 
   const attestation = {
     schema: ATTESTATION_SCHEMA,
-    schema_version: 1,
+    schema_version: structured ? 2 : 1,
+    provenance: structured ? "supervisor-oracle-bubblewrap-v2" : undefined,
+    oracle_hash: structured && oracle !== undefined ? artifactHash(oracle) : undefined,
     id: attestationId,
     run_id: a.runId,
     receipt_id: receiptId,
@@ -304,7 +350,9 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
         finished_at: baseline.finishedAt.toISOString(),
         exit_status: baseline.result.exitCode,
         report_digest: sha256(baseline.result.stdout),
-        output_digest: sha256(Buffer.concat([baseline.result.stdout, baseline.result.stderr])),
+        output_digest: sha256(
+          Buffer.concat([baseline.observation?.stdout ?? baseline.result.stdout, baseline.result.stderr]),
+        ),
         outcome: structuredOutcome(
           baseline.result.stdout,
           baseline.result.exitCode,
@@ -375,6 +423,13 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   const current = readRunRecord(dir, a.runId);
   if (current === undefined) throw new Error(`run ${a.runId} has no task-bound run record in ${dir}`);
   refuseUnrecordable(current, a.runId, structured);
+  if (
+    structured &&
+    (current.policy?.name !== run.policy?.name ||
+      current.ticket.hash !== run.ticket.hash ||
+      lifecycleGate.openedBehaviorBinding(current, dir, a.workerRoot)?.binding_hash !== binding?.binding_hash)
+  )
+    throw new Error("the structured verification run changed before receipt recording");
   const previous = readRecords(dir, a.runId, "verify").find(
     (record) => record.snapshot.revision === before.revision && record.snapshot.diff_hash === before.diff_hash,
   );
@@ -385,6 +440,7 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
     project: a.workerRoot,
     receipts: [receiptPath],
     policy: current.policy,
+    observationOnly: binding?.mode === "shadow" && structured,
     implementer: previous?.implementer,
   });
   if (!recorded.ok) throw new Error(`lifecycle verify gate refused the runner receipt: ${recorded.reason}`);

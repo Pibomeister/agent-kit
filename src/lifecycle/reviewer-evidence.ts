@@ -18,7 +18,14 @@ interface ReviewArtifact {
   unavailable?: string;
 }
 
+interface BaselineObservation {
+  revision: string;
+  status: string;
+  exit_status: number;
+  reason?: string;
+}
 interface ReviewExecution {
+  baseline?: BaselineObservation;
   id: string;
   receipt: string;
   check?: string;
@@ -40,6 +47,9 @@ interface ReviewSummary {
   executions: ReviewExecution[];
   artifacts: ReviewArtifact[];
   limitations: string[];
+  policy_binding?: string;
+  obligations?: ReviewerContext["obligations"];
+  observations?: ReviewerContext["observations"];
   review_ledger?: { closures: { finding: string; basis: NonNullable<Row["closure_basis"]> }[] };
   formal_pilot?: { completed: boolean; scope: string; implementation_matches?: boolean };
   evidence_changes?: {
@@ -97,9 +107,36 @@ export function renderReviewerEvidence(bundle: ReviewSummary) {
           entry.exit_status === undefined ? undefined : `exit ${entry.exit_status}`,
           entry.provenance,
           entry.reason,
+          entry.baseline === undefined
+            ? undefined
+            : `observed baseline ${entry.baseline.revision}: ${entry.baseline.status} (exit ${entry.baseline.exit_status})${entry.baseline.reason === undefined ? "" : ` - ${entry.baseline.reason}`}`,
         ]
           .filter(Boolean)
           .join(" — "),
+      ),
+    },
+    {
+      heading: "Frozen obligations",
+      lines: (bundle.obligations ?? []).map(({ id, criteria, definition, required_results, regression }) =>
+        [
+          id,
+          criteria.join(", "),
+          definition,
+          bundle.policy_binding,
+          required_results.join(", "),
+          regression === undefined
+            ? undefined
+            : `baseline ${regression.baseline}, candidate ${bundle.source?.revision}; expected baseline failure ${regression.reproduction}`,
+        ]
+          .filter(Boolean)
+          .join(" — "),
+      ),
+    },
+    {
+      heading: "Observe mode",
+      lines: (bundle.observations ?? []).map(
+        ({ check, receipt, refusal }) =>
+          `${check}${receipt === undefined ? "" : ` (${receipt})`} — ${refusal ?? "would admit"}`,
       ),
     },
     { heading: "Limitations", lines: bundle.limitations },
@@ -163,6 +200,7 @@ export function renderReviewerEvidence(bundle: ReviewSummary) {
 }
 
 interface ReceiptObservation {
+  baseline?: BaselineObservation;
   check?: string;
   supports: string[];
   status?: string;
@@ -186,6 +224,7 @@ export interface ReviewerContext {
     required_results: string[];
     regression?: { baseline: string; reproduction: string; setup: string; neighbor: string };
   }[];
+  observations?: { check: string; receipt?: string; refusal?: string }[];
   staleAttempts?: { revision: string; diff_hash: string; receipts: ArtifactRef[] }[];
 }
 
@@ -283,11 +322,14 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
       exit_status: receipt.exit_status,
       reason: receipt.reason,
       provenance: receipt.provenance,
+      baseline: receipt.baseline,
       artifacts: executionArtifacts,
     });
   }
   const limitations = [
     "Lifecycle attestations depend on supervisor control of runner state. Content hashes identify bytes.",
+    "The isolated command supplies measured output. Supervisor comparisons cover the selected scenarios and inputs.",
+    "Observe mode reports structured outcomes without using them toward ship eligibility.",
     "This bundle describes the local ship decision. Deployment, publication and uncaptured artifacts are unavailable.",
   ];
   let formalPilot: (NonNullable<ReviewSummary["formal_pilot"]> & { artifact: string }) | undefined;
@@ -340,6 +382,7 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
     },
     policy_binding: input.policyBinding,
     obligations: input.obligations ?? [],
+    observations: input.observations ?? [],
     evidence_changes: {
       stale_attempts: input.staleAttempts ?? [],
       refused_references: decision.reasons.flatMap(({ evidence, code, detail }) =>
@@ -361,7 +404,7 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
     outcome: decision.outcome,
     reasons: decision.reasons,
     criteria: input.criteria,
-    scenarios: executions.map(({ id, check, state, supports, artifacts: references }) => {
+    scenarios: executions.map(({ id, check, state, supports, baseline: observedBaseline, artifacts: references }) => {
       const pair = input.obligations?.find((obligation) => obligation.id === check)?.regression;
       const baseline = references.filter((ref) => ref.startsWith("baseline-"));
       return {
@@ -373,7 +416,13 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
           pair === undefined
             ? [{ execution: id, artifacts: references }]
             : [
-                { execution: id, role: "baseline", revision: pair.baseline, artifacts: baseline },
+                {
+                  execution: id,
+                  role: "baseline",
+                  revision: observedBaseline?.revision,
+                  expected_revision: pair.baseline,
+                  artifacts: baseline,
+                },
                 {
                   execution: id,
                   role: "candidate",

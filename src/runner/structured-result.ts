@@ -43,8 +43,8 @@ export function structuredOutcome(
     if (outcomes.has(item.id)) return { status: "inconclusive", reason: "duplicate named outcome" };
     outcomes.set(item.id, item.status);
   }
-  if (required.some((id) => id !== expectedFailure && outcomes.get(id) === "failed"))
-    return { status: "failed", reason: "a required named outcome reports failure" };
+  const failure = required.find((id) => id !== expectedFailure && outcomes.get(id) === "failed");
+  if (failure !== undefined) return { status: "failed", reason: `required outcome ${failure} reports failure` };
   if (
     expectedFailure !== undefined &&
     (!required.includes(expectedFailure) || outcomes.get(expectedFailure) !== "failed")

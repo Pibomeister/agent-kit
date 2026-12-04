@@ -190,7 +190,7 @@ With `{"lifecycle":{...}}` as the private verification config, `--run-id` is an 
 The config names `verifier_seat`, `implementer_seat`, `excluded_lineage` (which must include the
 implementer seat), `environment` (`id`, and `secrets_policy` `none` or `test-only`), and `checks`, a map
 from check id to `{"argv":[...],"supports":["AC-1"],"timeout_ms":1800000}`. `evidence_dir` defaults to
-the worker's lifecycle evidence store and `project` to `{"id":"<worker directory name>"}`. `serve`
+the runner evidence store when it contains the opened run, otherwise the worker's lifecycle evidence store, and `project` to `{"id":"<worker directory name>"}`. `serve`
 refuses a verifier seat equal to the implementer seat or inside the excluded lineage. Ordinary
 verification needs no charter. Structured enforcement uses the protected Runner's frozen ticket
 and its state directory's `evidence/` store.
@@ -208,13 +208,14 @@ each call the runner:
    variables removed. The clone holds tracked files only: no ignored files such as `node_modules`
    and no submodule contents, so a check that needs installed dependencies installs them in its argv;
 3. refuses when the worker tree moved during the run. A check that times out records nothing;
-4. stores the output under `<state-dir>/lifecycle-verify/<run>/<receipt>/` and a
+4. stores the output under `<state-dir>/lifecycle-verify/` and a
    `runner-verifier-attestation` JSON document under `<state-dir>/attestations/`. The document names the
    seats, the excluded lineage, the argv, the exit status, the output digest, the revision and diff hash,
    the environment id, plus the host's platform, arch and release;
 5. records a receipt with `created_by.role` `verifier`, `isolation` `runner-attested` and the
    attestation's id and hash on the run's verify gate. A check with `required_results` derives its
-   disposition from its structured report and raw exit. It checks
+   disposition using the supervisor's version-2 oracle. The isolated command emits string
+   observations and the supervisor calculates the verdict. It checks
    again that the run is still open, then records through the same gate function `ak lifecycle record
    --gate verify` uses, without that command's lane lock.
 
@@ -222,7 +223,8 @@ The reply names the receipt, the attestation path and hash, the exit status and 
 receipt that reuses an earlier receipt's id replaces it on the verify marker, unless the earlier one is
 a failure recorded at the same snapshot. The attestation adds no
 key or secret. An enforcing structured obligation checks the attestation and report bytes against
-the frozen policy, check definition, and current subject. Runner readiness, ship, and delivery
-recheck the same obligation. The command runs under the runner's
-OS identity, so the same-user limits in [§9](CONTRACT.md#9-local-service-under-firstmate) apply. The
-evidence store also stays worker-writable on a same-user install.
+the frozen policy, check definition, and current subject. Runner readiness, ship, and delivery recheck the same obligation. Structured commands require
+Linux, Bubblewrap and supervisor-owned private state. Hosts with unrestricted workers sharing
+the runner OS identity cannot provide the required trusted boundary. Ordinary verifier commands
+continue to run under the runner's identity. The configuration, observe mode and migration
+procedure are in the source repository at `docs/evidence-readiness-plan.md`.

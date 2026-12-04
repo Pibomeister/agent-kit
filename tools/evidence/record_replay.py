@@ -51,6 +51,7 @@ def main():
         "tools/evidence/record_replay.py",
         "src/runner/core.ts",
         "tools/evidence/admission_pilot.sh",
+        "src/runner/observation-oracle.ts",
     ]
     data["implementation_replay"] = {
         "completed": True,
@@ -78,6 +79,26 @@ def main():
             "exit_zero_control": score(rows, "exit_zero_control"),
             "production_treatment": score(rows, "ship_allowed"),
         },
+    }
+    ground_truth = {"paired-pass": True, "paired-setup-fail": False}
+    matched = [
+        {
+            "fixture": name,
+            "model_allows": expected,
+            "legacy_ship": observed[f"observe-{name}"]["ship_allowed"],
+            "observe_eligible": observed[f"observe-{name}"]["observed_eligible"],
+            "enforce_ship": observed[name]["ship_allowed"],
+            "observe_ms": observed[f"observe-{name}"]["elapsed_ms"],
+            "enforce_ms": observed[name]["elapsed_ms"],
+        }
+        for name, expected in ground_truth.items()
+    ]
+    data["observe_evaluation"] = {
+        "scope": "Two deterministic paired fixtures with predeclared expected behavior. Timings cover fixture verification and record handling.",
+        "runs": matched,
+        "legacy": score(matched, "legacy_ship"),
+        "observe": score(matched, "observe_eligible"),
+        "enforce": score(matched, "enforce_ship"),
     }
     (directory / "proof.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return 0 if data["completed"] and data["implementation_replay"]["matches_model"] else 1

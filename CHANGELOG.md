@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Protected structured verification uses a supervisor oracle and Linux Bubblewrap.
+Shadow runs retain would-be decisions alongside ordinary lifecycle evidence.
+Existing structured attestations require replay with the version-2 oracle.
+
 ## 0.1.114
 
 The semantic-lint Stop hook is opt-in. It no longer POSTs changed files just because

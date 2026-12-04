@@ -1138,10 +1138,10 @@ function policyShadowRetain(run: RunRecord, evidenceDir: string, project?: strin
 
 export function openedBehaviorBinding(run: RunRecord, dir: string, project: string): BehaviorBinding | undefined {
   const classified = classifyOpenedRun(run, creationTicketForRun(dir, run), dir, project);
-  return classified.kind === "bound" && classified.binding.mode === "on" ? classified.binding : undefined;
+  return classified.kind === "bound" ? classified.binding : undefined;
 }
 
-function hasProtectedBehaviorSource(run: RunRecord, dir: string, project: string): boolean {
+export function hasProtectedBehaviorSource(run: RunRecord, dir: string, project: string): boolean {
   return (
     loadRunnerBinding(join(dirname(dir), `${run.run_id}.json`), run.run_id, project) !== undefined ||
     validatedBoundParent(run, dir, project)
@@ -1381,10 +1381,14 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
   });
   if (!boundPolicy.ok) return { ok: false, reason: boundPolicy.reason };
   const parent = bound === undefined ? undefined : loadProtectedParentRun(bound.binding_run_id, a.dir, a.project);
-  if (
-    (boundPolicy.binding.mode === "on" && boundPolicy.binding.required_checks.length > 0) ||
-    (parent !== undefined && parent.mode === "on" && parent.required_checks.length > 0)
-  )
+  const monitored = boundPolicy.binding.required_checks.length > 0 || (parent?.required_checks.length ?? 0) > 0;
+  const protectedChild =
+    parent !== undefined &&
+    parent.ticket_hash === ticketHash &&
+    parent.required_checks.every((check) => check.structured_command !== undefined) &&
+    canonicalJson(parent.required_checks) === canonicalJson(boundPolicy.binding.required_checks) &&
+    parent.mode === boundPolicy.binding.mode;
+  if (monitored && !protectedChild)
     return {
       ok: false,
       reason:
@@ -1444,6 +1448,7 @@ export interface RecordArgs {
   now?: () => Date;
   /** Shadow-policy collection only. Ordinary receipts keep existing admission. */
   retainOnly?: boolean;
+  observationOnly?: boolean;
 }
 
 /** Runs an evidence command in the project and returns its entry, or why the tree it ran in moved. */
@@ -1576,13 +1581,14 @@ export function recordGate(
     const shadowArtifact =
       shadowMark !== undefined && shadowMark.mode === "shadow" && shadowMark.gate_eligible === false;
     const retainOnly =
-      a.retainOnly === true &&
+      (a.retainOnly === true || a.observationOnly === true) &&
       openedRun !== undefined &&
       policyShadowRetain(openedRun, a.dir, a.project) &&
-      shadowArtifact;
+      (shadowArtifact || a.observationOnly === true);
     if (retainOnly) {
       retained.push({ id: receipt.id, schema: "verification", hash: storedHash });
-      skipped.push(`receipt ${receipt.id} is a shadow behavior artifact; retained and not gate evidence`);
+      if (a.observationOnly !== true)
+        skipped.push(`receipt ${receipt.id} is a shadow behavior artifact; retained and not gate evidence`);
       continue;
     }
     refs.push({ id: receipt.id, schema: "verification", hash: storedHash });
@@ -1599,12 +1605,16 @@ export function recordGate(
     ...(strengthenedVerify ? { evidence: refs } : {}),
   };
   if (a.verdict !== undefined) record.verdict = a.verdict;
-  if (retained.length > 0) record.retained = retained;
   // One file per gate and snapshot: re-recording the same state is idempotent, and a fix cycle adds a
   // record rather than replacing the one before it.
   const name = `${snapshot.revision}-${snapshot.diff_hash.replace(/^sha256:/, "").slice(0, 16)}.json`;
   const path = join(a.dir, safeRunId(a.run), a.gate, name);
   const previous = readObject(path) as Partial<GateRecord> | undefined;
+  const retainedRefs = [...(Array.isArray(previous?.retained) ? previous.retained : []), ...retained];
+  if (retainedRefs.length > 0)
+    record.retained = retainedRefs.filter(
+      (ref, index) => retainedRefs.findIndex((prior) => prior.id === ref.id && prior.hash === ref.hash) === index,
+    );
   if (previous !== undefined && previous.run_id !== a.run)
     return refuse(`${a.gate} at this snapshot was recorded for run ${String(previous.run_id)}, not ${a.run}`);
   const recordedClass = a.delegationClass ?? DELEGATION_CLASSES.find((known) => known === previous?.class);
@@ -1938,20 +1948,36 @@ function runnerReceiptAttestation(a: CheckArgs, receipt: NonNullable<ReturnType<
   return { observed, digest: ref.hash, bytes: attestation.bytes };
 }
 
-function structuredReceiptPasses(
+function structuredReceiptRefusal(
   a: CheckArgs,
   run: RunRecord,
   binding: BehaviorBinding,
   check: FrozenBehaviorCheck,
   head: Snapshot,
   receipt: NonNullable<ReturnType<typeof object>>,
-): boolean {
+): string | undefined {
   const definition = check.structured_command;
-  if (definition === undefined || receipt.kind !== "command" || receipt.status !== "passed") return false;
+  if (definition === undefined || receipt.kind !== "command") return "receipt is not a frozen structured command";
   const attestation = runnerReceiptAttestation(a, receipt);
-  if (attestation === undefined) return false;
+  if (attestation === undefined) return "supervisor attestation is absent or does not match the receipt";
   const { observed } = attestation;
+  const state = statSync(dirname(a.dir), { throwIfNoEntry: false });
+  if (
+    process.platform !== "linux" ||
+    state?.uid !== process.getuid?.() ||
+    state === undefined ||
+    (state.mode & 0o077) !== 0
+  )
+    return "isolated evidence requires a Linux supervisor-owned private runner state";
+  if (
+    observed.schema_version !== 2 ||
+    observed.provenance !== "supervisor-oracle-bubblewrap-v2" ||
+    !hashHex(String(observed.oracle_hash))
+  )
+    return "provenance lacks an isolated version-2 supervisor oracle; replay the check";
   const report = object(observed.structured_result);
+  if (receipt.status !== "passed")
+    return `candidate ${String(receipt.status)}: ${nonempty(report?.reason) ? report.reason : `process exit ${String(receipt.exit_status)}`}`;
   if (
     observed.check !== check.id ||
     observed.output_digest !== receipt.output_digest ||
@@ -1970,17 +1996,17 @@ function structuredReceiptPasses(
     canonicalJson(report.required) !== canonicalJson(definition.required_results) ||
     !nonempty(report.digest)
   )
-    return false;
+    return "attestation does not match the frozen check, policy, head, or candidate receipt";
   const resultPath = artifactPath(a.dir, a.run, report.digest);
-  if (resultPath === undefined || !existsSync(resultPath)) return false;
+  if (resultPath === undefined || !existsSync(resultPath)) return "candidate verdict artifact is missing";
   const bytes = readFileSync(resultPath);
   if (
     sha256Digest(bytes) !== report.digest ||
     structuredOutcome(bytes, 0, definition.required_results).status !== "passed"
   )
-    return false;
+    return "candidate verdict artifact is changed or does not pass";
   const pair = definition.regression;
-  if (pair === undefined) return true;
+  if (pair === undefined) return undefined;
   const runtime = outsideRepo(a.project, definition.argv[0] ?? "", "regression runtime");
   const baseline = object(observed.regression_baseline);
   if (
@@ -1988,25 +2014,27 @@ function structuredReceiptPasses(
     baseline?.revision !== pair.baseline ||
     pair.baseline === head.revision ||
     !isAncestor(a.project, pair.baseline, head.revision) ||
-    baseline.exit_status !== 0 ||
-    object(baseline.outcome)?.status !== "passed" ||
-    !nonempty(baseline.report_digest) ||
-    !nonempty(baseline.output_digest)
+    (pair.baseline !== run.base && !isAncestor(a.project, pair.baseline, run.base))
   )
-    return false;
+    return "baseline revision does not match the frozen ancestor of the run base";
+  if (baseline.exit_status !== 0) return `baseline process exited ${String(baseline.exit_status)}`;
+  const verdict = object(baseline.outcome);
+  if (verdict?.status !== "passed")
+    return `baseline ${String(verdict?.status)}: ${nonempty(verdict?.reason) ? verdict.reason : "expected reproduction was not established"}`;
+  if (!nonempty(baseline.report_digest) || !nonempty(baseline.output_digest)) return "baseline artifacts are missing";
   const artifacts = Array.isArray(receipt.artifacts) ? receipt.artifacts.map(object) : [];
   if (
     !artifacts.some((item) => item?.path === "baseline-result.json" && item.digest === baseline.report_digest) ||
     !artifacts.some((item) => item?.path === "baseline-output.log" && item.digest === baseline.output_digest)
   )
-    return false;
+    return "baseline artifacts do not match the receipt";
   const baselinePath = artifactPath(a.dir, a.run, baseline.report_digest);
-  if (baselinePath === undefined || !existsSync(baselinePath)) return false;
+  if (baselinePath === undefined || !existsSync(baselinePath)) return "baseline verdict artifact is missing";
   const baselineBytes = readFileSync(baselinePath);
-  return (
-    sha256Digest(baselineBytes) === baseline.report_digest &&
+  return sha256Digest(baselineBytes) === baseline.report_digest &&
     structuredOutcome(baselineBytes, 0, definition.required_results, pair.reproduction).status === "passed"
-  );
+    ? undefined
+    : "baseline verdict artifact is changed or does not establish the expected reproduction";
 }
 
 function evaluateEvidence(
@@ -2120,6 +2148,12 @@ function evaluateEvidence(
         all.findIndex((candidate) => candidate.id === ref.id && candidate.hash === ref.hash) === index,
     );
   const reasons: DecisionReason[] = [];
+  const observations: NonNullable<ReviewerContext["observations"]> = [];
+  const observedChecks = new Set(
+    classified.kind === "bound" && classified.binding.mode === "shadow"
+      ? classified.binding.required_checks.map((check) => check.id)
+      : [],
+  );
   const passed = new Set<string>();
   const failed = new Set<string>();
   const validReceipts: {
@@ -2369,30 +2403,22 @@ function evaluateEvidence(
     const binding = classified.binding;
     const structuredChecks = binding.required_checks.filter((check) => check.structured_command !== undefined);
     for (const check of structuredChecks) {
-      const matches = validReceipts
-        .values()
-        .filter(
-          ({ ref, receipt }) =>
-            buildSeats.size > 0 &&
-            !superseded.has(ref) &&
-            receipt.check === check.id &&
-            buildSeats.has(String(object(receipt.verifier_seat)?.implementer_seat)) &&
-            structuredReceiptPasses(a, run, binding, check, head, receipt),
-        )
-        .map(({ ref }) => ref)
-        .toArray();
-      for (const { ref, receipt } of validReceipts) {
-        if (receipt.check !== check.id || matches.includes(ref)) continue;
+      const attempts = validReceipts.filter(({ ref, receipt }) => !superseded.has(ref) && receipt.check === check.id);
+      const results = attempts.map(({ ref, receipt }) => ({
+        ref,
+        refusal: buildSeats.has(String(object(receipt.verifier_seat)?.implementer_seat))
+          ? structuredReceiptRefusal(a, run, binding, check, head, receipt)
+          : "receipt does not name the recorded implementer seat",
+      }));
+      for (const { ref, refusal } of results) {
+        if (refusal === undefined) continue;
         const at = admitted.indexOf(ref);
         if (at >= 0) admitted.splice(at, 1);
       }
-      if (matches.length === 0)
+      if (!results.some(({ refusal }) => refusal === undefined))
         reasons.push({
           code: "structured-obligation",
-          detail:
-            check.structured_command?.regression === undefined
-              ? `check ${check.id} has no admitted structured result for ${check.supports.join(", ")}`
-              : `check ${check.id} has no admitted paired regression witness for ${check.supports.join(", ")}`,
+          detail: `check ${check.id} (${check.supports.join(", ")}): ${results.map(({ ref, refusal }) => `${ref.id}: ${refusal}`).join("; ") || "no current verification receipt"}`,
         });
     }
   }
@@ -2424,7 +2450,29 @@ function evaluateEvidence(
       reasons.push({ code: "uncovered", detail: `${criterion} has no passed evidence at this head`, criterion });
   }
   const binding = classified.kind === "bound" ? classified.binding : undefined;
+  const observationRefs: ArtifactRef[] = [];
+  if (classified.kind === "bound" && classified.binding.mode === "shadow") {
+    const shadowBinding = classified.binding;
+    for (const ref of current.flatMap((record) => (Array.isArray(record.retained) ? record.retained : []))) {
+      const receipt = storedReceipt(a.dir, a.run, ref);
+      const check = shadowBinding.required_checks.find(({ id }) => id === receipt?.check);
+      if (receipt === undefined || check === undefined) continue;
+      if (!observedChecks.has(check.id)) continue;
+      observationRefs.push(ref);
+      observations.push({
+        check: check.id,
+        receipt: ref.id,
+        refusal: !boundTo(receipt, head)
+          ? "observation is for a different snapshot"
+          : structuredReceiptRefusal(a, run, shadowBinding, check, head, receipt),
+      });
+    }
+  }
+  for (const check of observedChecks)
+    if (!observations.some((attempt) => attempt.check === check))
+      observations.push({ check, refusal: "no current supervisor observation" });
   const reviewerContext: ReviewerContext = {
+    observations,
     criteria: criterionRecords.map(({ id, text }) => ({ id, text })),
     ticket: run.ticket,
     baseline: run.base,
@@ -2449,7 +2497,13 @@ function evaluateEvidence(
       ];
     }),
   };
-  return { outcome: reasons.length === 0 ? "allowed" : "refused", reasons, refs, admitted, reviewerContext };
+  return {
+    outcome: reasons.length === 0 ? "allowed" : "refused",
+    reasons,
+    refs: [...refs, ...observationRefs],
+    admitted,
+    reviewerContext,
+  };
 }
 
 /** The record a gate is current through: one at the head, else for a gate judged once the latest on the branch line. */
@@ -2641,13 +2695,28 @@ function exportReviewerEvidence(
       const disagreement = object(receipt.exit_disagreement)?.output_reports;
       const exitStatus = receipt.exit_status;
       const attestation = runnerReceiptAttestation(a, receipt);
+      const baseline = object(attestation?.observed.regression_baseline);
+      const baselineOutcome = object(baseline?.outcome);
       return {
+        baseline:
+          nonempty(baseline?.revision) && nonempty(baselineOutcome?.status)
+            ? {
+                revision: baseline.revision,
+                status: baselineOutcome.status,
+                exit_status: Number(baseline.exit_status),
+                reason: nonempty(baselineOutcome.reason) ? baselineOutcome.reason : undefined,
+              }
+            : undefined,
         check: nonempty(receipt.check) ? receipt.check : undefined,
         supports: strings(receipt.supports) ?? [],
         status: nonempty(receipt.status) ? receipt.status : undefined,
         exit_status: Number.isInteger(exitStatus) ? Number(exitStatus) : undefined,
         reason: nonempty(receipt.reason) ? receipt.reason : nonempty(disagreement) ? disagreement : undefined,
-        provenance: nonempty(provenance) ? provenance : "unspecified",
+        provenance: nonempty(attestation?.observed.provenance)
+          ? attestation.observed.provenance
+          : nonempty(provenance)
+            ? provenance
+            : "unspecified",
         subject,
         artifacts,
         attestation,

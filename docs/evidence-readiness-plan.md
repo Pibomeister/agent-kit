@@ -3,31 +3,83 @@
 PR #309 adds the pack-test required-checks-ran constraint. Runtime admission
 can consume that constraint after it lands. This branch leaves the pack untouched.
 
-The structured command slice opts in on a protected, behavior-enabled ticket
-through `verification[].behavior.structured_command`. Set `argv` and
-`required_results` there and use the same values in the supervisor runner
-configuration. The check must be an implementation-layer command and name
-accepted criteria. The existing lifecycle ship predicate requires a current
-admitted verification receipt for it. Unattended runs also retain their existing
-phase command requirements. A passing phase command alone cannot discharge the
-structured obligation.
+## Protected verification
 
-For protected Runner delivery, set the lifecycle verification config's
-`evidence_dir` to the runner state directory's `evidence/` child. Run the
-configured verification before recording readiness. The Runner rechecks these
-receipts at readiness, ship, and delivery even if a separate Runner evidence
-item says the command finished. Firstmate-bound structured runs also check
-receipts at lifecycle preflight. Use the registered run and evidence directory
-for checks and exports. A standalone legacy marker in a different directory
-has no authority over the protected run.
+The ticket freezes the check ID, command, named results, criteria and optional
+regression baseline. The supervisor keeps the verifier configuration outside
+the checkout, sets `environment.secrets_policy` to `none`, and provides an
+`oracle` for each check. The oracle's version, expected strings and known
+baseline value are independent of the candidate export.
 
-Admission checks the frozen policy and check digests, run and receipt identities,
-candidate snapshot, opened-run baseline, and the runner's recorded execution.
-It recomputes the disposition using the stored native report. Attestations are
-read from the supervisor runner state next to the lifecycle evidence store.
-This provides the existing runner's filesystem and seat-lineage guarantees.
-Deployments whose candidate process can write that state need stronger isolation
-before they can treat those attestations as authenticated provenance.
+```json
+{
+  "version": 2,
+  "expected": {"setup": "ready", "reproduction": "2", "neighbor": "5"},
+  "baseline": "1"
+}
+```
+
+The frozen argv and results must match the supervisor's configuration. The
+command emits a JSON object with string observations keyed by the required
+result IDs. For a pair, the baseline must produce the configured baseline
+reproduction value and both other expectations. A missing value, unexpected
+baseline value, malformed output or failed setup cannot establish a baseline
+reproduction. The candidate must produce every expected value.
+
+The Runner independently compares observations and writes the verdicts and
+attestation. Candidate stdout contains measured values. A candidate can still
+special-case the selected inputs, so the supervisor must choose checks that
+measure useful behavior. The tested setup uses Linux with user namespaces and a
+root-owned, non-setuid `/usr/bin/bwrap`. A probe checks the required isolation
+flags. The export and runtime are read-only, the network and process namespaces
+are isolated, and the process receives no runner credentials or state mounts.
+Checks that need dependencies or other services are outside this executor.
+The host must also keep the state and runner configuration outside the reach of
+any worker process running outside the sandbox. A charter's existing
+`trusted-evidence` capability records that supervisor obligation. A host
+running an unrestricted worker with the supervisor's OS identity cannot
+provide it. The Linux supervisor account owns the runner state with mode 0700.
+
+The structured run uses the runner state directory's `evidence/` child. An
+unattended supervisor opens the lifecycle child with `ak lifecycle open
+--binding <registered-firstmate-binding> --ticket <accepted-ticket> --dir
+<runner-state>/evidence`. The ticket must match the protected parent's freeze.
+The open records the resolved unattended policy and supervisor declaration.
+Record the existing phase commands, including verify, then execute
+`ak runner run-verify --run <child> --check <check>` against a lifecycle verifier
+endpoint scoped to the child. Check readiness and run
+`ak lifecycle record --gate ship-preflight` from the supervisor environment.
+The verifier receipt supplements the existing phase command and seat evidence.
+Runner-driven readiness, ship and delivery also check the same structured
+predicate.
+
+### Local rollout and rollback
+
+1. Leave installed bundles, default policy and active evidence stores in their
+   current locations. Keep a read-only snapshot of the original runner config
+   and state. Build the candidate into a separate local worktree and run it
+   with a new private state directory and socket. Use disposable tasks.
+2. In a supervisor-controlled project record, set `review.behavior` to
+   `shadow` and open new protected runs. For structured checks the existing
+   shadow policy freezes obligations and retains observations separately from
+   gate evidence. Keep recording ordinary verification evidence. Compare
+   `observations` and phase results in the reviewer bundle against independent
+   expected outcomes, including refusals and missing evidence.
+3. After independent review and explicit rollout approval, use
+   `review.behavior: on` on newly opened runs. A policy change does not
+   reclassify existing runs. On an existing compatible enforcing run, keep
+   its frozen ticket, configure the version-2 oracle, and replay verification
+   at the current clean revision. Version-1 attestations remain historical
+   evidence and cannot authorize a structured check. Reopen runs whose
+   existing lifecycle policy or frozen command needs to change. Preserve
+   completed evidence for audit.
+4. To roll back, stop the experimental endpoint and return to the saved
+   bundle, config and original store. Preserve the experimental store
+   separately. The older release predates these semantics, so hold incomplete
+   structured runs for the new verifier or open replacements from ticket and
+   config versions supported by the older bundle. Avoid feeding new
+   attestations, shadow bindings or structured ticket fields into an older
+   binary's live store. This rollback requires no in-place file conversion.
 
 ## Local reviewer package
 
@@ -62,21 +114,15 @@ and publication has a separate lifecycle.
 
 For a protected structured command, add a `regression` object with an exact
 `baseline` commit and the three distinct outcome IDs `setup`, `reproduction`,
-and `neighbor`. Include all three IDs in `required_results`. The baseline
-must be a strict ancestor of the committed candidate. Use the absolute path to
-a supervisor-controlled interpreter outside the repository with `-e` and the
-inline oracle. The runner uses the same frozen argument vector in fresh exports
-of both commits. The oracle should import the application, confirm prerequisite
-setup, assert the regression, and assert a neighboring valid behavior. It
-should report a behavioral failure only after successful setup and execution.
-
-The baseline needs exit zero, a failed reproduction, and passing setup and
-neighbor outcomes. The candidate needs exit zero and all required outcomes
-passing. The ship check recomputes both verdicts from digest-bound reports.
-Candidate code still runs under the runner's existing trust boundary, so the
-supervisor owns interpreter integrity and must keep the oracle and its result
-collection outside candidate control. An external source file masquerading as
-the oracle is outside this slice's inline-program contract.
+and `neighbor`. Include all three IDs in `required_results`. The baseline must be an ancestor of the opened base (or equal to it) and a
+strict ancestor of the candidate. The current paired contract uses the same
+frozen absolute interpreter and inline `-e` command on both exports. The
+observer collects behavior and the host-side oracle compares it with the
+supervisor's expectations. The baseline and candidate must both execute
+successfully. The supervisor's verdict records the known regression on the
+baseline and passing required outcomes on the candidate. The gate verifies
+the versioned provenance and recomputes both dispositions from the
+digest-bound verdicts.
 
 The ledger can record a source or rule closure by attaching a current-head
 `reading` evidence item as `basis` on an addressed closure vote. An existing
@@ -100,12 +146,9 @@ an admitted baseline failure, a passing candidate, and example ledger closure
 records. The second preserves the baseline's invalid setup alongside the
 passing candidate and refused ship decision.
 
-1. Add a supervised command result adapter. A supervisor can require named
-   outcomes in JSON stdout through lifecycle runner configuration. Record stdout
-   as a native report, process exit in the receipt and normalized disposition
-   in the runner attestation. A report is candidate-produced data. Its digest
-   identifies bytes. The current unsigned, same-user attestation provides
-   runner lineage within the supervisor's stated boundary.
+1. Run the frozen observation command under the isolated executor. Retain
+   raw observations and a separate supervisor-computed verdict. The
+   attestation identifies the versioned oracle and the exact run binding.
 2. Freeze supported readiness obligations through protected open. Key each
    obligation on the accepted ticket and policy, criterion, risk, packs,
    check definition, candidate and applicable baseline. Resolve admission from
@@ -185,3 +228,15 @@ To include a completed record in a separate export, add
 --reviewer-evidence <new-directory>`. Keep the record outside the candidate
 repository. The export validates its envelope and labels the caller-supplied
 record as bounded model evidence. The formal record has no role in ship admission.
+
+
+The bounded observe evaluation compares the good pair and failed-setup pair
+under shadow and enforce. The fixtures declare expected outcomes before
+verification. It reports false accepts, false blocks, inconclusive outcomes
+and fixture timing in `observe_evaluation`. A representative evaluation on
+real tasks remains open. Other deferred review items include ledger row
+completeness, portable runtime and dependency provisioning, early baseline
+validation at freeze, cancellation receipts, retry caps, and proof-envelope
+binding. Candidate-input special-casing and an unrestricted same-user worker
+are limits of the evidence. Keep the default and any installation decisions
+gated on independent review.

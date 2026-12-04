@@ -279,13 +279,9 @@ describe("runner lifecycle verification", () => {
     expect(ak(f.worker, "check").code).toBe(1);
   });
 
-  test.each([
-    ["passed", "passed", 0],
-    ["failed", "failed", 1],
-    ["skipped", "inconclusive", 1],
-  ] as const)("structured %s gives receipt %s and gate exit %d", async (reported, expected, code) => {
+  test("candidate-authored results cannot become an unbound verification receipt", async () => {
     const f = fixture();
-    const report = JSON.stringify([{ id: "smoke", status: reported }]);
+    const report = JSON.stringify([{ id: "smoke", status: "passed" }]);
     const c = config({
       checks: {
         "v-t1": {
@@ -295,15 +291,13 @@ describe("runner lifecycle verification", () => {
         },
       },
     });
-    const result = await verify(f, "v-t1", c, "verif-v-t1");
-    expect(result.exit_status).toBe(0);
-    expect(result.receipt.status).toBe(expected);
-    expect(storedReceipt(f, "verif-v-t1")).toMatchObject({
-      status: expected,
-      exit_status: 0,
-      artifacts: [{ kind: "log" }, { kind: "report" }],
-    });
-    expect(ak(f.worker, "check").code).toBe(code);
+    const rejection = await verify(f, "v-t1", c, "verif-v-t1").then(
+      () => "unexpected receipt",
+      (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+    );
+    expect(rejection).toContain("requires a protected frozen check");
+    expect(readRecords(defaultEvidenceDir(f.worker), f.run, "verify")).toEqual([]);
+    expect(ak(f.worker, "check").code).toBe(1);
   });
 
   test("a runner verify record leaves the run's bypass use records alone and claims no authority", async () => {

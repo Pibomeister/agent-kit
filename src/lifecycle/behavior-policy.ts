@@ -323,7 +323,7 @@ export function bindBehaviorPolicy(args: {
       reason:
         "review.behavior is off while the ticket names mandatory behavior checks; modes cannot cancel those checks",
     };
-  if (mode === "shadow" && ticketWantsBehavior)
+  if (mode === "shadow" && checks.some((check) => check.structured_command === undefined))
     return {
       ok: false,
       reason:
@@ -338,7 +338,7 @@ export function bindBehaviorPolicy(args: {
     mode,
     policy_id: policyId,
     policy_hash: args.projectHash ?? null,
-    required_checks: mode === "on" ? checks : [],
+    required_checks: mode === "off" ? [] : checks,
     captured_at: args.capturedAt,
     ticket_resolution: args.ticketResolution,
   };
@@ -461,7 +461,11 @@ export function classifyRun(record: JsonObject, runId: string, ticket?: JsonObje
       kind: "incomplete",
       reason: `run ${runId} ticket was unresolved at Runner.start; snapshot is not frozen-clean`,
     };
-  if (ticketWants && binding.mode !== "on")
+  if (
+    ticketWants &&
+    (binding.mode === "off" ||
+      (binding.mode === "shadow" && binding.required_checks.some((check) => check.structured_command === undefined)))
+  )
     return {
       kind: "incomplete",
       reason: `run ${runId} ticket names mandatory behavior checks; snapshot mode ${binding.mode} cannot cancel them`,

@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   symlinkSync,
   unlinkSync,
@@ -35,7 +36,6 @@ import {
 } from "../../src/lifecycle/behavior-policy.ts";
 import {
   defaultEvidenceDir,
-  checkGates,
   openRun,
   PRE_SHIP_GATES,
   UNATTENDED_PRE_SHIP_GATES,
@@ -47,7 +47,7 @@ import {
 import { persistFrozenRun } from "../../src/lifecycle/persist-run.ts";
 import { GATE_FILE, planBundle } from "../../src/packaging/plan.ts";
 import { Runner } from "../../src/runner/core.ts";
-import { runLifecycleVerify } from "../../src/runner/lifecycle-verify.ts";
+import { runLifecycleVerify, type LifecycleVerifyConfig } from "../../src/runner/lifecycle-verify.ts";
 import { artifactHash, canonicalJson } from "../../src/util/hash.ts";
 import { FIXED_NOW, makeBundle, makeDir, makeHome } from "../firstmate/fixture.ts";
 import { makeTree } from "../helpers/tree.ts";
@@ -513,6 +513,55 @@ function startMandatory(cwd: string, ticketFile: string, bound: BoundProject, wo
   }
 }
 
+async function verifyOnRunnerEndpoint(state: string, worker: string, run: string, config: LifecycleVerifyConfig) {
+  const socket = join(state, "runner.sock");
+  const admin = join(state, "admin.token");
+  const configFile = join(state, "verify.json");
+  const request = join(state, "request.json");
+  const workerToken = "b".repeat(48);
+  writeFileSync(admin, "a".repeat(48), { mode: 0o600 });
+  writeFileSync(configFile, JSON.stringify({ lifecycle: config }), { mode: 0o600 });
+  writeFileSync(request, JSON.stringify({ run, check: "project-check" }));
+  const entry = join(ROOT, "src", "cli.ts");
+  const service = Bun.spawn(
+    [
+      process.execPath,
+      entry,
+      "runner",
+      "serve",
+      "--socket",
+      socket,
+      "--state-dir",
+      state,
+      "--worker-root",
+      worker,
+      "--run-id",
+      run,
+      "--admin-token-file",
+      admin,
+      "--verify-config",
+      configFile,
+    ],
+    { cwd: ROOT, env: { ...process.env, AK_RUNNER_WORKER_TOKEN: workerToken }, stderr: "pipe" },
+  );
+  try {
+    const deadline = performance.now() + 10_000;
+    while (!existsSync(socket) && service.exitCode === null && performance.now() < deadline) await Bun.sleep(20);
+    if (!existsSync(socket)) throw new Error("scoped verifier endpoint did not start");
+    const verified = Bun.spawnSync(
+      [process.execPath, entry, "runner", "call", "run-verify", "--json", request, "--socket", socket],
+      { cwd: ROOT, env: { ...process.env, AK_RUNNER_TOKEN: workerToken }, timeout: 30_000 },
+    );
+    expect(verified.exitCode, verified.stderr.toString()).toBe(0);
+    const result = parseObject(verified.stdout.toString());
+    expect(result.receipt).toMatchObject({ status: "passed" });
+    return Number(result.exit_status);
+  } finally {
+    service.kill("SIGTERM");
+    await service.exited;
+  }
+}
+
 let demoGate: string | undefined;
 test.each([
   "missing",
@@ -525,6 +574,11 @@ test.each([
   "unattended-pass",
   "unattended-missing",
   "paired-pass",
+  "paired-forged",
+  "paired-private-state",
+  "paired-old-attestation",
+  "observe-paired-pass",
+  "observe-paired-setup-fail",
   "paired-setup-fail",
   "paired-import-fail",
   "paired-skipped",
@@ -540,9 +594,12 @@ test.each([
 ] as const)(
   "protected structured obligation refuses %s unless admitted",
   async (outcome) => {
-    const dir = repo();
+    const dir = join(processScratch("ak-structured-project-"), "example-project");
+    cpSync(REPO_TEMPLATE, dir, { recursive: true });
     const paired = outcome.includes("paired");
+    const observe = outcome.startsWith("observe-");
     const allowed =
+      observe ||
       outcome === "passed" ||
       outcome === "paired-pass" ||
       outcome === "paired-duplicate" ||
@@ -569,28 +626,41 @@ test.each([
       writeFileSync(join(dir, "src/a.js"), "export const a = 2, neighbor = (value) => value + 1;\n");
     }
     if (outcome === "failed") writeFileSync(join(dir, "src/a.js"), "export const a = 1;\n");
-    const disposition = outcome === "skipped" ? '"skipped"' : 'a === 2 ? "passed" : "failed"';
-    const setup = outcome === "paired-setup-fail" ? 'a === 1 ? "failed" : "passed"' : '"passed"';
-    const reproduction = outcome === "paired-skipped" ? 'a === 1 ? "skipped" : "passed"' : disposition;
+    if (outcome === "paired-forged")
+      writeFileSync(
+        join(dir, "src/a.js"),
+        `console.log(JSON.stringify(
+        ["setup", "reproduction", "neighbor"].map(id => ({id, status: "passed"}))));
+        process.exit(0);`,
+      );
+    const privateProbe = join(processScratch("ak-evidence-private-probe-"), "private.txt");
+    writeFileSync(privateProbe, "supervisor-only fixture");
+    if (outcome === "paired-private-state")
+      writeFileSync(
+        join(dir, "src/a.js"),
+        `import { readFileSync } from "fs";
+        readFileSync(${JSON.stringify(privateProbe)});
+        export const a = 2, neighbor = (n) => n + 1;`,
+      );
+    const disposition = outcome === "skipped" ? "undefined" : "String(a)";
+    const setup = outcome.endsWith("paired-setup-fail") ? 'a === 1 ? "unavailable" : "ready"' : '"ready"';
+    const reproduction = outcome === "paired-skipped" ? "a === 1 ? undefined : String(a)" : disposition;
     const script = paired
       ? `import { a, neighbor } from "./src/a.js";
-        console.log(JSON.stringify([
-          { id: "setup", status: ${setup} },
-          { id: "reproduction", status: ${reproduction} },
-          { id: "neighbor", status: neighbor(4) === 5 ? "passed" : "failed" },
-        ]));`
-      : `import { a } from "./src/a.js"; console.log(JSON.stringify([{ id: "smoke", status: ${disposition} }]));`;
+        console.log(JSON.stringify({ setup: ${setup}, reproduction: ${reproduction}, neighbor: String(neighbor(4)) }));`
+      : `import { a } from "./src/a.js"; console.log(JSON.stringify({ smoke: ${disposition} }));`;
     const argv = [process.execPath, "-e", script];
     const structuredCommand: JsonObject = { argv, required_results: requiredResults };
     if (regression !== undefined) structuredCommand.regression = regression;
     const ticket = behaviorTicket(dir, "structured-ticket", "implementation", {
       structured_command: structuredCommand,
     });
-    const bound = attachKb(dir, "on");
+    const bound = attachKb(dir, observe ? "shadow" : "on");
     git(dir, "add", ".");
     git(dir, "commit", "-m", "accept structured check fixture");
     const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound);
-    const { evidence, runId, privateDir } = started;
+    const { evidence, privateDir } = started;
+    let { runId } = started;
     if (outcome === "paired-policy-proposal") {
       writeFileSync(join(dir, "ak.kb.yaml"), "");
       git(dir, "add", "ak.kb.yaml");
@@ -600,65 +670,184 @@ test.each([
     const policy = unattended
       ? { name: "unattended" as const, source: "environment" as const, supervisor: "firstmate" }
       : undefined;
+    const declarationPath = join(privateDir, "supervisor.json");
+    const contract = "agent-kit/supervisor-contract@1";
+    const supervisor = "firstmate";
+    const declaration = JSON.stringify({
+      contract,
+      supervisor,
+      obligations: Object.fromEntries(
+        [
+          "launch-and-watch",
+          "validation-gate",
+          "independent-review",
+          "seat-separation",
+          "head-bound-evidence",
+          "disclosure",
+        ].map((name) => [name, "fixture supervisor obligation"]),
+      ),
+    });
+    const gateEnv =
+      policy === undefined
+        ? undefined
+        : {
+            AK_LIFECYCLE_POLICY: policy.name,
+            AK_LIFECYCLE_SUPERVISOR: supervisor,
+            AK_LIFECYCLE_SUPERVISOR_DECLARATION: declarationPath,
+          };
     if (policy !== undefined) {
-      const path = join(evidence, "runs", runId, "run.json");
-      const openedRun = parseObject(readFileSync(path, "utf8"));
-      writeJson(path, { ...openedRun, policy });
+      writeFileSync(declarationPath, declaration);
+      const accountHome = join(privateDir, "fixture-home");
+      const homeLedger = join(accountHome, ".agent-kit", "firstmate", "bindings");
+      mkdirSync(homeLedger, { recursive: true });
+      cpSync(started.ledger, homeLedger, { recursive: true });
+      const accountShim = join(privateDir, "fixture-user.cjs");
+      writeFileSync(
+        accountShim,
+        `const os = require("node:os"); const user = os.userInfo();
+        os.userInfo = () => ({...user, homedir: ${JSON.stringify(accountHome)}});
+        require("node:module").syncBuiltinESMExports();`,
+      );
+      const childOpen = nodeGateWithEnv(
+        (demoGate ??= bundledGate()),
+        dir,
+        bound.registry,
+        { ...gateEnv, NODE_OPTIONS: `--require=${accountShim}` },
+        "open",
+        "--dir",
+        evidence,
+        "--binding",
+        started.bindingPath,
+        "--ticket",
+        ticketPath(dir, "structured-ticket"),
+      );
+      expect(childOpen.code, childOpen.err).toBe(0);
+      const childId = childOpen.out.find((line) => line.startsWith("opened run "))?.slice("opened run ".length);
+      if (childId === undefined) throw new Error("packaged gate did not name the child run");
+      runId = childId;
     }
     const gates = unattended ? UNATTENDED_PRE_SHIP_GATES : PRE_SHIP_GATES;
+    const phaseArgs = (gate: string) => [
+      "record",
+      "--dir",
+      evidence,
+      "--run",
+      runId,
+      "--gate",
+      gate,
+      "--author-kind",
+      "agent",
+      "--host",
+      "codex",
+      "--seat-id",
+      gate === "verify" ? "verifier-1" : "implementer-1",
+      "--",
+      process.execPath,
+      "-e",
+      "console.log('phase check')",
+    ];
     for (const gate of gates) {
-      const record = recordGate({
-        dir: evidence,
-        run: runId,
-        gate,
-        project: dir,
-        policy,
-        command: unattended ? [process.execPath, "-e", "console.log('phase check')"] : undefined,
-        implementer: { author_kind: "agent", host: "codex", seat_id: "implementer-1" },
-      });
-      expect(record.ok).toBe(true);
+      if (unattended) {
+        if (gate === "review-readiness") continue;
+        const phase = nodeGateWithEnv((demoGate ??= bundledGate()), dir, bound.registry, gateEnv, ...phaseArgs(gate));
+        expect(phase.code, phase.err).toBe(0);
+        continue;
+      }
+      expect(
+        recordGate({
+          dir: evidence,
+          run: runId,
+          gate,
+          project: dir,
+          implementer: { author_kind: "agent", host: "codex", seat_id: "implementer-1" },
+        }).ok,
+      ).toBe(true);
     }
+    if (observe) {
+      const standard = receipt(dir, runId, ticket, {
+        created_by: { role: "verifier" },
+        verifier_seat: {
+          id: "verifier-1",
+          implementer_seat: "implementer-1",
+          isolation: "runner-attested",
+          attestation: { id: "fixture-ordinary-verifier", hash: HASH },
+        },
+      });
+      const recorded = ak(dir, "record", "--dir", evidence, "--run", runId, "--gate", "verify", "--receipt", standard);
+      expect(recorded.code, recorded.err).toBe(0);
+    }
+    const verificationBegan = performance.now();
     let candidateExit: number | undefined;
     if (outcome !== "missing" && outcome !== "unattended-missing" && outcome !== "paired-policy-proposal") {
-      const verification = await runLifecycleVerify({
-        stateDir: privateDir,
-        workerRoot: dir,
-        runId,
-        check: "project-check",
-        config: {
-          project: { id: "example-project" },
-          evidence_dir: evidence,
-          verifier_seat: "verifier-1",
-          implementer_seat: "implementer-1",
-          excluded_lineage: ["implementer-1"],
-          environment: { id: "test", secrets_policy: "none" },
-          checks: { "project-check": { argv, supports: ["AC-1"], required_results: requiredResults } },
+      const config: LifecycleVerifyConfig = {
+        project: { id: "example-project" },
+        evidence_dir: evidence,
+        verifier_seat: "verifier-1",
+        implementer_seat: "implementer-1",
+        excluded_lineage: ["implementer-1"],
+        environment: { id: "test", secrets_policy: "none" },
+        checks: {
+          "project-check": {
+            argv,
+            supports: ["AC-1"],
+            required_results: requiredResults,
+            oracle: {
+              version: 2,
+              expected: paired ? { setup: "ready", reproduction: "2", neighbor: "5" } : { smoke: "2" },
+              baseline: paired ? "1" : undefined,
+            },
+          },
         },
-        env: process.env,
-        spawn: async (command, cwd, env) => {
-          if (outcome === "paired-cancelled") throw new Error("fixture cancellation");
-          const executed = Bun.spawnSync(command, { cwd, env });
-          return { exitCode: executed.exitCode, stdout: executed.stdout, stderr: executed.stderr };
-        },
-      }).catch((error) => {
-        if (outcome !== "paired-cancelled" || !(error instanceof Error) || error.message !== "fixture cancellation")
-          throw error;
-        return undefined;
-      });
+      };
+      if (outcome === "unattended-paired-pass")
+        candidateExit = await verifyOnRunnerEndpoint(privateDir, dir, runId, config);
+      const verification =
+        outcome === "unattended-paired-pass"
+          ? undefined
+          : await runLifecycleVerify({
+              stateDir: privateDir,
+              workerRoot: dir,
+              runId,
+              check: "project-check",
+              config,
+              env: process.env,
+              spawn: async (command, cwd, env) => {
+                if (outcome === "paired-cancelled") throw new Error("fixture cancellation");
+                const executed = Bun.spawnSync(command, { cwd, env });
+                return { exitCode: executed.exitCode, stdout: executed.stdout, stderr: executed.stderr };
+              },
+            }).catch((error) => {
+              if (
+                outcome !== "paired-cancelled" ||
+                !(error instanceof Error) ||
+                error.message !== "fixture cancellation"
+              )
+                throw error;
+              return undefined;
+            });
       if (verification !== undefined) {
         candidateExit = verification.exit_status;
         if (outcome === "paired-duplicate") {
           const id = verification.receipt.id;
-          const path = join(privateDir, "lifecycle-verify", runId, id, `${id}.json`);
+          const work = join(privateDir, "lifecycle-verify");
+          const path = readdirSync(work)
+            .map((entry) => join(work, entry, `${id}.json`))
+            .find(existsSync);
+          if (path === undefined) throw new Error("private receipt is missing");
           const previous = readRecords(evidence, runId, "verify").at(-1)?.evidence;
           const duplicated = recordGate({ dir: evidence, run: runId, gate: "verify", project: dir, receipts: [path] });
           expect(duplicated.ok).toBe(true);
           expect(readRecords(evidence, runId, "verify").at(-1)?.evidence).toEqual(previous);
         }
         if (outcome === "untrusted" || outcome === "paired-untrusted") unlinkSync(verification.attestation.path);
-        if (outcome === "wrong-policy" || outcome === "paired-wrong-baseline" || outcome === "paired-wrong-check") {
+        if (
+          ["wrong-policy", "paired-wrong-baseline", "paired-wrong-check", "paired-old-attestation"].includes(outcome)
+        ) {
           const observed = parseObject(readFileSync(verification.attestation.path, "utf8"));
-          if (outcome === "wrong-policy") observed.behavior_binding = HASH;
+          if (outcome === "paired-old-attestation") {
+            observed.schema_version = 1;
+            Reflect.deleteProperty(observed, "provenance");
+          } else if (outcome === "wrong-policy") observed.behavior_binding = HASH;
           else if (outcome === "paired-wrong-check") observed.check_definition = HASH;
           else {
             const baseline = asJsonObject(observed.regression_baseline) ? observed.regression_baseline : {};
@@ -668,7 +857,11 @@ test.each([
           const digest = createHash("sha256").update(bytes).digest("hex");
           writeFileSync(join(privateDir, "attestations", `${digest}.json`), bytes);
           const id = verification.receipt.id;
-          const path = join(privateDir, "lifecycle-verify", runId, id, `${id}.json`);
+          const work = join(privateDir, "lifecycle-verify");
+          const path = readdirSync(work)
+            .map((entry) => join(work, entry, `${id}.json`))
+            .find(existsSync);
+          if (path === undefined) throw new Error("private receipt is missing");
           const doc = parseObject(readFileSync(path, "utf8"));
           const seat = asJsonObject(doc.verifier_seat) ? doc.verifier_seat : {};
           writeJson(path, {
@@ -684,21 +877,70 @@ test.each([
       }
     }
     if (unattended) {
-      const checked = checkGates({ dir: evidence, run: runId, project: dir, gates });
-      expect(checked.ok, checked.refusals.join("\n")).toBe(allowed);
-      if (outcome === "unattended-missing")
-        expect(checked.decision?.reasons.map(({ code }) => code)).toContain("structured-obligation");
+      const gate = (demoGate ??= bundledGate());
+      const args = ["--dir", evidence, "--run", runId];
+      const readiness = nodeGateWithEnv(gate, dir, bound.registry, gateEnv, ...phaseArgs("review-readiness"));
+      expect(readiness.code, readiness.err).toBe(allowed ? 0 : 1);
+      if (!allowed) expect(readiness.err).toContain("no current verification receipt");
+      const checked = nodeGateWithEnv(gate, dir, bound.registry, gateEnv, "check", ...args);
+      expect(checked.code, checked.err).toBe(allowed ? 0 : 1);
+      const preflight = nodeGateWithEnv(
+        gate,
+        dir,
+        bound.registry,
+        gateEnv,
+        "record",
+        ...args,
+        "--gate",
+        "ship-preflight",
+      );
+      expect(preflight.code, preflight.err).toBe(allowed ? 0 : 1);
       const replay = process.env.AK_ADMISSION_REPLAY_OUTPUT;
       if (replay !== undefined)
         appendFileSync(
           replay,
-          `${JSON.stringify({ fixture: outcome, ship_allowed: checked.ok, candidate_exit: candidateExit, path: "unattended" })}\n`,
+          `${JSON.stringify({
+            fixture: outcome,
+            ship_allowed: checked.code === 0,
+            candidate_exit: candidateExit,
+            preflight_allowed: preflight.code === 0,
+            path: "unattended",
+          })}
+`,
+        );
+      return;
+    }
+    const elapsed = Math.round(performance.now() - verificationBegan);
+    if (observe) {
+      const output = join(processScratch("ak-observe-report-"), "report");
+      const checked = ak(dir, "check", "--dir", evidence, "--run", runId, "--reviewer-evidence", output);
+      expect(checked.code, checked.err).toBe(0);
+      const report = parseObject(readFileSync(join(output, "evidence.json"), "utf8"));
+      const [observation] = Array.isArray(report.observations) ? report.observations : [];
+      if (!asJsonObject(observation)) throw new Error("observe report lacks an observation");
+      expect(observation.check).toBe("project-check");
+      if (outcome.endsWith("setup-fail")) expect(observation.refusal).toContain("setup");
+      const wouldAdmit = observation.refusal === undefined;
+      expect(wouldAdmit).toBe(outcome === "observe-paired-pass");
+      const replay = process.env.AK_ADMISSION_REPLAY_OUTPUT;
+      if (replay !== undefined)
+        appendFileSync(
+          replay,
+          `${JSON.stringify({
+            fixture: outcome,
+            ship_allowed: true,
+            observed_eligible: wouldAdmit,
+            elapsed_ms: elapsed,
+            path: "observe",
+          })}
+`,
         );
       return;
     }
     const checked = ak(dir, "check", "--dir", evidence, "--run", runId);
     expect(checked.code, checked.err).toBe(allowed ? 0 : 1);
     if (!allowed) expect(checked.err).toContain("structured-obligation");
+    if (outcome === "paired-old-attestation") expect(checked.err).toContain("version-2 supervisor oracle");
     const replay = process.env.AK_ADMISSION_REPLAY_OUTPUT;
     if (replay !== undefined) {
       let preflightAllowed: boolean | undefined;
@@ -709,7 +951,7 @@ test.each([
       }
       appendFileSync(
         replay,
-        `${JSON.stringify({ fixture: outcome, ship_allowed: checked.code === 0, candidate_exit: candidateExit, preflight_allowed: preflightAllowed, path: "interactive" })}\n`,
+        `${JSON.stringify({ fixture: outcome, ship_allowed: checked.code === 0, candidate_exit: candidateExit, preflight_allowed: preflightAllowed, elapsed_ms: elapsed, path: "interactive" })}\n`,
       );
     }
     if (outcome === "passed" || outcome === "failed" || outcome === "paired-pass" || outcome === "paired-setup-fail") {
@@ -895,9 +1137,19 @@ function bundledGate(): string {
 }
 
 function nodeGate(script: string, cwd: string, registry: string | undefined, ...argv: string[]) {
+  return nodeGateWithEnv(script, cwd, registry, undefined, ...argv);
+}
+
+function nodeGateWithEnv(
+  script: string,
+  cwd: string,
+  registry: string | undefined,
+  overrides: Record<string, string> | undefined,
+  ...argv: string[]
+) {
   const result = Bun.spawnSync(["node", script, ...argv], {
     cwd,
-    env: registry === undefined ? gitEnv(cwd) : { ...gitEnv(cwd), AK_KB_REGISTRY: registry },
+    env: { ...gitEnv(cwd), AK_KB_REGISTRY: registry, ...overrides },
   });
   return {
     code: result.exitCode,
