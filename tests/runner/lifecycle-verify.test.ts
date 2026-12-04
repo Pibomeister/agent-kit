@@ -295,7 +295,7 @@ describe("runner lifecycle verification", () => {
         },
       },
     });
-    const result = await verify(f, "v-t1", c);
+    const result = await verify(f, "v-t1", c, "verif-v-t1");
     expect(result.exit_status).toBe(0);
     expect(result.receipt.status).toBe(expected);
     expect(storedReceipt(f, "verif-v-t1")).toMatchObject({
