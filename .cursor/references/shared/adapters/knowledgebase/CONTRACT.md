@@ -443,16 +443,16 @@ intake", in that order, and prints one plain line, `compound result=<queued|no-l
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
 a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. Only `queued`
 writes a file: `compound-pending.json`, in canonical JSON, beside the bundle file, the same bytes on
-every run. It never replaces other bytes: where a file of that name is another bundle's record, or
-is the bundle itself, the command prints no result line and exits 1. The caller keeps one bundle to
-a directory, in its task data, outside every work tree, since the record is written wherever the
-bundle is. A reference whose `kb_ref` is `null` resolves beside the bundle
-file. Any other is read from the committed run records of the knowledgebase that `--dir`, or the
-working directory, binds, and a knowledgebase that cannot be read fails that reference's check and
-never exits 3. A usage error prints no result line. A caller treats exit 0 or 1 with exactly one
-line as the result, and anything else as its own failure to reach the command. The lesson is
-judged later, on a run that an existing start route began (ruling
-`entrypoint-phase-operation-split`).
+every run. It only creates that file, so it never replaces other bytes and never writes through a
+link: where a file of that name is another bundle's record, or is the bundle itself, the command
+prints no result line and exits 1. The caller keeps one bundle to a directory, in its task data,
+outside every work tree, since the record is written wherever the bundle is. A reference whose
+`kb_ref` is `null` resolves beside the bundle file. Any other is read from the committed run records
+of the knowledgebase that `--dir`, or the working directory, binds, and a knowledgebase that cannot
+be read fails that reference's check and never exits 3. A usage error prints no result line. A
+caller treats exit 0 or 1 with exactly one line as the result, and anything else as its own failure
+to reach the command. The lesson is judged later, on a run that an existing start route began
+(ruling `entrypoint-phase-operation-split`).
 
 A decision card is a run artifact, so until a backend carries `recordDecision` it travels as a
 `decision` through `publishArtifact`'s run-artifact placement, which validates it against

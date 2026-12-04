@@ -6,12 +6,14 @@ import {
   constants,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
@@ -2139,6 +2141,31 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(run.out).toBe("");
       expect(run.err).toContain("ak kb bundle-intake: no result");
       expect(readFileSync(given.path, "utf8")).toBe(bytes);
+    }, 30_000);
+
+    test("a link that carries the pending record's name is never written through: no result, no file at its target", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const target = join(fx.scratch, "outside-the-handoff.json");
+      symlinkSync(target, pendingFile(given));
+      const run = intake(fx, given);
+      expect(run.code).toBe(1);
+      expect(run.out).toBe("");
+      expect(run.err).toContain("ak kb bundle-intake: no result");
+      expect(existsSync(target)).toBe(false);
+      expect(lstatSync(pendingFile(given)).isSymbolicLink()).toBe(true);
+      // A link to a file that holds other bytes: the file at its target stays as it was.
+      writeFileSync(target, "other bytes");
+      expect(intake(fx, given).code).toBe(1);
+      expect(readFileSync(target, "utf8")).toBe("other bytes");
+      // A link to the record's own bytes is the queued record already: nothing is written, and the link stays.
+      rmSync(pendingFile(given));
+      expect(intake(fx, given).out).toBe(queuedLine(given));
+      cpSync(pendingFile(given), target);
+      rmSync(pendingFile(given));
+      symlinkSync(target, pendingFile(given));
+      expect(intake(fx, given).out).toBe(queuedLine(given));
+      expect(lstatSync(pendingFile(given)).isSymbolicLink()).toBe(true);
     }, 30_000);
 
     test("a call the closeout got wrong is a usage error: no result line, and nothing is written", () => {

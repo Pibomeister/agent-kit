@@ -1,7 +1,8 @@
 /**
  * The intake of a Firstmate closeout's evidence bundle, version 1
  * (`skills/compound/SKILL.md`, "Evidence bundle intake";
- * adapters/knowledgebase/CONTRACT.md §7).
+ * adapters/knowledgebase/CONTRACT.md, "Bindings: how a project folder reaches
+ * its knowledgebase").
  *
  * A closeout is a program with no model behind it, so what it can run is a
  * command. `ak kb bundle-intake` is that command and `checkBundle` is its one
@@ -17,7 +18,7 @@
  * writes the pending record and nothing else.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 
@@ -359,9 +360,11 @@ export function pendingRecord(given: BundleHandoff): string {
  * The deterministic intake. A refused bundle and a bundle with no candidate
  * write nothing. A bundle that passes and offers a candidate gets its pending
  * record, the same bytes on every run, and waits for a judgment run. The one
- * write never replaces other bytes: a record that stands for another bundle,
- * or a bundle file that carries the record's name, stays, and the intake
- * throws, which its caller reports as no result.
+ * write only creates the file, so it never replaces other bytes and never
+ * writes through a link. Where that name already holds anything but this
+ * record's bytes, read through a link when it is one, it stays: another
+ * bundle's record, a bundle file that carries the record's name, a link that
+ * leads nowhere. The intake then throws, which its caller reports as no result.
  */
 export function intakeBundle(given: BundleHandoff, knowledgebase: KbLocator): IntakeOutcome {
   const verdict = checkBundle(given, knowledgebase);
@@ -371,10 +374,14 @@ export function intakeBundle(given: BundleHandoff, knowledgebase: KbLocator): In
   }
   const file = pendingFile(given);
   const record = pendingRecord(given);
-  if (existsSync(file) && !readFileSync(file).equals(Buffer.from(record, "utf8"))) {
-    throw new Error(`${file} holds other bytes and is not replaced: one directory queues one bundle`);
+  try {
+    writeFileSync(file, record, { flag: "wx" });
+  } catch (cause) {
+    if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
+    if (!readFileSync(file).equals(Buffer.from(record, "utf8"))) {
+      throw new Error(`${file} holds other bytes and is not replaced: one directory queues one bundle`, { cause });
+    }
   }
-  writeFileSync(file, record);
   return { result: "queued", reason: `pending record at ${file}` };
 }
 

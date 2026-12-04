@@ -157,7 +157,8 @@ is `failed`, never complete.
 ## Evidence bundle intake
 
 A Firstmate closeout saves one evidence bundle, version 1, and hands it to a command, not to this
-skill ([`adapters/knowledgebase/CONTRACT.md`](../../references/shared/adapters/knowledgebase/CONTRACT.md) §7):
+skill ([`adapters/knowledgebase/CONTRACT.md`](../../references/shared/adapters/knowledgebase/CONTRACT.md), "Bindings: how a project folder reaches its
+knowledgebase"):
 
 ```sh
 .cursor/bin/ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]
