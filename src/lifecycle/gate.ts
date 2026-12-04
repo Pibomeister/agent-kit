@@ -64,6 +64,7 @@ import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
+import { structuredOutcome } from "../runner/structured-result.ts";
 import {
   gitEnv,
   isolatedGitArgv,
@@ -1131,6 +1132,18 @@ function policyShadowRetain(run: RunRecord, evidenceDir: string, project?: strin
   return classified.kind === "bound" && classified.binding.mode === "shadow";
 }
 
+export function openedBehaviorBinding(run: RunRecord, dir: string, project: string): BehaviorBinding | undefined {
+  const classified = classifyOpenedRun(run, creationTicketForRun(dir, run), dir, project);
+  return classified.kind === "bound" && classified.binding.mode === "on" ? classified.binding : undefined;
+}
+
+function hasProtectedBehaviorSource(run: RunRecord, dir: string, project: string): boolean {
+  return (
+    loadRunnerBinding(join(dirname(dir), `${run.run_id}.json`), run.run_id, project) !== undefined ||
+    validatedBoundParent(run, dir, project)
+  );
+}
+
 export interface OpenArgs {
   dir: string;
   project: string;
@@ -1897,6 +1910,59 @@ function evidenceUnavailable(code: string, detail: string): UnavailableEvidence 
   };
 }
 
+function structuredReceiptPasses(
+  a: CheckArgs,
+  run: RunRecord,
+  binding: BehaviorBinding,
+  check: FrozenBehaviorCheck,
+  head: Snapshot,
+  receipt: NonNullable<ReturnType<typeof object>>,
+): boolean {
+  const definition = check.structured_command;
+  if (definition === undefined || receipt.kind !== "command" || receipt.status !== "passed") return false;
+  const seat = object(receipt.verifier_seat);
+  const ref = object(seat?.attestation);
+  if (seat?.isolation !== "runner-attested" || !nonempty(ref?.hash) || !/^sha256:[a-f0-9]{64}$/.test(ref.hash))
+    return false;
+  const path = resolve(dirname(a.dir), "attestations", `${ref.hash.slice(7)}.json`);
+  const attestation = readOutsideRepo(a.project, path, "structured verification attestation");
+  if (!attestation.ok || sha256Digest(attestation.bytes) !== ref.hash) return false;
+  const observed = object(attestation.value);
+  const report = object(observed?.structured_result);
+  if (
+    observed?.schema !== "runner-verifier-attestation" ||
+    observed.id !== ref.id ||
+    observed.run_id !== a.run ||
+    observed.receipt_id !== receipt.id ||
+    observed.check !== check.id ||
+    observed.verifier_seat !== seat.id ||
+    observed.implementer_seat !== seat.implementer_seat ||
+    observed.output_digest !== receipt.output_digest ||
+    observed.exit_status !== 0 ||
+    observed.started_at !== object(receipt.command)?.started_at ||
+    observed.finished_at !== receipt.created_at ||
+    object(observed.environment)?.id !== object(receipt.environment)?.id ||
+    canonicalJson(observed.source_revision) !== canonicalJson(head) ||
+    canonicalJson(observed.argv) !== canonicalJson(definition.argv) ||
+    canonicalJson(object(receipt.command)?.argv) !== canonicalJson(definition.argv) ||
+    canonicalJson(receipt.supports) !== canonicalJson(check.supports) ||
+    observed.behavior_binding !== binding.binding_hash ||
+    observed.check_definition !== artifactHash(check) ||
+    observed.baseline !== run.base ||
+    report?.status !== "passed" ||
+    canonicalJson(report.required) !== canonicalJson(definition.required_results) ||
+    !nonempty(report.digest)
+  )
+    return false;
+  const resultPath = artifactPath(a.dir, a.run, report.digest);
+  if (resultPath === undefined || !existsSync(resultPath)) return false;
+  const bytes = readFileSync(resultPath);
+  return (
+    sha256Digest(bytes) === report.digest &&
+    structuredOutcome(bytes, 0, definition.required_results).status === "passed"
+  );
+}
+
 function evaluateEvidence(
   a: CheckArgs,
   head: Snapshot,
@@ -1918,6 +1984,12 @@ function evaluateEvidence(
     const code = classified.reason.includes("behavior snapshot is for run") ? "wrong-run" : "behavior-policy";
     return evidenceUnavailable(code, classified.reason);
   }
+  if (
+    classified.kind === "bound" &&
+    classified.binding.required_checks.some((check) => check.structured_command !== undefined) &&
+    !hasProtectedBehaviorSource(run, a.dir, a.project)
+  )
+    return evidenceUnavailable("behavior-policy", "structured obligations require a protected runner policy binding");
   const criterionRecords = (Array.isArray(ticket.acceptance_criteria) ? ticket.acceptance_criteria : []).flatMap(
     (value) => {
       const criterion = object(value);
@@ -2228,6 +2300,26 @@ function evaluateEvidence(
         coverage.add(receipt.evidence_kind);
         surfaceCoverage.set(criterion, coverage);
       }
+    }
+  }
+  if (classified.kind === "bound" && classified.binding.mode === "on") {
+    const binding = classified.binding;
+    const structuredChecks = binding.required_checks.filter((check) => check.structured_command !== undefined);
+    for (const check of structuredChecks) {
+      if (
+        buildSeats.size === 0 ||
+        !validReceipts.some(
+          ({ ref, receipt }) =>
+            !superseded.has(ref) &&
+            receipt.check === check.id &&
+            buildSeats.has(String(object(receipt.verifier_seat)?.implementer_seat)) &&
+            structuredReceiptPasses(a, run, binding, check, head, receipt),
+        )
+      )
+        reasons.push({
+          code: "structured-obligation",
+          detail: `check ${check.id} has no admitted structured result for ${check.supports.join(", ")}`,
+        });
     }
   }
   for (const criterion of criteria) {

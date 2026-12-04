@@ -32,6 +32,7 @@ export interface FrozenBehaviorCheck {
   evidence_required?: string[];
   recipe?: { id: string; hash: string };
   surfaces: { [criterion: string]: string };
+  structured_command?: { argv: string[]; required_results: string[] };
 }
 
 export interface BehaviorBinding {
@@ -118,6 +119,16 @@ export function reviewMode(project: JsonObject | undefined): BehaviorMode | "inv
   return asMode(review.behavior) ?? "invalid";
 }
 
+function structuredCommand(value: Json | undefined): FrozenBehaviorCheck["structured_command"] {
+  if (!isObject(value)) return undefined;
+  const argv = strings(value.argv);
+  const required = strings(value.required_results);
+  if (argv === undefined || argv.length === 0 || !argv.every(nonempty)) return undefined;
+  if (required === undefined || required.length === 0 || !required.every(nonempty)) return undefined;
+  if (new Set(required).size !== required.length) return undefined;
+  return { argv, required_results: required };
+}
+
 function freezeCheck(
   check: JsonObject,
   surfaces: ReadonlyMap<string, string>,
@@ -152,6 +163,18 @@ function freezeCheck(
   };
   const checkKind = asCheckKind(check.kind);
   if (checkKind !== undefined) frozen.kind = checkKind;
+  if (behavior.structured_command !== undefined) {
+    const command = structuredCommand(behavior.structured_command);
+    if (
+      command === undefined ||
+      checkKind !== "command" ||
+      layer !== "implementation" ||
+      supports.length === 0 ||
+      !supports.every((id) => surfaces.has(id))
+    )
+      return { reason: `check ${check.id} has an invalid structured command obligation` };
+    frozen.structured_command = command;
+  }
   const required = strings(check.evidence_required);
   if (required !== undefined) frozen.evidence_required = required;
   const recipe = isObject(check.recipe) ? check.recipe : undefined;
@@ -335,6 +358,11 @@ function parseCheck(value: Json): FrozenBehaviorCheck | undefined {
   };
   const checkKind = asCheckKind(value.kind);
   if (checkKind !== undefined) frozen.kind = checkKind;
+  if (value.structured_command !== undefined) {
+    const command = structuredCommand(value.structured_command);
+    if (command === undefined || checkKind !== "command" || layer !== "implementation") return undefined;
+    frozen.structured_command = command;
+  }
   const required = strings(value.evidence_required);
   if (required !== undefined) frozen.evidence_required = required;
   const recipe = isObject(value.recipe) ? value.recipe : undefined;

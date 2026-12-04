@@ -5,9 +5,9 @@
  *
  * Trust: the argv, the seat ids and the excluded lineage come from the supervisor-owned private verify
  * configuration; the worker names only a configured check and a receipt id. The attestation is unsigned
- * JSON under the runner's state directory. This adds no key, secret or trust root. The gate checks the
- * attestation reference for shape and seat distinctness only; it does not open the document
- * (`references/verification-evidence/REFERENCE.md`). The command runs as the runner's own user, so this
+ * JSON under the runner's state directory. This adds no key, secret or trust root. Structured obligations
+ * require the gate to read the document from supervisor state and compare it to the frozen definition.
+ * The command runs as the runner's own user, so this
  * separates context and lineage, not operating-system identity.
  */
 import { spawnSync } from "node:child_process";
@@ -29,6 +29,7 @@ import {
 import * as lifecycleGate from "../lifecycle/gate.ts";
 import { gitEnv, isolationArgs, resolveTrustedGit } from "../lifecycle/git-isolation.ts";
 import { structuredOutcome } from "./structured-result.ts";
+import { artifactHash } from "../util/hash.ts";
 
 /** A production-credentialed receipt needs a human approval, which a runner configuration cannot carry. */
 export type SecretsPolicy = "none" | "test-only";
@@ -158,12 +159,16 @@ function childEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /**
  * The refusals `ak lifecycle record` applies before it records, which a direct `recordGate` call would skip.
- * A run opened under the unattended policy judges verify by its recorded commands, and a record written
- * without that policy would drop them, failures included, so the runner records only legacy-policy runs.
+ * Unattended verification records retain their phase commands. The runner appends its receipt only
+ * for a frozen structured obligation, carrying forward the current verification seat and policy.
  * A closed run takes no record at all.
  */
-function refuseUnrecordable(run: { policy?: { name: string }; closed_at?: string }, runId: string): void {
-  if (run.policy !== undefined)
+function refuseUnrecordable(
+  run: { policy?: { name: string }; closed_at?: string },
+  runId: string,
+  structured: boolean,
+): void {
+  if (run.policy !== undefined && !structured)
     throw new Error(
       `run ${runId} was opened under the ${run.policy.name} policy; runner verify records only legacy-policy runs, so record it with \`ak lifecycle record --gate verify\``,
     );
@@ -180,7 +185,18 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   const dir = a.config.evidence_dir ?? defaultEvidenceDir(a.workerRoot);
   const run = readRunRecord(dir, a.runId);
   if (run === undefined) throw new Error(`run ${a.runId} has no task-bound run record in ${dir}`);
-  refuseUnrecordable(run, a.runId);
+  const binding = lifecycleGate.openedBehaviorBinding(run, dir, a.workerRoot);
+  const frozen = binding?.required_checks.find((candidate) => candidate.id === a.check);
+  const definition = frozen?.structured_command;
+  const structured = definition !== undefined;
+  refuseUnrecordable(run, a.runId, structured);
+  if (
+    definition !== undefined &&
+    (JSON.stringify(definition.argv) !== JSON.stringify(check.argv) ||
+      JSON.stringify(definition.required_results) !== JSON.stringify(check.required_results) ||
+      JSON.stringify(frozen?.supports) !== JSON.stringify(check.supports))
+  )
+    throw new Error("runner configuration does not match the frozen structured command");
 
   const before = takeSnapshot(a.workerRoot);
   if (!isSnapshot(before)) throw new Error(before);
@@ -259,6 +275,12 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
     Object.assign(attestation, {
       structured_result: { required: check.required_results, digest: resultDigest, ...outcome },
     });
+  if (structured && binding !== undefined && frozen !== undefined)
+    Object.assign(attestation, {
+      behavior_binding: binding.binding_hash,
+      check_definition: artifactHash(frozen),
+      baseline: run.base,
+    });
   const attestationBytes = Buffer.from(`${JSON.stringify(attestation, null, 2)}\n`);
   const attestationHash = sha256(attestationBytes);
   const attestationDir = join(a.stateDir, "attestations");
@@ -319,8 +341,19 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   // The check ran for minutes; the run may have been closed meanwhile.
   const current = readRunRecord(dir, a.runId);
   if (current === undefined) throw new Error(`run ${a.runId} has no task-bound run record in ${dir}`);
-  refuseUnrecordable(current, a.runId);
-  const recorded = recordGate({ dir, run: a.runId, gate: "verify", project: a.workerRoot, receipts: [receiptPath] });
+  refuseUnrecordable(current, a.runId, structured);
+  const previous = readRecords(dir, a.runId, "verify").find(
+    (record) => record.snapshot.revision === before.revision && record.snapshot.diff_hash === before.diff_hash,
+  );
+  const recorded = recordGate({
+    dir,
+    run: a.runId,
+    gate: "verify",
+    project: a.workerRoot,
+    receipts: [receiptPath],
+    policy: current.policy,
+    implementer: previous?.implementer,
+  });
   if (!recorded.ok) throw new Error(`lifecycle verify gate refused the runner receipt: ${recorded.reason}`);
   if (recorded.skipped.length > 0)
     throw new Error(`lifecycle verify gate did not record the runner receipt: ${recorded.skipped.join("; ")}`);

@@ -3,6 +3,23 @@
 PR #309 adds the pack-test required-checks-ran constraint. Runtime admission
 can consume that constraint after it lands. This branch leaves the pack untouched.
 
+The structured command slice opts in on a protected, behavior-enabled ticket
+through `verification[].behavior.structured_command`. Set `argv` and
+`required_results` there and use the same values in the supervisor runner
+configuration. The check must be an implementation-layer command and name
+accepted criteria. The existing lifecycle ship predicate requires a current
+admitted verification receipt for it. Unattended runs also retain their existing
+phase command requirements. A passing phase command alone cannot discharge the
+structured obligation.
+
+Admission checks the frozen policy and check digests, run and receipt identities,
+candidate snapshot, opened-run baseline, and the runner's recorded execution.
+It recomputes the disposition using the stored native report. Attestations are
+read from the supervisor runner state next to the lifecycle evidence store.
+This provides the existing runner's filesystem and seat-lineage guarantees.
+Deployments whose candidate process can write that state need stronger isolation
+before they can treat those attestations as authenticated provenance.
+
 1. Add a supervised command result adapter. A supervisor can require named
    outcomes in JSON stdout through lifecycle runner configuration. Record stdout
    as a native report, process exit in the receipt and normalized disposition
