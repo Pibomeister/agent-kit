@@ -65,7 +65,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
 import { exportProtectedRevision } from "./protected-export.ts";
-import { protectedCommand, protectedStateProblem } from "./protected-command.ts";
+import { protectedActivationProblem, protectedCommand, protectedStateProblem } from "./protected-command.ts";
 import { structuredOutcome } from "../runner/structured-result.ts";
 import { writeReviewerEvidence, type ReviewerContext, type ReviewerEvidenceInput } from "./reviewer-evidence.ts";
 import { readLedger } from "../review/ledger.ts";
@@ -1392,6 +1392,7 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
   };
   if (a.policy !== undefined) run.policy = a.policy;
   if (a.supervisor !== undefined) run.supervisor = a.supervisor;
+  const parent = bound === undefined ? undefined : loadProtectedParentRun(bound.binding_run_id, a.dir, a.project);
   const boundPolicy = bindBehaviorPolicy({
     runId,
     ticket: ticketDoc,
@@ -1401,9 +1402,9 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
     lookup,
     callerProjectHash: callerHash,
     capturedAt: openedAt,
+    defaultStructured: parent?.mode === "on",
   });
   if (!boundPolicy.ok) return { ok: false, reason: boundPolicy.reason };
-  const parent = bound === undefined ? undefined : loadProtectedParentRun(bound.binding_run_id, a.dir, a.project);
   const monitored = boundPolicy.binding.required_checks.length > 0 || (parent?.required_checks.length ?? 0) > 0;
   const protectedChild =
     parent !== undefined &&
@@ -1417,6 +1418,10 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
       reason:
         "lifecycle open cannot start enabled mandatory behavior checks; only the protected runner can freeze them",
     };
+  if (protectedChild && monitored) {
+    const unavailable = protectedActivationProblem(dirname(a.dir), a.project);
+    if (unavailable !== undefined) return { ok: false, reason: unavailable };
+  }
   run.behavior = parent === undefined ? boundPolicy.binding : rebindSnapshot(parent, runId);
   atomicJson(runRecordPath(a.dir, runId), run);
   storeArtifact(a.dir, runId, canonical);

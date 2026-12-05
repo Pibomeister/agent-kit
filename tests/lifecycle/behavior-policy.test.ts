@@ -155,10 +155,10 @@ function writeJson(path: string, doc: JsonObject): void {
   writeFileSync(path, `${JSON.stringify(doc)}\n`);
 }
 
-function projectDoc(mode: "off" | "shadow" | "on", id = "example-project"): JsonObject {
+function projectDoc(mode: "off" | "shadow" | "on" | undefined, id = "example-project"): JsonObject {
   const base = parseObject(readFileSync(join(ROOT, "templates/project.example.json"), "utf8"));
   const identity = asJsonObject(base.identity) ? { ...base.identity, id } : { id };
-  return { ...base, identity, review: { behavior: mode } };
+  return { ...base, identity, review: mode === undefined ? {} : { behavior: mode } };
 }
 
 function projectRecord(cwd: string, mode: "off" | "shadow" | "on", id = "example-project"): string {
@@ -173,7 +173,7 @@ interface BoundProject {
   project: JsonObject;
 }
 
-function attachKb(cwd: string, mode: "off" | "shadow" | "on", id = "example-project"): BoundProject {
+function attachKb(cwd: string, mode: "off" | "shadow" | "on" | undefined, id = "example-project"): BoundProject {
   const scratch = processScratch("ak-bv-kb-");
   const kb = join(scratch, "kb");
   mkdirSync(join(kb, "projects", id, "runs"), { recursive: true });
@@ -390,10 +390,24 @@ function ensureTrustedNoMistakes(cwd: string): void {
   git(cwd, "checkout", "-q", branch);
 }
 
-function startMandatory(cwd: string, ticketFile: string, bound: BoundProject, work: "ticket" | "plan" = "ticket") {
+function startMandatory(
+  cwd: string,
+  ticketFile: string,
+  bound: BoundProject,
+  work: "ticket" | "plan" = "ticket",
+  enrollWorker = false,
+) {
   ensureTrustedNoMistakes(cwd);
   const ticket = parseObject(readFileSync(ticketFile, "utf8"));
   const privateDir = realpathSync(processScratch("ak-bv-runner-"));
+  if (enrollWorker) {
+    const workerPid = process.env.AK_TEST_PROTECTED_WORKER_PID;
+    if (workerPid === undefined) throw new Error("protected fixture requires a live unprivileged worker");
+    const stat = readFileSync(`/proc/${workerPid}/stat`, "utf8");
+    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    writeFileSync(join(privateDir, "worker-process"), `${workerPid} ${start}\n`, { mode: 0o600 });
+  }
+
   const evidence = join(privateDir, "evidence");
   mkdirSync(evidence);
   const { home, upstream } = makeHome({ patched: true });
@@ -579,6 +593,17 @@ test("protected state refuses a checkout owned by the supervisor account", () =>
   );
 });
 
+test("implicit protected enforcement refuses Runner start without an isolated account", () => {
+  const dir = repo();
+  behaviorTicket(dir, "implicit-protected", "implementation", {
+    structured_command: { argv: [process.execPath, "-e", "console.log('fixture')"], required_results: ["smoke"] },
+  });
+  const bound = attachKb(dir, undefined);
+  expect(() => startMandatory(dir, ticketPath(dir, "implicit-protected"), bound)).toThrow(
+    "protected evidence unavailable",
+  );
+});
+
 function exerciseRunnerDelivery(state: string, worker: string, runId: string, eligible: boolean) {
   const runner = new Runner(state, worker, ROOT);
   const run = runner.status(runId);
@@ -761,17 +786,13 @@ test
     const ticket = behaviorTicket(dir, "structured-ticket", "implementation", {
       structured_command: structuredCommand,
     });
-    const bound = attachKb(dir, observe ? "shadow" : "on");
+    const bound = attachKb(dir, observe ? "shadow" : undefined);
     git(dir, "add", ".");
     git(dir, "commit", "-m", "accept structured check fixture");
     chownSync(dir, 65534, 65534);
-    const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound);
+    const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound, "ticket", true);
+    expect(started.freeze.mode).toBe(observe ? "shadow" : "on");
     const { evidence, privateDir } = started;
-    const workerPid = process.env.AK_TEST_PROTECTED_WORKER_PID;
-    if (workerPid === undefined) throw new Error("protected fixture requires a live unprivileged worker");
-    const stat = readFileSync(`/proc/${workerPid}/stat`, "utf8");
-    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-    writeFileSync(join(privateDir, "worker-process"), `${workerPid} ${start}\n`, { mode: 0o600 });
     let { runId } = started;
     if (outcome === "paired-policy-proposal") {
       writeFileSync(join(dir, "ak.kb.yaml"), "");
@@ -2883,7 +2904,15 @@ describe("BV-T01 policy binding at open, resume and check", () => {
     const ticket = behaviorTicket(dir, "structured-child", "implementation", {
       structured_command: { argv: ["bun", "test"], required_results: ["smoke"] },
     });
-    const started = startMandatory(dir, ticketPath(dir, "structured-child"), attachKb(dir, "on"));
+    const bound = attachKb(dir, undefined);
+    if (!canProvisionWorker) {
+      expect(() => startMandatory(dir, ticketPath(dir, "structured-child"), bound)).toThrow(
+        "protected evidence unavailable",
+      );
+      return;
+    }
+    chownSync(dir, 65534, 65534);
+    const started = startMandatory(dir, ticketPath(dir, "structured-child"), bound, "ticket", true);
     plantBoundChild(started, ticket, "child-structured");
     for (const run of ["child-structured", "unknown-run"]) {
       const args = ["--dir", started.evidence, "--run", run];

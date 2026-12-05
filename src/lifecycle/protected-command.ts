@@ -20,6 +20,8 @@ export function protectedStateProblem(stateDir: string, workerRoot: string): str
     const info = statSync(state);
     if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o077) !== 0)
       return "protected evidence unavailable: runner state must be private to the supervisor account";
+    if (inside("/usr", state) || inside("/usr", worker))
+      return "protected evidence unavailable: worker checkout and state must be outside the sandbox system mount";
     if (inside(worker, state) || inside(state, worker))
       return "protected evidence unavailable: worker checkout and runner state must be disjoint";
     for (let path = state; path !== dirname(path); path = dirname(path)) {
@@ -61,29 +63,19 @@ export function protectedStateProblem(stateDir: string, workerRoot: string): str
   return undefined;
 }
 
-export function protectedCommand(stateDir: string, workerRoot: string, tree: string, argv: readonly string[]) {
-  if (process.platform !== "linux") throw new Error("protected command unavailable: Bubblewrap requires a Linux host");
+export function protectedActivationProblem(stateDir: string, workerRoot: string): string | undefined {
+  const problem = protectedStateProblem(stateDir, workerRoot);
+  if (problem !== undefined) return problem;
+  try {
+    protectedSandbox();
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : String(cause);
+  }
+  return undefined;
+}
+
+function protectedSandbox() {
   const launcher = "/usr/bin/bwrap";
-  const binary = argv[0];
-  if (binary === undefined || !isAbsolute(binary))
-    throw new Error("protected command unavailable: use an absolute supervisor-managed runtime");
-  if (statSync(binary, { throwIfNoEntry: false })?.isFile() !== true)
-    throw new Error("protected command unavailable: the configured supervisor runtime is missing or is not a file");
-  const runtime = realpathSync(binary);
-  const worker = realpathSync(workerRoot);
-  const state = realpathSync(stateDir);
-  if (
-    inside(worker, runtime) ||
-    inside(state, runtime) ||
-    inside(worker, state) ||
-    inside(state, worker) ||
-    inside("/usr", state) ||
-    inside("/usr", worker)
-  )
-    throw new Error("protected command unavailable: runtime, worker and runner state overlap an exposed mount");
-  const stateInfo = statSync(state);
-  if (stateInfo.uid !== process.getuid?.() || (stateInfo.mode & 0o077) !== 0)
-    throw new Error("protected command unavailable: runner state must be owned by the supervisor with mode 0700");
   const info = statSync(launcher, { throwIfNoEntry: false });
   if (info?.uid !== 0 || (info.mode & 0o6022) !== 0)
     throw new Error(
@@ -135,6 +127,32 @@ export function protectedCommand(stateDir: string, workerRoot: string, tree: str
     throw new Error(
       `protected command unavailable: Bubblewrap isolation probe failed: ${probe.error?.message ?? probe.stderr.trim()}`,
     );
+  return { sandbox, env };
+}
+
+export function protectedCommand(stateDir: string, workerRoot: string, tree: string, argv: readonly string[]) {
+  if (process.platform !== "linux") throw new Error("protected command unavailable: Bubblewrap requires a Linux host");
+  const binary = argv[0];
+  if (binary === undefined || !isAbsolute(binary))
+    throw new Error("protected command unavailable: use an absolute supervisor-managed runtime");
+  if (statSync(binary, { throwIfNoEntry: false })?.isFile() !== true)
+    throw new Error("protected command unavailable: the configured supervisor runtime is missing or is not a file");
+  const runtime = realpathSync(binary);
+  const worker = realpathSync(workerRoot);
+  const state = realpathSync(stateDir);
+  if (
+    inside(worker, runtime) ||
+    inside(state, runtime) ||
+    inside(worker, state) ||
+    inside(state, worker) ||
+    inside("/usr", state) ||
+    inside("/usr", worker)
+  )
+    throw new Error("protected command unavailable: runtime, worker and runner state overlap an exposed mount");
+  const stateInfo = statSync(state);
+  if (stateInfo.uid !== process.getuid?.() || (stateInfo.mode & 0o077) !== 0)
+    throw new Error("protected command unavailable: runner state must be owned by the supervisor with mode 0700");
+  const { sandbox, env } = protectedSandbox();
   const git = join(tree, ".git");
   const gitKind = lstatSync(git, { throwIfNoEntry: false });
   if (gitKind?.isSymbolicLink()) throw new Error("protected command unavailable: .git is a symlink");

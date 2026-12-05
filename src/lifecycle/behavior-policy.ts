@@ -117,10 +117,10 @@ export function ticketProjectId(ticket: JsonObject): string | undefined {
 
 export type ProjectLookup = "unbound" | "resolved" | "unavailable" | "absent";
 
-export function reviewMode(project: JsonObject | undefined): BehaviorMode | "invalid" {
-  if (project === undefined) return "off";
+export function reviewMode(project: JsonObject | undefined, fallback: BehaviorMode = "off"): BehaviorMode | "invalid" {
+  if (project === undefined) return fallback;
   const review = isObject(project.review) ? project.review : undefined;
-  if (review === undefined || review.behavior === undefined || review.behavior === null) return "off";
+  if (review === undefined || review.behavior === undefined || review.behavior === null) return fallback;
   return asMode(review.behavior) ?? "invalid";
 }
 
@@ -267,6 +267,7 @@ export function bindBehaviorPolicy(args: {
   callerProjectHash?: string;
   capturedAt: string;
   ticketResolution?: "unresolved";
+  defaultStructured?: boolean;
 }): BindResult {
   const checks = behaviorChecks(args.ticket, ticketSurfaces(args.ticket));
   if ("reason" in checks) return { ok: false, reason: checks.reason };
@@ -310,7 +311,11 @@ export function bindBehaviorPolicy(args: {
     )
       return { ok: false, reason: "review.behavior is not off, shadow or on" };
   }
-  const mode = args.lookup === "absent" ? "off" : reviewMode(args.project);
+  const defaultsOn =
+    args.defaultStructured === true &&
+    args.lookup === "resolved" &&
+    checks.some((check) => check.structured_command !== undefined);
+  const mode = args.lookup === "absent" ? "off" : reviewMode(args.project, defaultsOn ? "on" : "off");
   if (mode === "invalid") return { ok: false, reason: "review.behavior is not off, shadow or on" };
   if (args.lookup === "unbound" && ticketWantsBehavior)
     return {

@@ -9,6 +9,7 @@ import { artifactHash, canonicalJson, sha256Hex } from "../util/hash.ts";
 import { unknownSelector } from "../util/suggest.ts";
 import { isDesignReport } from "../lifecycle/design-report.ts";
 import { structuredShipEvidenceRefusal, type Snapshot } from "../lifecycle/gate.ts";
+import { protectedActivationProblem } from "../lifecycle/protected-command.ts";
 import { persistFrozenRun } from "../lifecycle/persist-run.ts";
 import { findKbProjectRoot, loadKbBinding, registryPath, resolveKnowledgebase } from "../kb/binding.ts";
 import type { GitFn } from "../kb/git.ts";
@@ -810,6 +811,7 @@ export class Runner {
       project,
       lookup: project === undefined ? "absent" : "resolved",
       capturedAt: "1970-01-01T00:00:00Z",
+      defaultStructured: true,
     });
     if (bound.ok) return bound.binding.required_checks;
     return reviewMode(project) === "on" ? "unknown" : [];
@@ -1005,8 +1007,13 @@ export class Runner {
       lookup: looked.lookup,
       capturedAt: createdAt,
       ticketResolution,
+      defaultStructured: true,
     });
     if (!bound.ok) throw new Error(bound.reason);
+    if (bound.binding.required_checks.some((check) => check.structured_command !== undefined)) {
+      const unavailable = protectedActivationProblem(this.stateDir, this.workerRoot);
+      if (unavailable !== undefined) throw new Error(unavailable);
+    }
     return bound.binding;
   }
 

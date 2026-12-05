@@ -72,6 +72,17 @@ disposable processes and archive the scratch state to reverse the setup.
 
 ### Unattended child and local rollout
 
+A newly opened protected Runner ticket with a structured obligation defaults
+to enforcement when its authoritative project record omits
+`review.behavior`. Runner start checks the private state, the enrolled worker
+and the Bubblewrap namespaces before freezing that obligation. The child
+inherits the parent freeze. An explicit `shadow` keeps observations apart
+from ship admission. An explicit `off` keeps ordinary behavior for tickets
+without mandatory obligations. Tickets that combine `off` with a mandatory
+check require an authorized resolution. Existing frozen runs keep their
+captured modes. Ordinary runs without structured obligations keep their
+ordinary policy.
+
 Keep the ordinary policy on hosts without verified isolation. An enrolled
 protected run treats missing isolation or evidence as unavailable. Use a new
 protected state directory and a supervisor-side relay on ZFlow. The relay
