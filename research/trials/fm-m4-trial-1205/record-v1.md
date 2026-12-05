@@ -124,7 +124,9 @@ plus an `event` kind selects the row shape:
 | `revert` | `revert_id`, `repo`, `number`, `reverted_at`, `reverts_pr_id`, `free_text` |
 | `reopen` | `reopen_id`, `reopens_decision_id`, `asked_at`, `answered_at`, `chooser`, `changed_outcome`, `free_text` |
 
-The `decision` fields are the ones the orders name: `ts` (ISO), `asked_at`, `answered_at`,
+Every timestamp field is ISO 8601 UTC (`Z`) with either no fractional seconds or exactly three
+fractional digits (milliseconds); finer precision is invalid at normalization. The `decision`
+fields are the ones the orders name: `ts` (ISO), `asked_at`, `answered_at`,
 `machine`, `arm`, `chooser` (`human|council|unattended-policy`), `kind`, `question`, `options`
 (array of strings), `recommended`, `answer`, `picked_recommended` (boolean; null while
 unanswered), `free_text`.
@@ -176,8 +178,10 @@ with no ledger export at all, still appears with zero counts and a missing-expor
 valid row, records which exports were present, and **fails closed** — a line that is not valid
 JSON, fails its event schema or contradicts its council route is reported by file and line and
 makes the run exit 1, so the readout never proceeds over silently dropped rows. Each event validates
-field types, UTC timestamps, arm and chooser enums, string-array options, booleans and positive
-integer PR numbers before insertion. `answered_at`, `answer` and `picked_recommended` allow null;
+field types, UTC timestamps with optional millisecond precision, arm and chooser enums,
+string-array options, booleans and positive integer PR numbers before insertion. Diagnostics
+JSON-serialize unknown event names so control characters remain escaped. `answered_at`, `answer`
+and `picked_recommended` allow null;
 `council_outcome` and `council_asked_at` are optional and follow the route combinations in section
 7; split and veto additionally require numeric `council_asked_at <= asked_at`. A missing or omitted
 ledger is recorded as `present=0`, not an error, because an enrolled host
@@ -294,8 +298,9 @@ exit 1 with file and line diagnostics. `check.sh` also runs `regressions.ts`: ma
 identities, fractional timestamp ordering and window membership, settled context-count membership,
 boundary-state counts, negative decision and reopen exclusion, unrounded arm wait sums, duplicate
 option rejection, omitted exports, split-route timing, pending seat unavailability, the fixed
-six-host path-free inventory, and rejection of malformed fields and routes across all four event
-schemas. These checks execute the
+six-host path-free inventory, millisecond rewrite ordering, rejection of finer timestamp precision
+across every event timestamp field, terminal-safe unknown-event diagnostics, and rejection of
+malformed fields and routes across all four event schemas. These checks execute the
 normalizer and SQL readout. Their oracle is the ledger contract above and worked UTC bounds; they
 reject cross-host event loss, text ordering, silent coercion, council-time misattribution and
 missing inventory rows.
@@ -322,9 +327,10 @@ them. Nothing in the categories above is otherwise pruned, rotated or cleaned in
 **[2026-12-06T06:00:00Z, 2026-12-13T06:00:00Z)**.
 
 **Common export format.** Each host stages its export under
-`<home>/data/fm-m4-trial-1205/staging/` (suggested default; a host may declare its own and must
-record it in its manifest). A host's bundle is one `manifest.json` plus one artifact file or
-archive per category, with every artifact carrying: `type` (a category above), `source` (the
+`<home>/fm-m4-trial-1205/staging/` (suggested default, outside the retained `<home>/memory/`,
+`<home>/state/` and `<home>/data/` trees; a host may declare its own outside every retained source
+tree and must record it in its manifest). A host's bundle is one `manifest.json` plus one artifact
+file or archive per category, with every artifact carrying: `type` (a category above), `source` (the
 logical per-home path or host-declared location it came from), `files` (count), `bytes` (sum of
 file sizes at copy time), `sha256` (of the artifact), `status` (`copied | partial | unavailable`),
 `status_detail`, and `retention` (e.g. `ages-out-about-2027-01-05` for Claude Code transcripts,

@@ -78,10 +78,10 @@ assert.equal(identities[2][0].duplicate_reopen_rows, 2);
 assert.equal(identities[2][0].duplicate_merge_rows, 1);
 
 const ordering = readout([
-  decision({ ts: "2026-12-07T12:00:00.500Z" }), decision({ chooser: "council" }),
-  merge({ ts: "2026-12-07T12:00:00.500Z" }), merge({ merged_at: "2026-12-13T06:00:00Z" }),
-  revert({ ts: "2026-12-07T12:00:00.500Z" }), revert({ reverted_at: "2026-12-13T06:00:00Z" }),
-  reopen({ ts: "2026-12-07T12:00:00.500Z" }), reopen({ changed_outcome: false }),
+  decision({ ts: "2026-12-07T12:00:00.002Z" }), decision({ ts: "2026-12-07T12:00:00.001Z", chooser: "council" }),
+  merge({ ts: "2026-12-07T12:00:00.002Z" }), merge({ ts: "2026-12-07T12:00:00.001Z", merged_at: "2026-12-13T06:00:00Z" }),
+  revert({ ts: "2026-12-07T12:00:00.002Z" }), revert({ ts: "2026-12-07T12:00:00.001Z", reverted_at: "2026-12-13T06:00:00Z" }),
+  reopen({ ts: "2026-12-07T12:00:00.002Z" }), reopen({ ts: "2026-12-07T12:00:00.001Z", changed_outcome: false }),
 ]);
 const orderedHost = ordering[0].find((row: { machine: string }) => row.machine === "M4 Max");
 assert.equal(orderedHost.human_asks, 1);
@@ -242,6 +242,12 @@ for (const factory of [decision, merge, revert, reopen]) {
     }
   }
 }
+const controlEvent = normalize([{ event: "unknown\u001b]52;c;ZGF0YQ==\u0007" }]);
+assert.equal(controlEvent.status, 1);
+assert.ok(!controlEvent.stderr.includes("\u001b"));
+assert.ok(!controlEvent.stderr.includes("\u0007"));
+assert.ok(controlEvent.stderr.includes('"unknown\\u001b]52;c;ZGF0YQ==\\u0007"'));
+
 for (const row of [null, [], 1, "event", { event: "constructor" }, { event: "__proto__" },
   decision({ chooser: "Human" }), decision({ arm: "Treatment" }),
   decision({ options: [1] }), decision({ council_outcome: "unanimous" }),
@@ -253,6 +259,13 @@ for (const row of [null, [], 1, "event", { event: "constructor" }, { event: "__p
   decision({ council_outcome: "not-eligible", chooser: "council" }),
   decision({ council_asked_at: "2026-12-07T09:00:00Z" }),
   decision({ asked_at: "2026-02-30T12:00:00Z" }), decision({ answered_at: "yesterday" }),
+  decision({ ts: "2026-12-07T12:00:00.0002Z" }),
+  decision({ asked_at: "2026-12-07T12:00:00.0002Z", answered_at: "2026-12-07T12:00:00.0001Z" }),
+  decision({ council_outcome: "split", council_asked_at: "2026-12-07T09:00:00.0002Z", asked_at: "2026-12-07T10:00:00.0003Z" }),
+  merge({ ts: "2026-12-07T12:00:00.0002Z" }), revert({ ts: "2026-12-07T12:00:00.0002Z" }),
+  reopen({ ts: "2026-12-07T12:00:00.0002Z" }),
+  merge({ merged_at: "2026-12-07T12:00:00.0002Z" }), revert({ reverted_at: "2026-12-07T12:00:00.0002Z" }),
+  reopen({ asked_at: "2026-12-07T12:00:00.0002Z", answered_at: "2026-12-07T12:00:00.0001Z" }),
   merge({ number: 1.5 }), merge({ number: 0 }), merge({ number: "1" }),
   reopen({ changed_outcome: "true" }), decision({ picked_recommended: "true" }),
 ]) {

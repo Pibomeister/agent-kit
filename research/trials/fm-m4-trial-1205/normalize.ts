@@ -15,7 +15,9 @@
  * zero events with a missing-export flag. Repeated `--db` options or repeated `--ledger`
  * hosts are errors. For a human row, `asked_at` is when Eduardo was actually asked; split
  * or veto rows also carry `council_asked_at` at or before `asked_at` for the earlier
- * council entry. Main-side seat unavailability stays an unanswered council row. Any line with
+ * council entry. Main-side seat unavailability stays an unanswered council row. Timestamp fields
+ * accept UTC ISO 8601 with no fraction or exactly three fractional digits. Unknown event names
+ * are JSON-serialized in diagnostics. Any line with
  * an invalid event schema or route, or that is not valid JSON at all, is reported and makes
  * the run exit 1 — the readout never proceeds over silently dropped rows.
  */
@@ -92,7 +94,7 @@ const nonempty = (value: unknown): boolean => typeof value === "string" && value
 const boolean = (value: unknown): boolean => typeof value === "boolean";
 const nullable = (check: (value: unknown) => boolean) => (value: unknown): boolean => value === null || check(value);
 const instant = (value: unknown): boolean => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return false;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return false;
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
 };
@@ -216,7 +218,7 @@ function main(argv: string[]): number {
       }
       const event = asString(row, "event");
       if (event === null || !Object.hasOwn(FIELDS, event)) {
-        problems.push(`${label} line ${i + 1}: missing or unknown event kind: ${event ?? "(absent)"}`);
+        problems.push(`${label} line ${i + 1}: missing or unknown event kind: ${event === null ? "(absent)" : JSON.stringify(event)}`);
         continue;
       }
       const invalid = Object.entries({ ...ENVELOPE, ...FIELDS[event] })

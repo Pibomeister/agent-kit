@@ -11,7 +11,8 @@
 # human-wait hour, and ZFlow stays pending when M4 Main lacks a required seat. regressions.ts
 # also checks machine-local IDs, fractional UTC bounds, settled decision membership, boundary-state
 # counts, negative-latency exclusions, unrounded arm wait sums, duplicate options, omitted exports,
-# fixed-roster path-free inventory, route semantics and malformed event schemas.
+# fixed-roster path-free inventory, route semantics, millisecond-only timestamps, escaped diagnostics
+# and malformed event schemas.
 #
 # Usage: sh research/trials/fm-m4-trial-1205/check.sh
 # Requires: bun and sqlite3 on PATH. Exits 0 with PASS lines when every figure matches.
