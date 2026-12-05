@@ -79,12 +79,15 @@ the source walkthrough receipt. Mark unexecuted sections.
 
 **Present.** In the scoped knowledgebase entry, include the maintenance owner,
 last verified date, document version, source receipt and related ticket or incident
-links. Use the configured knowledgebase and authorized publication path
-(ruling `central-kb-owns-project-artifacts`).
+links. When publication has already been authorized and completed, reopen the entry
+through the reader's normal path. Verify that the published revision matches the
+walked revision and the displayed last verified date matches the walkthrough receipt
+before crediting publication (ruling `central-kb-owns-project-artifacts`).
 
 **Check the evidence.** Broken links fail discoverability along that path.
 Changed prerequisites or document revision require renewed checks for affected steps.
-An unavailable KB leaves publication unverified. Unexecuted steps remain unverified.
+An unavailable KB or missing read-back leaves publication unverified. A mismatched
+revision or date fails the publication check. Unexecuted steps remain unverified.
 
 ## E30 - Architecture decision or technical spike
 
