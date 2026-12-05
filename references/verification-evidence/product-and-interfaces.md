@@ -1,6 +1,6 @@
 # Product and interfaces
 
-Playbooks E01–E05 for what a person, caller, or business process can do. Use with [REFERENCE.md](REFERENCE.md): its recipe steps, evidence kinds, receipt binding, and seat rules are authoritative; the evidence matrix is guidance. Each case is usable alone. Use named tools only when the project declares the facility and the ticket binds its recipe id and hash. Keep original fixtures read-only and perform authorized writes only in isolated copies. Use synthetic data or approved redactions for sensitive material. If a facility, baseline, or run is missing, report the missing dependency and its reason. Use not-run for an unexecuted check and inconclusive when an executed check settles nothing.
+Playbooks E01–E05 for what a person, caller, or business process can do. Use with [REFERENCE.md](./REFERENCE.md): its recipe steps, evidence kinds, receipt binding, and seat rules are authoritative; the evidence matrix is guidance. Each case is usable alone. Use named tools only when the project declares the facility and the ticket binds its recipe id and hash. Keep original fixtures read-only and perform authorized writes only in isolated copies. Use synthetic data or approved redactions for sensitive material. If a facility, baseline, or run is missing, report the missing dependency and its reason. Use not-run for an unexecuted check and inconclusive when an executed check settles nothing.
 
 ## E01 - New browser feature
 

@@ -12,12 +12,12 @@ The ticket and project recipe determine required checks, authorized tools and en
 
 | Cases | Select when gathering evidence for |
 | --- | --- |
-| E01–E05 | [Product and interfaces](product-and-interfaces.md) |
-| E06–E10 | [Code and developer tooling](code-and-developer-tooling.md) |
-| E11–E15 | [Data and integrations](data-and-integrations.md) |
-| E16–E20 | [Delivery and operations](delivery-and-operations.md) |
-| E21–E25 | [Performance and reliability](performance-and-reliability.md) |
-| E26–E30 | [Security and durable knowledge](security-and-durable-knowledge.md) |
+| E01–E05 | [Product and interfaces](./product-and-interfaces.md) |
+| E06–E10 | [Code and developer tooling](./code-and-developer-tooling.md) |
+| E11–E15 | [Data and integrations](./data-and-integrations.md) |
+| E16–E20 | [Delivery and operations](./delivery-and-operations.md) |
+| E21–E25 | [Performance and reliability](./performance-and-reliability.md) |
+| E26–E30 | [Security and durable knowledge](./security-and-durable-knowledge.md) |
 
 For each claim, present the outcome and link to the receipt and its native artifacts. Record
 the exact revision and environment, the observed build or deployment identity when relevant,
