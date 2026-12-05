@@ -4,6 +4,31 @@ This reference supplies the shared vocabulary for observable runtime success. Pr
 facilities they actually have; tickets select from those declarations; verifier receipts report what
 ran. No skill assumes a browser, service, trace collector or command from a framework convention.
 
+## Task playbooks
+
+Choose a playbook for each accepted claim. A change that adds an API and ships a preview can
+use the API case for behavior and the deployment case for the identity of the running build.
+The ticket and project recipe determine required checks, authorized tools and environments.
+
+| Cases | Select when gathering evidence for |
+| --- | --- |
+| E01–E05 | [Product and interfaces](product-and-interfaces.md) |
+| E06–E10 | [Code and developer tooling](code-and-developer-tooling.md) |
+| E11–E15 | [Data and integrations](data-and-integrations.md) |
+| E16–E20 | [Delivery and operations](delivery-and-operations.md) |
+| E21–E25 | [Performance and reliability](performance-and-reliability.md) |
+| E26–E30 | [Security and durable knowledge](security-and-durable-knowledge.md) |
+
+For each claim, present the outcome and link to the receipt and its native artifacts. Record
+the exact revision and environment, the observed build or deployment identity when relevant,
+the scenario and relevant limits. Keep failed attempts, skips and interruptions visible.
+
+Before crediting a test, trace its expected result to the accepted criterion and inspect the
+assertion for circular logic or a mock of the behavior under review. Show that the assertion
+rejects a known wrong result through the same check. Retain that result with the passing run.
+For a bug fix, the paired baseline should fail at the intended assertion with working setup
+and a valid neighboring case. Record the evidence gap when failure sensitivity remains unknown.
+
 ## Recipes
 
 A verification recipe is host-neutral and content-addressed. It names its scope, environment,
