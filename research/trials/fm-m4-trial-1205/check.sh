@@ -7,7 +7,9 @@
 # zero-merge host (NULL rates, host still listed), a host with no ledger export at all
 # (zero events, still listed), an arm-mismatch row, an unknown-machine row, a
 # pre-window row (outside_window), a council decision, an unattended-policy decision,
-# and an owner overturn via reopen.
+# and an owner overturn via reopen. regressions.ts also checks the ledger contract
+# through the normalizer and readout: machine-local IDs, fractional UTC bounds,
+# boundary-state counts, omitted exports and malformed event schemas.
 #
 # Usage: sh research/trials/fm-m4-trial-1205/check.sh
 # Requires: bun and sqlite3 on PATH. Exits 0 with PASS lines when every figure matches.
@@ -167,4 +169,5 @@ if [ "$failures" -gt 0 ]; then
   echo "check: $failures assertion(s) failed"
   exit 1
 fi
+bun "$ROOT/regressions.ts" "$TMP" "$TMP/hosts.tsv"
 echo "check: all assertions passed"

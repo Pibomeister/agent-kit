@@ -12,10 +12,10 @@
  *     --ledger 'Beelink=/path/to/beelink-ledger.jsonl'   # one flag per home
  *
  * `--hosts` is a TSV of `machine<TAB>arm` rows (comments with `#` and blank lines are
- * ignored). A `--ledger` file that does not exist is recorded as a missing export, not
+ * ignored). An omitted `--ledger` or a file that does not exist is recorded as a missing export, not
  * an error: an enrolled host with no export still sits in the `hosts` table and reads as
- * zero events with a missing-export flag. Any line that is valid JSON but missing a
- * required field, or is not valid JSON at all, is reported and makes the run exit 1 —
+ * zero events with a missing-export flag. Any line with an invalid event schema,
+ * or that is not valid JSON at all, is reported and makes the run exit 1 —
  * the readout never proceeds over silently dropped rows.
  */
 
@@ -78,27 +78,44 @@ const DDL = [
   )`,
 ];
 
-/** Required fields per event kind, beyond the common envelope. */
-const REQUIRED: Record<string, string[]> = {
-  decision: ["decision_id", "machine", "arm", "ts", "asked_at", "chooser"],
-  pr_merged: ["machine", "arm", "ts", "repo", "number", "merged_at"],
-  revert: ["revert_id", "machine", "arm", "ts", "reverted_at"],
-  reopen: ["reopen_id", "machine", "arm", "ts", "chooser", "changed_outcome"],
+const text = (value: unknown): boolean => typeof value === "string";
+const nonempty = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
+const boolean = (value: unknown): boolean => typeof value === "boolean";
+const nullable = (check: (value: unknown) => boolean) => (value: unknown): boolean => value === null || check(value);
+const instant = (value: unknown): boolean => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return false;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
+};
+const chooser = (value: unknown): boolean => value === "human" || value === "council" || value === "unattended-policy";
+const prNumber = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const ENVELOPE = {
+  machine: nonempty,
+  arm: (value: unknown): boolean => value === "treatment" || value === "control",
+  ts: instant,
+};
+const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
+  decision: {
+    decision_id: nonempty, asked_at: instant, answered_at: nullable(instant), chooser,
+    kind: nonempty, question: nonempty,
+    options: (value) => Array.isArray(value) && value.every((option: unknown) => typeof option === "string"),
+    recommended: text, answer: nullable(text), picked_recommended: nullable(boolean), free_text: text,
+    council_outcome: (value) => value === undefined || value === null || value === "split" || value === "veto" || value === "seat-unavailable" || value === "not-eligible",
+  },
+  pr_merged: { repo: nonempty, number: prNumber, merged_at: instant },
+  revert: { revert_id: nonempty, repo: nonempty, number: prNumber, reverted_at: instant, reverts_pr_id: nonempty, free_text: text },
+  reopen: { reopen_id: nonempty, reopens_decision_id: nonempty, asked_at: instant, answered_at: nullable(instant), chooser, changed_outcome: boolean, free_text: text },
 };
 
 function asString(row: Record<string, unknown>, key: string): string | null {
   const value = row[key];
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") return String(value);
-  return value.length === 0 ? null : value;
+  return typeof value === "string" ? value : null;
 }
 
 function asInt(row: Record<string, unknown>, key: string): number | null {
   const value = row[key];
-  if (value === undefined || value === null) return null;
   if (typeof value === "boolean") return value ? 1 : 0;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return typeof value === "number" ? value : null;
 }
 
 function main(argv: string[]): number {
@@ -131,6 +148,9 @@ function main(argv: string[]): number {
   const insertExport = db.prepare(
     "INSERT INTO ledger_exports (machine, source, rows_imported, present) VALUES (?, ?, ?, ?)",
   );
+  for (const machine of roster.keys()) {
+    if (!args.ledgers.has(machine)) insertExport.run(machine, "", 0, 0);
+  }
   const stmts = {
     decision: db.prepare(
       `INSERT INTO decisions (decision_id, machine, arm, ts, asked_at, answered_at, chooser, kind,
@@ -168,14 +188,19 @@ function main(argv: string[]): number {
         problems.push(`${label} line ${i + 1}: not valid JSON (${(err as Error).message})`);
         continue;
       }
+      if (row === null || typeof row !== "object" || Array.isArray(row)) {
+        problems.push(`${label} line ${i + 1}: event must be a JSON object`);
+        continue;
+      }
       const event = asString(row, "event");
-      if (event === null || !(event in REQUIRED)) {
+      if (event === null || !Object.hasOwn(FIELDS, event)) {
         problems.push(`${label} line ${i + 1}: missing or unknown event kind: ${event ?? "(absent)"}`);
         continue;
       }
-      const missing = REQUIRED[event].filter((key) => asString(row, key) === null && asInt(row, key) === null);
-      if (missing.length > 0) {
-        problems.push(`${label} line ${i + 1}: ${event} row missing ${missing.join(", ")}`);
+      const invalid = Object.entries({ ...ENVELOPE, ...FIELDS[event] })
+        .filter(([key, check]) => !check(row[key])).map(([key]) => key);
+      if (invalid.length > 0) {
+        problems.push(`${label} line ${i + 1}: ${event} row invalid or missing ${invalid.join(", ")}`);
         continue;
       }
       if (event === "decision") {
@@ -189,7 +214,7 @@ function main(argv: string[]): number {
           asString(row, "chooser"),
           asString(row, "kind"),
           asString(row, "question"),
-          row.options === undefined || row.options === null ? null : JSON.stringify(row.options),
+          JSON.stringify(row.options),
           asString(row, "recommended"),
           asString(row, "answer"),
           asInt(row, "picked_recommended"),

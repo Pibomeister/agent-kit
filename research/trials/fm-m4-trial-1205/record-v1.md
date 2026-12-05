@@ -164,8 +164,11 @@ The readout runs over a SQLite database built from two inputs:
 `normalize.ts` in this directory is the canonical schema for that database (`hosts`,
 `ledger_exports`, `decisions`, `pr_merges`, `reverts`, `reopens`) and the loader: it stores every
 valid row, records which exports were present, and **fails closed** — a line that is not valid
-JSON or lacks a required field is reported by file and line and makes the run exit 1, so the
-readout never proceeds over silently dropped rows. A missing ledger *file* is recorded as
+JSON or fails its event schema is reported by file and line and makes the run exit 1, so the
+readout never proceeds over silently dropped rows. Each event validates field types, UTC timestamps,
+arm and chooser enums, string-array options, booleans and positive integer PR numbers before
+insertion. `answered_at`, `answer` and `picked_recommended` allow null; `council_outcome` is
+optional and accepts only the route values in section 7 or null. A missing or omitted ledger is recorded as
 `present=0`, not an error, because an enrolled host with no export must remain visible in the
 readout rather than vanish.
 
@@ -194,7 +197,8 @@ roster-matched (row's `machine` on the roster and row's `arm` equal to the roste
   the window. Denominator: `pr_merged` rows with `merged_at` in the window.
 - **M2, human-wait hours per merged PR.** Numerator: the sum over M1's rows of
   `min(answered_at, window_end) − asked_at`, in hours — an unanswered ask truncates at the bound
-  and is also reported as `unresolved_asks_at_bound`. Denominator: as M1.
+  and is also reported as `unresolved_asks_at_bound`. Answers at or after the bound are
+  also unresolved at that bound. Denominator: as M1.
 - **M3, reverts.** Raw count of `revert` rows with `reverted_at` in the window, plus the same
   per-merged-PR rate.
 - **M4, owner overturns.** Raw count of `reopen` rows with `changed_outcome=1`,
@@ -203,8 +207,9 @@ roster-matched (row's `machine` on the roster and row's `arm` equal to the roste
 Reported alongside, as context (disclosed above): `council_decisions` and
 `unattended_decisions` (settled rows by chooser, in window).
 
-**Deduplication.** Stable by construction: identities are `decision_id`, `pr_id` (`repo#number`),
-`revert_id`, `reopen_id`; re-writes replace, they never add. Multiple events or attempts for one
+**Deduplication.** Stable by construction: identities are `(machine, decision_id)`,
+`pr_id` (`repo#number`, global), `(machine, revert_id)`, `(machine, reopen_id)`; re-writes replace,
+they never add. Latest `ts` uses numeric instants; ties use later import order. Multiple events or attempts for one
 decision cannot multiply the counts (section 7).
 
 **Zero-PR behavior.** A host with zero merged PRs keeps its raw counts and shows NULL rates —
@@ -265,8 +270,11 @@ Arm rollups asserted: treatment `2 merges, 4 asks, 2.0 asks/PR, 17.0 wait hours,
 arm_mismatch_rows=1, unknown_machine_rows=1, outside_window_rows=1`, zero for the malformed and
 unresolved reopen counters. The normalizer's fail-closed guard was exercised separately: a
 ledger holding a non-JSON line and a decision row missing `decision_id` makes `normalize.ts`
-exit 1, reporting `M4 Max line 2: not valid JSON` and `M4 Max line 3: decision row missing
-decision_id`.
+exit 1 with file and line diagnostics. `check.sh` also runs `regressions.ts`: machine-local
+identities, fractional timestamp ordering and window membership, boundary-state counts, omitted
+exports, and rejection of malformed fields across all four event schemas. These checks execute
+the normalizer and SQL readout. Their oracle is the ledger contract above and worked UTC bounds;
+they reject cross-host event loss, text ordering, silent coercion and missing inventory rows.
 
 ## 12. Trace preservation and export plan (captain addenda 2 and 3)
 
