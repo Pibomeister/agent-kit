@@ -175,12 +175,13 @@ one `--ledger` to the same host is an error, so one export cannot silently repla
 `normalize.ts` carries the six fixed
 assignments of section 2 as its only roster source and writes them into `hosts`; there is no
 alternate roster input. The roster drives every output row: an enrolled host with no events, or
-with no ledger export at all, still appears with zero counts and a missing-export flag.
+with no ledger export at all, still appears with zero counts. The export inventory distinguishes
+an empty export (`present=1`) from a missing export (`present=0`).
 
 `normalize.ts` in this directory is the canonical schema for that database (`hosts`,
 `ledger_exports`, `decisions`, `pr_merges`, `reverts`, `reopens`) and the loader: it stores every
 valid row, records which exports were present, and **fails closed** — a line that is not valid
-JSON, fails its event schema or contradicts its council route is reported by file and line and
+JSON, fails its event schema or contradicts its council route is reported by host label and line and
 makes the run exit 1, so the readout never proceeds over silently dropped rows. Each event validates
 field types, UTC timestamps with arbitrary fractional precision, arm and chooser enums,
 string-array options, booleans and positive integer PR numbers before insertion. Diagnostics
@@ -196,6 +197,8 @@ must remain visible in the readout rather than vanish. Any other read error fail
 It prints four result sets: per-host measures (all six hosts, always), the per-arm rollup, an
 integrity block, and the export inventory (`machine`, `rows_imported`, `present`). The database
 contains private ledger text and stays outside the repository in a restricted, gitignored directory.
+Use a fresh database path for each import; the loader creates tables and fails if its schema
+already exists in that database.
 The command (operators run this separately from the versioned record task):
 
 ```sh
@@ -309,9 +312,9 @@ Arm rollups asserted: treatment `2 merges, 3 asks, 1.5 asks/PR, 13.0 wait hours,
 1 revert, 1 overturn`; control `1 merge, 3 asks, 3.0 asks/PR, 12.0 wait hours, 12.0 wait/PR,
 0 reverts, 0 overturns`. Integrity asserted: `duplicate_decision_rows=1, duplicate_merge_rows=1,
 arm_mismatch_rows=1, unknown_machine_rows=1, outside_window_rows=1`, zero for the malformed and
-unresolved reopen counters. The regressions exercise the normalizer's fail-closed guard:
-invalid JSON and a decision row missing `decision_id` make `normalize.ts` exit 1 with file
-and line diagnostics. `check.sh` also runs `regressions.ts`: machine-local
+unresolved reopen counters. The regressions exercise the fail-closed contract in section 8,
+including invalid JSON and a decision row missing `decision_id`.
+`check.sh` also runs `regressions.ts`: machine-local
 identities, fractional timestamp ordering and window membership, settled council-count membership,
 boundary-state counts, negative decision and reopen exclusion, unrounded arm wait sums, duplicate
 option rejection, omitted exports, split-route timing, pending seat unavailability, the fixed
