@@ -12,22 +12,27 @@ Record unavailable facilities, links or captures with their reason in the eviden
 ## E16 - New development or preview deployment
 
 **Bind the claim.** Name the preview environment, user path and smoke criteria. Record the
-candidate revision and expected build digest from the build run.
+candidate revision and expected build digest from the build run. Identify the canonical
+deployment URL and list each review alias separately.
 
 **Gather.** Read the deployment ID, environment and artifact identity from the authorized
-deployment record. At its review URL, use the declared readiness or version probe to
-read back the serving build and match it to the deployment and build records. Run the
-bound smoke checks on that URL. Capture the response or version log and a screenshot of
+deployment record. Use the declared readiness or version probe at the canonical URL and
+each review alias. Keep a URL-specific serving-build read-back and match it to the deployment
+and build records. Run the bound smoke checks on the verified review target and record its URL.
+Capture the response or version log and a screenshot of
 the selected path or a diagnostic trace, as required by the check. For a smoke assertion
 about the version, retain its rejection of a controlled wrong version in the test fixture.
 
-**Present.** Show the review URL and expiry, then link the deploy run with its ID and
-observed version, the build and test run URLs, and the selected screenshots or traces.
+**Present.** Show the canonical URL and each presented alias with their own observed build
+and expiry. Link the deploy run with its ID, the build and test run URLs, and the selected
+screenshots or traces.
 Link the supporting receipts that join those records by revision, digest, deployment ID
 and environment. Preserve authorized captures and their digests for review after expiry.
 
 **Check the evidence.** A missing read-back leaves the serving version unverified.
-A mismatched build fails the identity check. If the URL has expired, mark live review
+A mismatched build fails that URL's identity check even when the canonical URL is valid.
+Remove a wrong-build alias from live review links and preserve its failed read-back.
+If a URL has expired, mark live review
 unavailable and date the retained evidence to its original run. A replacement preview
 needs its own deployment identity, read-back and receipts.
 
@@ -75,16 +80,20 @@ effective cohort, evaluation time and flag or ruleset version.
 
 **Gather.** Read the approved before and after configuration and related audit events.
 Use declared synthetic cohort inputs to evaluate on, off and default paths. Observe
-the runtime result for each, such as the selected response variant. In the test fixture,
-confirm an incorrect variant fails the assertion.
+the runtime result for each, such as the selected response variant. Capture the effective
+runtime ruleset version for each trial or retain a digest-bound evaluation record that
+identifies the ruleset used for that cohort. In the test fixture, confirm an incorrect
+variant fails the assertion.
 
 **Present.** Show a redacted config diff, audit-event link and expected versus observed
-cohort outcomes. Link paired response captures, screenshots or traces and their
-receipts. Record rollout and reversal observations separately when available.
+cohort outcomes. Link paired response captures, screenshots or traces and their receipts,
+including each trial's effective version or evaluation record. Record rollout and reversal
+observations separately when available.
 
 **Check the evidence.** A ruleset diff alone leaves runtime behavior unverified.
-A stale version, unknown effective cohort or missing default trial leaves that
-claim inconclusive. Limit the result to the environment and evaluation time tested.
+A stale effective version fails the activation claim even when the variant matches.
+Missing effective-version evidence, an unknown effective cohort or a missing default trial
+leaves the affected claim inconclusive. Limit the result to the environment and evaluation time tested.
 
 ## E20 - Rollback, restore or recovery drill
 

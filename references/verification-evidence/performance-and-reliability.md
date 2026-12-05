@@ -32,16 +32,18 @@ inconclusive. Scope the result to the measured hardware, workload and range.
 expected observable degradation and recovery bounds. Identify durability invariants.
 
 **Gather.** Start the declared service with synthetic data and record healthy behavior.
-Use the recipe's supported fault control, observe client outcomes, clear the fault and
-check readiness and durable state. For example, check one persisted record per accepted
-operation and confirm a duplicate in a controlled fixture fails that assertion.
+Confirm a synthetic record is durable before applying the recipe's supported fault.
+Observe client outcomes, clear the fault, check readiness and independently read back
+the same record by identity. Compare its contents or checksum to the expected pre-fault
+state. Confirm a controlled fixture with a corrupt record fails that integrity assertion.
 
 **Present.** Show the timeline from the observed fault to recovery. Link receipts for
-client outcomes, readiness and state read-back, with timestamped traces or fixture
-record counts.
+client outcomes and readiness, with the pre-fault and post-recovery record read-backs
+and the corrupt-record assertion failure.
 
 **Check the evidence.** An unconfirmed fault or interrupted drill leaves recovery
-inconclusive. A healthy endpoint with missing state read-back leaves durability open.
+inconclusive. Missing pre-fault durability evidence or post-recovery read-back leaves
+durability inconclusive. A read-back that shows corruption fails the integrity check.
 Report the services and fault modes exercised.
 
 ## E23 - Observability or alerting change
@@ -55,13 +57,16 @@ alert claim, verify the approved test receiver's delivery record. Check a benign
 neighboring event when verifying a rule fix and retain evidence the check rejects a
 controlled wrong route when crediting delivery tests.
 
-**Present.** Link the trace permalink, redacted log excerpt, bounded dashboard query
-and delivery record as applicable. Cite the receipt with correlation IDs, sampling
-settings and export or drop diagnostics.
+**Present.** Link the trace permalink and retain the native trace export with its
+digest in the receipt. Link the redacted log excerpt, bounded dashboard query and
+delivery record as applicable. Cite the correlation IDs, sampling settings and
+export or drop diagnostics. Record unavailable artifacts and incomplete capture with
+their reasons.
 
 **Check the evidence.** A local log without downstream evidence leaves delivery
-unverified. An unsampled event, missing receiver record or lost correlation leaves
-the affected claim inconclusive. Capture synthetic or redacted attributes only.
+unverified. An unsampled event, missing receiver record, lost correlation or incomplete
+capture of a required segment leaves the affected claim inconclusive. Capture synthetic
+or redacted attributes only.
 
 ## E24 - Incident investigation and remediation
 
@@ -95,12 +100,17 @@ states. Preserve a controlled wrong transition that fails the intended invariant
 assertion. If an authorized, sanitized production trace is available, record its
 source and map its event order to inputs for replay in the approved environment.
 
-**Present.** Link the state diagram, model or theorem source and checker receipt.
-Link the trace mapping, replay inputs and implementation receipts with observed
-transitions or durable state read-backs. Identify any direct runtime observations.
+**Present.** Put checker completion status, configured bounds, explored scope and
+open obligations beside the formal claim. Link the state diagram, model or theorem
+source and checker receipt. Link the trace mapping, replay inputs and implementation
+receipts with observed transitions or durable state read-backs. Identify any direct
+runtime observations.
 
-**Check the evidence.** An incomplete search or undischarged obligation leaves the
-formal claim open. A completed check covers its stated model scope and assumptions.
+**Check the evidence.** An incomplete search leaves the formal claim inconclusive
+even when it reports zero counterexamples. Undischarged obligations leave the affected
+proof claim open. Credit a smaller search scope only when a checker run completes
+at its explicitly configured bounds. A completed check covers its stated model
+scope and assumptions.
 Production trace replay covers mapped events under the replay conditions. Missing
 trace lineage, unmapped events or absent read-back leaves implementation agreement
 inconclusive. Production runtime behavior requires its own observations.
