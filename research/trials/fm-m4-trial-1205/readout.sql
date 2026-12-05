@@ -8,8 +8,10 @@
 -- Trial window (half-open, UTC): [2026-12-06T06:00:00Z, 2026-12-13T06:00:00Z)
 --   = Sat Dec 6 00:00:00 CST through Fri Dec 12 23:59:59 CST (CST = UTC-6).
 -- Event membership: decisions by asked_at, merges by merged_at, reverts by reverted_at,
--- reopens by answered_at. Wait hours truncate at the window end for asks still
--- unanswered there. Arm is fixed per host for the whole trial; a row whose machine is
+-- reopens by answered_at. On a human decision, asked_at is the actual human escalation;
+-- council_asked_at preserves earlier council time and never enters human-wait hours.
+-- Wait hours truncate at the window end for asks still unanswered there.
+-- Arm is fixed per host for the whole trial; a row whose machine is
 -- not on the roster, or whose arm disagrees with the roster, drops out of the measures
 -- and appears in the integrity block only.
 
@@ -44,8 +46,8 @@ SELECT n.* FROM v_reopens n JOIN hosts h ON h.machine = n.machine AND h.arm = n.
 
 -- Per-host measures. The roster drives the rows: an enrolled host with no events, or
 -- with no ledger export at all, still appears, with zero counts and NULL per-PR rates.
--- human_wait_hours truncates an unanswered ask at the window end (the ask still counts
--- in human_asks and in unresolved_asks_at_bound).
+-- human_wait_hours starts at the human escalation in asked_at and truncates an unanswered
+-- ask at the window end (the ask still counts in human_asks and unresolved_asks_at_bound).
 CREATE TEMP VIEW host_measures AS
 SELECT
   h.machine AS machine,

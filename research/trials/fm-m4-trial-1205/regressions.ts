@@ -6,12 +6,12 @@ import { Database } from "bun:sqlite";
 
 const root = import.meta.dir;
 const workspace = process.argv[2];
-const hostsFile = process.argv[3];
 let sequence = 0;
 
 const decision = (changes: Record<string, unknown> = {}) => ({
   event: "decision", machine: "M4 Max", arm: "treatment", ts: "2026-12-07T12:00:00Z",
-  decision_id: "1", asked_at: "2026-12-07T10:00:00Z", answered_at: "2026-12-07T12:00:00Z",
+  decision_id: "1", asked_at: "2026-12-07T10:00:00Z", council_asked_at: null,
+  answered_at: "2026-12-07T12:00:00Z",
   chooser: "human", kind: "choice", question: "Which?", options: ["a", "b"],
   recommended: "a", answer: "a", picked_recommended: true, council_outcome: null,
   free_text: "", ...changes,
@@ -37,7 +37,7 @@ function normalize(rows: unknown[], includeMissing = false) {
   const ledger = `${prefix}.jsonl`;
   const db = `${prefix}.db`;
   writeFileSync(ledger, rows.map((row) => JSON.stringify(row)).join("\n"));
-  const result = spawnSync("bun", [join(root, "normalize.ts"), "--db", db, "--hosts", hostsFile,
+  const result = spawnSync("bun", [join(root, "normalize.ts"), "--db", db,
     "--ledger", `M4 Max=${ledger}`,
     ...(includeMissing ? ["--ledger", `Mac Studio=${prefix}-missing.jsonl`] : []),
   ], { encoding: "utf8" });
@@ -116,6 +116,27 @@ assert.equal(boundary[1].find((row: { arm: string }) => row.arm === "treatment")
 assert.equal(boundary[0].find((row: { machine: string }) => row.machine === "M4 Max").human_wait_hours, 7);
 assert.equal(boundary[2][0].negative_latency_rows, 1);
 
+const routes = readout([
+  decision({ decision_id: "split", asked_at: "2026-12-10T11:00:00Z",
+    council_asked_at: "2026-12-10T09:00:00Z", answered_at: "2026-12-10T12:00:00Z",
+    council_outcome: "split" }),
+  decision({ decision_id: "pending", machine: "ZFlow", asked_at: "2026-12-11T08:00:00Z",
+    answered_at: null, answer: null, picked_recommended: null, chooser: "council",
+    council_outcome: "seat-unavailable" }),
+  decision({ decision_id: "open-split", machine: "M4 Pro", ts: "2026-12-13T04:00:00Z",
+    asked_at: "2026-12-13T04:00:00Z", council_asked_at: "2026-12-12T20:00:00Z",
+    answered_at: null, answer: null, picked_recommended: null, council_outcome: "veto" }),
+]);
+const splitHost = routes[0].find((row: { machine: string }) => row.machine === "M4 Max");
+assert.equal(splitHost.human_wait_hours, 1, "two council hours plus one human hour counts one");
+const pendingHost = routes[0].find((row: { machine: string }) => row.machine === "ZFlow");
+assert.equal(pendingHost.human_asks, 0);
+assert.equal(pendingHost.human_wait_hours, 0);
+assert.equal(pendingHost.council_decisions, 0);
+const openSplitHost = routes[0].find((row: { machine: string }) => row.machine === "M4 Pro");
+assert.equal(openSplitHost.human_wait_hours, 2, "open human escalation truncates at the cutoff");
+assert.equal(openSplitHost.unresolved_asks_at_bound, 1);
+
 const exports = normalize([], true);
 assert.equal(exports.status, 0, exports.stderr);
 const exportDb = new Database(exports.db);
@@ -126,12 +147,23 @@ assert.deepEqual(exportDb.query("SELECT machine, present, rows_imported FROM led
 ]);
 exportDb.close();
 
+const alternateRoster = spawnSync("bun", [join(root, "normalize.ts"), "--db",
+  join(workspace, "alternate-roster.db"), "--hosts", "five-hosts.tsv"], { encoding: "utf8" });
+assert.ifError(alternateRoster.error);
+assert.equal(alternateRoster.status, 1);
+assert.match(alternateRoster.stderr, /unknown or malformed argument: --hosts/);
+const unknownHost = spawnSync("bun", [join(root, "normalize.ts"), "--db",
+  join(workspace, "unknown-host.db"), "--ledger", "Rogue=ledger.jsonl"], { encoding: "utf8" });
+assert.ifError(unknownHost.error);
+assert.equal(unknownHost.status, 1);
+assert.match(unknownHost.stderr, /unknown ledger host: Rogue/);
+
 for (const factory of [decision, merge, revert, reopen]) {
   const valid: Record<string, unknown> = factory();
   for (const field of Object.keys(valid)) {
     const row = { ...valid };
     delete row[field];
-    if (field === "council_outcome") {
+    if (field === "council_outcome" || field === "council_asked_at") {
       assert.equal(normalize([row]).status, 0);
       continue;
     }
@@ -153,6 +185,11 @@ for (const factory of [decision, merge, revert, reopen]) {
 for (const row of [null, [], 1, "event", { event: "constructor" }, { event: "__proto__" },
   decision({ chooser: "Human" }), decision({ arm: "Treatment" }),
   decision({ options: [1] }), decision({ council_outcome: "unanimous" }),
+  decision({ council_outcome: "split" }),
+  decision({ council_outcome: "split", council_asked_at: "2026-12-07T09:00:00Z", chooser: "council" }),
+  decision({ council_outcome: "seat-unavailable", answered_at: null, answer: null, picked_recommended: null }),
+  decision({ council_outcome: "not-eligible", chooser: "council" }),
+  decision({ council_asked_at: "2026-12-07T09:00:00Z" }),
   decision({ asked_at: "2026-02-30T12:00:00Z" }), decision({ answered_at: "yesterday" }),
   merge({ number: 1.5 }), merge({ number: 0 }), merge({ number: "1" }),
   reopen({ changed_outcome: "true" }), decision({ picked_recommended: "true" }),
@@ -162,4 +199,4 @@ for (const row of [null, [], 1, "event", { event: "constructor" }, { event: "__p
 assert.equal(normalize([decision({ answered_at: null, answer: null, picked_recommended: null }),
   reopen({ answered_at: null }), decision({ decision_id: "fraction", ts: "2026-12-07T12:00:00.500Z", picked_recommended: false }),
 ]).status, 0);
-console.log("regressions: identity, time, inventory and schema checks passed");
+console.log("regressions: identity, time, routing, inventory and schema checks passed");

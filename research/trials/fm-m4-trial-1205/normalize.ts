@@ -1,36 +1,43 @@
 /**
- * FM-M4-TRIAL-1205 ledger normalizer. Reads the fixed host roster and the per-home
+ * FM-M4-TRIAL-1205 ledger normalizer. Loads the per-home
  * `memory/decisions/ledger.jsonl` exports and writes the SQLite database that
- * `readout.sql` in this directory queries. This file is the canonical schema for the
- * normalized readout input; `record-v1.md` documents it in prose and defers to here.
+ * `readout.sql` in this directory queries. This file is the canonical schema and fixed
+ * six-host roster for the normalized readout input; `record-v1.md` documents both in prose.
  *
  * Usage:
  *   bun research/trials/fm-m4-trial-1205/normalize.ts \
  *     --db trial.db \
- *     --hosts hosts.tsv \
  *     --ledger 'M4 Max=/path/to/m4-max-ledger.jsonl' \
- *     --ledger 'Beelink=/path/to/beelink-ledger.jsonl'   # one flag per home
+ *     --ledger 'Beelink=/path/to/beelink-ledger.jsonl'   # one flag per enrolled home
  *
- * `--hosts` is a TSV of `machine<TAB>arm` rows (comments with `#` and blank lines are
- * ignored). An omitted `--ledger` or a file that does not exist is recorded as a missing export, not
+ * An omitted `--ledger` or a file that does not exist is recorded as a missing export, not
  * an error: an enrolled host with no export still sits in the `hosts` table and reads as
- * zero events with a missing-export flag. Any line with an invalid event schema,
- * or that is not valid JSON at all, is reported and makes the run exit 1 —
- * the readout never proceeds over silently dropped rows.
+ * zero events with a missing-export flag. For a human row, `asked_at` is when Eduardo was
+ * actually asked; split or veto rows also carry `council_asked_at` for the earlier council
+ * entry. Main-side seat unavailability stays an unanswered council row. Any line with an
+ * invalid event schema or route, or that is not valid JSON at all, is reported and makes the
+ * run exit 1 — the readout never proceeds over silently dropped rows.
  */
 
 import { Database } from "bun:sqlite";
 import { existsSync, readFileSync } from "node:fs";
 
+const ROSTER = [
+  ["M4 Max", "treatment"],
+  ["M4 Pro", "treatment"],
+  ["ZFlow", "treatment"],
+  ["Beelink", "control"],
+  ["M3 Max", "control"],
+  ["Mac Studio", "control"],
+] as const;
+
 interface Args {
   db: string;
-  hosts: string;
   ledgers: Map<string, string>;
 }
 
 function parseArgs(argv: string[]): Args | string {
   let db = "";
-  let hosts = "";
   const ledgers = new Map<string, string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -38,20 +45,18 @@ function parseArgs(argv: string[]): Args | string {
     if (arg === "--db" && value) {
       db = value;
       i++;
-    } else if (arg === "--hosts" && value) {
-      hosts = value;
-      i++;
     } else if (arg === "--ledger" && value.includes("=")) {
       const eq = value.indexOf("=");
-      ledgers.set(value.slice(0, eq), value.slice(eq + 1));
+      const machine = value.slice(0, eq);
+      if (!ROSTER.some(([enrolled]) => enrolled === machine)) return `unknown ledger host: ${machine}`;
+      ledgers.set(machine, value.slice(eq + 1));
       i++;
     } else {
       return `unknown or malformed argument: ${arg}`;
     }
   }
   if (!db) return "missing --db <path>";
-  if (!hosts) return "missing --hosts <path>";
-  return { db, hosts, ledgers };
+  return { db, ledgers };
 }
 
 const DDL = [
@@ -59,8 +64,9 @@ const DDL = [
   `CREATE TABLE ledger_exports (machine TEXT NOT NULL, source TEXT NOT NULL, rows_imported INTEGER NOT NULL, present INTEGER NOT NULL)`,
   `CREATE TABLE decisions (
     decision_id TEXT NOT NULL, machine TEXT NOT NULL, arm TEXT NOT NULL, ts TEXT NOT NULL,
-    asked_at TEXT NOT NULL, answered_at TEXT, chooser TEXT NOT NULL, kind TEXT, question TEXT,
-    options TEXT, recommended TEXT, answer TEXT, picked_recommended INTEGER, council_outcome TEXT,
+    asked_at TEXT NOT NULL, council_asked_at TEXT, answered_at TEXT, chooser TEXT NOT NULL,
+    kind TEXT, question TEXT, options TEXT, recommended TEXT, answer TEXT,
+    picked_recommended INTEGER, council_outcome TEXT,
     free_text TEXT
   )`,
   `CREATE TABLE pr_merges (
@@ -96,8 +102,9 @@ const ENVELOPE = {
 };
 const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
   decision: {
-    decision_id: nonempty, asked_at: instant, answered_at: nullable(instant), chooser,
-    kind: nonempty, question: nonempty,
+    decision_id: nonempty, asked_at: instant,
+    council_asked_at: (value) => value === undefined || nullable(instant)(value),
+    answered_at: nullable(instant), chooser, kind: nonempty, question: nonempty,
     options: (value) => Array.isArray(value) && value.every((option: unknown) => typeof option === "string"),
     recommended: text, answer: nullable(text), picked_recommended: nullable(boolean), free_text: text,
     council_outcome: (value) => value === undefined || value === null || value === "split" || value === "veto" || value === "seat-unavailable" || value === "not-eligible",
@@ -106,6 +113,28 @@ const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
   revert: { revert_id: nonempty, repo: nonempty, number: prNumber, reverted_at: instant, reverts_pr_id: nonempty, free_text: text },
   reopen: { reopen_id: nonempty, reopens_decision_id: nonempty, asked_at: instant, answered_at: nullable(instant), chooser, changed_outcome: boolean, free_text: text },
 };
+
+function decisionRouteProblem(row: Record<string, unknown>): string | null {
+  const outcome = row.council_outcome ?? null;
+  const councilAskedAt = row.council_asked_at;
+  if (outcome === "split" || outcome === "veto") {
+    return row.chooser === "human" && instant(councilAskedAt)
+      ? null
+      : `${outcome} requires chooser=human and a valid council_asked_at`;
+  }
+  if (councilAskedAt !== undefined && councilAskedAt !== null) {
+    return "council_asked_at is only valid for split or veto";
+  }
+  if (outcome === "seat-unavailable") {
+    return row.chooser === "council" && row.answered_at === null
+      ? null
+      : "seat-unavailable requires an unanswered council-routed row";
+  }
+  if (outcome === "not-eligible" && row.chooser !== "human") {
+    return "not-eligible requires chooser=human";
+  }
+  return null;
+}
 
 function asString(row: Record<string, unknown>, key: string): string | null {
   const value = row[key];
@@ -129,33 +158,21 @@ function main(argv: string[]): number {
   db.exec("BEGIN");
   for (const stmt of DDL) db.exec(stmt);
 
-  const roster = new Map<string, string>();
-  for (const line of readFileSync(args.hosts, "utf8").split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
-    const tab = trimmed.indexOf("\t");
-    if (tab <= 0) {
-      console.error(`normalize: hosts line is not machine<TAB>arm: ${trimmed}`);
-      db.exec("ROLLBACK");
-      return 1;
-    }
-    roster.set(trimmed.slice(0, tab), trimmed.slice(tab + 1).trim());
-  }
   const insertHost = db.prepare("INSERT INTO hosts (machine, arm) VALUES (?, ?)");
-  for (const [machine, arm] of roster) insertHost.run(machine, arm);
+  for (const [machine, arm] of ROSTER) insertHost.run(machine, arm);
 
   const problems: string[] = [];
   const insertExport = db.prepare(
     "INSERT INTO ledger_exports (machine, source, rows_imported, present) VALUES (?, ?, ?, ?)",
   );
-  for (const machine of roster.keys()) {
+  for (const [machine] of ROSTER) {
     if (!args.ledgers.has(machine)) insertExport.run(machine, "", 0, 0);
   }
   const stmts = {
     decision: db.prepare(
-      `INSERT INTO decisions (decision_id, machine, arm, ts, asked_at, answered_at, chooser, kind,
-        question, options, recommended, answer, picked_recommended, council_outcome, free_text)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO decisions (decision_id, machine, arm, ts, asked_at, council_asked_at, answered_at,
+        chooser, kind, question, options, recommended, answer, picked_recommended, council_outcome, free_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     pr_merged: db.prepare(
       `INSERT INTO pr_merges (pr_id, machine, arm, ts, repo, number, merged_at)
@@ -204,12 +221,20 @@ function main(argv: string[]): number {
         continue;
       }
       if (event === "decision") {
+        const routeProblem = decisionRouteProblem(row);
+        if (routeProblem !== null) {
+          problems.push(`${label} line ${i + 1}: ${routeProblem}`);
+          continue;
+        }
+      }
+      if (event === "decision") {
         stmts.decision.run(
           asString(row, "decision_id"),
           asString(row, "machine"),
           asString(row, "arm"),
           asString(row, "ts"),
           asString(row, "asked_at"),
+          asString(row, "council_asked_at"),
           asString(row, "answered_at"),
           asString(row, "chooser"),
           asString(row, "kind"),
@@ -270,8 +295,8 @@ function main(argv: string[]): number {
     return 1;
   }
   db.exec("COMMIT");
-  const hosts = [...roster.keys()].join(", ");
-  console.log(`normalize: wrote ${args.db} for ${roster.size} enrolled hosts (${hosts})`);
+  const hosts = ROSTER.map(([machine]) => machine).join(", ");
+  console.log(`normalize: wrote ${args.db} for ${ROSTER.length} enrolled hosts (${hosts})`);
   return 0;
 }
 

@@ -52,11 +52,12 @@ sends M4 Supervisor (item 107) one line: `asks, council decisions, human-wait ho
 Definitions for that line, over the rolling 24 hours ending at the 22:00 CST send
 (`[previous 04:00Z, this 04:00Z)`):
 
-- **asks**: decision rows with `chooser=human` whose `asked_at` falls in the day's window;
+- **asks**: decision rows with `chooser=human` whose `asked_at`, the time Eduardo was
+  actually asked, falls in the day's window;
 - **council decisions**: decision rows with `chooser=council` whose `answered_at` falls in it;
-- **human-wait hours**: the full ask-to-answer latency of each human ask answered in the window,
-  attributed entirely at answer time (an ask still unanswered contributes 0 to nightly numbers
-  until answered; the primary measure M2 handles truncation differently at the readout bound);
+- **human-wait hours**: the human-ask-to-answer latency of each human ask answered in the window,
+  excluding any earlier council discussion, attributed entirely at answer time (an ask still
+  unanswered contributes 0 to nightly numbers until answered; M2 truncates at the readout bound);
 - **merged PRs**: `pr_merged` rows whose `merged_at` falls in it.
 
 The nightly line is informational. The ledger and the Dec 13 readout are authoritative; a
@@ -73,13 +74,15 @@ independent seats; **GPT Astra** as the blind veto seat; **Muse Wonder** as the 
 context: the repository's VISION.md (or its current draft) and the decision ledger.
 
 **Decision rule.** Unanimous independent seats and no veto: act on it, post it on the item as
-`Council decided: <choice>`, and log it with `chooser=council`. Split, veto, or an unavailable
-required seat: ask Eduardo on the normal owner route and log `chooser=human` with
-`council_outcome` recording why (section 7).
+`Council decided: <choice>`, and log it with `chooser=council`. Split or veto: ask Eduardo on
+the normal owner route and log `chooser=human` with `council_outcome` recording why (section 7).
 
 **Operational responsibility, as the orders state it.** M4 Main runs the council for M4 Max and
 M4 Pro. ZFlow uses the same roster on its own machine, or sends questions to M4 Main if it lacks
-a seat. Those runs belong to the hosts and M4 Main; this record fixes only what is measured.
+a local seat. If a required seat is then unavailable on M4 Main, the question remains explicitly
+pending under normal authority as an unanswered council-routed row; it is not a human ask. Only a
+split or veto routes an eligible question to Eduardo. Those runs belong to the hosts and M4 Main;
+this record fixes only what is measured.
 
 ## 5. Control arm
 
@@ -102,19 +105,21 @@ The following are always Eduardo's, in both arms, for the whole trial:
 
 Both arms log **every decision** in their own home's `memory/decisions/ledger.jsonl` (a logical
 per-home path; each host knows its own home root) as append-only JSON Lines. Three fields keep
-an **ask**, an **answer** and a **chooser** distinct: `asked_at` is when the question entered its
-route (to Eduardo, or to the council), `answered_at` is when a settled answer landed (null while
-unanswered), and `chooser` records who the settled decision is attributed to
-(`human | council | unattended-policy`). A decision made under the standing unattended lifecycle
-policy with no question asked of anyone logs `chooser=unattended-policy` and is neither an ask
-nor a council decision.
+an **ask**, an **answer** and a **chooser** distinct: `asked_at` is when the question entered the
+row's route (to Eduardo for a human row, to the council for a council row, or to policy evaluation
+for an unattended-policy row), `answered_at` is when a settled answer landed (null while
+unanswered), and `chooser` records the settled decision's attribution or the pending route
+(`human | council | unattended-policy`). On a split or veto, `council_asked_at` preserves the
+earlier council-entry time while `asked_at` records the later human escalation. A decision made
+under the standing unattended lifecycle policy with no question asked of anyone logs
+`chooser=unattended-policy` and is neither an ask nor a council decision.
 
 **Common envelope** on every line: `ts` (ISO 8601, UTC, `Z`), `machine`, `arm`. The envelope
 plus an `event` kind selects the row shape:
 
 | Event | Fields beyond the envelope |
 |---|---|
-| `decision` | `decision_id`, `asked_at`, `answered_at`, `chooser`, `kind`, `question`, `options`, `recommended`, `answer`, `picked_recommended`, `free_text`, `council_outcome` (treatment context, below) |
+| `decision` | `decision_id`, `asked_at`, `council_asked_at`, `answered_at`, `chooser`, `kind`, `question`, `options`, `recommended`, `answer`, `picked_recommended`, `free_text`, `council_outcome` (treatment context, below) |
 | `pr_merged` | `repo`, `number`, `merged_at` |
 | `revert` | `revert_id`, `repo`, `number`, `reverted_at`, `reverts_pr_id`, `free_text` |
 | `reopen` | `reopen_id`, `reopens_decision_id`, `asked_at`, `answered_at`, `chooser`, `changed_outcome`, `free_text` |
@@ -126,23 +131,27 @@ unanswered), `free_text`.
 
 **Additional readout IDs and semantics this record adds beyond the orders, disclosed.**
 `event` distinguishes the four row shapes; `decision_id` is the stable identity of one question
-(a machine-local unique id, stable across re-writes of the same decision); `council_outcome` on a
-`chooser=human` treatment row records the route (`split`, `veto`, `seat-unavailable`,
-`not-eligible`); `revert_id` identifies a revert event and `reverts_pr_id` names the merged PR it
-undoes (`repo#number`); `reopen_id` identifies a reopened decision, `reopens_decision_id` names
-the original decision, and `changed_outcome` is true when the reopened decision settled
-differently from the original. `pr_merged` rows need no added id: `repo#number` is naturally
-unique and `normalize.ts` derives `pr_id` from it. An **owner overturn** is a `reopen` row with
-`changed_outcome=1` settled by `chooser=human` — Eduardo reversing a previously settled decision
-(council, unattended, or an earlier human answer).
+(a machine-local unique id, stable across re-writes of the same decision). `council_outcome` on a
+human treatment row is `split`, `veto` or `not-eligible`; split and veto require
+`council_asked_at`. On an unanswered council-routed row, `council_outcome=seat-unavailable`
+marks the M4 Main seat wait as pending, with `chooser=council` and `answered_at=null`; it creates
+no human ask or human-wait hours. `council_asked_at` is otherwise null or omitted. `revert_id`
+identifies a revert event and `reverts_pr_id` names the merged PR it undoes (`repo#number`);
+`reopen_id` identifies a reopened decision, `reopens_decision_id` names the original decision,
+and `changed_outcome` is true when the reopened decision settled differently from the original.
+`pr_merged` rows need no added id: `repo#number` is naturally unique and `normalize.ts` derives
+`pr_id` from it. An **owner overturn** is a `reopen` row with `changed_outcome=1` settled by
+`chooser=human` — Eduardo reversing a previously settled decision (council, unattended, or an
+earlier human answer).
 
 **One decision is one row.** A treatment question that goes to the council, splits, and is then
-asked of Eduardo is a single `decision` row with `chooser=human` and
-`council_outcome=split`; the failed council round is not a second decision. A ledger row may be
-re-written (appended again with the same `decision_id` when the answer lands): the readout keeps
-the latest row per id. A question genuinely re-asked after a reopen gets a new `decision_id`,
-linked to the original by the `reopen` event. Retries, re-writes and multiple ledger events for
-one decision therefore cannot multiply the counts (section 9, deduplication).
+asked of Eduardo is a single `decision` row with `chooser=human`, `council_outcome=split`, the
+council entry in `council_asked_at` and the human escalation in `asked_at`; the failed council
+round is not a second decision. A ledger row may be re-written (appended again with the same
+`decision_id` when the answer lands): the readout keeps the latest row per id. A question genuinely
+re-asked after a reopen gets a new `decision_id`, linked to the original by the `reopen` event.
+Retries, re-writes and multiple ledger events for one decision therefore cannot multiply the counts
+(section 9, deduplication).
 
 Both arms also log **each merged PR** (`pr_merged`: `repo`, `number`, `merged_at`) and **any
 revert or reopened decision** (`revert`, `reopen` rows). A synthetic example row (invented; real
@@ -154,30 +163,29 @@ ledger rows never enter Git):
 
 ## 8. Normalized readout input and the fixed query
 
-The readout runs over a SQLite database built from two inputs:
-
-1. `hosts.tsv` — the fixed roster, one `machine<TAB>arm` row per host, exactly the six
-   assignments of section 2. The roster drives the output rows: an enrolled host with no events,
-   or with no ledger export at all, still appears with zero counts and a missing-export flag.
-2. the per-home `ledger.jsonl` exports, one per home, passed to `normalize.ts` by path.
+The readout runs over a SQLite database built from the per-home `ledger.jsonl` exports,
+one per enrolled home, passed to `normalize.ts` by path. `normalize.ts` carries the six fixed
+assignments of section 2 as its only roster source and writes them into `hosts`; there is no
+alternate roster input. The roster drives every output row: an enrolled host with no events, or
+with no ledger export at all, still appears with zero counts and a missing-export flag.
 
 `normalize.ts` in this directory is the canonical schema for that database (`hosts`,
 `ledger_exports`, `decisions`, `pr_merges`, `reverts`, `reopens`) and the loader: it stores every
 valid row, records which exports were present, and **fails closed** — a line that is not valid
-JSON or fails its event schema is reported by file and line and makes the run exit 1, so the
-readout never proceeds over silently dropped rows. Each event validates field types, UTC timestamps,
-arm and chooser enums, string-array options, booleans and positive integer PR numbers before
-insertion. `answered_at`, `answer` and `picked_recommended` allow null; `council_outcome` is
-optional and accepts only the route values in section 7 or null. A missing or omitted ledger is recorded as
-`present=0`, not an error, because an enrolled host with no export must remain visible in the
-readout rather than vanish.
+JSON, fails its event schema or contradicts its council route is reported by file and line and
+makes the run exit 1, so the readout never proceeds over silently dropped rows. Each event validates
+field types, UTC timestamps, arm and chooser enums, string-array options, booleans and positive
+integer PR numbers before insertion. `answered_at`, `answer` and `picked_recommended` allow null;
+`council_outcome` and `council_asked_at` are optional and follow the route combinations in section
+7. A missing or omitted ledger is recorded as `present=0`, not an error, because an enrolled host
+with no export must remain visible in the readout rather than vanish.
 
 `readout.sql` is the fixed readout. Its window literals are frozen at the values of section 3.
 It prints four result sets: per-host measures (all six hosts, always), the per-arm rollup, an
 integrity block, and the export inventory. The command:
 
 ```sh
-bun research/trials/fm-m4-trial-1205/normalize.ts --db trial.db --hosts hosts.tsv \
+bun research/trials/fm-m4-trial-1205/normalize.ts --db trial.db \
   --ledger 'M4 Max=<export path>' … --ledger 'Mac Studio=<export path>'
 sqlite3 -header -column trial.db < research/trials/fm-m4-trial-1205/readout.sql
 ```
@@ -193,12 +201,14 @@ Four primary measures, with exact numerators and denominators. All populations a
 deduplicated first (one row per event id: latest `ts`, ties by later import order) and
 roster-matched (row's `machine` on the roster and row's `arm` equal to the roster's arm).
 
-- **M1, human asks per merged PR.** Numerator: decision rows with `chooser=human`, `asked_at` in
-  the window. Denominator: `pr_merged` rows with `merged_at` in the window.
+- **M1, human asks per merged PR.** Numerator: decision rows with `chooser=human`, `asked_at`
+  (the actual human escalation) in the window. Denominator: `pr_merged` rows with `merged_at` in
+  the window.
 - **M2, human-wait hours per merged PR.** Numerator: the sum over M1's rows of
-  `min(answered_at, window_end) − asked_at`, in hours — an unanswered ask truncates at the bound
-  and is also reported as `unresolved_asks_at_bound`. Answers at or after the bound are
-  also unresolved at that bound. Denominator: as M1.
+  `min(answered_at, window_end) − asked_at`, in hours, starting at human escalation rather than
+  any earlier `council_asked_at` — an unanswered ask truncates at the bound and is also reported
+  as `unresolved_asks_at_bound`. Answers at or after the bound are also unresolved at that bound.
+  Denominator: as M1.
 - **M3, reverts.** Raw count of `revert` rows with `reverted_at` in the window, plus the same
   per-merged-PR rate.
 - **M4, owner overturns.** Raw count of `reopen` rows with `changed_outcome=1`,
@@ -247,24 +257,26 @@ sh research/trials/fm-m4-trial-1205/check.sh
 ```
 
 Observed result on the tree this record was written against (exit 0,
-`check: all assertions passed`, ten PASS lines): the fixture invents six ledgers exercising
-both arms, a re-written decision row and a duplicate merge row (deduplication), an unanswered
-human ask at the bound (wait truncation: 2h answered + 10h truncated = 12.0h), a zero-merge host
-(NULL rates, host still listed), a host with no ledger export at all (zeros, `present=0`), an
-arm-mismatch row and an unknown-machine row (integrity only), a pre-window ask
+`check: all assertions passed`, ten PASS lines): the fixture invents five ledger exports and one
+omitted export across both arms, a re-written decision row and a duplicate merge row
+(deduplication), an unanswered human ask at the bound (wait truncation: 2h answered + 10h truncated
+= 12.0h), and a split route with two council hours followed by one human hour (1.0 human-wait hour).
+It also holds a ZFlow question pending for an unavailable M4 Main seat (no human ask or wait), a
+zero-merge host (NULL rates, host still listed), a host with no ledger export at all (zeros,
+`present=0`), an arm-mismatch row and an unknown-machine row (integrity only), a pre-window ask
 (`outside_window_rows=1`), and a council decision, an unattended-policy decision and an owner
 overturn via reopen. Key asserted rows:
 
 | Host | merged_prs | human_asks | asks/PR | wait_hours | wait/PR | reverts | overturns | council | unresolved |
 |---|---|---|---|---|---|---|---|---|---|
 | M4 Max | 1 | 2 | 2.0 | 12.0 | 12.0 | 1 | 1 | 1 | 1 |
-| M4 Pro | 0 | 1 | NULL | 4.0 | NULL | 0 | 0 | 1 | 0 |
-| ZFlow | 1 | 1 | 1.0 | 1.0 | 1.0 | 0 | 0 | 0 | 0 |
+| M4 Pro | 0 | 1 | NULL | 1.0 | NULL | 0 | 0 | 1 | 0 |
+| ZFlow | 1 | 0 | 0.0 | 0.0 | 0.0 | 0 | 0 | 0 | 0 |
 | Beelink | 1 | 2 | 2.0 | 8.0 | 8.0 | 0 | 0 | 0 | 0 |
 | M3 Max | 0 | 1 | NULL | 4.0 | NULL | 0 | 0 | 0 | 0 |
 | Mac Studio | 0 | 0 | NULL | 0.0 | NULL | 0 | 0 | 0 | 0 |
 
-Arm rollups asserted: treatment `2 merges, 4 asks, 2.0 asks/PR, 17.0 wait hours, 8.5 wait/PR,
+Arm rollups asserted: treatment `2 merges, 3 asks, 1.5 asks/PR, 13.0 wait hours, 6.5 wait/PR,
 1 revert, 1 overturn`; control `1 merge, 3 asks, 3.0 asks/PR, 12.0 wait hours, 12.0 wait/PR,
 0 reverts, 0 overturns`. Integrity asserted: `duplicate_decision_rows=1, duplicate_merge_rows=1,
 arm_mismatch_rows=1, unknown_machine_rows=1, outside_window_rows=1`, zero for the malformed and
@@ -272,9 +284,11 @@ unresolved reopen counters. The normalizer's fail-closed guard was exercised sep
 ledger holding a non-JSON line and a decision row missing `decision_id` makes `normalize.ts`
 exit 1 with file and line diagnostics. `check.sh` also runs `regressions.ts`: machine-local
 identities, fractional timestamp ordering and window membership, boundary-state counts, omitted
-exports, and rejection of malformed fields across all four event schemas. These checks execute
-the normalizer and SQL readout. Their oracle is the ledger contract above and worked UTC bounds;
-they reject cross-host event loss, text ordering, silent coercion and missing inventory rows.
+exports, split-route timing, pending seat unavailability, the fixed six-host inventory, and
+rejection of malformed fields and routes across all four event schemas. These checks execute the
+normalizer and SQL readout. Their oracle is the ledger contract above and worked UTC bounds; they
+reject cross-host event loss, text ordering, silent coercion, council-time misattribution and
+missing inventory rows.
 
 ## 12. Trace preservation and export plan (captain addenda 2 and 3)
 
@@ -308,11 +322,12 @@ file sizes at copy time), `sha256` (of the artifact), `status` (`copied | partia
 `bundle_format: 1`, `generated_at`, and the trial `bounds`. A host that cannot produce a
 category marks it `partial` or `unavailable` with detail; it never silently omits it.
 
-**Where the week's bundle lands.** The central analysis bundle is
-`<restricted-analysis-vault>/FM-M4-TRIAL-1205/<host>/`, one directory per host. The vault's
-location and owner are **unconfirmed at v1**; M4 Main records both in the readout file before
-the Dec 20 copy deadline. The vault is restricted analysis material: no transcript, snapshot,
-ledger row or private host path from it is ever committed to this repository.
+**Where the week's bundle lands.** The destination is the **FM-M4-TRIAL-1205 restricted
+analysis bundle**, held by **M4 Main for M4 Supervisor item 107**, with one manifest-bound intake
+per assigned machine, `<host>/`. M4 Main owns recording the concrete restricted path and
+confirming approved access before any transfer. The path mapping, credentials and private traces
+stay outside Git. This task does not provision an endpoint or move traces. No transcript, snapshot,
+ledger row or private host path from the bundle is ever committed to this repository.
 
 **Deadlines, separated.** The **Dec 13 (CST) metric readout** needs only the six ledgers
 (sections 7–9); traces are not required for it. The **Dec 20 (CST, end of day) trace-copy
@@ -336,7 +351,7 @@ M4 Supervisor; this record supplies the method, not the numbers.
 ## 13. Scope of this change
 
 One bounded documentation change: this record, the fixed `readout.sql`, the canonical
-`normalize.ts`, and `check.sh`, whose synthetic fixture is invented data. No learning jobs,
+`normalize.ts`, and `check.sh` with `regressions.ts`, whose synthetic fixture is invented data. No learning jobs,
 live evaluations, rollout, watcher changes, export, retention changes, model spending, host
 settings, branch protection, secret access or configuration changes are part of it. No test
 runs against actual fleet data. Execution of the trial itself — treatment, nightly reports,
