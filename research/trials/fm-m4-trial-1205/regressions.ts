@@ -106,15 +106,64 @@ for (const field of ["human_asks", "council_decisions", "unattended_decisions", 
 }
 assert.equal(window[2][0].outside_window_rows, 18);
 
+const membership = readout([
+  decision({ decision_id: "pre-council", asked_at: "2026-12-05T10:00:00Z",
+    answered_at: "2026-12-07T10:00:00Z", chooser: "council" }),
+  decision({ decision_id: "pre-policy", asked_at: "2026-12-05T10:00:00Z",
+    answered_at: "2026-12-07T10:00:00Z", chooser: "unattended-policy" }),
+  decision({ decision_id: "post-council", machine: "M4 Pro", asked_at: "2026-12-12T10:00:00Z",
+    answered_at: "2026-12-14T10:00:00Z", chooser: "council" }),
+  decision({ decision_id: "post-policy", machine: "M4 Pro", asked_at: "2026-12-12T10:00:00Z",
+    answered_at: "2026-12-14T10:00:00Z", chooser: "unattended-policy" }),
+  decision({ decision_id: "pending-council", machine: "ZFlow", answered_at: null,
+    answer: null, picked_recommended: null, chooser: "council" }),
+  decision({ decision_id: "pending-policy", machine: "ZFlow", answered_at: null,
+    answer: null, picked_recommended: null, chooser: "unattended-policy" }),
+]);
+const preMembership = membership[0].find((row: { machine: string }) => row.machine === "M4 Max");
+assert.equal(preMembership.council_decisions, 0);
+assert.equal(preMembership.unattended_decisions, 0);
+const postMembership = membership[0].find((row: { machine: string }) => row.machine === "M4 Pro");
+assert.equal(postMembership.council_decisions, 1);
+assert.equal(postMembership.unattended_decisions, 1);
+const pendingMembership = membership[0].find((row: { machine: string }) => row.machine === "ZFlow");
+assert.equal(pendingMembership.council_decisions, 0);
+assert.equal(pendingMembership.unattended_decisions, 0);
+assert.equal(membership[2][0].outside_window_rows, 2);
+
 const boundary = readout([
   ...[null, "2026-12-13T06:00:00Z", "2026-12-13T06:00:00.500Z", "2026-12-13T05:00:00Z"]
     .map((answer, index) => decision({ decision_id: String(index), asked_at: "2026-12-13T04:00:00Z", answered_at: answer })),
   decision({ decision_id: "mixed-latency", asked_at: "2026-12-07T12:00:00.500Z", answered_at: "2026-12-07T12:00:00Z" }),
+  reopen({ reopen_id: "negative", asked_at: "2026-12-07T12:00:00.500Z", answered_at: "2026-12-07T12:00:00Z" }),
+  merge({ number: 99, machine: "Rogue Host" }),
 ]);
-assert.equal(boundary[0].find((row: { machine: string }) => row.machine === "M4 Max").unresolved_asks_at_bound, 3);
+const boundaryHost = boundary[0].find((row: { machine: string }) => row.machine === "M4 Max");
+assert.equal(boundaryHost.unresolved_asks_at_bound, 3);
 assert.equal(boundary[1].find((row: { arm: string }) => row.arm === "treatment").unresolved_asks_at_bound, 3);
-assert.equal(boundary[0].find((row: { machine: string }) => row.machine === "M4 Max").human_wait_hours, 7);
-assert.equal(boundary[2][0].negative_latency_rows, 1);
+assert.equal(boundaryHost.human_asks, 4);
+assert.equal(boundaryHost.human_wait_hours, 7);
+assert.equal(boundaryHost.owner_overturns, 0);
+assert.equal(boundaryHost.merged_prs, 0);
+assert.equal(boundary[2][0].negative_latency_rows, 2);
+assert.equal(boundary[2][0].unknown_machine_rows, 1);
+
+const rounding = readout([
+  ...["M4 Max", "M4 Pro", "ZFlow"].map((machine, index) => decision({
+    decision_id: `rounding-${index}`, machine, asked_at: "2026-12-07T10:00:00Z",
+    answered_at: "2026-12-07T10:00:14.400Z",
+  })),
+  merge({ number: 77 }),
+]);
+for (const machine of ["M4 Max", "M4 Pro", "ZFlow"]) {
+  assert.equal(rounding[0].find((row: { machine: string }) => row.machine === machine).human_wait_hours, 0);
+}
+const roundingArm = rounding[1].find((row: { arm: string }) => row.arm === "treatment");
+assert.equal(roundingArm.human_wait_hours, 0.01, "three 14.4-second waits sum to 0.012 hours before rounding");
+assert.equal(roundingArm.wait_hours_per_merged_pr, 0.01);
+assert.deepEqual(rounding[3].find((row: { machine: string }) => row.machine === "M4 Max"), {
+  machine: "M4 Max", rows_imported: 4, present: 1,
+});
 
 const routes = readout([
   decision({ decision_id: "split", asked_at: "2026-12-10T11:00:00Z",
@@ -157,6 +206,17 @@ const unknownHost = spawnSync("bun", [join(root, "normalize.ts"), "--db",
 assert.ifError(unknownHost.error);
 assert.equal(unknownHost.status, 1);
 assert.match(unknownHost.stderr, /unknown ledger host: Rogue/);
+const repeatedDb = spawnSync("bun", [join(root, "normalize.ts"), "--db",
+  join(workspace, "first.db"), "--db", join(workspace, "second.db")], { encoding: "utf8" });
+assert.ifError(repeatedDb.error);
+assert.equal(repeatedDb.status, 1);
+assert.match(repeatedDb.stderr, /repeated --db option/);
+const repeatedLedger = spawnSync("bun", [join(root, "normalize.ts"), "--db",
+  join(workspace, "repeated-ledger.db"), "--ledger", "M4 Max=first.jsonl",
+  "--ledger", "M4 Max=second.jsonl"], { encoding: "utf8" });
+assert.ifError(repeatedLedger.error);
+assert.equal(repeatedLedger.status, 1);
+assert.match(repeatedLedger.stderr, /repeated ledger host: M4 Max/);
 
 for (const factory of [decision, merge, revert, reopen]) {
   const valid: Record<string, unknown> = factory();
@@ -187,6 +247,8 @@ for (const row of [null, [], 1, "event", { event: "constructor" }, { event: "__p
   decision({ options: [1] }), decision({ council_outcome: "unanimous" }),
   decision({ council_outcome: "split" }),
   decision({ council_outcome: "split", council_asked_at: "2026-12-07T09:00:00Z", chooser: "council" }),
+  decision({ council_outcome: "split", council_asked_at: "2026-12-07T11:00:00Z" }),
+  decision({ council_outcome: "veto", council_asked_at: "2026-12-07T11:00:00Z" }),
   decision({ council_outcome: "seat-unavailable", answered_at: null, answer: null, picked_recommended: null }),
   decision({ council_outcome: "not-eligible", chooser: "council" }),
   decision({ council_asked_at: "2026-12-07T09:00:00Z" }),
@@ -198,5 +260,6 @@ for (const row of [null, [], 1, "event", { event: "constructor" }, { event: "__p
 }
 assert.equal(normalize([decision({ answered_at: null, answer: null, picked_recommended: null }),
   reopen({ answered_at: null }), decision({ decision_id: "fraction", ts: "2026-12-07T12:00:00.500Z", picked_recommended: false }),
+  decision({ decision_id: "equal-route", council_outcome: "veto", council_asked_at: "2026-12-07T10:00:00Z" }),
 ]).status, 0);
 console.log("regressions: identity, time, routing, inventory and schema checks passed");

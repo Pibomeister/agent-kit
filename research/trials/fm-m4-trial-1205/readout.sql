@@ -10,7 +10,10 @@
 -- Event membership: decisions by asked_at, merges by merged_at, reverts by reverted_at,
 -- reopens by answered_at. On a human decision, asked_at is the actual human escalation;
 -- council_asked_at preserves earlier council time and never enters human-wait hours.
--- Wait hours truncate at the window end for asks still unanswered there.
+-- Settled council and unattended-policy decisions also use asked_at for window membership.
+-- A settled decision or reopen with answered_at earlier than asked_at is excluded from measures.
+-- Wait hours truncate at the window end for asks still unanswered there and round only at output.
+-- The public export inventory omits the private source path retained in ledger_exports.
 -- Arm is fixed per host for the whole trial; a row whose machine is
 -- not on the roster, or whose arm disagrees with the roster, drops out of the measures
 -- and appears in the integrity block only.
@@ -33,7 +36,8 @@ SELECT n.* FROM (SELECT reopens.*, ROW_NUMBER() OVER (PARTITION BY machine, reop
 -- roster's arm for that machine. Everything else stays visible only in the integrity
 -- block, so an exclusion is always explainable from the readout itself.
 CREATE TEMP VIEW k_decisions AS
-SELECT d.* FROM v_decisions d JOIN hosts h ON h.machine = d.machine AND h.arm = d.arm;
+SELECT d.* FROM v_decisions d JOIN hosts h ON h.machine = d.machine AND h.arm = d.arm
+WHERE d.answered_at IS NULL OR julianday(d.answered_at) >= julianday(d.asked_at);
 
 CREATE TEMP VIEW k_merges AS
 SELECT p.* FROM v_merges p JOIN hosts h ON h.machine = p.machine AND h.arm = p.arm;
@@ -42,7 +46,8 @@ CREATE TEMP VIEW k_reverts AS
 SELECT v.* FROM v_reverts v JOIN hosts h ON h.machine = v.machine AND h.arm = v.arm;
 
 CREATE TEMP VIEW k_reopens AS
-SELECT n.* FROM v_reopens n JOIN hosts h ON h.machine = n.machine AND h.arm = n.arm;
+SELECT n.* FROM v_reopens n JOIN hosts h ON h.machine = n.machine AND h.arm = n.arm
+WHERE n.answered_at IS NULL OR julianday(n.answered_at) >= julianday(n.asked_at);
 
 -- Per-host measures. The roster drives the rows: an enrolled host with no events, or
 -- with no ledger export at all, still appears, with zero counts and NULL per-PR rates.
@@ -55,8 +60,8 @@ SELECT
   COALESCE(m.merged_prs, 0) AS merged_prs,
   COALESCE(a.human_asks, 0) AS human_asks,
   CASE WHEN COALESCE(m.merged_prs, 0) > 0 THEN ROUND(COALESCE(a.human_asks, 0) * 1.0 / m.merged_prs, 3) END AS asks_per_merged_pr,
-  ROUND(COALESCE(a.human_wait_hours, 0), 2) AS human_wait_hours,
-  CASE WHEN COALESCE(m.merged_prs, 0) > 0 THEN ROUND(COALESCE(a.human_wait_hours, 0) / m.merged_prs, 2) END AS wait_hours_per_merged_pr,
+  COALESCE(a.human_wait_hours, 0) AS human_wait_hours,
+  CASE WHEN COALESCE(m.merged_prs, 0) > 0 THEN COALESCE(a.human_wait_hours, 0) / m.merged_prs END AS wait_hours_per_merged_pr,
   COALESCE(r.reverts, 0) AS reverts,
   CASE WHEN COALESCE(m.merged_prs, 0) > 0 THEN ROUND(COALESCE(r.reverts, 0) * 1.0 / m.merged_prs, 3) END AS reverts_per_merged_pr,
   COALESCE(o.owner_overturns, 0) AS owner_overturns,
@@ -87,14 +92,22 @@ LEFT JOIN (
 ) o ON o.machine = h.machine
 LEFT JOIN (
   SELECT machine, COUNT(*) AS council_decisions FROM k_decisions
-  WHERE chooser = 'council' AND julianday(answered_at) >= julianday('2026-12-06T06:00:00Z') AND julianday(answered_at) < julianday('2026-12-13T06:00:00Z') GROUP BY machine
+  WHERE chooser = 'council' AND answered_at IS NOT NULL
+    AND julianday(asked_at) >= julianday('2026-12-06T06:00:00Z') AND julianday(asked_at) < julianday('2026-12-13T06:00:00Z') GROUP BY machine
 ) c ON c.machine = h.machine
 LEFT JOIN (
   SELECT machine, COUNT(*) AS unattended_decisions FROM k_decisions
-  WHERE chooser = 'unattended-policy' AND julianday(answered_at) >= julianday('2026-12-06T06:00:00Z') AND julianday(answered_at) < julianday('2026-12-13T06:00:00Z') GROUP BY machine
+  WHERE chooser = 'unattended-policy' AND answered_at IS NOT NULL
+    AND julianday(asked_at) >= julianday('2026-12-06T06:00:00Z') AND julianday(asked_at) < julianday('2026-12-13T06:00:00Z') GROUP BY machine
 ) u ON u.machine = h.machine;
 
-SELECT * FROM host_measures ORDER BY arm, machine;
+SELECT
+  machine, arm, merged_prs, human_asks, asks_per_merged_pr,
+  ROUND(human_wait_hours, 2) AS human_wait_hours,
+  CASE WHEN merged_prs > 0 THEN ROUND(wait_hours_per_merged_pr, 2) END AS wait_hours_per_merged_pr,
+  reverts, reverts_per_merged_pr, owner_overturns, overturns_per_merged_pr,
+  council_decisions, unattended_decisions, unresolved_asks_at_bound
+FROM host_measures ORDER BY arm, machine;
 
 -- Per-arm rollup over the same per-host figures. Pooled rates divide summed numerators
 -- by summed denominators; a zero-merge arm keeps raw counts and NULL rates.
@@ -127,14 +140,15 @@ SELECT
   + (SELECT COUNT(*) FROM v_reverts v JOIN hosts h ON h.machine = v.machine WHERE h.arm <> v.arm)
   + (SELECT COUNT(*) FROM v_reopens n JOIN hosts h ON h.machine = n.machine WHERE h.arm <> n.arm) AS arm_mismatch_rows,
   (SELECT COUNT(*) FROM v_decisions d LEFT JOIN hosts h ON h.machine = d.machine WHERE h.machine IS NULL)
-  + (SELECT COUNT(*) FROM v_merges p LEFT JOIN hosts h ON h.machine = p.machine WHERE p.machine IS NULL)
+  + (SELECT COUNT(*) FROM v_merges p LEFT JOIN hosts h ON h.machine = p.machine WHERE h.machine IS NULL)
   + (SELECT COUNT(*) FROM v_reverts v LEFT JOIN hosts h ON h.machine = v.machine WHERE v.machine IS NULL)
   + (SELECT COUNT(*) FROM v_reopens n LEFT JOIN hosts h ON h.machine = n.machine WHERE n.machine IS NULL) AS unknown_machine_rows,
   (SELECT COUNT(*) FROM v_decisions d JOIN hosts h ON h.machine = d.machine AND h.arm = d.arm WHERE julianday(d.asked_at) < julianday('2026-12-06T06:00:00Z') OR julianday(d.asked_at) >= julianday('2026-12-13T06:00:00Z'))
   + (SELECT COUNT(*) FROM v_merges p JOIN hosts h ON h.machine = p.machine AND h.arm = p.arm WHERE julianday(p.merged_at) < julianday('2026-12-06T06:00:00Z') OR julianday(p.merged_at) >= julianday('2026-12-13T06:00:00Z'))
   + (SELECT COUNT(*) FROM v_reverts v JOIN hosts h ON h.machine = v.machine AND h.arm = v.arm WHERE julianday(v.reverted_at) < julianday('2026-12-06T06:00:00Z') OR julianday(v.reverted_at) >= julianday('2026-12-13T06:00:00Z'))
   + (SELECT COUNT(*) FROM v_reopens n JOIN hosts h ON h.machine = n.machine AND h.arm = n.arm WHERE julianday(n.answered_at) < julianday('2026-12-06T06:00:00Z') OR julianday(n.answered_at) >= julianday('2026-12-13T06:00:00Z')) AS outside_window_rows,
-  (SELECT COUNT(*) FROM v_decisions WHERE answered_at IS NOT NULL AND julianday(answered_at) < julianday(asked_at)) AS negative_latency_rows,
+  (SELECT COUNT(*) FROM v_decisions WHERE answered_at IS NOT NULL AND julianday(answered_at) < julianday(asked_at))
+  + (SELECT COUNT(*) FROM v_reopens WHERE answered_at IS NOT NULL AND julianday(answered_at) < julianday(asked_at)) AS negative_latency_rows,
   (SELECT COUNT(*) FROM v_reopens WHERE answered_at IS NULL) AS unresolved_reopen_rows,
   (SELECT COUNT(*) FROM v_decisions WHERE julianday(asked_at) IS NULL OR (answered_at IS NOT NULL AND julianday(answered_at) IS NULL))
   + (SELECT COUNT(*) FROM v_merges WHERE julianday(merged_at) IS NULL)
@@ -143,4 +157,4 @@ SELECT
 
 -- Which homes exported a ledger, and how many rows each export carried. A host absent
 -- from the --ledger invocation, or whose file was missing, reads present = 0 here.
-SELECT machine, source, rows_imported, present FROM ledger_exports ORDER BY machine;
+SELECT machine, rows_imported, present FROM ledger_exports ORDER BY machine;

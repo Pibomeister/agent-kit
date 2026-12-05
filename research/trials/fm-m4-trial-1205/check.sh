@@ -9,8 +9,9 @@
 # pre-window row (outside_window), a council decision, an unattended-policy decision,
 # and an owner overturn via reopen. A split fixture separates two council hours from one
 # human-wait hour, and ZFlow stays pending when M4 Main lacks a required seat. regressions.ts
-# also checks machine-local IDs, fractional UTC bounds, boundary-state counts, omitted exports,
-# fixed-roster inventory, route semantics and malformed event schemas.
+# also checks machine-local IDs, fractional UTC bounds, settled decision membership, boundary-state
+# counts, negative-latency exclusions, unrounded arm wait sums, duplicate options, omitted exports,
+# fixed-roster path-free inventory, route semantics and malformed event schemas.
 #
 # Usage: sh research/trials/fm-m4-trial-1205/check.sh
 # Requires: bun and sqlite3 on PATH. Exits 0 with PASS lines when every figure matches.
@@ -99,7 +100,7 @@ host_row() {
     /^machine,arm,/ { state = "host"; next }
     /^arm,merged_prs,/ { state = "rollup"; next }
     /^duplicate_decision_rows,/ { state = "integrity"; next }
-    /^machine,source,/ { state = "exports"; next }
+    /^machine,rows_imported,/ { state = "exports"; next }
     state == "host" && $1 == m { print; exit }'
 }
 rollup_row() {
@@ -109,7 +110,7 @@ rollup_row() {
     /^machine,arm,/ { state = "host"; next }
     /^arm,merged_prs,/ { state = "rollup"; next }
     /^duplicate_decision_rows,/ { state = "integrity"; next }
-    /^machine,source,/ { state = "exports"; next }
+    /^machine,rows_imported,/ { state = "exports"; next }
     state == "rollup" && $1 == a { print; exit }'
 }
 integrity_row() {
@@ -119,7 +120,7 @@ integrity_row() {
     /^machine,arm,/ { state = "host"; next }
     /^arm,merged_prs,/ { state = "rollup"; next }
     /^duplicate_decision_rows,/ { state = "integrity"; next }
-    /^machine,source,/ { state = "exports"; next }
+    /^machine,rows_imported,/ { state = "exports"; next }
     state == "integrity" { print; exit }'
 }
 exports_row() {
@@ -129,8 +130,8 @@ exports_row() {
     /^machine,arm,/ { state = "host"; next }
     /^arm,merged_prs,/ { state = "rollup"; next }
     /^duplicate_decision_rows,/ { state = "integrity"; next }
-    /^machine,source,/ { state = "exports"; next }
-    state == "exports" && $1 == m { print $1 "," $4; exit }'
+    /^machine,rows_imported,/ { state = "exports"; next }
+    state == "exports" && $1 == m { print $1 "," $3; exit }'
 }
 
 # Per-host rows: machine,arm,merged_prs,human_asks,asks_per_merged_pr,human_wait_hours,

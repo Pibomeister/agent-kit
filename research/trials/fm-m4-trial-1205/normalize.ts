@@ -12,11 +12,12 @@
  *
  * An omitted `--ledger` or a file that does not exist is recorded as a missing export, not
  * an error: an enrolled host with no export still sits in the `hosts` table and reads as
- * zero events with a missing-export flag. For a human row, `asked_at` is when Eduardo was
- * actually asked; split or veto rows also carry `council_asked_at` for the earlier council
- * entry. Main-side seat unavailability stays an unanswered council row. Any line with an
- * invalid event schema or route, or that is not valid JSON at all, is reported and makes the
- * run exit 1 — the readout never proceeds over silently dropped rows.
+ * zero events with a missing-export flag. Repeated `--db` options or repeated `--ledger`
+ * hosts are errors. For a human row, `asked_at` is when Eduardo was actually asked; split
+ * or veto rows also carry `council_asked_at` at or before `asked_at` for the earlier
+ * council entry. Main-side seat unavailability stays an unanswered council row. Any line with
+ * an invalid event schema or route, or that is not valid JSON at all, is reported and makes
+ * the run exit 1 — the readout never proceeds over silently dropped rows.
  */
 
 import { Database } from "bun:sqlite";
@@ -43,12 +44,14 @@ function parseArgs(argv: string[]): Args | string {
     const arg = argv[i];
     const value = argv[i + 1] ?? "";
     if (arg === "--db" && value) {
+      if (db) return "repeated --db option";
       db = value;
       i++;
     } else if (arg === "--ledger" && value.includes("=")) {
       const eq = value.indexOf("=");
       const machine = value.slice(0, eq);
       if (!ROSTER.some(([enrolled]) => enrolled === machine)) return `unknown ledger host: ${machine}`;
+      if (ledgers.has(machine)) return `repeated ledger host: ${machine}`;
       ledgers.set(machine, value.slice(eq + 1));
       i++;
     } else {
@@ -118,9 +121,11 @@ function decisionRouteProblem(row: Record<string, unknown>): string | null {
   const outcome = row.council_outcome ?? null;
   const councilAskedAt = row.council_asked_at;
   if (outcome === "split" || outcome === "veto") {
-    return row.chooser === "human" && instant(councilAskedAt)
+    const validTimes = typeof councilAskedAt === "string" && typeof row.asked_at === "string"
+      && instant(councilAskedAt) && Date.parse(councilAskedAt) <= Date.parse(row.asked_at);
+    return row.chooser === "human" && validTimes
       ? null
-      : `${outcome} requires chooser=human and a valid council_asked_at`;
+      : `${outcome} requires chooser=human and council_asked_at at or before asked_at`;
   }
   if (councilAskedAt !== undefined && councilAskedAt !== null) {
     return "council_asked_at is only valid for split or veto";

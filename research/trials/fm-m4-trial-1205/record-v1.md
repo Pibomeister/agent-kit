@@ -164,7 +164,9 @@ ledger rows never enter Git):
 ## 8. Normalized readout input and the fixed query
 
 The readout runs over a SQLite database built from the per-home `ledger.jsonl` exports,
-one per enrolled home, passed to `normalize.ts` by path. `normalize.ts` carries the six fixed
+one per enrolled home, passed to `normalize.ts` by path. Repeating `--db` or assigning more than
+one `--ledger` to the same host is an error, so one export cannot silently replace another.
+`normalize.ts` carries the six fixed
 assignments of section 2 as its only roster source and writes them into `hosts`; there is no
 alternate roster input. The roster drives every output row: an enrolled host with no events, or
 with no ledger export at all, still appears with zero counts and a missing-export flag.
@@ -177,12 +179,14 @@ makes the run exit 1, so the readout never proceeds over silently dropped rows. 
 field types, UTC timestamps, arm and chooser enums, string-array options, booleans and positive
 integer PR numbers before insertion. `answered_at`, `answer` and `picked_recommended` allow null;
 `council_outcome` and `council_asked_at` are optional and follow the route combinations in section
-7. A missing or omitted ledger is recorded as `present=0`, not an error, because an enrolled host
+7; split and veto additionally require numeric `council_asked_at <= asked_at`. A missing or omitted
+ledger is recorded as `present=0`, not an error, because an enrolled host
 with no export must remain visible in the readout rather than vanish.
 
 `readout.sql` is the fixed readout. Its window literals are frozen at the values of section 3.
 It prints four result sets: per-host measures (all six hosts, always), the per-arm rollup, an
-integrity block, and the export inventory. The command:
+integrity block, and the export inventory (`machine`, `rows_imported`, `present`; never the
+private `source` path, which remains only in the private database). The command:
 
 ```sh
 bun research/trials/fm-m4-trial-1205/normalize.ts --db trial.db \
@@ -191,9 +195,12 @@ sqlite3 -header -column trial.db < research/trials/fm-m4-trial-1205/readout.sql
 ```
 
 **Membership rules** (window `[2026-12-06T06:00:00Z, 2026-12-13T06:00:00Z)`): decisions by
-`asked_at`, merges by `merged_at`, reverts by `reverted_at`, reopens by `answered_at`. Wait
-hours truncate at the window end for asks still unanswered there. All timestamps are ISO 8601
-UTC (`Z`); SQL comparisons run through SQLite's `julianday`.
+`asked_at`, merges by `merged_at`, reverts by `reverted_at`, reopens by `answered_at`. Settled
+council and unattended-policy context counts require non-null `answered_at` but still use
+`asked_at` for membership. A settled decision or reopen with `answered_at < asked_at` is excluded
+from every measure and counted in `negative_latency_rows`. Wait hours truncate at the window end
+for asks still unanswered there. All timestamps are ISO 8601 UTC (`Z`); SQL comparisons run through
+SQLite's `julianday`.
 
 ## 9. Primary measures
 
@@ -243,7 +250,8 @@ UTC-6; the half-open UTC bounds in section 3 are the ones the query uses, frozen
 ## 10. Comparison
 
 Descriptive, across the six fixed hosts: per-host rows first, then per-arm rollups of summed
-numerators over summed denominators. Three hosts per arm cannot support an inferential claim,
+numerators over summed denominators. Wait hours remain unrounded through aggregation and round
+only in the printed per-host and per-arm outputs. Three hosts per arm cannot support an inferential claim,
 and none is made. The readout also prints the integrity block and the export inventory; a
 figure quoted without a clean integrity block is not a result.
 
@@ -283,9 +291,11 @@ arm_mismatch_rows=1, unknown_machine_rows=1, outside_window_rows=1`, zero for th
 unresolved reopen counters. The normalizer's fail-closed guard was exercised separately: a
 ledger holding a non-JSON line and a decision row missing `decision_id` makes `normalize.ts`
 exit 1 with file and line diagnostics. `check.sh` also runs `regressions.ts`: machine-local
-identities, fractional timestamp ordering and window membership, boundary-state counts, omitted
-exports, split-route timing, pending seat unavailability, the fixed six-host inventory, and
-rejection of malformed fields and routes across all four event schemas. These checks execute the
+identities, fractional timestamp ordering and window membership, settled context-count membership,
+boundary-state counts, negative decision and reopen exclusion, unrounded arm wait sums, duplicate
+option rejection, omitted exports, split-route timing, pending seat unavailability, the fixed
+six-host path-free inventory, and rejection of malformed fields and routes across all four event
+schemas. These checks execute the
 normalizer and SQL readout. Their oracle is the ledger contract above and worked UTC bounds; they
 reject cross-host event loss, text ordering, silent coercion, council-time misattribution and
 missing inventory rows.
