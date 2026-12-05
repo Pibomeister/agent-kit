@@ -42,15 +42,19 @@ in the readout's `arm_mismatch_rows` integrity counter (section 9).
 
 ## 3. Window, readout, nightly counts
 
-Trial window, exact: **Sat 2026-12-06 00:00:00 CST through Fri 2026-12-12 23:59:59 CST**, a
+Trial window, exact: **Sun 2026-12-06 00:00:00 CST through Sat 2026-12-12 23:59:59 CST**, a
 half-open UTC interval of **[2026-12-06T06:00:00Z, 2026-12-13T06:00:00Z)** (CST = UTC-6, standard
 time in December). Readout: **2026-12-13 (CST)**, by M4 Main, from the six ledgers, using
 `normalize.ts` and `readout.sql` in this directory (section 8).
 
 Nightly count: each evening at **22:00 CST, Dec 6 through Dec 12** (seven evenings), each host
 sends M4 Supervisor (item 107) one line: `asks, council decisions, human-wait hours, merged PRs`.
-Definitions for that line, over the rolling 24 hours ending at the 22:00 CST send
-(`[previous 04:00Z, this 04:00Z)`):
+Each line covers the time since the previous 22:00 CST, clipped to the trial bounds
+`[2026-12-06T06:00:00Z, 2026-12-13T06:00:00Z)`. The first line covers
+`[2026-12-06T06:00:00Z, 2026-12-07T04:00:00Z)`; subsequent lines cover
+`[previous 04:00Z, this 04:00Z)`. The final Dec 12 line ends at `2026-12-13T04:00:00Z`.
+The trailing Dec 12 22:00–24:00 CST interval, `[2026-12-13T04:00:00Z, 2026-12-13T06:00:00Z)`,
+is reported in the Dec 13 readout. Definitions for each nightly line:
 
 - **asks**: decision rows with `chooser=human` whose `asked_at`, the time Eduardo was
   actually asked, falls in the day's window;
@@ -124,8 +128,8 @@ plus an `event` kind selects the row shape:
 | `revert` | `revert_id`, `repo`, `number`, `reverted_at`, `reverts_pr_id`, `free_text` |
 | `reopen` | `reopen_id`, `reopens_decision_id`, `asked_at`, `answered_at`, `chooser`, `changed_outcome`, `free_text` |
 
-Every timestamp field is ISO 8601 UTC (`Z`) with either no fractional seconds or exactly three
-fractional digits (milliseconds); finer precision is invalid at normalization. The `decision`
+Every timestamp field is ISO 8601 UTC (`Z`), with no fraction or any number of fractional
+second digits. Normalization preserves every significant fractional digit. The `decision`
 fields are the ones the orders name: `ts` (ISO), `asked_at`, `answered_at`,
 `machine`, `arm`, `chooser` (`human|council|unattended-policy`), `kind`, `question`, `options`
 (array of strings), `recommended`, `answer`, `picked_recommended` (boolean; null while
@@ -178,33 +182,42 @@ with no ledger export at all, still appears with zero counts and a missing-expor
 valid row, records which exports were present, and **fails closed** — a line that is not valid
 JSON, fails its event schema or contradicts its council route is reported by file and line and
 makes the run exit 1, so the readout never proceeds over silently dropped rows. Each event validates
-field types, UTC timestamps with optional millisecond precision, arm and chooser enums,
+field types, UTC timestamps with arbitrary fractional precision, arm and chooser enums,
 string-array options, booleans and positive integer PR numbers before insertion. Diagnostics
-JSON-serialize unknown event names so control characters remain escaped. `answered_at`, `answer`
-and `picked_recommended` allow null;
+JSON-serialize diagnostic messages so all export values keep control characters escaped.
+`answered_at`, `answer` and `picked_recommended` must be all null while pending, or all non-null
+when settled, including on seat-unavailable rows;
 `council_outcome` and `council_asked_at` are optional and follow the route combinations in section
-7; split and veto additionally require numeric `council_asked_at <= asked_at`. A missing or omitted
-ledger is recorded as `present=0`, not an error, because an enrolled host
-with no export must remain visible in the readout rather than vanish.
+7; split and veto additionally require full-precision `council_asked_at <= asked_at`. An omitted
+ledger or ENOENT read error is recorded as `present=0`, because an enrolled host with no export
+must remain visible in the readout rather than vanish. Any other read error fails normalization.
 
 `readout.sql` is the fixed readout. Its window literals are frozen at the values of section 3.
 It prints four result sets: per-host measures (all six hosts, always), the per-arm rollup, an
-integrity block, and the export inventory (`machine`, `rows_imported`, `present`; never the
-private `source` path, which remains only in the private database). The command:
+integrity block, and the export inventory (`machine`, `rows_imported`, `present`). The database
+contains private ledger text and stays outside the repository in a restricted, gitignored directory.
+The command (operators run this separately from the versioned record task):
 
 ```sh
-bun research/trials/fm-m4-trial-1205/normalize.ts --db trial.db \
+umask 077
+trial_private="$HOME/.fm-m4-trial-1205-private"
+mkdir -p "$trial_private"
+chmod 700 "$trial_private"
+printf '*\n' > "$trial_private/.gitignore"
+bun research/trials/fm-m4-trial-1205/normalize.ts --db "$trial_private/trial.db" \
   --ledger 'M4 Max=<export path>' … --ledger 'Mac Studio=<export path>'
-sqlite3 -header -column trial.db < research/trials/fm-m4-trial-1205/readout.sql
+sqlite3 -header -column "$trial_private/trial.db" < research/trials/fm-m4-trial-1205/readout.sql
 ```
 
 **Membership rules** (window `[2026-12-06T06:00:00Z, 2026-12-13T06:00:00Z)`): decisions by
 `asked_at`, merges by `merged_at`, reverts by `reverted_at`, reopens by `answered_at`. Settled
-council and unattended-policy context counts require non-null `answered_at` but still use
+council context counts require non-null `answered_at` but still use
 `asked_at` for membership. A settled decision or reopen with `answered_at < asked_at` is excluded
 from every measure and counted in `negative_latency_rows`. Wait hours truncate at the window end
-for asks still unanswered there. All timestamps are ISO 8601 UTC (`Z`); SQL comparisons run through
-SQLite's `julianday`.
+for asks still unanswered there. Stored timestamps have a fraction with trailing zeros removed
+(or `.0` for whole seconds). SQL compares those normalized strings without the final `Z`, so
+ordering and membership preserve all fractional digits. Wait arithmetic subtracts whole seconds
+and fractional seconds separately, then sums hours without rounding until output.
 
 ## 9. Primary measures
 
@@ -225,13 +238,13 @@ roster-matched (row's `machine` on the roster and row's `arm` equal to the roste
 - **M4, owner overturns.** Raw count of `reopen` rows with `changed_outcome=1`,
   `chooser=human`, `answered_at` in the window, plus the per-merged-PR rate.
 
-Reported alongside, as context (disclosed above): `council_decisions` and
-`unattended_decisions` (settled rows by chooser, in window).
+Reported alongside, as context: `council_decisions` (settled council rows, in window).
+The ledger retains `unattended-policy` as a chooser without an additional aggregation.
 
 **Deduplication.** Stable by construction: identities are `(machine, decision_id)`,
 `pr_id` (`repo#number`, global), `(machine, revert_id)`, `(machine, reopen_id)`; re-writes replace,
-they never add. Latest `ts` uses numeric instants; ties use later import order. Multiple events or attempts for one
-decision cannot multiply the counts (section 7).
+they never add. Latest `ts` uses full-precision normalized instants; ties use later import order.
+Multiple events or attempts for one decision cannot multiply the counts (section 7).
 
 **Zero-PR behavior.** A host with zero merged PRs keeps its raw counts and shows NULL rates —
 never 0, never a division by zero — and stays in every table.
@@ -268,8 +281,12 @@ this change):
 sh research/trials/fm-m4-trial-1205/check.sh
 ```
 
-Observed result on the tree this record was written against (exit 0,
-`check: all assertions passed`, ten PASS lines): the fixture invents five ledger exports and one
+Measurement context for this review round: base HEAD
+`fe4fda06d78ce2f6f9b52a11049a1ac1f84ec1f0`, dirty working tree with this record,
+`normalize.ts`, `readout.sql`, `check.sh` and `regressions.ts` modified. `check.sh` prints the
+measured HEAD, dirty paths and SHA-256 of its four executable inputs beside the figures, so
+the outer run can retain the exact receipt. The worked expected result is exit 0,
+`check: all assertions passed`, ten PASS lines: the fixture invents five ledger exports and one
 omitted export across both arms, a re-written decision row and a duplicate merge row
 (deduplication), an unanswered human ask at the bound (wait truncation: 2h answered + 10h truncated
 = 12.0h), and a split route with two council hours followed by one human hour (1.0 human-wait hour).
@@ -292,15 +309,16 @@ Arm rollups asserted: treatment `2 merges, 3 asks, 1.5 asks/PR, 13.0 wait hours,
 1 revert, 1 overturn`; control `1 merge, 3 asks, 3.0 asks/PR, 12.0 wait hours, 12.0 wait/PR,
 0 reverts, 0 overturns`. Integrity asserted: `duplicate_decision_rows=1, duplicate_merge_rows=1,
 arm_mismatch_rows=1, unknown_machine_rows=1, outside_window_rows=1`, zero for the malformed and
-unresolved reopen counters. The normalizer's fail-closed guard was exercised separately: a
-ledger holding a non-JSON line and a decision row missing `decision_id` makes `normalize.ts`
-exit 1 with file and line diagnostics. `check.sh` also runs `regressions.ts`: machine-local
-identities, fractional timestamp ordering and window membership, settled context-count membership,
+unresolved reopen counters. The regressions exercise the normalizer's fail-closed guard:
+invalid JSON and a decision row missing `decision_id` make `normalize.ts` exit 1 with file
+and line diagnostics. `check.sh` also runs `regressions.ts`: machine-local
+identities, fractional timestamp ordering and window membership, settled council-count membership,
 boundary-state counts, negative decision and reopen exclusion, unrounded arm wait sums, duplicate
 option rejection, omitted exports, split-route timing, pending seat unavailability, the fixed
-six-host path-free inventory, millisecond rewrite ordering, rejection of finer timestamp precision
-across every event timestamp field, terminal-safe unknown-event diagnostics, and rejection of
-malformed fields and routes across all four event schemas. These checks execute the
+six-host path-free inventory, arbitrary-precision rewrite ordering and canonicalization,
+sub-millisecond negative latencies, full-precision bounds and wait rounding, terminal-safe
+diagnostics, non-ENOENT read failures, consistent pending and settled answer states, and rejection
+of malformed fields and routes across all four event schemas. These checks execute the
 normalizer and SQL readout. Their oracle is the ledger contract above and worked UTC bounds; they
 reject cross-host event loss, text ordering, silent coercion, council-time misattribution and
 missing inventory rows.
@@ -328,8 +346,11 @@ them. Nothing in the categories above is otherwise pruned, rotated or cleaned in
 
 **Common export format.** Each host stages its export under
 `<home>/fm-m4-trial-1205/staging/` (suggested default, outside the retained `<home>/memory/`,
-`<home>/state/` and `<home>/data/` trees; a host may declare its own outside every retained source
-tree and must record it in its manifest). A host's bundle is one `manifest.json` plus one artifact
+`<home>/state/` and `<home>/data/` trees). Each host must confirm that staging is outside every
+retained source tree and every authorized worktree cleanup or rotation domain, or declare another
+path that meets those requirements. The host records the path in its manifest and retains staging
+until the manifest-bound central copy has been verified. Staging and its in-progress archives
+never enter source exports or source size snapshots. A host's bundle is one `manifest.json` plus one artifact
 file or archive per category, with every artifact carrying: `type` (a category above), `source` (the
 logical per-home path or host-declared location it came from), `files` (count), `bytes` (sum of
 file sizes at copy time), `sha256` (of the artifact), `status` (`copied | partial | unavailable`),

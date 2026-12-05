@@ -6,24 +6,24 @@
  *
  * Usage:
  *   bun research/trials/fm-m4-trial-1205/normalize.ts \
- *     --db trial.db \
+ *     --db "$HOME/.fm-m4-trial-1205-private/trial.db" \
  *     --ledger 'M4 Max=/path/to/m4-max-ledger.jsonl' \
  *     --ledger 'Beelink=/path/to/beelink-ledger.jsonl'   # one flag per enrolled home
  *
  * An omitted `--ledger` or a file that does not exist is recorded as a missing export, not
- * an error: an enrolled host with no export still sits in the `hosts` table and reads as
- * zero events with a missing-export flag. Repeated `--db` options or repeated `--ledger`
+ * an error; any other read error fails the run. An enrolled host with no export still sits
+ * in the `hosts` table and reads as zero events with a missing-export flag. Repeated `--db` options or repeated `--ledger`
  * hosts are errors. For a human row, `asked_at` is when Eduardo was actually asked; split
  * or veto rows also carry `council_asked_at` at or before `asked_at` for the earlier
  * council entry. Main-side seat unavailability stays an unanswered council row. Timestamp fields
- * accept UTC ISO 8601 with no fraction or exactly three fractional digits. Unknown event names
- * are JSON-serialized in diagnostics. Any line with
+ * accept UTC ISO 8601 with any fractional precision. Stored instants have a normalized fraction;
+ * comparisons omit the final Z to retain every digit. Diagnostics are JSON-serialized. Any line with
  * an invalid event schema or route, or that is not valid JSON at all, is reported and makes
  * the run exit 1 — the readout never proceeds over silently dropped rows.
  */
 
 import { Database } from "bun:sqlite";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 const ROSTER = [
   ["M4 Max", "treatment"],
@@ -66,7 +66,7 @@ function parseArgs(argv: string[]): Args | string {
 
 const DDL = [
   `CREATE TABLE hosts (machine TEXT PRIMARY KEY, arm TEXT NOT NULL)`,
-  `CREATE TABLE ledger_exports (machine TEXT NOT NULL, source TEXT NOT NULL, rows_imported INTEGER NOT NULL, present INTEGER NOT NULL)`,
+  `CREATE TABLE ledger_exports (machine TEXT NOT NULL, rows_imported INTEGER NOT NULL, present INTEGER NOT NULL)`,
   `CREATE TABLE decisions (
     decision_id TEXT NOT NULL, machine TEXT NOT NULL, arm TEXT NOT NULL, ts TEXT NOT NULL,
     asked_at TEXT NOT NULL, council_asked_at TEXT, answered_at TEXT, chooser TEXT NOT NULL,
@@ -94,7 +94,7 @@ const nonempty = (value: unknown): boolean => typeof value === "string" && value
 const boolean = (value: unknown): boolean => typeof value === "boolean";
 const nullable = (check: (value: unknown) => boolean) => (value: unknown): boolean => value === null || check(value);
 const instant = (value: unknown): boolean => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return false;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return false;
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
 };
@@ -119,12 +119,22 @@ const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
   reopen: { reopen_id: nonempty, reopens_decision_id: nonempty, asked_at: instant, answered_at: nullable(instant), chooser, changed_outcome: boolean, free_text: text },
 };
 
+function canonicalInstant(value: string): string {
+  const fraction = value.slice(19, -1).replace(/^\./, "").replace(/0+$/, "") || "0";
+  return `${value.slice(0, 19)}.${fraction}Z`;
+}
+
 function decisionRouteProblem(row: Record<string, unknown>): string | null {
+  const pending = row.answered_at === null;
+  if (pending ? row.answer !== null || row.picked_recommended !== null
+    : row.answer === null || row.picked_recommended === null) {
+    return "answered_at, answer and picked_recommended must be all null or all populated";
+  }
   const outcome = row.council_outcome ?? null;
   const councilAskedAt = row.council_asked_at;
   if (outcome === "split" || outcome === "veto") {
     const validTimes = typeof councilAskedAt === "string" && typeof row.asked_at === "string"
-      && instant(councilAskedAt) && Date.parse(councilAskedAt) <= Date.parse(row.asked_at);
+      && instant(councilAskedAt) && canonicalInstant(councilAskedAt).slice(0, -1) <= canonicalInstant(row.asked_at).slice(0, -1);
     return row.chooser === "human" && validTimes
       ? null
       : `${outcome} requires chooser=human and council_asked_at at or before asked_at`;
@@ -145,7 +155,8 @@ function decisionRouteProblem(row: Record<string, unknown>): string | null {
 
 function asString(row: Record<string, unknown>, key: string): string | null {
   const value = row[key];
-  return typeof value === "string" ? value : null;
+  if (typeof value !== "string") return null;
+  return key === "ts" || key.endsWith("_at") ? canonicalInstant(value) : value;
 }
 
 function asInt(row: Record<string, unknown>, key: string): number | null {
@@ -157,7 +168,7 @@ function asInt(row: Record<string, unknown>, key: string): number | null {
 function main(argv: string[]): number {
   const args = parseArgs(argv);
   if (typeof args === "string") {
-    console.error(`normalize: ${args}`);
+    console.error(`normalize: ${JSON.stringify(args)}`);
     return 1;
   }
 
@@ -170,10 +181,10 @@ function main(argv: string[]): number {
 
   const problems: string[] = [];
   const insertExport = db.prepare(
-    "INSERT INTO ledger_exports (machine, source, rows_imported, present) VALUES (?, ?, ?, ?)",
+    "INSERT INTO ledger_exports (machine, rows_imported, present) VALUES (?, ?, ?)",
   );
   for (const [machine] of ROSTER) {
-    if (!args.ledgers.has(machine)) insertExport.run(machine, "", 0, 0);
+    if (!args.ledgers.has(machine)) insertExport.run(machine, 0, 0);
   }
   const stmts = {
     decision: db.prepare(
@@ -196,12 +207,19 @@ function main(argv: string[]): number {
   };
 
   for (const [label, path] of args.ledgers) {
-    if (!existsSync(path)) {
-      insertExport.run(label, path, 0, 0);
+    let content: string;
+    try {
+      content = readFileSync(path, "utf8");
+    } catch (error) {
+      if (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+        insertExport.run(label, 0, 0);
+      } else {
+        problems.push(`${label}: cannot read export ${path}: ${String(error)}`);
+      }
       continue;
     }
     let imported = 0;
-    const lines = readFileSync(path, "utf8").split("\n");
+    const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (line.length === 0) continue;
@@ -293,17 +311,17 @@ function main(argv: string[]): number {
       }
       imported++;
     }
-    insertExport.run(label, path, imported, 1);
+    insertExport.run(label, imported, 1);
   }
 
   if (problems.length > 0) {
-    for (const problem of problems) console.error(`normalize: ${problem}`);
+    for (const problem of problems) console.error(`normalize: ${JSON.stringify(problem)}`);
     db.exec("ROLLBACK");
     return 1;
   }
   db.exec("COMMIT");
   const hosts = ROSTER.map(([machine]) => machine).join(", ");
-  console.log(`normalize: wrote ${args.db} for ${ROSTER.length} enrolled hosts (${hosts})`);
+  console.log(`normalize: wrote ${JSON.stringify(args.db)} for ${ROSTER.length} enrolled hosts (${hosts})`);
   return 0;
 }
 

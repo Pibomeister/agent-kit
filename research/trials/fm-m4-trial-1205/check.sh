@@ -11,11 +11,11 @@
 # human-wait hour, and ZFlow stays pending when M4 Main lacks a required seat. regressions.ts
 # also checks machine-local IDs, fractional UTC bounds, settled decision membership, boundary-state
 # counts, negative-latency exclusions, unrounded arm wait sums, duplicate options, omitted exports,
-# fixed-roster path-free inventory, route semantics, millisecond-only timestamps, escaped diagnostics
+# fixed-roster path-free inventory, route semantics, arbitrary fractional precision, consistent answer states, read failures, escaped diagnostics
 # and malformed event schemas.
 #
 # Usage: sh research/trials/fm-m4-trial-1205/check.sh
-# Requires: bun and sqlite3 on PATH. Exits 0 with PASS lines when every figure matches.
+# Requires: bun, sqlite3, git and shasum on PATH. Exits 0 with PASS lines when every figure matches.
 
 set -eu
 
@@ -71,6 +71,10 @@ EOF
 
 # Mac Studio: no --ledger argument; the fixed roster retains it with present = 0.
 
+echo "== measurement revision =="
+git rev-parse HEAD
+git status --short -- "$ROOT"
+shasum -a 256 "$ROOT/normalize.ts" "$ROOT/readout.sql" "$ROOT/check.sh" "$ROOT/regressions.ts"
 echo "== normalize =="
 bun "$ROOT/normalize.ts" --db "$TMP/trial.db" \
   --ledger "M4 Max=$TMP/ledgers/m4-max.jsonl" \
@@ -137,20 +141,20 @@ exports_row() {
 
 # Per-host rows: machine,arm,merged_prs,human_asks,asks_per_merged_pr,human_wait_hours,
 # wait_hours_per_merged_pr,reverts,reverts_per_merged_pr,owner_overturns,
-# overturns_per_merged_pr,council_decisions,unattended_decisions,unresolved_asks_at_bound.
+# overturns_per_merged_pr,council_decisions,unresolved_asks_at_bound.
 # Wait arithmetic: M4 Max = 2h answered + 10h truncated at the bound; M4 Pro = 1h
 # after escalation (its two earlier council hours are excluded); ZFlow = pending, no human wait;
 # Beelink = 3h + 5h; M3 Max = 4h; Mac Studio = none.
-check "M4 Max row" "$(host_row 'M4 Max')" 'M4 Max,treatment,1,2,2.0,12.0,12.0,1,1.0,1,1.0,1,1,1'
-check "M4 Pro row" "$(host_row 'M4 Pro')" 'M4 Pro,treatment,0,1,,1.0,,0,,0,,1,0,0'
-check "ZFlow row" "$(host_row 'ZFlow')" 'ZFlow,treatment,1,0,0.0,0.0,0.0,0,0.0,0,0.0,0,0,0'
-check "Beelink row" "$(host_row 'Beelink')" 'Beelink,control,1,2,2.0,8.0,8.0,0,0.0,0,0.0,0,0,0'
-check "M3 Max row" "$(host_row 'M3 Max')" 'M3 Max,control,0,1,,4.0,,0,,0,,0,0,0'
-check "Mac Studio row" "$(host_row 'Mac Studio')" 'Mac Studio,control,0,0,,0.0,,0,,0,,0,0,0'
+check "M4 Max row" "$(host_row 'M4 Max')" 'M4 Max,treatment,1,2,2.0,12.0,12.0,1,1.0,1,1.0,1,1'
+check "M4 Pro row" "$(host_row 'M4 Pro')" 'M4 Pro,treatment,0,1,,1.0,,0,,0,,1,0'
+check "ZFlow row" "$(host_row 'ZFlow')" 'ZFlow,treatment,1,0,0.0,0.0,0.0,0,0.0,0,0.0,0,0'
+check "Beelink row" "$(host_row 'Beelink')" 'Beelink,control,1,2,2.0,8.0,8.0,0,0.0,0,0.0,0,0'
+check "M3 Max row" "$(host_row 'M3 Max')" 'M3 Max,control,0,1,,4.0,,0,,0,,0,0'
+check "Mac Studio row" "$(host_row 'Mac Studio')" 'Mac Studio,control,0,0,,0.0,,0,,0,,0,0'
 
 # Arm rollups: pooled rates over summed denominators.
-check "treatment rollup" "$(rollup_row 'treatment')" 'treatment,2,3,1.5,13.0,6.5,1,0.5,1,0.5,2,1,1'
-check "control rollup" "$(rollup_row 'control')" 'control,1,3,3.0,12.0,12.0,0,0.0,0,0.0,0,0,0'
+check "treatment rollup" "$(rollup_row 'treatment')" 'treatment,2,3,1.5,13.0,6.5,1,0.5,1,0.5,2,1'
+check "control rollup" "$(rollup_row 'control')" 'control,1,3,3.0,12.0,12.0,0,0.0,0,0.0,0,0'
 
 # Integrity: one duplicate decision row, one duplicate merge row, one arm-mismatch
 # row, one unknown-machine row, one pre-window row, nothing malformed or unresolved
