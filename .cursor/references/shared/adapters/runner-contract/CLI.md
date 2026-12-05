@@ -195,7 +195,9 @@ refuses a verifier seat equal to the implementer seat or inside the excluded lin
 verification needs no charter. Structured enforcement uses the protected Runner's frozen ticket
 and its state directory's `evidence/` store.
 
-The worker names a configured check and, optionally, a receipt id. It never supplies an argv. For
+The caller names a configured check and an optional receipt id. The protected
+endpoint accepts verification only under the supervisor token and verifies
+the enrolled Linux worker identity and private state layout. For
 each call the runner:
 
 1. refuses a run opened under the unattended policy unless verifying a frozen structured obligation.
@@ -204,9 +206,11 @@ each call the runner:
    `implementer_seat` that none of those records names. A run with no seat-bearing `build-checks`
    record, such as one that only bypasses, cannot use runner verify;
 2. clones the exact revision into its state directory (`git clone --shared --no-checkout`, then a
-   detached checkout under isolated Git), and runs the argv there with runner tokens and `GIT_*`
-   variables removed. The clone holds tracked files only: no ignored files such as `node_modules`
-   and no submodule contents, so a check that needs installed dependencies installs them in its argv;
+   detached checkout under isolated Git). In protected stores all commands
+   run under Bubblewrap with a read-only export, cleared environment and no
+   network. Checks there require an absolute runtime and the trusted files
+   available in the export. Ordinary unprotected checks retain their existing
+   environment handling;
 3. refuses when the worker tree moved during the run. A check that times out records nothing;
 4. stores the output under `<state-dir>/lifecycle-verify/` and a
    `runner-verifier-attestation` JSON document under `<state-dir>/attestations/`. The document names the
@@ -214,8 +218,8 @@ each call the runner:
    the environment id, plus the host's platform, arch and release;
 5. records a receipt with `created_by.role` [`verifier`](../../roles/verifier/ROLE.md), `isolation` `runner-attested` and the
    attestation's id and hash on the run's verify gate. A check with `required_results` derives its
-   disposition using the supervisor's version-2 oracle. The isolated command emits string
-   observations and the supervisor calculates the verdict. It checks
+   disposition using the supervisor's private version-3 readbacks from the
+   exact export. Candidate process output is retained for review. It checks
    again that the run is still open, then records through the same gate function `.cursor/bin/ak lifecycle record
    --gate verify` uses, without that command's lane lock.
 
@@ -224,7 +228,8 @@ receipt that reuses an earlier receipt's id replaces it on the verify marker, un
 a failure recorded at the same snapshot. The attestation adds no
 key or secret. An enforcing structured obligation checks the attestation and report bytes against
 the frozen policy, check definition, and current subject. Runner readiness, ship, and delivery recheck the same obligation. Structured commands require
-Linux, Bubblewrap and supervisor-owned private state. Hosts with unrestricted workers sharing
-the runner OS identity cannot provide the required trusted boundary. Ordinary verifier commands
+an enrolled, unprivileged Linux worker, Bubblewrap and private state owned by
+a distinct supervisor. Protected unattended phases must be replayed inside
+that boundary to carry isolated provenance. Ordinary verifier commands
 continue to run under the runner's identity. The configuration, observe mode and migration
 procedure are in the source repository at `docs/evidence-readiness-plan.md`.

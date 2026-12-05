@@ -5,81 +5,97 @@ can consume that constraint after it lands. This branch leaves the pack untouche
 
 ## Protected verification
 
-The ticket freezes the check ID, command, named results, criteria and optional
-regression baseline. The supervisor keeps the verifier configuration outside
-the checkout, sets `environment.secrets_policy` to `none`, and provides an
-`oracle` for each check. The oracle's version, expected strings and known
-baseline value are independent of the candidate export.
+The ticket freezes the accepted check, required result IDs, criteria, command
+and regression baseline. Keep the oracle in the private runner state. A
+version-3 oracle maps every result ID to a distinct tracked path and an exact
+UTF-8 value. The optional baseline value names the known incorrect content
+for the reproduction ID.
 
 ```json
 {
-  "version": 2,
+  "version": 3,
+  "readbacks": {"setup": "data/format.txt", "reproduction": "data/result.txt", "neighbor": "data/neighbor.txt"},
   "expected": {"setup": "ready", "reproduction": "2", "neighbor": "5"},
   "baseline": "1"
 }
 ```
 
-The frozen argv and results must match the supervisor's configuration. The
-command emits a JSON object with string observations keyed by the required
-result IDs. For a pair, the baseline must produce the configured baseline
-reproduction value and both other expectations. A missing value, unexpected
-baseline value, malformed output or failed setup cannot establish a baseline
-reproduction. The candidate must produce every expected value.
+Use paths whose contents independently demonstrate the acceptance criterion
+under review. The supervisor reads regular files in private exact-commit
+exports and computes the verdict itself. The sandbox command still needs to
+complete successfully. Its stdout is available in native logs and has no role
+in any verdict. An invented manifest can satisfy a poorly chosen check, and
+an exact source readback can establish only the selected property of the
+tracked bytes. For runtime behavior that cannot be established by those
+readbacks, use a separate independently controlled test or service and leave
+structured enforcement unavailable for that criterion.
 
-The Runner independently compares observations and writes the verdicts and
-attestation. Candidate stdout contains measured values. A candidate can still
-special-case the selected inputs, so the supervisor must choose checks that
-measure useful behavior. The tested setup uses Linux with user namespaces and a
-root-owned, non-setuid `/usr/bin/bwrap`. A probe checks the required isolation
-flags. The export and runtime are read-only, the network and process namespaces
-are isolated, and the process receives no runner credentials or state mounts.
-Checks that need dependencies or other services are outside this executor.
-The host must also keep the state and runner configuration outside the reach of
-any worker process running outside the sandbox. A charter's existing
-`trusted-evidence` capability records that supervisor obligation. A host
-running an unrestricted worker with the supervisor's OS identity cannot
-provide it. The Linux supervisor account owns the runner state with mode 0700.
+All candidate commands recorded into a Runner store enrolled for structured evidence, including
+ordinary Runner verification, unattended phase evidence and evidence lane
+commands, use read-only committed exports in Bubblewrap. Protected services
+decline generic verification commands that run against the live checkout.
+The root-owned, non-setuid launcher must support the required Linux
+namespaces. The sandbox receives only the export, its runtime and system
+files under `/usr`, with no mounted runner state, host socket or credentials.
+Networked or dependency-installing checks require a separately reviewed
+executor. Trusted supervisor adapters must execute only supervisor-managed code.
 
-The structured run uses the runner state directory's `evidence/` child. An
-unattended supervisor opens the lifecycle child with `ak lifecycle open
---binding <registered-firstmate-binding> --ticket <accepted-ticket> --dir
-<runner-state>/evidence`. The ticket must match the protected parent's freeze.
-The open records the resolved unattended policy and supervisor declaration.
-Record the existing phase commands, including verify, then execute
-`ak runner run-verify --run <child> --check <check>` against a lifecycle verifier
-endpoint scoped to the child. Check readiness and run
-`ak lifecycle record --gate ship-preflight` from the supervisor environment.
-The verifier receipt supplements the existing phase command and seat evidence.
-Runner-driven readiness, ship and delivery also check the same structured
-predicate.
+Use dedicated Linux accounts for supervisor and worker. Runner state and its
+socket, configuration and token stay inside a private supervisor-owned
+directory. Verify a live worker launched with privilege gain disabled. The
+protected paths recheck the worker PID's start time, kernel credentials and
+privilege flags, checkout ownership, and private state layout without
+accepting the charter's declaration as an operating-system check. Stop the
+pilot if the enrolled process exits or the host cannot read its credentials.
+The orchestrator must bind every worker for the pilot to this account and
+launch profile. A probe of one process cannot establish the provenance of
+unrelated processes on the host.
 
-### Local rollout and rollback
+### Isolated ZFlow readiness probe
 
-1. Leave installed bundles, default policy and active evidence stores in their
-   current locations. Keep a read-only snapshot of the original runner config
-   and state. Build the candidate into a separate local worktree and run it
-   with a new private state directory and socket. Use disposable tasks.
-2. In a supervisor-controlled project record, set `review.behavior` to
-   `shadow` and open new protected runs. For structured checks the existing
-   shadow policy freezes obligations and retains observations separately from
-   gate evidence. Keep recording ordinary verification evidence. Compare
-   `observations` and phase results in the reviewer bundle against independent
-   expected outcomes, including refusals and missing evidence.
-3. After independent review and explicit rollout approval, use
-   `review.behavior: on` on newly opened runs. A policy change does not
-   reclassify existing runs. On an existing compatible enforcing run, keep
-   its frozen ticket, configure the version-2 oracle, and replay verification
-   at the current clean revision. Version-1 attestations remain historical
-   evidence and cannot authorize a structured check. Reopen runs whose
-   existing lifecycle policy or frozen command needs to change. Preserve
-   completed evidence for audit.
-4. To roll back, stop the experimental endpoint and return to the saved
-   bundle, config and original store. Preserve the experimental store
-   separately. The older release predates these semantics, so hold incomplete
-   structured runs for the new verifier or open replacements from ticket and
-   config versions supported by the older bundle. Avoid feeding new
-   attestations, shadow bindings or structured ticket fields into an older
-   binary's live store. This rollback requires no in-place file conversion.
+Use a disposable ZFlow checkout owned by the dedicated worker account and an
+empty private supervisor state directory. Keep the existing installation and
+credentials in place. Start one supervised worker in the disposable setup and
+identify its Linux PID and the separate supervisor PID. A privileged host
+operator runs the read-only probe on that Linux host.
+
+```sh
+sh tools/evidence/zflow_readiness_probe.sh "$checkout" "$state" "$supervisor_pid" "$worker_pid"
+```
+
+The probe evaluates live credentials, tests filesystem access using the
+worker's UID and groups, and runs Bubblewrap under the supervisor identity.
+Save the two-field stdout as `worker-process` in the new state directory
+with mode 0600 and supervisor ownership. The probe does not start AgentKit or
+change rollout policy. A failed probe keeps the pilot unavailable. Stop the
+disposable processes and archive the scratch state to reverse the setup.
+
+### Unattended child and local rollout
+
+The protected child uses `<runner-state>/evidence` and the registered
+Firstmate binding for the parent ticket. Open it from the supervisor side
+with `ak lifecycle open --binding <binding> --ticket <ticket> --dir <evidence>`.
+Keep the supervisor declaration within private runner state. Record the phase
+commands with an absolute supervisor-managed runtime. Run verification using
+the supervisor token on the child-scoped endpoint. Worker-token requests
+cannot run the oracle. The supervisor may retry deliberately. Readiness,
+ship approval, push, PR open and completion all read the canonical current
+branch child and revalidate its parent, ticket, supervisor stamp, phase
+records and current receipt.
+
+1. Build this version into a separate bundle with a new state directory,
+   socket and enrolled worker. Use synthetic runs first.
+2. Open new protected runs with `review.behavior: shadow`. Keep ordinary
+   phase and verification evidence. Shadow results report would-be decisions
+   without changing ordinary gate eligibility.
+3. Compare shadow results on disposable ZFlow work against independent
+   ground truth before reviewing any change to `on`. Older oracle
+   attestations and unisolated phase records are historical. Replay with the
+   version-3 config only after migrating to verified private state. Open a
+   new protected run when the frozen ticket, worker boundary or policy changes.
+4. Roll back by stopping the disposable endpoint and returning to the
+   previous bundle, config and original store together. Archive the pilot
+   store separately. Keep evidence from the two versions in their own stores.
 
 ## Local reviewer package
 
@@ -116,9 +132,7 @@ For a protected structured command, add a `regression` object with an exact
 `baseline` commit and the three distinct outcome IDs `setup`, `reproduction`,
 and `neighbor`. Include all three IDs in `required_results`. The baseline must be an ancestor of the opened base (or equal to it) and a
 strict ancestor of the candidate. The current paired contract uses the same
-frozen absolute interpreter and inline `-e` command on both exports. The
-observer collects behavior and the host-side oracle compares it with the
-supervisor's expectations. The baseline and candidate must both execute
+frozen absolute interpreter and inline `-e` command on both exports. The supervisor reads the selected tracked files directly and compares them with its private expectations. The baseline and candidate must both execute
 successfully. The supervisor's verdict records the known regression on the
 baseline and passing required outcomes on the candidate. The gate verifies
 the versioned provenance and recomputes both dispositions from the
@@ -195,8 +209,12 @@ counterexamples, and trace correspondence. The pilot covers the eligibility
 predicate. The runner's filesystem isolation and an oracle's correctness remain
 assumptions to test separately.
 
-Run the pilot from the repository root in a Unix environment with Python 3,
-Bun, Node, Git, and repository dependencies installed.
+Run the protected fixture pilot from the repository root on Linux with
+Python 3, Bun, Node, Git and locked dependencies. Its test supervisor needs
+UID 0 so the fixtures can provision a disposable UID 65534 checkout. Set
+`SUDO_UID=65534` and `AK_TEST_PROTECTED_WORKER_PID` to a live fixture process
+launched as UID 65534 with `setpriv --no-new-privs`. Use a root-owned
+disk-backed temporary directory and a Bun runtime readable by Bubblewrap.
 
 ```sh
 mkdir -p .work
@@ -237,6 +255,5 @@ and fixture timing in `observe_evaluation`. A representative evaluation on
 real tasks remains open. Other deferred review items include ledger row
 completeness, portable runtime and dependency provisioning, early baseline
 validation at freeze, cancellation receipts, retry caps, and proof-envelope
-binding. Candidate-input special-casing and an unrestricted same-user worker
-are limits of the evidence. Keep the default and any installation decisions
+binding. The remaining evaluation needs actual ZFlow work and independently established ground truth. Keep the default and any installation decisions
 gated on independent review.

@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-Protected structured verification uses a supervisor oracle and Linux Bubblewrap.
-Shadow runs retain would-be decisions alongside ordinary lifecycle evidence.
-Existing structured attestations require replay with the version-2 oracle.
+Protected lifecycle commands run in read-only Bubblewrap exports under a
+verified Linux worker-account boundary. A supervisor-held version-3 oracle
+checks tracked readbacks. Runner delivery follows the authorized unattended
+child. Existing evidence requires replay under the new boundary.
 
 ## 0.1.114
 

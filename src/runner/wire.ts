@@ -243,9 +243,10 @@ const lifecycleVerifySchema = {
           oracle: {
             type: "object",
             additionalProperties: false,
-            required: ["version", "expected"],
+            required: ["version", "expected", "readbacks"],
             properties: {
-              version: { const: 2 },
+              version: { const: 3 },
+              readbacks: { type: "object", minProperties: 1, additionalProperties: { type: "string", minLength: 1 } },
               expected: { type: "object", minProperties: 1, additionalProperties: { type: "string" } },
               baseline: { type: "string" },
             },

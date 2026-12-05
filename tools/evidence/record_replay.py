@@ -52,6 +52,10 @@ def main():
         "src/runner/core.ts",
         "tools/evidence/admission_pilot.sh",
         "src/runner/observation-oracle.ts",
+        "src/lifecycle/protected-command.ts",
+        "src/lifecycle/protected-export.ts",
+        "src/runner/cli.ts",
+        "src/runner/wire.ts",
     ]
     data["implementation_replay"] = {
         "completed": True,

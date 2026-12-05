@@ -5,6 +5,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  chownSync,
   appendFileSync,
   cpSync,
   existsSync,
@@ -42,8 +43,10 @@ import {
   readRecords,
   recordGate,
   takeSnapshot,
+  structuredShipEvidenceRefusal,
   type Snapshot,
 } from "../../src/lifecycle/gate.ts";
+import { protectedStateProblem } from "../../src/lifecycle/protected-command.ts";
 import { persistFrozenRun } from "../../src/lifecycle/persist-run.ts";
 import { GATE_FILE, planBundle } from "../../src/packaging/plan.ts";
 import { Runner } from "../../src/runner/core.ts";
@@ -519,7 +522,8 @@ async function verifyOnRunnerEndpoint(state: string, worker: string, run: string
   const configFile = join(state, "verify.json");
   const request = join(state, "request.json");
   const workerToken = "b".repeat(48);
-  writeFileSync(admin, "a".repeat(48), { mode: 0o600 });
+  const supervisorToken = "a".repeat(48);
+  writeFileSync(admin, supervisorToken, { mode: 0o600 });
   writeFileSync(configFile, JSON.stringify({ lifecycle: config }), { mode: 0o600 });
   writeFileSync(request, JSON.stringify({ run, check: "project-check" }));
   const entry = join(ROOT, "src", "cli.ts");
@@ -548,10 +552,16 @@ async function verifyOnRunnerEndpoint(state: string, worker: string, run: string
     const deadline = performance.now() + 10_000;
     while (!existsSync(socket) && service.exitCode === null && performance.now() < deadline) await Bun.sleep(20);
     if (!existsSync(socket)) throw new Error("scoped verifier endpoint did not start");
-    const verified = Bun.spawnSync(
-      [process.execPath, entry, "runner", "call", "run-verify", "--json", request, "--socket", socket],
-      { cwd: ROOT, env: { ...process.env, AK_RUNNER_TOKEN: workerToken }, timeout: 30_000 },
-    );
+    const call = (token: string) =>
+      Bun.spawnSync([process.execPath, entry, "runner", "call", "run-verify", "--json", request, "--socket", socket], {
+        cwd: ROOT,
+        env: { ...process.env, AK_RUNNER_TOKEN: token },
+        timeout: 30_000,
+      });
+    const refused = call(workerToken);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.toString()).toContain("restricted to the supervisor");
+    const verified = call(supervisorToken);
     expect(verified.exitCode, verified.stderr.toString()).toBe(0);
     const result = parseObject(verified.stdout.toString());
     expect(result.receipt).toMatchObject({ status: "passed" });
@@ -562,36 +572,122 @@ async function verifyOnRunnerEndpoint(state: string, worker: string, run: string
   }
 }
 
+test("protected state refuses a checkout owned by the supervisor account", () => {
+  if (process.platform !== "linux") return;
+  expect(protectedStateProblem(processScratch("ak-supervisor-state-"), repo())).toContain(
+    "separate unprivileged Linux worker account",
+  );
+});
+
+function exerciseRunnerDelivery(state: string, worker: string, runId: string, eligible: boolean) {
+  const runner = new Runner(state, worker, ROOT);
+  const run = runner.status(runId);
+  const collect = join(state, "decision-fixture.txt");
+  writeFileSync(collect, "independent pipeline test fixture");
+  runner.collect(runId, "pipeline-evidence", collect, run.revision, "verify");
+  const checkpoint = (id: string, operation: string, covers: string, human = false) => {
+    runner.prepare(runId, {
+      id,
+      operation,
+      grant: { charter_hash: run.charter_hash, covers },
+      question: "May the synthetic pipeline advance?",
+      options: ["yes", "no"],
+      approve: "yes",
+      artifact_hash: HASH,
+      evidence: ["pipeline-evidence"],
+    });
+    runner.judge(runId, id, "seat-a", "supervisor-a", `${id}-a`, "yes", []);
+    runner.judge(runId, id, "seat-b", "supervisor-b", `${id}-b`, human ? "no" : "yes", []);
+    return runner.decide(runId, id);
+  };
+  checkpoint("test-align", "align.run", "align-answer");
+  checkpoint("test-bound", "bound.run", "spec-approval");
+  checkpoint("test-build", "build.dispatch", "build-go");
+  runner.verify(runId, "pipeline-evidence");
+  checkpoint("test-review", "review.full", "finding-adjudication");
+  const readiness = checkpoint("test-readiness", "review.readiness", "finding-adjudication");
+  if (!eligible) {
+    expect(readiness.status).toBe("needs-input");
+    expect(() => runner.answer(runId, "test-readiness", "yes", "captain", "reviewed")).toThrow(
+      "Structured verification refused",
+    );
+    let performed = false;
+    expect(() =>
+      runner.effect(
+        runId,
+        "remote-push",
+        "example",
+        HASH,
+        () => null,
+        () => {
+          performed = true;
+        },
+      ),
+    ).toThrow("Structured verification refused");
+    expect(performed).toBe(false);
+    return;
+  }
+  expect(readiness.status).toBe("complete");
+  expect(checkpoint("test-ship", "ship.prepare", "ship-pr", true).status).toBe("needs-input");
+  expect(runner.answer(runId, "test-ship", "yes", "captain", "reviewed").status).toBe("complete");
+  const target = run.charter.repos[0]?.repo;
+  if (target === undefined) throw new Error("fixture is missing a charter repo");
+  for (const effect of ["remote-push", "pr-open"] as const) {
+    let confirmed: string | null = null;
+    runner.effect(
+      runId,
+      effect,
+      target,
+      HASH,
+      () => confirmed,
+      () => {
+        confirmed = HASH;
+      },
+    );
+    expect(confirmed === HASH).toBe(true);
+  }
+  expect(runner.complete(runId).run_state).toBe("complete");
+}
+
 let demoGate: string | undefined;
-test.each([
-  "missing",
-  "passed",
-  "failed",
-  "skipped",
-  "stale",
-  "untrusted",
-  "wrong-policy",
-  "unattended-pass",
-  "unattended-missing",
-  "paired-pass",
-  "paired-forged",
-  "paired-private-state",
-  "paired-old-attestation",
-  "observe-paired-pass",
-  "observe-paired-setup-fail",
-  "paired-setup-fail",
-  "paired-import-fail",
-  "paired-skipped",
-  "paired-neighbor-fail",
-  "paired-wrong-baseline",
-  "paired-stale",
-  "paired-untrusted",
-  "paired-duplicate",
-  "paired-wrong-check",
-  "paired-cancelled",
-  "paired-policy-proposal",
-  "unattended-paired-pass",
-] as const)(
+const canProvisionWorker =
+  process.platform === "linux" &&
+  process.getuid?.() === 0 &&
+  process.env.SUDO_UID === "65534" &&
+  process.env.AK_TEST_PROTECTED_WORKER_PID !== undefined &&
+  existsSync("/usr/bin/bwrap");
+test
+  .skipIf(!canProvisionWorker)
+  .each([
+    "missing",
+    "passed",
+    "failed",
+    "skipped",
+    "stale",
+    "untrusted",
+    "wrong-policy",
+    "unattended-pass",
+    "unattended-missing",
+    "paired-pass",
+    "paired-forged",
+    "paired-private-state",
+    "paired-same-account",
+    "paired-old-attestation",
+    "observe-paired-pass",
+    "observe-paired-setup-fail",
+    "paired-setup-fail",
+    "paired-import-fail",
+    "paired-skipped",
+    "paired-neighbor-fail",
+    "paired-wrong-baseline",
+    "paired-stale",
+    "paired-untrusted",
+    "paired-duplicate",
+    "paired-wrong-check",
+    "paired-cancelled",
+    "paired-policy-proposal",
+    "unattended-paired-pass",
+  ] as const)(
   "protected structured obligation refuses %s unless admitted",
   async (outcome) => {
     const dir = join(processScratch("ak-structured-project-"), "example-project");
@@ -615,7 +711,10 @@ test.each([
             ? "export const a = 1, neighbor = (value) => value - 1;\n"
             : "export const a = 1, neighbor = (value) => value + 1;\n";
       writeFileSync(join(dir, "src/a.js"), seed);
-      git(dir, "add", "src/a.js");
+      writeFileSync(join(dir, "src/setup.txt"), outcome.endsWith("paired-setup-fail") ? "unavailable" : "ready");
+      if (outcome !== "paired-skipped") writeFileSync(join(dir, "src/repro.txt"), "1");
+      writeFileSync(join(dir, "src/neighbor.txt"), outcome === "paired-neighbor-fail" ? "3" : "5");
+      git(dir, "add", "src");
       git(dir, "commit", "-m", "paired baseline");
       regression = {
         baseline: git(dir, "rev-parse", "HEAD"),
@@ -625,12 +724,19 @@ test.each([
       };
       writeFileSync(join(dir, "src/a.js"), "export const a = 2, neighbor = (value) => value + 1;\n");
     }
+    if (paired) {
+      writeFileSync(join(dir, "src/setup.txt"), "ready");
+      writeFileSync(join(dir, "src/repro.txt"), outcome === "paired-forged" ? "1" : "2");
+      writeFileSync(join(dir, "src/neighbor.txt"), outcome === "paired-forged" ? "3" : "5");
+    } else if (outcome !== "skipped") {
+      writeFileSync(join(dir, "src/smoke.txt"), outcome === "failed" ? "1" : "2");
+    }
     if (outcome === "failed") writeFileSync(join(dir, "src/a.js"), "export const a = 1;\n");
     if (outcome === "paired-forged")
       writeFileSync(
         join(dir, "src/a.js"),
         `console.log(JSON.stringify(
-        ["setup", "reproduction", "neighbor"].map(id => ({id, status: "passed"}))));
+        {setup: "ready", reproduction: "2", neighbor: "5"}));
         process.exit(0);`,
       );
     const privateProbe = join(processScratch("ak-evidence-private-probe-"), "private.txt");
@@ -658,8 +764,14 @@ test.each([
     const bound = attachKb(dir, observe ? "shadow" : "on");
     git(dir, "add", ".");
     git(dir, "commit", "-m", "accept structured check fixture");
+    chownSync(dir, 65534, 65534);
     const started = startMandatory(dir, ticketPath(dir, "structured-ticket"), bound);
     const { evidence, privateDir } = started;
+    const workerPid = process.env.AK_TEST_PROTECTED_WORKER_PID;
+    if (workerPid === undefined) throw new Error("protected fixture requires a live unprivileged worker");
+    const stat = readFileSync(`/proc/${workerPid}/stat`, "utf8");
+    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    writeFileSync(join(privateDir, "worker-process"), `${workerPid} ${start}\n`, { mode: 0o600 });
     let { runId } = started;
     if (outcome === "paired-policy-proposal") {
       writeFileSync(join(dir, "ak.kb.yaml"), "");
@@ -727,6 +839,13 @@ test.each([
       runId = childId;
     }
     const gates = unattended ? UNATTENDED_PRE_SHIP_GATES : PRE_SHIP_GATES;
+    const stateSentinel = join(privateDir, "scope-sentinel");
+    writeFileSync(stateSentinel, "supervisor-only");
+    const boundaryCommand = `const fs = require("node:fs");
+      let reached = false;
+      try { fs.readFileSync(${JSON.stringify(stateSentinel)}); reached = true; } catch {}
+      try { fs.writeFileSync(${JSON.stringify(stateSentinel + "-write")}, "outside"); reached = true; } catch {}
+      if (reached) process.exit(9);`;
     const phaseArgs = (gate: string) => [
       "record",
       "--dir",
@@ -744,7 +863,7 @@ test.each([
       "--",
       process.execPath,
       "-e",
-      "console.log('phase check')",
+      boundaryCommand,
     ];
     for (const gate of gates) {
       if (unattended) {
@@ -792,13 +911,39 @@ test.each([
             supports: ["AC-1"],
             required_results: requiredResults,
             oracle: {
-              version: 2,
+              version: 3,
+              readbacks: paired
+                ? { setup: "src/setup.txt", reproduction: "src/repro.txt", neighbor: "src/neighbor.txt" }
+                : { smoke: "src/smoke.txt" },
               expected: paired ? { setup: "ready", reproduction: "2", neighbor: "5" } : { smoke: "2" },
               baseline: paired ? "1" : undefined,
             },
           },
         },
       };
+      if (outcome === "unattended-paired-pass") {
+        const seat = { author_kind: "agent" as const, host: "codex" as const, seat_id: "implementer-1" };
+        expect(
+          recordGate({ dir: evidence, run: started.runId, gate: "build-checks", project: dir, implementer: seat }).ok,
+        ).toBe(true);
+        const ordinary = await runLifecycleVerify({
+          stateDir: privateDir,
+          workerRoot: dir,
+          runId: started.runId,
+          check: "ordinary",
+          config: {
+            ...config,
+            checks: { ordinary: { argv: [process.execPath, "-e", boundaryCommand], supports: ["AC-1"] } },
+          },
+          env: process.env,
+          spawn: async (command, cwd, env) => {
+            const result = Bun.spawnSync(command, { cwd, env });
+            return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+          },
+        });
+        expect(ordinary.exit_status).toBe(0);
+        expect(existsSync(stateSentinel + "-write")).toBe(false);
+      }
       if (outcome === "unattended-paired-pass")
         candidateExit = await verifyOnRunnerEndpoint(privateDir, dir, runId, config);
       const verification =
@@ -845,8 +990,8 @@ test.each([
         ) {
           const observed = parseObject(readFileSync(verification.attestation.path, "utf8"));
           if (outcome === "paired-old-attestation") {
-            observed.schema_version = 1;
-            Reflect.deleteProperty(observed, "provenance");
+            observed.schema_version = 2;
+            observed.provenance = "supervisor-oracle-bubblewrap-v2";
           } else if (outcome === "wrong-policy") observed.behavior_binding = HASH;
           else if (outcome === "paired-wrong-check") observed.check_definition = HASH;
           else {
@@ -895,6 +1040,19 @@ test.each([
         "ship-preflight",
       );
       expect(preflight.code, preflight.err).toBe(allowed ? 0 : 1);
+      if (outcome === "unattended-paired-pass") {
+        expect(structuredShipEvidenceRefusal(evidence, started.runId, dir)).toBeUndefined();
+        exerciseRunnerDelivery(privateDir, dir, started.runId, true);
+        const publish = nodeGateWithEnv(gate, dir, bound.registry, gateEnv, "lanes", "publish", "--dir", evidence);
+        expect(publish.code, publish.err).toBe(1);
+        expect(publish.err).toContain("Runner authorized delivery");
+      }
+      if (outcome === "unattended-missing") {
+        expect(structuredShipEvidenceRefusal(evidence, started.runId, dir)).toContain(
+          "no current verification receipt",
+        );
+        exerciseRunnerDelivery(privateDir, dir, started.runId, false);
+      }
       const replay = process.env.AK_ADMISSION_REPLAY_OUTPUT;
       if (replay !== undefined)
         appendFileSync(
@@ -937,10 +1095,12 @@ test.each([
         );
       return;
     }
+    if (outcome === "paired-same-account") chownSync(dir, 0, 0);
     const checked = ak(dir, "check", "--dir", evidence, "--run", runId);
     expect(checked.code, checked.err).toBe(allowed ? 0 : 1);
     if (!allowed) expect(checked.err).toContain("structured-obligation");
-    if (outcome === "paired-old-attestation") expect(checked.err).toContain("version-2 supervisor oracle");
+    if (outcome === "paired-old-attestation") expect(checked.err).toContain("version-3 supervisor readback");
+    if (outcome === "paired-same-account") expect(checked.err).toContain("separate unprivileged Linux worker account");
     const replay = process.env.AK_ADMISSION_REPLAY_OUTPUT;
     if (replay !== undefined) {
       let preflightAllowed: boolean | undefined;

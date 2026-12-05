@@ -64,6 +64,8 @@ import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
+import { exportProtectedRevision } from "./protected-export.ts";
+import { protectedCommand, protectedStateProblem } from "./protected-command.ts";
 import { structuredOutcome } from "../runner/structured-result.ts";
 import { writeReviewerEvidence, type ReviewerContext, type ReviewerEvidenceInput } from "./reviewer-evidence.ts";
 import { readLedger } from "../review/ledger.ts";
@@ -72,6 +74,7 @@ import { DEFAULT_POLICY } from "../review/types.ts";
 import {
   gitEnv,
   isolatedGitArgv,
+  isolationArgs,
   lsTreeToStageZ,
   rawIdenticalToHead,
   resolveTrustedGit,
@@ -295,7 +298,9 @@ export function git(cwd: string, args: readonly string[], extra?: NodeJS.Process
       if (value !== undefined) env[key] = value;
     }
   }
-  const proc = spawnSync(pinned.binary, [...args], {
+  const owner = statSync(cwd, { throwIfNoEntry: false })?.uid;
+  const differentOwner = process.platform === "linux" && owner !== undefined && owner !== process.getuid?.();
+  const proc = spawnSync(pinned.binary, differentOwner ? [...isolationArgs(cwd), ...args] : [...args], {
     cwd,
     env,
     input,
@@ -703,6 +708,7 @@ export interface GateRecord {
 }
 
 export interface CommandEntry {
+  isolation?: "protected-bubblewrap";
   argv: string[];
   exit_status: number;
   /** The captured output's sha256, stored under that digest in the run's store. */
@@ -1009,7 +1015,7 @@ function validatedBoundParent(run: RunRecord | undefined, evidenceDir: string, p
   return classifyFromParent(run, run, parent, creationTicketForRun(evidenceDir, run)).kind === "bound";
 }
 
-function runnerOwnedEvidence(evidenceDir: string): boolean {
+export function runnerOwnedEvidence(evidenceDir: string): boolean {
   const stateDir = dirname(evidenceDir);
   if (!existsSync(stateDir)) return false;
   for (const name of readdirSync(stateDir)) {
@@ -1018,6 +1024,23 @@ function runnerOwnedEvidence(evidenceDir: string): boolean {
     if (raw !== undefined && nonempty(raw.id) && nonempty(raw.charter_path)) return true;
   }
   return false;
+}
+
+/** Protect every command sharing a store enrolled for structured evidence. */
+export function isolatedEvidenceStore(evidenceDir: string): boolean {
+  const state = dirname(evidenceDir);
+  if (!existsSync(state)) return false;
+  return readdirSync(state).some((name) => {
+    if (!name.endsWith(".json")) return false;
+    const raw = readObject(join(state, name));
+    if (raw === undefined || !nonempty(raw.charter_path)) return false;
+    const binding = parseBehaviorBinding(asJsonObject(raw.behavior) ? raw.behavior : undefined);
+    return (
+      binding !== undefined &&
+      binding.mode !== "off" &&
+      binding.required_checks.some((check) => check.structured_command !== undefined)
+    );
+  });
 }
 
 function registeredFirstmateBinding(
@@ -1451,6 +1474,29 @@ export interface RecordArgs {
   observationOnly?: boolean;
 }
 
+/** Use a supervisor-created tracked export so a worker cannot swap the sandbox mount source. */
+function runProtectedPhase(dir: string, project: string, snapshot: Snapshot, argv: readonly string[]) {
+  const state = dirname(dir);
+  const problem = protectedStateProblem(state, project);
+  if (problem !== undefined) throw new Error(problem);
+  if (snapshot.diff_hash !== EMPTY_DIFF) throw new Error("protected phase commands require a clean committed tree");
+  const tree = exportProtectedRevision(state, project, snapshot.revision);
+  try {
+    rmSync(join(tree, ".git"), { recursive: true, force: true });
+    const command = protectedCommand(state, project, tree, argv);
+    const [program, ...rest] = command.argv;
+    if (program === undefined) throw new Error("missing protected phase command");
+    return spawnSync(program, rest, {
+      cwd: command.cwd,
+      env: command.env,
+      timeout: 30 * 60 * 1000,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } finally {
+    rmSync(dirname(tree), { recursive: true, force: true });
+  }
+}
+
 /** Runs an evidence command in the project and returns its entry, or why the tree it ran in moved. */
 function runEvidence(
   a: RecordArgs,
@@ -1461,7 +1507,15 @@ function runEvidence(
   const [program, ...rest] = argv;
   if (program === undefined) return { reason: "the evidence command after `--` is empty" };
   const started = now().toISOString();
-  const r = spawnSync(program, rest, { cwd: a.project, maxBuffer: 64 * 1024 * 1024 });
+  const isolated = isolatedEvidenceStore(a.dir);
+  let r;
+  try {
+    r = isolated
+      ? runProtectedPhase(a.dir, a.project, snapshot, argv)
+      : spawnSync(program, rest, { cwd: a.project, maxBuffer: 64 * 1024 * 1024 });
+  } catch (cause) {
+    return { reason: cause instanceof Error ? cause.message : String(cause) };
+  }
   const finished = now().toISOString();
   const output = Buffer.concat([r.stdout ?? Buffer.alloc(0), r.stderr ?? Buffer.alloc(0)]);
   const after = takeSnapshot(a.project);
@@ -1472,6 +1526,7 @@ function runEvidence(
   return {
     entry: {
       argv: [...argv],
+      isolation: isolated ? "protected-bubblewrap" : undefined,
       exit_status: r.status ?? 127,
       output: storeArtifact(a.dir, a.run, output),
       started_at: started,
@@ -1961,20 +2016,11 @@ function structuredReceiptRefusal(
   const attestation = runnerReceiptAttestation(a, receipt);
   if (attestation === undefined) return "supervisor attestation is absent or does not match the receipt";
   const { observed } = attestation;
-  const state = statSync(dirname(a.dir), { throwIfNoEntry: false });
-  if (
-    process.platform !== "linux" ||
-    state?.uid !== process.getuid?.() ||
-    state === undefined ||
-    (state.mode & 0o077) !== 0
-  )
-    return "isolated evidence requires a Linux supervisor-owned private runner state";
-  if (
-    observed.schema_version !== 2 ||
-    observed.provenance !== "supervisor-oracle-bubblewrap-v2" ||
-    !hashHex(String(observed.oracle_hash))
-  )
-    return "provenance lacks an isolated version-2 supervisor oracle; replay the check";
+  const problem = protectedStateProblem(dirname(a.dir), a.project);
+  if (problem !== undefined) return problem;
+  const readback = observed.schema_version === 3 && observed.provenance === "supervisor-readback-bubblewrap-v3";
+  if (!readback || !hashHex(String(observed.oracle_hash)))
+    return "provenance lacks an isolated version-3 supervisor readback; replay the check";
   const report = object(observed.structured_result);
   if (receipt.status !== "passed")
     return `candidate ${String(receipt.status)}: ${nonempty(report?.reason) ? report.reason : `process exit ${String(receipt.exit_status)}`}`;
@@ -2593,9 +2639,13 @@ function entryRefusals(a: CheckArgs, gate: Gate, record: GateRecord): string[] {
     const prior = latest.get(key);
     if (prior === undefined || prior.finished_at <= entry.finished_at) latest.set(key, entry);
   }
-  for (const entry of latest.values())
+  const protectedStore = isolatedEvidenceStore(a.dir);
+  for (const entry of latest.values()) {
+    if (protectedStore && entry.builtin === undefined && entry.isolation !== "protected-bubblewrap")
+      out.push(`refused: gate ${gate} has no isolated command provenance; replay it inside protected state`);
     if (entry.exit_status !== 0)
       out.push(`refused: gate ${gate} failed evidence: ${JSON.stringify(entry.argv)} exited ${entry.exit_status}`);
+  }
   return out;
 }
 
@@ -2879,6 +2929,49 @@ export function checkGates(a: CheckArgs): CheckResult {
 export function structuredShipEvidenceRefusal(dir: string, run: string, project: string): string | undefined {
   const head = takeSnapshot(project);
   if (!isSnapshot(head)) return head;
+  const childrenDir = join(dir, "runs");
+  const parent = readRunRecord(dir, run);
+  const hasUnattendedChild =
+    existsSync(childrenDir) &&
+    readdirSync(childrenDir).some((id) => {
+      const child = readRunRecord(dir, id);
+      return child?.binding_run_id === run && child.policy?.name === "unattended";
+    });
+  if (hasUnattendedChild && parent?.binding_run_id === undefined) {
+    const branch = gitMustPrint(project, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const pointer = branch.code === 0 ? pointerRun(dir, branch.text) : undefined;
+    const child = pointer?.run === undefined ? undefined : readRunRecord(dir, pointer.run);
+    if (
+      child?.policy?.name !== "unattended" ||
+      child.binding_run_id !== run ||
+      !validatedBoundParent(child, dir, project) ||
+      parent?.ticket.hash !== child.ticket.hash
+    )
+      return "current branch has no canonical unattended child for this protected run and ticket";
+    if (
+      parent === undefined ||
+      (child.base !== parent.base && !isAncestor(project, parent.base, child.base)) ||
+      (child.base !== head.revision && !isAncestor(project, child.base, head.revision))
+    )
+      return "canonical unattended child is outside the protected run's revision lineage";
+    const stamp = child.supervisor;
+    if (stamp === undefined) return "canonical unattended child has no supervisor declaration stamp";
+    const location = outsideRepo(project, stamp.declaration_path, "unattended child supervisor declaration");
+    const state = realpathSync(dirname(dir));
+    if (!location.ok || !location.real.startsWith(state + sep))
+      return "canonical unattended child declaration must be inside supervisor state";
+    const declaration = loadDeclaration(project, {
+      [DECLARATION_ENV]: location.real,
+      AK_LIFECYCLE_SUPERVISOR: stamp.name,
+    });
+    if (declaration.state !== "valid" || declaration.digest !== stamp.declaration_digest)
+      return "canonical unattended child supervisor declaration is unavailable or changed";
+    const childArgs = { dir, run: child.run_id, project, gates: UNATTENDED_PRE_SHIP_GATES };
+    const mismatch = supervisorMismatch(childArgs, head, stamp.name);
+    if (mismatch !== undefined) return mismatch;
+    const checked = checkGates(childArgs);
+    return checked.ok ? undefined : checked.refusals.join("; ");
+  }
   const judged = evaluateEvidence({ dir, run, project, gates: PRE_SHIP_GATES }, head, []);
   if (judged.outcome === "allowed") return undefined;
   return judged.reasons.map(({ detail }) => detail).join("; ") || "structured evidence is unavailable";
@@ -3529,7 +3622,7 @@ export const LIFECYCLE_USAGE = [
   "  ak lifecycle lanes status [--dir <dir>] [--project <dir>] [--json]",
   "  ak lifecycle lanes release [--lane <name>] [--dir <dir>] [--project <dir>]",
   "  ak lifecycle lanes unpublished [--max-age-minutes <n>] [--project <dir>] [--json]",
-  "  ak lifecycle lanes publish [--project <dir>]",
+  "  ak lifecycle lanes publish [--project <dir>] [--dir <evidence-dir>]",
   "  ak lifecycle human-step --kind <kind> --started-at <epoch-ms> --now <epoch-ms> [--overnight] [--escalated]",
   "    [--channel page|human-needed|morning-handoff] [--target pull-request|deploy] [--blocked-on <reason>]",
   "    [--prompt-held-open]",
@@ -3632,7 +3725,7 @@ const FLAGS: Record<string, readonly string[]> = {
   "lanes status": ["dir", "project", "json"],
   "lanes release": ["lane", "dir", "project"],
   "lanes unpublished": ["max-age-minutes", "project", "json"],
-  "lanes publish": ["project"],
+  "lanes publish": ["project", "dir"],
   "human-step": HUMAN_STEP_FLAGS,
 };
 
@@ -4138,6 +4231,11 @@ export function main(
       return 0;
     }
     if (sub === "lanes publish") {
+      const evidence = str("dir");
+      if (isolatedEvidenceStore(evidence === undefined ? defaultEvidenceDir(project) : resolve(cwd, evidence))) {
+        io.err("ak lifecycle lanes publish: protected runs require the Runner authorized delivery route");
+        return 1;
+      }
       try {
         const published = publishLane(project);
         io.out(`published ${published.sha.slice(0, 12)} on ${published.branch} to origin (gate lock not taken)`);
@@ -4210,6 +4308,15 @@ export function main(
         `acquired: lane ${identity.lane} (${identity.branch}) after ${Math.floor(acquired.waited_ms / 1000)}s in queue`,
       );
     try {
+      const evidenceDir = dirname(dir);
+      if (isolatedEvidenceStore(evidenceDir)) {
+        const head = takeSnapshot(project);
+        if (!isSnapshot(head)) throw new Error(head);
+        const isolated = runProtectedPhase(evidenceDir, project, head, command);
+        io.out((isolated.stdout ?? Buffer.alloc(0)).toString());
+        if (isolated.stderr?.length) io.err(isolated.stderr.toString());
+        return isolated.status ?? 1;
+      }
       const [program, ...rest] = command;
       if (program === undefined) return 2;
       const child = spawnSync(program, rest, {
@@ -4218,6 +4325,9 @@ export function main(
         env: { ...process.env, [LANE_HOLDER_ENV]: laneHolderToken(acquired.holder) },
       });
       return child.status ?? 1;
+    } catch (cause) {
+      io.err(`ak lifecycle lanes run: ${cause instanceof Error ? cause.message : String(cause)}`);
+      return 1;
     } finally {
       acquired.release();
     }

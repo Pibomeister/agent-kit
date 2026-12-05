@@ -109,7 +109,7 @@ export function renderReviewerEvidence(bundle: ReviewSummary) {
           entry.reason,
           entry.baseline === undefined
             ? undefined
-            : `observed baseline ${entry.baseline.revision}: ${entry.baseline.status} (exit ${entry.baseline.exit_status})${entry.baseline.reason === undefined ? "" : ` - ${entry.baseline.reason}`}`,
+            : `observed baseline ${entry.baseline.revision}: ${entry.baseline.status === "passed" ? "expected baseline failure established" : entry.baseline.status} (exit ${entry.baseline.exit_status})${entry.baseline.reason === undefined ? "" : ` - ${entry.baseline.reason}`}`,
         ]
           .filter(Boolean)
           .join(" — "),
@@ -328,7 +328,7 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
   }
   const limitations = [
     "Lifecycle attestations depend on supervisor control of runner state. Content hashes identify bytes.",
-    "The isolated command supplies measured output. Supervisor comparisons cover the selected scenarios and inputs.",
+    "The supervisor compares designated tracked files from the isolated snapshots. The readbacks establish only the selected properties of those files.",
     "Observe mode reports structured outcomes without using them toward ship eligibility.",
     "This bundle describes the local ship decision. Deployment, publication and uncaptured artifacts are unavailable.",
   ];

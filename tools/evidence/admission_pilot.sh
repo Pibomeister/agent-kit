@@ -5,6 +5,11 @@ if [ "$#" -ne 1 ]; then
   printf '%s\n' 'usage: sh tools/evidence/admission_pilot.sh <new-output-directory>' >&2
   exit 2
 fi
+if [ "$(uname -s)" != Linux ] || [ "$(id -u)" -ne 0 ] || [ "${SUDO_UID:-}" != 65534 ] ||
+   [ -z "${AK_TEST_PROTECTED_WORKER_PID:-}" ]; then
+  printf '%s\n' 'Protected fixture pilot requires a Linux supervisor and a live UID 65534 worker fixture. See docs/evidence-readiness-plan.md.' >&2
+  exit 2
+fi
 umask 077
 mkdir "$1"
 out=$(cd "$1" && pwd)

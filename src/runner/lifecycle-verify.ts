@@ -10,12 +10,12 @@
  * Structured commands run in isolated exports. The supervisor calculates their verdicts outside
  * that environment. Ordinary commands still run with the runner's OS identity.
  */
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { arch, platform, release } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { isolatedObservation, observationReport, type ObservationOracle } from "./observation-oracle.ts";
+import { protectedCommand, protectedStateProblem } from "../lifecycle/protected-command.ts";
+import { readbackReport, type ObservationOracle } from "./observation-oracle.ts";
 
 import {
   defaultEvidenceDir,
@@ -28,7 +28,7 @@ import {
   type Snapshot,
 } from "../lifecycle/gate.ts";
 import * as lifecycleGate from "../lifecycle/gate.ts";
-import { gitEnv, isolationArgs, resolveTrustedGit } from "../lifecycle/git-isolation.ts";
+import { exportProtectedRevision } from "../lifecycle/protected-export.ts";
 import { structuredOutcome } from "./structured-result.ts";
 import { artifactHash } from "../util/hash.ts";
 
@@ -103,56 +103,6 @@ export function lifecycleConfigProblems(config: LifecycleVerifyConfig): string[]
   return problems;
 }
 
-interface GitRun {
-  code: number;
-  text: string;
-  err: string;
-}
-
-function trustedGit(workerRoot: string, cwd: string, args: readonly string[], home: string): GitRun {
-  const git = resolveTrustedGit(workerRoot);
-  const run = spawnSync(git.binary, [...isolationArgs(cwd), ...args], {
-    cwd,
-    env: gitEnv({ path: git.path, home }),
-    maxBuffer: 1 << 26,
-    timeout: 300_000,
-    killSignal: "SIGKILL",
-  });
-  return {
-    code: run.status ?? -1,
-    text: (run.stdout ?? "").toString().trim(),
-    err: (run.stderr ?? "").toString().trim() || (run.error?.message ?? ""),
-  };
-}
-
-/**
- * A fresh clone at `revision` under the runner state directory: no worker config, hooks or index, and
- * objects shared read-only from the worker's store.
- */
-function exportRevision(stateDir: string, workerRoot: string, revision: string): string {
-  const parent = join(stateDir, "lifecycle-verify", "exports");
-  mkdirSync(parent, { recursive: true, mode: 0o700 });
-  const scratch = mkdtempSync(join(parent, "x-"));
-  const tree = join(scratch, "tree");
-  try {
-    const clone = trustedGit(
-      workerRoot,
-      scratch,
-      ["clone", "--quiet", "--shared", "--no-checkout", workerRoot, tree],
-      stateDir,
-    );
-    if (clone.code !== 0) throw new Error(`runner cannot clone the revision: ${clone.err}`);
-    const checkout = trustedGit(workerRoot, tree, ["checkout", "--quiet", "--detach", revision], stateDir);
-    if (checkout.code !== 0) throw new Error(`runner cannot check out ${revision}: ${checkout.err}`);
-    const head = trustedGit(workerRoot, tree, ["rev-parse", "HEAD"], stateDir);
-    if (head.text !== revision) throw new Error(`runner export is at ${head.text}, not ${revision}`);
-    return tree;
-  } catch (e) {
-    rmSync(scratch, { recursive: true, force: true });
-    throw e;
-  }
-}
-
 function childEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(base)) if (!WITHHELD_ENV.test(key)) env[key] = value;
@@ -191,6 +141,7 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   const run = readRunRecord(dir, a.runId);
   if (run === undefined) throw new Error(`run ${a.runId} has no task-bound run record in ${dir}`);
   const binding = lifecycleGate.openedBehaviorBinding(run, dir, a.workerRoot);
+  const isolate = lifecycleGate.isolatedEvidenceStore(protectedDir);
   const frozen = binding?.required_checks.find((candidate) => candidate.id === a.check);
   const definition = frozen?.structured_command;
   const structured = definition !== undefined;
@@ -214,12 +165,19 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
     if (resolve(dir) !== resolve(a.stateDir, "evidence"))
       throw new Error("structured verification requires the supervisor runner evidence directory");
     if (
-      oracle?.version !== 2 ||
+      oracle?.version !== 3 ||
       required === undefined ||
       required.length !== Object.keys(oracle.expected).length ||
       required.some((id) => !Object.hasOwn(oracle.expected, id))
     )
-      throw new Error("structured verification requires a version-2 supervisor oracle matching the required results");
+      throw new Error("structured verification requires a supervisor oracle matching the required results");
+    const isolationProblem = protectedStateProblem(a.stateDir, a.workerRoot);
+    if (isolationProblem !== undefined) throw new Error(isolationProblem);
+    if (
+      new Set(Object.values(oracle.readbacks)).size !== required.length ||
+      required.some((id) => !Object.hasOwn(oracle.readbacks, id))
+    )
+      throw new Error("version-3 supervisor oracle requires a distinct private readback path for each required result");
     if (a.config.environment.secrets_policy !== "none")
       throw new Error("isolated structured verification requires secrets_policy none");
     if (!lifecycleGate.hasProtectedBehaviorSource(run, dir, a.workerRoot))
@@ -229,6 +187,11 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
       (oracle.baseline === undefined || oracle.baseline === oracle.expected[regression.reproduction])
     )
       throw new Error("the supervisor oracle must specify a distinct observed baseline reproduction value");
+  }
+
+  if (isolate && !structured) {
+    const isolationProblem = protectedStateProblem(a.stateDir, a.workerRoot);
+    if (isolationProblem !== undefined) throw new Error(isolationProblem);
   }
 
   const before = takeSnapshot(a.workerRoot);
@@ -261,21 +224,19 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
   if (!structured) mkdirSync(work, { recursive: true, mode: 0o700 });
   const { argv, timeout_ms: timeoutMs = DEFAULT_TIMEOUT_MS } = check;
   async function executeRevision(revision: string, baseline = false) {
-    const tree = exportRevision(a.stateDir, a.workerRoot, revision);
+    const tree = exportProtectedRevision(a.stateDir, a.workerRoot, revision);
     const startedAt = now();
     try {
-      if (!structured || oracle === undefined) {
+      if (!isolate) {
         const result = await a.spawn(argv, tree, childEnvironment(a.env), timeoutMs);
         return { result, observation: undefined, startedAt, finishedAt: now() };
       }
       rmSync(join(tree, ".git"), { recursive: true, force: true });
-      const observation = await isolatedObservation(a, argv, tree, timeoutMs);
-      const stdout = observationReport(
-        observation.stdout,
-        observation.exitCode,
-        oracle,
-        baseline ? regression?.reproduction : undefined,
-      );
+      const command = protectedCommand(a.stateDir, a.workerRoot, tree, argv);
+      const observation = await a.spawn(command.argv, command.cwd, command.env, timeoutMs);
+      if (oracle === undefined) return { result: observation, observation: undefined, startedAt, finishedAt: now() };
+      const expectedFailure = baseline ? regression?.reproduction : undefined;
+      const stdout = readbackReport(tree, oracle, expectedFailure);
       return { result: { ...observation, stdout }, observation, startedAt, finishedAt: now() };
     } finally {
       rmSync(join(tree, ".."), { recursive: true, force: true });
@@ -311,8 +272,8 @@ export async function runLifecycleVerify(a: LifecycleVerifyArgs): Promise<Lifecy
 
   const attestation = {
     schema: ATTESTATION_SCHEMA,
-    schema_version: structured ? 2 : 1,
-    provenance: structured ? "supervisor-oracle-bubblewrap-v2" : undefined,
+    schema_version: structured ? oracle?.version : 1,
+    provenance: structured ? "supervisor-readback-bubblewrap-v3" : undefined,
     oracle_hash: structured && oracle !== undefined ? artifactHash(oracle) : undefined,
     id: attestationId,
     run_id: a.runId,
