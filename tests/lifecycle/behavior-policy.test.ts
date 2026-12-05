@@ -1157,9 +1157,14 @@ test
       const bundle = parseObject(readFileSync(join(destination, "evidence.json"), "utf8"));
       if (proofPath !== undefined)
         expect(bundle.formal_pilot).toMatchObject({
-          scope: "bounded model only",
-          completed: true,
-          implementation_matches: true,
+          binding: "unbound",
+          verification: "unverified",
+          bounded_model: {
+            scope: "bounded model only",
+            reported_complete: true,
+            model_only_cases: ["round-cap disposition", "receipt delivery across rounds"],
+          },
+          fixture_correspondence: { reported_match: true },
         });
       expect(bundle).toMatchObject({
         schema_version: 1,

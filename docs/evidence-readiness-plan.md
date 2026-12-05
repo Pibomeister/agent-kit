@@ -72,6 +72,15 @@ disposable processes and archive the scratch state to reverse the setup.
 
 ### Unattended child and local rollout
 
+Keep the ordinary policy on hosts without verified isolation. An enrolled
+protected run treats missing isolation or evidence as unavailable. Use a new
+protected state directory and a supervisor-side relay on ZFlow. The relay
+needs the approved parent and child endpoints, a worker launch that can be
+verified on the Linux host, and an autonomy bundle that builds cleanly for
+the selected host. Keep the live profile and credentials in place while
+rehearsing this configuration.
+
+
 The protected child uses `<runner-state>/evidence` and the registered
 Firstmate binding for the parent ticket. Open it from the supervisor side
 with `ak lifecycle open --binding <binding> --ticket <ticket> --dir <evidence>`.
@@ -244,8 +253,11 @@ against model expectations. Estimates for a broader cohort remain open.
 To include a completed record in a separate export, add
 `--reviewer-proof /absolute/path/to/proof.json` to `ak lifecycle check
 --reviewer-evidence <new-directory>`. Keep the record outside the candidate
-repository. The export validates its envelope and labels the caller-supplied
-record as bounded model evidence. The formal record has no role in ship admission.
+repository. The export validates the envelope and labels the caller record
+`unbound` and `unverified` in JSON, HTML and Markdown. The report separates
+the caller's fixture correspondence claim from two model-only cases, the
+round cap and receipts delivered across rounds. Admission uses lifecycle
+evidence.
 
 
 The bounded observe evaluation compares the good pair and failed-setup pair

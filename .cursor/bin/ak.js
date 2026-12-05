@@ -44346,11 +44346,17 @@ var markdownText = (value) => htmlText(value.replaceAll(/[\r\n]+/g, " ")).replac
 function renderReviewerEvidence(bundle) {
   const sections2 = [
     {
-      heading: "Formal pilot",
+      heading: "Supplied bounded model",
       lines: bundle.formal_pilot === undefined ? [] : [
-        `Supplied checker completion: ${bundle.formal_pilot.completed ? "complete" : "incomplete"}`,
-        `Recorded production replay: ${bundle.formal_pilot.implementation_matches === undefined ? "unavailable" : bundle.formal_pilot.implementation_matches ? "matches model fixtures" : "differs from model fixtures"}`,
-        bundle.formal_pilot.scope
+        "Unbound caller record. Claims are unverified.",
+        `The caller reports a ${bundle.formal_pilot.bounded_model.reported_complete ? "complete" : "partial"} checker run.`,
+        `Model-only cases include ${bundle.formal_pilot.bounded_model.model_only_cases.join(" and ")}.`
+      ]
+    },
+    {
+      heading: "Reported product fixture correspondence",
+      lines: bundle.formal_pilot === undefined ? [] : [
+        bundle.formal_pilot.fixture_correspondence === undefined ? "Caller supplied no fixture match claim." : bundle.formal_pilot.fixture_correspondence.reported_match ? "Caller reports that the mapped fixtures matched the model." : "Caller reports differences between mapped fixtures and the model."
       ]
     },
     {
@@ -44512,12 +44518,17 @@ function writeReviewerEvidence(directory, input) {
   if (input.formalPilot !== undefined) {
     const { bytes, completed, implementationMatches } = input.formalPilot;
     formalPilot = {
-      completed,
-      scope: "bounded model only",
-      implementation_matches: implementationMatches,
+      binding: "unbound",
+      verification: "unverified",
+      bounded_model: {
+        scope: "bounded model only",
+        reported_complete: completed,
+        model_only_cases: ["round-cap disposition", "receipt delivery across rounds"]
+      },
+      fixture_correspondence: implementationMatches === undefined ? undefined : { reported_match: implementationMatches },
       artifact: addArtifact("formal-pilot", digest(bytes), bytes)
     };
-    limitations.push("The supplied formal pilot is contextual evidence. It neither proves the implementation nor changes ship eligibility.");
+    limitations.push("Supplied pilot claims are contextual. Ship eligibility comes from lifecycle evidence.");
   }
   const reviewLedger2 = input.reviewLedger;
   const ledgerArtifact = reviewLedger2 === undefined ? undefined : addArtifact("review-ledger", reviewLedger2.sha256, reviewLedger2.bytes);

@@ -51,7 +51,12 @@ interface ReviewSummary {
   obligations?: ReviewerContext["obligations"];
   observations?: ReviewerContext["observations"];
   review_ledger?: { closures: { finding: string; basis: NonNullable<Row["closure_basis"]> }[] };
-  formal_pilot?: { completed: boolean; scope: string; implementation_matches?: boolean };
+  formal_pilot?: {
+    binding: "unbound";
+    verification: "unverified";
+    bounded_model: { scope: "bounded model only"; reported_complete: boolean; model_only_cases: readonly string[] };
+    fixture_correspondence?: { reported_match: boolean };
+  };
   evidence_changes?: {
     stale_attempts: NonNullable<ReviewerContext["staleAttempts"]>;
     refused_references: { receipt: string; code: string; detail: string }[];
@@ -67,20 +72,27 @@ const markdownText = (value: string): string =>
 export function renderReviewerEvidence(bundle: ReviewSummary) {
   const sections = [
     {
-      heading: "Formal pilot",
+      heading: "Supplied bounded model",
       lines:
         bundle.formal_pilot === undefined
           ? []
           : [
-              `Supplied checker completion: ${bundle.formal_pilot.completed ? "complete" : "incomplete"}`,
-              `Recorded production replay: ${
-                bundle.formal_pilot.implementation_matches === undefined
-                  ? "unavailable"
-                  : bundle.formal_pilot.implementation_matches
-                    ? "matches model fixtures"
-                    : "differs from model fixtures"
-              }`,
-              bundle.formal_pilot.scope,
+              "Unbound caller record. Claims are unverified.",
+              `The caller reports a ${bundle.formal_pilot.bounded_model.reported_complete ? "complete" : "partial"} checker run.`,
+              `Model-only cases include ${bundle.formal_pilot.bounded_model.model_only_cases.join(" and ")}.`,
+            ],
+    },
+    {
+      heading: "Reported product fixture correspondence",
+      lines:
+        bundle.formal_pilot === undefined
+          ? []
+          : [
+              bundle.formal_pilot.fixture_correspondence === undefined
+                ? "Caller supplied no fixture match claim."
+                : bundle.formal_pilot.fixture_correspondence.reported_match
+                  ? "Caller reports that the mapped fixtures matched the model."
+                  : "Caller reports differences between mapped fixtures and the model.",
             ],
     },
     {
@@ -336,14 +348,18 @@ export function writeReviewerEvidence(directory: string, input: ReviewerEvidence
   if (input.formalPilot !== undefined) {
     const { bytes, completed, implementationMatches } = input.formalPilot;
     formalPilot = {
-      completed,
-      scope: "bounded model only",
-      implementation_matches: implementationMatches,
+      binding: "unbound",
+      verification: "unverified",
+      bounded_model: {
+        scope: "bounded model only",
+        reported_complete: completed,
+        model_only_cases: ["round-cap disposition", "receipt delivery across rounds"],
+      },
+      fixture_correspondence:
+        implementationMatches === undefined ? undefined : { reported_match: implementationMatches },
       artifact: addArtifact("formal-pilot", digest(bytes), bytes),
     };
-    limitations.push(
-      "The supplied formal pilot is contextual evidence. It neither proves the implementation nor changes ship eligibility.",
-    );
+    limitations.push("Supplied pilot claims are contextual. Ship eligibility comes from lifecycle evidence.");
   }
   const reviewLedger = input.reviewLedger;
   const ledgerArtifact =
