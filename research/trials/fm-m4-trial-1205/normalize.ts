@@ -92,7 +92,10 @@ const DDL = [
 const text = (value: unknown): boolean => typeof value === "string";
 const nonempty = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
 const boolean = (value: unknown): boolean => typeof value === "boolean";
-const nullable = (check: (value: unknown) => boolean) => (value: unknown): boolean => value === null || check(value);
+const nullable =
+  (check: (value: unknown) => boolean) =>
+  (value: unknown): boolean =>
+    value === null || check(value);
 const instant = (value: unknown): boolean => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return false;
   const parsed = new Date(value);
@@ -107,16 +110,44 @@ const ENVELOPE = {
 };
 const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
   decision: {
-    decision_id: nonempty, asked_at: instant,
+    decision_id: nonempty,
+    asked_at: instant,
     council_asked_at: (value) => value === undefined || nullable(instant)(value),
-    answered_at: nullable(instant), chooser, kind: nonempty, question: nonempty,
+    answered_at: nullable(instant),
+    chooser,
+    kind: nonempty,
+    question: nonempty,
     options: (value) => Array.isArray(value) && value.every((option: unknown) => typeof option === "string"),
-    recommended: text, answer: nullable(text), picked_recommended: nullable(boolean), free_text: text,
-    council_outcome: (value) => value === undefined || value === null || value === "split" || value === "veto" || value === "seat-unavailable" || value === "not-eligible",
+    recommended: text,
+    answer: nullable(text),
+    picked_recommended: nullable(boolean),
+    free_text: text,
+    council_outcome: (value) =>
+      value === undefined ||
+      value === null ||
+      value === "split" ||
+      value === "veto" ||
+      value === "seat-unavailable" ||
+      value === "not-eligible",
   },
   pr_merged: { repo: nonempty, number: prNumber, merged_at: instant },
-  revert: { revert_id: nonempty, repo: nonempty, number: prNumber, reverted_at: instant, reverts_pr_id: nonempty, free_text: text },
-  reopen: { reopen_id: nonempty, reopens_decision_id: nonempty, asked_at: instant, answered_at: nullable(instant), chooser, changed_outcome: boolean, free_text: text },
+  revert: {
+    revert_id: nonempty,
+    repo: nonempty,
+    number: prNumber,
+    reverted_at: instant,
+    reverts_pr_id: nonempty,
+    free_text: text,
+  },
+  reopen: {
+    reopen_id: nonempty,
+    reopens_decision_id: nonempty,
+    asked_at: instant,
+    answered_at: nullable(instant),
+    chooser,
+    changed_outcome: boolean,
+    free_text: text,
+  },
 };
 
 function canonicalInstant(value: string): string {
@@ -126,15 +157,21 @@ function canonicalInstant(value: string): string {
 
 function decisionRouteProblem(row: Record<string, unknown>): string | null {
   const pending = row.answered_at === null;
-  if (pending ? row.answer !== null || row.picked_recommended !== null
-    : row.answer === null || row.picked_recommended === null) {
+  if (
+    pending
+      ? row.answer !== null || row.picked_recommended !== null
+      : row.answer === null || row.picked_recommended === null
+  ) {
     return "answered_at, answer and picked_recommended must be all null or all populated";
   }
   const outcome = row.council_outcome ?? null;
   const councilAskedAt = row.council_asked_at;
   if (outcome === "split" || outcome === "veto") {
-    const validTimes = typeof councilAskedAt === "string" && typeof row.asked_at === "string"
-      && instant(councilAskedAt) && canonicalInstant(councilAskedAt).slice(0, -1) <= canonicalInstant(row.asked_at).slice(0, -1);
+    const validTimes =
+      typeof councilAskedAt === "string" &&
+      typeof row.asked_at === "string" &&
+      instant(councilAskedAt) &&
+      canonicalInstant(councilAskedAt).slice(0, -1) <= canonicalInstant(row.asked_at).slice(0, -1);
     return row.chooser === "human" && validTimes
       ? null
       : `${outcome} requires chooser=human and council_asked_at at or before asked_at`;
@@ -180,9 +217,7 @@ function main(argv: string[]): number {
   for (const [machine, arm] of ROSTER) insertHost.run(machine, arm);
 
   const problems: string[] = [];
-  const insertExport = db.prepare(
-    "INSERT INTO ledger_exports (machine, rows_imported, present) VALUES (?, ?, ?)",
-  );
+  const insertExport = db.prepare("INSERT INTO ledger_exports (machine, rows_imported, present) VALUES (?, ?, ?)");
   for (const [machine] of ROSTER) {
     if (!args.ledgers.has(machine)) insertExport.run(machine, 0, 0);
   }
@@ -236,11 +271,14 @@ function main(argv: string[]): number {
       }
       const event = asString(row, "event");
       if (event === null || !Object.hasOwn(FIELDS, event)) {
-        problems.push(`${label} line ${i + 1}: missing or unknown event kind: ${event === null ? "(absent)" : JSON.stringify(event)}`);
+        problems.push(
+          `${label} line ${i + 1}: missing or unknown event kind: ${event === null ? "(absent)" : JSON.stringify(event)}`,
+        );
         continue;
       }
       const invalid = Object.entries({ ...ENVELOPE, ...FIELDS[event] })
-        .filter(([key, check]) => !check(row[key])).map(([key]) => key);
+        .filter(([key, check]) => !check(row[key]))
+        .map(([key]) => key);
       if (invalid.length > 0) {
         problems.push(`${label} line ${i + 1}: ${event} row invalid or missing ${invalid.join(", ")}`);
         continue;
