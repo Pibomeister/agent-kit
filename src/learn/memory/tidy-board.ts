@@ -248,7 +248,7 @@ export function postTidyBoard(
     io.out(detail);
     return { posted: true, detail };
   }
-  const stderr = scrubSecrets(redactEnvSecrets(result.stderr.trim().slice(0, 400), env)).text;
+  const stderr = scrubSecrets(redactEnvSecrets(result.stderr.trim(), env)).text.slice(0, 400);
   const detail =
     stderr === ""
       ? `tidy: board post failed (exit ${result.code}); local history is unchanged`

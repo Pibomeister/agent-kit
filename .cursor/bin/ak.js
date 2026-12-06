@@ -33847,7 +33847,7 @@ function postTidyBoard(target, report, env, io) {
     io.out(detail2);
     return { posted: true, detail: detail2 };
   }
-  const stderr = scrubSecrets(redactEnvSecrets(result.stderr.trim().slice(0, 400), env)).text;
+  const stderr = scrubSecrets(redactEnvSecrets(result.stderr.trim(), env)).text.slice(0, 400);
   const detail = stderr === "" ? `tidy: board post failed (exit ${result.code}); local history is unchanged` : `tidy: board post failed (exit ${result.code}): ${stderr}`;
   io.err(detail);
   return { posted: false, detail };
