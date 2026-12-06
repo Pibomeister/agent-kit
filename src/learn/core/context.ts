@@ -73,6 +73,9 @@ export const LEARN_VALUE_FLAGS = new Set([
   "file",
   "title",
   "max-prs",
+  "home",
+  "cadence",
+  "chats",
 ]);
 
 export function parseLearnArgs(argv: readonly string[]): LearnArgs {

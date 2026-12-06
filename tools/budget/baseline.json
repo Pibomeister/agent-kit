@@ -5686,6 +5686,11 @@
       "bytes": 6025,
       "tokens": 1507
     },
+    "judge:tidy": {
+      "file": "src/learn/memory/tidy.ts",
+      "bytes": 1852,
+      "tokens": 463
+    },
     "repo:AGENTS.md": {
       "file": "AGENTS.md",
       "bytes": 24598,

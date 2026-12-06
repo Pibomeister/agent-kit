@@ -7,7 +7,7 @@
  * raw episodes and runs are never reverted (`core/ledger.ts`).
  */
 import { readFileSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { unknownSelector } from "../../util/suggest.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "../core/context.ts";
 import { flag } from "../core/context.ts";
@@ -21,6 +21,7 @@ import { appendRun, ensureMemoryLedger, memoryDir, readState, rewriteIndex, save
 import { logRegistryWarnings, readRegistry, registerRoot, unknownRepo } from "./registry.ts";
 import { sessionRoot } from "./session-context.ts";
 import { type Job, JOBS, tick } from "./tick.ts";
+import { formatHistory, isBotHome, runTidy, type TidyCadence, undoTidy } from "./tidy.ts";
 
 /** The paths `rollback` restores. Everything else in the ledger is raw or state. */
 export const WIKI_PATHS = ["memory.md", "lessons.md", "lessons"];
@@ -36,6 +37,23 @@ function notARepo(ctx: LearnContext, repo: string | undefined): void {
   ctx.io.err(
     `ak learn memory: not inside a git repository${repo === undefined ? "" : `: ${unknownRepo(ctx.config, repo)}`}`,
   );
+}
+
+function botHome(args: LearnArgs, ctx: LearnContext): string | null {
+  const home = resolve(flag(args, "home") ?? ctx.cwd);
+  if (!isBotHome(home)) {
+    ctx.io.err(`ak learn memory: ${home} is not a bot home (missing SOUL.md)`);
+    return null;
+  }
+  return home;
+}
+
+function cadenceFlag(args: LearnArgs, ctx: LearnContext): TidyCadence | undefined | null {
+  const value = flag(args, "cadence");
+  if (value === undefined) return undefined;
+  if (value === "night" || value === "week" || value === "off") return value;
+  ctx.io.err(`ak learn memory: --cadence: ${unknownSelector("cadence", value, ["night", "week", "off"])}`);
+  return null;
 }
 
 function jobFlag(args: LearnArgs, ctx: LearnContext): Job | "all" | null {
@@ -327,6 +345,52 @@ export const memoryArea: LearnArea = {
           ctx.io.out(message);
           return message.startsWith("rolled back") || message === "nothing to roll back" ? 0 : 1;
         });
+      },
+    },
+    tidy: {
+      usage:
+        "memory tidy [--home PATH] [--apply] [--schedule] [--cadence night|week|off] [--chats DIR]   tool-free memory/goals upkeep for an OrcaBot home (SOUL.md); dry-run unless --apply. --schedule is the host cron entry: after 3 AM local, one run per bot, only when awake, unpaused, not busy, and a day had new chats",
+      run: (args, ctx) => {
+        const home = botHome(args, ctx);
+        if (home === null) return 1;
+        const cadence = cadenceFlag(args, ctx);
+        if (cadence === null) return 2;
+        return runTidy(ctx, {
+          home,
+          apply: args.flags.has("apply"),
+          schedule: args.flags.has("schedule"),
+          force: args.flags.has("force"),
+          cadence,
+          chatsDir: flag(args, "chats"),
+          paused: args.flags.has("paused") ? true : undefined,
+          busy: args.flags.has("busy") ? true : undefined,
+          awake: args.flags.has("asleep") ? false : undefined,
+        });
+      },
+    },
+    history: {
+      usage: "memory history [--home PATH]   tidy runs recorded for an OrcaBot home",
+      run: (args, ctx) => {
+        const home = botHome(args, ctx);
+        if (home === null) return 1;
+        for (const line of formatHistory(home)) ctx.io.out(line);
+        return 0;
+      },
+    },
+    undo: {
+      usage:
+        "memory undo <run> [--home PATH]   restore the exact pre-run bytes of one applied tidy; refuses if a file changed after the run",
+      run: (args, ctx) => {
+        const home = botHome(args, ctx);
+        if (home === null) return 1;
+        const id = args.positional[0];
+        if (id === undefined || id === "") {
+          ctx.io.err("ak learn memory undo: <run> is required");
+          return 2;
+        }
+        const result = undoTidy(home, id);
+        ctx.io.out(result.message);
+        return result.ok ? 0 : 1;
       },
     },
     projects: {
