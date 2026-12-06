@@ -89,6 +89,7 @@ fi
 case "$SUPERVISOR_UID" in
   '' | *[!0-9]*) fail_usage "--supervisor-uid must be a non-negative integer, got: $SUPERVISOR_UID" ;;
 esac
+SUPERVISOR_UID=$((10#$SUPERVISOR_UID))
 [ "$SUPERVISOR_UID" -ne 65534 ] || fail_usage '--supervisor-uid must differ from worker UID 65534'
 
 if [ -n "$RESTRICTED_BUN" ]; then
@@ -131,7 +132,9 @@ PY
   ) || fail_usage "unknown --supervisor-uid: $SUPERVISOR_UID"
 fi
 
-# Canonicalize and validate output path and all existing ancestors before mkdir.
+# Canonicalize, validate every ancestor, and atomically create OUT_CANON
+# component-by-component without exist_ok so no raced intermediate directory or
+# symlink under a sticky parent (such as /var/tmp) can hijack ownership or /usr.
 OUT_CANON=$(realpath -m -- "$OUT_ARG")
 case "$OUT_CANON" in
   / | /usr | /usr/*) fail_usage 'output directory must sit outside /usr' ;;
@@ -140,32 +143,63 @@ if [ -e "$OUT_CANON" ] || [ -L "$OUT_CANON" ]; then
   fail_usage "output directory already exists: $OUT_CANON"
 fi
 
-python3 - "$OUT_CANON" <<'PY' || fail_usage "output directory ancestors must be root-owned, world-traversable, and non-writable (or sticky): $OUT_CANON"
-import os, stat, sys
+python3 - "$OUT_CANON" <<'PY' || fail_usage "cannot safely create output directory with root-owned, world-traversable, non-writable (or sticky) ancestors outside /usr: $OUT_CANON"
+from __future__ import annotations
 
-cur = os.path.dirname(sys.argv[1])
+import os
+import stat
+import sys
+
+out_canon = sys.argv[1]
+if not os.path.isabs(out_canon) or out_canon in ("/", "/usr") or out_canon.startswith("/usr/"):
+    sys.exit(1)
+
+
+def check_ancestor(path: str, allow_sticky: bool = True) -> None:
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode):
+        sys.exit(1)
+    if st.st_uid != 0:
+        sys.exit(1)
+    if (st.st_mode & 0o001) == 0:
+        sys.exit(1)
+    if (st.st_mode & 0o022) != 0 and not (allow_sticky and (st.st_mode & 0o1000) != 0):
+        sys.exit(1)
+
+
+parts = [p for p in out_canon.split("/") if p]
+cur = "/"
+check_ancestor(cur, allow_sticky=True)
+creating = False
+for idx, part in enumerate(parts):
+    cur = f"/{part}" if cur == "/" else f"{cur}/{part}"
+    is_leaf = idx == len(parts) - 1
+    if not creating and os.path.lexists(cur):
+        if is_leaf:
+            sys.exit(1)
+        check_ancestor(cur, allow_sticky=True)
+    else:
+        creating = True
+        try:
+            os.mkdir(cur, 0o755)
+        except OSError:
+            sys.exit(1)
+        os.chmod(cur, 0o755)
+
+real = os.path.realpath(out_canon)
+if real != out_canon or real in ("/", "/usr") or real.startswith("/usr/"):
+    sys.exit(1)
+
+check_ancestor(out_canon, allow_sticky=False)
+cur = os.path.dirname(out_canon)
 while True:
-    if os.path.lexists(cur):
-        st = os.lstat(cur)
-        if not stat.S_ISDIR(st.st_mode):
-            sys.exit(1)
-        if st.st_uid != 0:
-            sys.exit(1)
-        if (st.st_mode & 0o001) == 0:
-            sys.exit(1)
-        if (st.st_mode & 0o022) != 0 and (st.st_mode & 0o1000) == 0:
-            sys.exit(1)
+    check_ancestor(cur, allow_sticky=True)
     parent = os.path.dirname(cur)
     if parent == cur:
         break
     cur = parent
 PY
 
-OUT_PARENT=$(dirname -- "$OUT_CANON")
-if [ ! -d "$OUT_PARENT" ]; then
-  mkdir -p -- "$OUT_PARENT"
-fi
-mkdir -m 00755 -- "$OUT_CANON"
 OUT_DIR=$(cd -P -- "$OUT_CANON" && pwd -P)
 
 RUNTIME_BIN="$OUT_DIR/runtime/bin"
@@ -213,6 +247,8 @@ if [ -z "$RESTRICTED_BUN" ]; then
 fi
 
 export TMPDIR="$TMP_ROOT"
+unset FORCE_COLOR CLICOLOR_FORCE
+export NO_COLOR=1
 ORIG_PATH=$PATH
 export PATH="$RUNTIME_BIN:$ORIG_PATH"
 
@@ -233,6 +269,7 @@ FD6_OPEN=false
 # shellcheck disable=SC2329 # Invoked indirectly by EXIT trap.
 cleanup_fixtures() {
   # Signal natural EOF exit over FIFOs; never send process termination signals.
+  exec 7<&- 2>/dev/null || true
   if [ "$FD3_OPEN" = true ]; then
     printf 'done\n' >&3 2>/dev/null || true
     exec 3>&- 2>/dev/null || true
@@ -280,28 +317,40 @@ if [ "$SUPERVISOR_UID" -ne 0 ]; then
   FD6_OPEN=true
 fi
 
-# Close parent control FDs (3..6) in every fixture so only the parent holds
-# write ends and kernel EOF terminates fixtures naturally.
+# Open each FIFO's read-only end in the parent before fork so O_RDONLY cannot
+# block if cleanup closes write ends early, and close parent control FDs (3..6)
+# in every fixture so only the parent holds write ends for natural EOF teardown.
+exec 7<"$FIFO_W65534"
 /usr/bin/setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
-  /usr/bin/sh -c 'read _done' <"$FIFO_W65534" 3>&- 4>&- 5>&- 6>&- &
+  /usr/bin/sh -c 'read _done' <&7 7<&- 3>&- 4>&- 5>&- 6>&- &
 WORKER_PID=$!
+exec 7<&-
 
+exec 7<"$FIFO_WNONNP"
 /usr/bin/setpriv --reuid=65534 --regid=65534 --clear-groups \
-  /usr/bin/sh -c 'read _done' <"$FIFO_WNONNP" 3>&- 4>&- 5>&- 6>&- &
+  /usr/bin/sh -c 'read _done' <&7 7<&- 3>&- 4>&- 5>&- 6>&- &
 WORKER_NONNP_PID=$!
+exec 7<&-
 
-/usr/bin/sh -c 'read _done' <"$FIFO_S0" 3>&- 4>&- 5>&- 6>&- &
+exec 7<"$FIFO_S0"
+/usr/bin/sh -c 'read _done' <&7 7<&- 3>&- 4>&- 5>&- 6>&- &
 SUP0_PID=$!
+exec 7<&-
 
 if [ "$SUPERVISOR_UID" -ne 0 ]; then
+  exec 7<"$FIFO_SEXTRA"
   /usr/bin/setpriv --reuid="$SUPERVISOR_UID" --regid="$SUPERVISOR_GID" --clear-groups \
-    /usr/bin/sh -c 'read _done' <"$FIFO_SEXTRA" 3>&- 4>&- 5>&- 6>&- &
+    /usr/bin/sh -c 'read _done' <&7 7<&- 3>&- 4>&- 5>&- 6>&- &
   SUP_EXTRA_PID=$!
+  exec 7<&-
 fi
 
 # Wait with a bounded timeout until every fixture finishes setpriv exec.
 python3 - "$WORKER_PID" "$WORKER_NONNP_PID" "$SUP0_PID" "$SUP_EXTRA_PID" "$SUPERVISOR_UID" 3>&- 4>&- 5>&- 6>&- <<'PY'
-import sys, time
+from __future__ import annotations
+
+import sys
+import time
 from pathlib import Path
 
 worker_pid, nonnp_pid, sup0_pid, sup_extra_pid, sup_uid = sys.argv[1:6]
@@ -325,6 +374,9 @@ def ready(pid: str, want_uid: str, want_nnp: str | None) -> bool:
                 fields[k.strip()] = v.strip().split()
     except OSError:
         return False
+    state = (fields.get("State") or [""])[0]
+    if state in ("", "Z", "X"):
+        return False
     if fields.get("Uid") != [want_uid, want_uid, want_uid, want_uid]:
         return False
     if want_nnp is not None and fields.get("NoNewPrivs") != [want_nnp]:
@@ -342,7 +394,7 @@ sys.exit(1)
 PY
 
 grep -E '^(Name|Uid|Gid|NoNewPrivs|CapEff|CapPrm|CapAmb):' "/proc/${WORKER_PID}/status" \
-  >"$LOG_DIR/worker-proc-status.log"
+  >"$LOG_DIR/worker-proc-status.log" 3>&- 4>&- 5>&- 6>&-
 
 # 1. Readiness probe positive cases + negative controls
 mkdir -m 00755 -- "$PROBE_DIR/checkout" "$PROBE_DIR/state-uid0" "$PROBE_DIR/state-badperm"
@@ -423,6 +475,8 @@ python3 - \
   "$PROBE_UID0_RC" "$PROBE_EXTRA_RC" "$PROBE_BADPERM_RC" "$PROBE_NONNP_RC" \
   "$PROTECTED_CMD_RC" "$BEHAVIOR_POS_RC" "$BEHAVIOR_RESTRICTED_RC" "$PILOT_RC" \
   3>&- 4>&- 5>&- 6>&- <<'PY' || OVERALL_RC=$?
+from __future__ import annotations
+
 import datetime
 import hashlib
 import json
@@ -449,9 +503,13 @@ skip_pilot = sys.argv[5] == "true"
 ) = [int(x) for x in sys.argv[6:14]]
 
 
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
 def parse_bun_counts(text: str) -> dict[str, int | None]:
+    clean = ANSI_RE.sub("", text)
     counts: dict[str, int | None] = {"pass": None, "fail": None, "skip": 0}
-    for num, kind in re.findall(r"^\s*(\d+)\s+(pass|fail|skip)\b", text, flags=re.MULTILINE):
+    for num, kind in re.findall(r"^\s*(\d+)\s+(pass|fail|skip)\b", clean, flags=re.MULTILINE):
         counts[kind] = int(num)
     return counts
 
@@ -532,7 +590,7 @@ if not skip_pilot:
     if proof_path.is_file():
         try:
             proof = json.loads(proof_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             proof = None
         if isinstance(proof, dict):
             impl = proof.get("implementation_replay")

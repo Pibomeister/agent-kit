@@ -37,23 +37,25 @@ describe("tools/evidence/zflow_host_proof.sh", () => {
   test.skipIf(!hasUnixBash())(
     "refuses missing args, unknown flags, invalid --supervisor-uid, /usr targets, and non-file --restricted-bun",
     () => {
+      const unused = join(processScratch("ak-zflow-proof-args-"), "unused");
+
       const missing = spawnSync("bash", [SCRIPT], { cwd: ROOT, encoding: "utf8" });
       expect(missing.status).toBe(2);
 
-      const unknown = spawnSync("bash", [SCRIPT, "--bogus", "/var/tmp/unused-zflow-proof"], {
+      const unknown = spawnSync("bash", [SCRIPT, "--bogus", unused], {
         cwd: ROOT,
         encoding: "utf8",
       });
       expect(unknown.status).toBe(2);
 
-      const sameUid = spawnSync("bash", [SCRIPT, "--supervisor-uid", "65534", "/var/tmp/unused-zflow-proof"], {
+      const sameUid = spawnSync("bash", [SCRIPT, "--supervisor-uid", "65534", unused], {
         cwd: ROOT,
         encoding: "utf8",
       });
       expect(sameUid.status).toBe(2);
       expect(sameUid.stderr).toContain("65534");
 
-      const badUid = spawnSync("bash", [SCRIPT, "--supervisor-uid", "abc", "/var/tmp/unused-zflow-proof"], {
+      const badUid = spawnSync("bash", [SCRIPT, "--supervisor-uid", "abc", unused], {
         cwd: ROOT,
         encoding: "utf8",
       });
@@ -66,11 +68,10 @@ describe("tools/evidence/zflow_host_proof.sh", () => {
       expect(usrTarget.status).toBe(2);
       expect(usrTarget.stderr).toContain("/usr");
 
-      const dirAsRestrictedBun = spawnSync(
-        "bash",
-        [SCRIPT, "--restricted-bun", "/tmp", "/var/tmp/unused-zflow-proof"],
-        { cwd: ROOT, encoding: "utf8" },
-      );
+      const dirAsRestrictedBun = spawnSync("bash", [SCRIPT, "--restricted-bun", "/tmp", unused], {
+        cwd: ROOT,
+        encoding: "utf8",
+      });
       expect(dirAsRestrictedBun.status).toBe(2);
       expect(dirAsRestrictedBun.stderr).toContain("regular file");
     },
