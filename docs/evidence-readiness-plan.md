@@ -248,6 +248,42 @@ outcomes, replay traces, and source and toolchain identities. It exports a
 passing and a blocked reviewer package under `reviewer/`. The passing package
 includes a native copy of the supplied proof record and its digest.
 
+### Repeatable host proof check
+
+To rerun the full Linux `root`/`bwrap` readiness probe, protected-isolation test
+matrix, and formal admission pilot as one repeatable check with durable receipts
+on another host, run `tools/evidence/zflow_host_proof.sh` from the repository
+root as UID 0:
+
+```sh
+bash tools/evidence/zflow_host_proof.sh [--supervisor-uid <uid>] [--restricted-bun <path>] [--skip-pilot] /var/tmp/zflow-host-proof-run
+```
+
+The runner:
+
+1. Stages root-owned `0755` copies of `bun` and `node` inside
+   `<out>/runtime/bin` so Bubblewrap can bind `/runtime` even when the host's
+   toolchain lives under a `0750` home directory, without modifying host
+   permissions. When the caller's original `bun` sits under a non-world-traversable
+   directory (or when `--restricted-bun <path>` is passed), it also runs the
+   restricted-runtime negative control to verify that Bubblewrap bind misses
+   refuse as `protected command unavailable` rather than recording candidate
+   failures.
+2. Starts disposable UID `65534` (`NoNewPrivs=1` and non-`NoNewPrivs`) and
+   supervisor fixture processes that block on FIFOs and exit naturally on EOF in
+   the `EXIT` trap without sending process signals.
+3. Runs `tools/evidence/zflow_readiness_probe.sh` for UID `0` (and optional
+   `--supervisor-uid <uid>`), plus two negative controls (`0755` state directory
+   and worker without `--no-new-privs`).
+4. Runs `tests/lifecycle/protected-command.test.ts`,
+   `tests/lifecycle/behavior-policy.test.ts -t "protected structured obligation"`,
+   and (unless `--skip-pilot` is set) `tools/evidence/admission_pilot.sh` using a
+   disk-backed `TMPDIR` under `<out>/tmp`.
+5. Retains all raw logs under `<out>/logs/`, writes machine-readable
+   `<out>/summary.json`, and writes `<out>/receipts.sha256` covering all saved
+   receipts, probe enrollments, logs, and pilot artifacts. Verify saved receipts
+   at any time with `(cd <out> && sha256sum -c receipts.sha256)`.
+
 The checker uses exhaustive breadth-first search with the Python standard
 library. This keeps the checker reproducible without installing Java or a
 separate solver. Completion covers every reachable state in the stated finite
