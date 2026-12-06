@@ -702,6 +702,45 @@ describe("board publisher", () => {
     expect(err).toContain("board post failed");
     expect(err).not.toContain(secret);
   });
+
+  test("a BOARD_TOKEN that starts near the stderr cut is not printed as a prefix", () => {
+    const home = botHome(MEMORY);
+    const dir = scratch("ak-board-");
+    const bin = join(dir, "board");
+    const argv = join(dir, "argv");
+    const stdin = join(dir, "stdin");
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+printf '%s\\n' "$@" > ${JSON.stringify(argv)}
+cat > ${JSON.stringify(stdin)}
+i=0
+while [ "$i" -lt 390 ]; do
+  printf x >&2
+  i=$((i + 1))
+done
+printf '%s' "$BOARD_TOKEN" >&2
+exit 1
+`,
+    );
+    chmodSync(bin, 0o755);
+    const secret = "plain-board-secret-not-a-known-pattern";
+    const ctx = testContext({
+      cwd: home,
+      env: {
+        FM_BOARD_CLI: bin,
+        FM_BOARD_URL: "https://board.example.ts.net/api/board",
+        BOARD_TOKEN: secret,
+      },
+      replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
+    });
+    expect(runTidy(ctx, { home, apply: true, schedule: false, force: true })).toBe(0);
+    const err = ctx.err.join("\n");
+    expect(err).toContain("board post failed");
+    for (let n = 4; n <= secret.length; n += 1) {
+      expect(err).not.toContain(secret.slice(0, n));
+    }
+  });
 });
 
 function fencedSection(prompt: string, title: string): string {
