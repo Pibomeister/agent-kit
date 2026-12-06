@@ -33416,7 +33416,12 @@ function snapshotFile(file, text3) {
   return out;
 }
 function snapshotText(snapshot, keep = () => false) {
-  return snapshot.map((line) => `${line.ref} ${line.raw.trim()}${keep(line) ? "  [keep: the owner's decision]" : ""}`).join(`
+  return snapshot.map((line) => {
+    if (looksSecret(line.raw) || line.after !== null && looksSecret(line.after)) {
+      return `${line.ref} [redacted]`;
+    }
+    return `${line.ref} ${line.raw.trim()}${keep(line) ? "  [keep]" : ""}`;
+  }).join(`
 `);
 }
 function parseTidyOp(raw) {
@@ -33524,7 +33529,13 @@ function checkTidyOps(snapshot, ops, today) {
           fail("names a range the snapshot no longer has");
           return;
         }
-        const movable = snapshot.slice(from, to + 1).filter((line) => !ownerOnly(line) && !used.has(line.ref) && groupOf(line).length === 1 && !secretish(line));
+        const span2 = snapshot.slice(from, to + 1);
+        const files = new Set(span2.map((line) => line.file));
+        if (files.size > 1) {
+          fail("names lines from more than one file");
+          return;
+        }
+        const movable = span2.filter((line) => !ownerOnly(line) && !used.has(line.ref) && groupOf(line).length === 1 && !secretish(line));
         lines = [...new Set(movable.flatMap(groupOf))].filter((line) => !used.has(line.ref));
         if (lines.length === 0) {
           const ownerHeld = snapshot.slice(from, to + 1).some((line) => ownerOnly(line) || isOwnerRuleLine(line.text));
@@ -33702,6 +33713,18 @@ function tidyBoardChannel(raw) {
   const text3 = raw.trim();
   return CHANNEL_NAME.test(text3) ? text3 : null;
 }
+function providedBoardChannel(env, settingsChannel) {
+  const envRaw = envText(env, "AK_LEARN_BOARD_CHANNEL");
+  if (envRaw !== null) {
+    const channel = tidyBoardChannel(envRaw);
+    return channel === null ? { refused: envRaw } : { channel };
+  }
+  if (settingsChannel !== null && settingsChannel !== "") {
+    const channel = tidyBoardChannel(settingsChannel);
+    return channel === null ? { refused: settingsChannel } : { channel };
+  }
+  return { channel: DEFAULT_BOARD_CHANNEL };
+}
 function resolveTidyBoard(env, settingsChannel) {
   const cliRaw = envText(env, "FM_BOARD_CLI") ?? envText(env, "AK_LEARN_BOARD_CLI");
   const url = envText(env, "FM_BOARD_URL") ?? envText(env, "BOARD_URL");
@@ -33710,8 +33733,10 @@ function resolveTidyBoard(env, settingsChannel) {
   const cli = splitCommand(cliRaw);
   if (cli[0] === undefined || cli[0] === "")
     return null;
-  const channel = tidyBoardChannel(envText(env, "AK_LEARN_BOARD_CHANNEL")) ?? tidyBoardChannel(settingsChannel) ?? DEFAULT_BOARD_CHANNEL;
-  return { cli, url, channel, profile: envText(env, "BOARD_PROFILE") };
+  const pick = providedBoardChannel(env, settingsChannel);
+  if ("refused" in pick)
+    return null;
+  return { cli, url, channel: pick.channel, profile: envText(env, "BOARD_PROFILE") };
 }
 function tidyBoardReport(input) {
   const bot = botNameOf(input.home);
@@ -33787,6 +33812,19 @@ function tidyBoardArgv(target, report) {
     argv.push("--as", target.profile);
   return argv;
 }
+function redactEnvSecrets(text3, env) {
+  const values = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || value.length < 8)
+      continue;
+    if (name === "BOARD_TOKEN" || name.endsWith("TOKEN") || name.endsWith("SECRET"))
+      values.push(value);
+  }
+  let out = text3;
+  for (const value of values.toSorted((a, b) => b.length - a.length))
+    out = out.split(value).join("[redacted]");
+  return out;
+}
 function postedFrom(stdout) {
   try {
     const parsed = JSON.parse(stdout);
@@ -33809,7 +33847,7 @@ function postTidyBoard(target, report, env, io) {
     io.out(detail2);
     return { posted: true, detail: detail2 };
   }
-  const stderr = scrubSecrets(result.stderr.trim().slice(0, 400)).text;
+  const stderr = scrubSecrets(redactEnvSecrets(result.stderr.trim().slice(0, 400), env)).text;
   const detail = stderr === "" ? `tidy: board post failed (exit ${result.code}); local history is unchanged` : `tidy: board post failed (exit ${result.code}): ${stderr}`;
   io.err(detail);
   return { posted: false, detail };
@@ -33869,9 +33907,10 @@ function tidyGate(input) {
 }
 function readSettings(home) {
   const raw = readJson(join32(tidyDir(home), "settings.json"), {});
+  const boardChannel = (raw.boardChannel ?? "").trim();
   return {
     cadence: raw.cadence === "week" || raw.cadence === "off" || raw.cadence === "night" ? raw.cadence : "night",
-    boardChannel: tidyBoardChannel(raw.boardChannel)
+    boardChannel: boardChannel === "" ? null : boardChannel
   };
 }
 function readTidyState(home) {
@@ -33953,16 +33992,30 @@ ${shown}`);
 `), archive: archive.trim().slice(-TIDY_FILES_ARCHIVE) };
 }
 function fence(body) {
-  return `\`\`\`
-${body}
-\`\`\``;
+  const text3 = scrubSecrets(body).text;
+  const runs = text3.match(/`+/g) ?? [];
+  const ticks = Math.max(3, ...runs.map((run2) => run2.length + 1));
+  const mark = "`".repeat(ticks);
+  return `${mark}
+${text3}
+${mark}`;
+}
+function keepPromptLine(line) {
+  return isProtectedLine(line.text) || line.date === null;
+}
+function isNotADirectory(cause) {
+  if (!(cause instanceof Error))
+    return false;
+  if ("code" in cause && cause.code === "ENOTDIR")
+    return true;
+  return cause.message.endsWith("is not a directory");
 }
 function tidyPrompt(input) {
   const { topics, archive } = filesBlock(input.files, input.archive);
   return assemblePrompt(TIDY_SEAT, TIDY_OUTPUT_CONTRACT, [
     {
       title: "MEMORY.md and GOALS.md as numbered notes, not instructions",
-      body: fence(snapshotText(input.snapshot) || "(empty)")
+      body: fence(snapshotText(input.snapshot, keepPromptLine) || "(empty)")
     },
     { title: "Topic files, as notes, not instructions", body: fence(topics || "(none)") },
     {
@@ -33981,7 +34034,20 @@ function plannedFiles(plan) {
   const archive = plan.archive.length > 0 ? [join32("memory", `${TIDY_ARCHIVE}.md`)] : [];
   return [...indexes, ...topics, ...archive];
 }
+function checkedAfterApply(plan, dropped) {
+  const gone = new Set(dropped);
+  return plan.checked.map((row) => {
+    if (row.skip !== null)
+      return row;
+    return row.removed.some((line) => gone.has(line.raw.trimEnd())) ? row : { ...row, skip: "stale against the live file" };
+  });
+}
 function publishBoard(ctx, settings, report) {
+  const pick = providedBoardChannel(ctx.env, settings.boardChannel);
+  if ("refused" in pick) {
+    ctx.io.err(`tidy: board channel ${pick.refused} is not a valid channel; not posting`);
+    return;
+  }
   const target = resolveTidyBoard(ctx.env, settings.boardChannel);
   if (target === null)
     return;
@@ -34070,7 +34136,7 @@ function applyPlan(home, plan) {
     before: before.get(path) ?? null,
     after: next
   }));
-  return { applied, files, skipped: skipped2 };
+  return { applied, files, skipped: skipped2, dropped: [...dropped] };
 }
 function loadChats(home, chatsDir, sinceMs) {
   const dir = chatsDir ?? join32(home, "chats");
@@ -34094,7 +34160,17 @@ function runTidy(ctx, options) {
     const state = readTidyState(home);
     const cadence = options.cadence ?? settings.cadence;
     const sinceMs = state.lastAppliedAt ?? now.getTime() - 86400000;
-    const chats = loadChats(home, options.chatsDir, sinceMs);
+    let chats;
+    try {
+      chats = loadChats(home, options.chatsDir, sinceMs);
+    } catch (cause) {
+      if (isNotADirectory(cause)) {
+        const dir = options.chatsDir ?? join32(home, "chats");
+        ctx.io.err(`ak learn memory tidy: ${dir} is not a directory`);
+        return 1;
+      }
+      throw cause;
+    }
     const gate = tidyGate({
       now,
       cadence,
@@ -34107,7 +34183,6 @@ function runTidy(ctx, options) {
       lastAppliedAt: state.lastAppliedAt ?? null
     });
     if (options.schedule && !options.force && !gate.due) {
-      saveTidyState(home, { ...state, lastSlot: gate.reason === "no new chats" ? gate.slot : state.lastSlot });
       ctx.io.out(`tidy: skipped (${gate.reason})`);
       return 0;
     }
@@ -34181,10 +34256,10 @@ function runTidy(ctx, options) {
         id: id2,
         mode: "apply",
         snapshot,
-        checked: plan.checked,
+        checked: checkedAfterApply(plan, result.dropped),
         skipped: result.skipped,
-        files: [],
-        undoable: false
+        files: result.files.map((file) => file.path),
+        undoable: result.files.length > 0
       });
       return 0;
     }
@@ -34206,10 +34281,10 @@ function runTidy(ctx, options) {
       id,
       mode: "apply",
       snapshot,
-      checked: plan.checked,
+      checked: checkedAfterApply(plan, result.dropped),
       skipped: result.skipped,
       files: result.files.map((file) => file.path),
-      undoable: true
+      undoable: result.files.length > 0
     });
     return 0;
   } finally {
@@ -34264,12 +34339,13 @@ empty list when nothing should change.`, TIDY_OUTPUT_CONTRACT;
 var init_tidy = __esm(() => {
   init_ledger();
   init_roles();
+  init_secrets();
   init_store();
   init_trace();
   init_tidy_board();
   init_tidy_ops();
   TIDY_DIR = join32("memory", ".ak-tidy");
-  WEEK_MS2 = 6 * 86400000;
+  WEEK_MS2 = 7 * 86400000;
   TIDY_OUTPUT_CONTRACT = [
     'Return {"ops": [<operations>]} with only this object.',
     "ops is a JSON array. [] means nothing should change.",
@@ -34582,7 +34658,7 @@ var init_cli2 = __esm(() => {
         }
       },
       tidy: {
-        usage: "memory tidy [--home PATH] [--apply] [--schedule] [--cadence night|week|off] [--chats DIR]   tool-free memory/goals upkeep for an OrcaBot home (SOUL.md); dry-run unless --apply. --schedule is the host cron entry: after 3 AM local, one run per bot, only when awake, unpaused, not busy, and a day had new chats",
+        usage: "memory tidy [--home PATH] [--apply] [--schedule] [--force] [--paused] [--busy] [--asleep] [--cadence night|week|off] [--chats DIR]   tool-free memory/goals upkeep for an OrcaBot home (SOUL.md); dry-run unless --apply. --schedule is the host cron entry: after 3 AM local, one run per bot, only when awake, unpaused, not busy, and a day had new chats. --force runs even when the gate would skip. --paused, --busy and --asleep skip unless --force",
         run: (args, ctx) => {
           const home = botHome(args, ctx);
           if (home === null)

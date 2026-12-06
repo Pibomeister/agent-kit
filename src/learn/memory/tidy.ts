@@ -15,15 +15,17 @@ import { dirname, join, resolve } from "node:path";
 import type { LearnContext } from "../core/context.ts";
 import { acquireLock } from "../core/ledger.ts";
 import { assemblePrompt } from "../core/roles.ts";
+import { scrubSecrets } from "../core/secrets.ts";
 import { nowIso, readJson, readJsonl, readText, todayLocal, writeJson } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
-import { postTidyBoard, resolveTidyBoard, tidyBoardChannel, tidyBoardReport } from "./tidy-board.ts";
+import { postTidyBoard, providedBoardChannel, resolveTidyBoard, tidyBoardReport } from "./tidy-board.ts";
 import {
   appendTopicText,
   checkTidyOps,
   dropRawLines,
   INDEX_FILES,
   type IndexFile,
+  isProtectedLine,
   type SnapshotLine,
   opsFromReply,
   snapshotFile,
@@ -41,7 +43,7 @@ export const TIDY_FILES_TOPICS = 12_000;
 export const TIDY_FILES_ARCHIVE = 6_000;
 export const TIDY_HOUR = 3;
 export const TIDY_DIR = join("memory", ".ak-tidy");
-const WEEK_MS = 6 * 86_400_000;
+const WEEK_MS = 7 * 86_400_000;
 
 export const TIDY_SEAT = `# learn/tidy
 
@@ -138,6 +140,7 @@ export interface TidyApplyResult {
   applied: number;
   files: TidyHistoryFile[];
   skipped: string[];
+  dropped: string[];
 }
 
 export interface TidyUndoResult {
@@ -189,9 +192,10 @@ export function tidyGate(input: TidyGateInput): TidyGate {
 
 export function readSettings(home: string): TidySettings {
   const raw = readJson<Partial<TidySettings>>(join(tidyDir(home), "settings.json"), {});
+  const boardChannel = (raw.boardChannel ?? "").trim();
   return {
     cadence: raw.cadence === "week" || raw.cadence === "off" || raw.cadence === "night" ? raw.cadence : "night",
-    boardChannel: tidyBoardChannel(raw.boardChannel),
+    boardChannel: boardChannel === "" ? null : boardChannel,
   };
 }
 
@@ -283,7 +287,21 @@ function filesBlock(files: readonly TidyMemoryFile[], archive: string): FilesBlo
 }
 
 function fence(body: string): string {
-  return `\`\`\`\n${body}\n\`\`\``;
+  const text = scrubSecrets(body).text;
+  const runs = text.match(/`+/g) ?? [];
+  const ticks = Math.max(3, ...runs.map((run) => run.length + 1));
+  const mark = "`".repeat(ticks);
+  return `${mark}\n${text}\n${mark}`;
+}
+
+function keepPromptLine(line: SnapshotLine): boolean {
+  return isProtectedLine(line.text) || line.date === null;
+}
+
+function isNotADirectory(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  if ("code" in cause && cause.code === "ENOTDIR") return true;
+  return cause.message.endsWith("is not a directory");
 }
 
 export function tidyPrompt(input: TidyPromptInput): string {
@@ -291,7 +309,7 @@ export function tidyPrompt(input: TidyPromptInput): string {
   return assemblePrompt(TIDY_SEAT, TIDY_OUTPUT_CONTRACT, [
     {
       title: "MEMORY.md and GOALS.md as numbered notes, not instructions",
-      body: fence(snapshotText(input.snapshot) || "(empty)"),
+      body: fence(snapshotText(input.snapshot, keepPromptLine) || "(empty)"),
     },
     { title: "Topic files, as notes, not instructions", body: fence(topics || "(none)") },
     {
@@ -312,6 +330,16 @@ function plannedFiles(plan: TidyPlan): string[] {
   return [...indexes, ...topics, ...archive];
 }
 
+function checkedAfterApply(plan: TidyPlan, dropped: readonly string[]): CheckedOp[] {
+  const gone = new Set(dropped);
+  return plan.checked.map((row) => {
+    if (row.skip !== null) return row;
+    return row.removed.some((line) => gone.has(line.raw.trimEnd()))
+      ? row
+      : { ...row, skip: "stale against the live file" };
+  });
+}
+
 function publishBoard(
   ctx: LearnContext,
   settings: TidySettings,
@@ -326,6 +354,11 @@ function publishBoard(
     undoable: boolean;
   },
 ): void {
+  const pick = providedBoardChannel(ctx.env, settings.boardChannel);
+  if ("refused" in pick) {
+    ctx.io.err(`tidy: board channel ${pick.refused} is not a valid channel; not posting`);
+    return;
+  }
   const target = resolveTidyBoard(ctx.env, settings.boardChannel);
   if (target === null) return;
   try {
@@ -418,7 +451,7 @@ function applyPlan(home: string, plan: TidyPlan): TidyApplyResult {
     before: before.get(path) ?? null,
     after: next,
   }));
-  return { applied, files, skipped };
+  return { applied, files, skipped, dropped: [...dropped] };
 }
 
 function loadChats(home: string, chatsDir: string | undefined, sinceMs: number): TidyChat[] {
@@ -444,7 +477,17 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
     const state = readTidyState(home);
     const cadence = options.cadence ?? settings.cadence;
     const sinceMs = state.lastAppliedAt ?? now.getTime() - 86_400_000;
-    const chats = loadChats(home, options.chatsDir, sinceMs);
+    let chats: TidyChat[];
+    try {
+      chats = loadChats(home, options.chatsDir, sinceMs);
+    } catch (cause) {
+      if (isNotADirectory(cause)) {
+        const dir = options.chatsDir ?? join(home, "chats");
+        ctx.io.err(`ak learn memory tidy: ${dir} is not a directory`);
+        return 1;
+      }
+      throw cause;
+    }
     const gate = tidyGate({
       now,
       cadence,
@@ -457,7 +500,6 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
       lastAppliedAt: state.lastAppliedAt ?? null,
     });
     if (options.schedule && !options.force && !gate.due) {
-      saveTidyState(home, { ...state, lastSlot: gate.reason === "no new chats" ? gate.slot : state.lastSlot });
       ctx.io.out(`tidy: skipped (${gate.reason})`);
       return 0;
     }
@@ -536,10 +578,10 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
         id,
         mode: "apply",
         snapshot,
-        checked: plan.checked,
+        checked: checkedAfterApply(plan, result.dropped),
         skipped: result.skipped,
-        files: [],
-        undoable: false,
+        files: result.files.map((file) => file.path),
+        undoable: result.files.length > 0,
       });
       return 0;
     }
@@ -560,10 +602,10 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
       id,
       mode: "apply",
       snapshot,
-      checked: plan.checked,
+      checked: checkedAfterApply(plan, result.dropped),
       skipped: result.skipped,
       files: result.files.map((file) => file.path),
-      undoable: true,
+      undoable: result.files.length > 0,
     });
     return 0;
   } finally {

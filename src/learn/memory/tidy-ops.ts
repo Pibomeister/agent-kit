@@ -224,7 +224,12 @@ export function snapshotText(
   keep: (line: SnapshotLine) => boolean = () => false,
 ): string {
   return snapshot
-    .map((line) => `${line.ref} ${line.raw.trim()}${keep(line) ? "  [keep: the owner's decision]" : ""}`)
+    .map((line) => {
+      if (looksSecret(line.raw) || (line.after !== null && looksSecret(line.after))) {
+        return `${line.ref} [redacted]`;
+      }
+      return `${line.ref} ${line.raw.trim()}${keep(line) ? "  [keep]" : ""}`;
+    })
     .join("\n");
 }
 
@@ -377,9 +382,15 @@ export function checkTidyOps(snapshot: readonly SnapshotLine[], ops: readonly Ti
           fail("names a range the snapshot no longer has");
           return;
         }
-        const movable = snapshot
-          .slice(from, to + 1)
-          .filter((line) => !ownerOnly(line) && !used.has(line.ref) && groupOf(line).length === 1 && !secretish(line));
+        const span = snapshot.slice(from, to + 1);
+        const files = new Set(span.map((line) => line.file));
+        if (files.size > 1) {
+          fail("names lines from more than one file");
+          return;
+        }
+        const movable = span.filter(
+          (line) => !ownerOnly(line) && !used.has(line.ref) && groupOf(line).length === 1 && !secretish(line),
+        );
         lines = [...new Set(movable.flatMap(groupOf))].filter((line) => !used.has(line.ref));
         if (lines.length === 0) {
           const ownerHeld = snapshot.slice(from, to + 1).some((line) => ownerOnly(line) || isOwnerRuleLine(line.text));

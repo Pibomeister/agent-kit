@@ -91,17 +91,31 @@ export function tidyBoardChannel(raw: string | null | undefined): string | null 
  * then the home setting, then orcabots/memory. An invalid channel is not a
  * target: the caller reports it rather than posting to a guessed name.
  */
+export function providedBoardChannel(
+  env: NodeJS.ProcessEnv,
+  settingsChannel: string | null,
+): { channel: string } | { refused: string } {
+  const envRaw = envText(env, "AK_LEARN_BOARD_CHANNEL");
+  if (envRaw !== null) {
+    const channel = tidyBoardChannel(envRaw);
+    return channel === null ? { refused: envRaw } : { channel };
+  }
+  if (settingsChannel !== null && settingsChannel !== "") {
+    const channel = tidyBoardChannel(settingsChannel);
+    return channel === null ? { refused: settingsChannel } : { channel };
+  }
+  return { channel: DEFAULT_BOARD_CHANNEL };
+}
+
 export function resolveTidyBoard(env: NodeJS.ProcessEnv, settingsChannel: string | null): TidyBoardTarget | null {
   const cliRaw = envText(env, "FM_BOARD_CLI") ?? envText(env, "AK_LEARN_BOARD_CLI");
   const url = envText(env, "FM_BOARD_URL") ?? envText(env, "BOARD_URL");
   if (cliRaw === null || url === null) return null;
   const cli = splitCommand(cliRaw);
   if (cli[0] === undefined || cli[0] === "") return null;
-  const channel =
-    tidyBoardChannel(envText(env, "AK_LEARN_BOARD_CHANNEL")) ??
-    tidyBoardChannel(settingsChannel) ??
-    DEFAULT_BOARD_CHANNEL;
-  return { cli, url, channel, profile: envText(env, "BOARD_PROFILE") };
+  const pick = providedBoardChannel(env, settingsChannel);
+  if ("refused" in pick) return null;
+  return { cli, url, channel: pick.channel, profile: envText(env, "BOARD_PROFILE") };
 }
 
 export function tidyBoardReport(input: {
@@ -194,6 +208,17 @@ export function tidyBoardArgv(target: TidyBoardTarget, report: TidyBoardReport):
   return argv;
 }
 
+function redactEnvSecrets(text: string, env: NodeJS.ProcessEnv): string {
+  const values: string[] = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || value.length < 8) continue;
+    if (name === "BOARD_TOKEN" || name.endsWith("TOKEN") || name.endsWith("SECRET")) values.push(value);
+  }
+  let out = text;
+  for (const value of values.toSorted((a, b) => b.length - a.length)) out = out.split(value).join("[redacted]");
+  return out;
+}
+
 function postedFrom(stdout: string): boolean {
   try {
     const parsed: unknown = JSON.parse(stdout);
@@ -223,7 +248,7 @@ export function postTidyBoard(
     io.out(detail);
     return { posted: true, detail };
   }
-  const stderr = scrubSecrets(result.stderr.trim().slice(0, 400)).text;
+  const stderr = scrubSecrets(redactEnvSecrets(result.stderr.trim().slice(0, 400), env)).text;
   const detail =
     stderr === ""
       ? `tidy: board post failed (exit ${result.code}); local history is unchanged`

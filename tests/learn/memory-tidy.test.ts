@@ -744,7 +744,13 @@ describe("range demote and named files", () => {
     const snapshot = [...snapshotFile("MEMORY.md", MEMORY), ...snapshotFile("GOALS.md", `${goal}\n`)];
     const merge = checkTidyOps(
       snapshot,
-      [{ op: "merge", lines: [ref("MEMORY.md", 1, LINE_A), ref("GOALS.md", 1, goal)], keep: ref("MEMORY.md", 1, LINE_A) }],
+      [
+        {
+          op: "merge",
+          lines: [ref("MEMORY.md", 1, LINE_A), ref("GOALS.md", 1, goal)],
+          keep: ref("MEMORY.md", 1, LINE_A),
+        },
+      ],
       "2026-12-06",
     );
     expect(merge.checked[0]?.skip).toBe("names lines from more than one file");
@@ -880,4 +886,3 @@ describe("dated owner-rule and protected-line pins", () => {
     expect(live).not.toContain(ok);
   });
 });
-

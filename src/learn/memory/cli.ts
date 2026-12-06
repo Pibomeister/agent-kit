@@ -349,7 +349,7 @@ export const memoryArea: LearnArea = {
     },
     tidy: {
       usage:
-        "memory tidy [--home PATH] [--apply] [--schedule] [--cadence night|week|off] [--chats DIR]   tool-free memory/goals upkeep for an OrcaBot home (SOUL.md); dry-run unless --apply. --schedule is the host cron entry: after 3 AM local, one run per bot, only when awake, unpaused, not busy, and a day had new chats",
+        "memory tidy [--home PATH] [--apply] [--schedule] [--force] [--paused] [--busy] [--asleep] [--cadence night|week|off] [--chats DIR]   tool-free memory/goals upkeep for an OrcaBot home (SOUL.md); dry-run unless --apply. --schedule is the host cron entry: after 3 AM local, one run per bot, only when awake, unpaused, not busy, and a day had new chats. --force runs even when the gate would skip. --paused, --busy and --asleep skip unless --force",
       run: (args, ctx) => {
         const home = botHome(args, ctx);
         if (home === null) return 1;
