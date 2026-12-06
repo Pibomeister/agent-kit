@@ -177,10 +177,10 @@ export TMPDIR="$TMP_ROOT"
 ORIG_PATH=$PATH
 export PATH="$RUNTIME_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-FIFO_W65534="$PROBE_DIR/fifo-worker-65534"
-FIFO_WNONNP="$PROBE_DIR/fifo-worker-nonnp"
-FIFO_S0="$PROBE_DIR/fifo-sup-0"
-FIFO_SEXTRA="$PROBE_DIR/fifo-sup-extra"
+FIFO_W65534="$TMP_ROOT/fifo-worker-65534"
+FIFO_WNONNP="$TMP_ROOT/fifo-worker-nonnp"
+FIFO_S0="$TMP_ROOT/fifo-sup-0"
+FIFO_SEXTRA="$TMP_ROOT/fifo-sup-extra"
 
 mkfifo -m 0644 "$FIFO_W65534" "$FIFO_WNONNP" "$FIFO_S0"
 exec 3<>"$FIFO_W65534"
@@ -207,6 +207,7 @@ if [ "$SUPERVISOR_UID" -ne 0 ]; then
   SUP_EXTRA_PID=$!
 fi
 
+# shellcheck disable=SC2329 # Invoked indirectly by EXIT trap.
 cleanup_fixtures() {
   # Signal natural EOF exit over FIFOs; never send process termination signals.
   printf 'done\n' >&3 2>/dev/null || true
@@ -218,6 +219,7 @@ cleanup_fixtures() {
   fi
   exec 3>&- 4>&- 5>&- 2>/dev/null || true
   wait "$WORKER_PID" "$WORKER_NONNP_PID" "$SUP0_PID" ${SUP_EXTRA_PID:+"$SUP_EXTRA_PID"} 2>/dev/null || true
+  rm -f "$FIFO_W65534" "$FIFO_WNONNP" "$FIFO_S0" "$FIFO_SEXTRA" 2>/dev/null || true
 }
 trap cleanup_fixtures EXIT
 
