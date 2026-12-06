@@ -17,6 +17,7 @@ import { acquireLock } from "../core/ledger.ts";
 import { assemblePrompt } from "../core/roles.ts";
 import { nowIso, readJson, readJsonl, readText, todayLocal, writeJson } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
+import { postTidyBoard, resolveTidyBoard, tidyBoardChannel, tidyBoardReport } from "./tidy-board.ts";
 import {
   appendTopicText,
   checkTidyOps,
@@ -28,6 +29,7 @@ import {
   snapshotFile,
   snapshotText,
   TIDY_ARCHIVE,
+  type CheckedOp,
   type TidyPlan,
 } from "./tidy-ops.ts";
 
@@ -65,6 +67,8 @@ export type TidyMemoryFile = { name: string; text: string };
 
 export interface TidySettings {
   cadence: TidyCadence;
+  /** Board channel; null means the publisher's default `orcabots/memory`. */
+  boardChannel: string | null;
 }
 
 export interface TidyState {
@@ -187,6 +191,7 @@ export function readSettings(home: string): TidySettings {
   const raw = readJson<Partial<TidySettings>>(join(tidyDir(home), "settings.json"), {});
   return {
     cadence: raw.cadence === "week" || raw.cadence === "off" || raw.cadence === "night" ? raw.cadence : "night",
+    boardChannel: tidyBoardChannel(raw.boardChannel),
   };
 }
 
@@ -298,6 +303,36 @@ export function tidyPrompt(input: TidyPromptInput): string {
       body: fence(chatsBlock(input.chats) || "(none)"),
     },
   ]);
+}
+
+function plannedFiles(plan: TidyPlan): string[] {
+  const indexes = [...plan.drop.keys()];
+  const topics = [...plan.topics.keys()].toSorted().map((topic) => join("memory", `${topic}.md`));
+  const archive = plan.archive.length > 0 ? [join("memory", `${TIDY_ARCHIVE}.md`)] : [];
+  return [...indexes, ...topics, ...archive];
+}
+
+function publishBoard(
+  ctx: LearnContext,
+  settings: TidySettings,
+  report: {
+    home: string;
+    id: string;
+    mode: "apply" | "dry-run";
+    snapshot: readonly SnapshotLine[];
+    checked: readonly CheckedOp[];
+    skipped: readonly string[];
+    files: readonly string[];
+    undoable: boolean;
+  },
+): void {
+  const target = resolveTidyBoard(ctx.env, settings.boardChannel);
+  if (target === null) return;
+  try {
+    postTidyBoard(target, tidyBoardReport(report), ctx.env, ctx.io);
+  } catch {
+    ctx.io.err("tidy: board post failed; local history is unchanged");
+  }
 }
 
 function writeAtomic(path: string, text: string): void {
@@ -457,11 +492,22 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
       }
       const plan = checkTidyOps(snapshot, parsed.ops, todayLocal(now));
       plan.skipped.unshift(...parsed.skipped);
+      const id = randomBytes(8).toString("hex");
       ctx.io.out(
-        `tidy: dry-run (${plan.checked.filter((row) => row.skip === null).length} apply, ${plan.skipped.length} skip); pass --apply to write`,
+        `tidy: dry-run (${plan.checked.filter((row) => row.skip === null).length} apply, ${plan.skipped.length} skip) as ${id}; pass --apply to write`,
       );
       for (const row of plan.checked.filter((item) => item.skip === null)) ctx.io.out(`  ${JSON.stringify(row.op)}`);
       for (const why of plan.skipped) ctx.io.out(`  skip ${why}`);
+      publishBoard(ctx, settings, {
+        home,
+        id,
+        mode: "dry-run",
+        snapshot,
+        checked: plan.checked,
+        skipped: plan.skipped,
+        files: plannedFiles(plan),
+        undoable: false,
+      });
       return 0;
     }
 
@@ -481,9 +527,20 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
     plan.skipped.unshift(...parsed.skipped);
     const result = applyPlan(home, plan);
     if (result.applied === 0 && result.files.length === 0) {
+      const id = randomBytes(8).toString("hex");
       saveTidyState(home, { ...state, lastSlot: gate.slot });
-      ctx.io.out(`tidy: nothing applied (${result.skipped.length} skipped)`);
+      ctx.io.out(`tidy: nothing applied (${result.skipped.length} skipped) as ${id}`);
       for (const why of result.skipped) ctx.io.out(`  skip ${why}`);
+      publishBoard(ctx, settings, {
+        home,
+        id,
+        mode: "apply",
+        snapshot,
+        checked: plan.checked,
+        skipped: result.skipped,
+        files: [],
+        undoable: false,
+      });
       return 0;
     }
     const id = randomBytes(8).toString("hex");
@@ -498,6 +555,16 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
     saveTidyState(home, { ...state, lastSlot: gate.slot, lastRun: id, lastAppliedAt: now.getTime() });
     ctx.io.out(`tidy: applied ${result.applied} removal(s) as ${id}`);
     for (const why of result.skipped) ctx.io.out(`  skip ${why}`);
+    publishBoard(ctx, settings, {
+      home,
+      id,
+      mode: "apply",
+      snapshot,
+      checked: plan.checked,
+      skipped: result.skipped,
+      files: result.files.map((file) => file.path),
+      undoable: true,
+    });
     return 0;
   } finally {
     release();

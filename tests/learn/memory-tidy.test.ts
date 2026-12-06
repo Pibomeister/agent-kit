@@ -3,11 +3,17 @@
  * edits, archive, undo, schedule gates, and chat text treated as data.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
-import { hashOf, lossCap, snapshotFile } from "../../src/learn/memory/tidy-ops.ts";
-import { runTidy, slotIso, tidyGate, undoTidy } from "../../src/learn/memory/tidy.ts";
+import {
+  botNameOf,
+  formatTidyBoardMessage,
+  resolveTidyBoard,
+  tidyBoardArgv,
+} from "../../src/learn/memory/tidy-board.ts";
+import { hashOf, isProtectedSkip, lossCap, snapshotFile } from "../../src/learn/memory/tidy-ops.ts";
+import { runTidy, slotIso, tidyDir, tidyGate, undoTidy } from "../../src/learn/memory/tidy.ts";
 import { scratch, testContext, type TestContext } from "./helpers.ts";
 
 function botHome(memory: string, extra: Record<string, string> = {}): string {
@@ -431,5 +437,197 @@ describe("cli surface", () => {
     const ctx = testContext({ cwd: dir });
     expect(await learn(ctx, ["memory", "tidy", "--home", dir])).toBe(1);
     expect(ctx.err[0]).toContain("not a bot home");
+  });
+});
+
+interface BoardStub {
+  env: Record<string, string>;
+  argv: string;
+  stdin: string;
+}
+
+function stubBoard(fail = false): BoardStub {
+  const dir = scratch("ak-board-");
+  const bin = join(dir, "board");
+  const argv = join(dir, "argv");
+  const stdin = join(dir, "stdin");
+  const posted = fail ? "echo fail >&2\nexit 1\n" : `printf '%s\\n' '{"message":{"id":"msg_1"},"outcome":"posted"}'\n`;
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+printf '%s\\n' "$@" > ${JSON.stringify(argv)}
+cat > ${JSON.stringify(stdin)}
+${posted}`,
+  );
+  chmodSync(bin, 0o755);
+  return {
+    argv,
+    stdin,
+    env: {
+      FM_BOARD_CLI: bin,
+      FM_BOARD_URL: "https://board.example.ts.net/api/board",
+    },
+  };
+}
+
+describe("board publisher", () => {
+  test("unset CLI or URL posts nothing", () => {
+    const home = botHome(MEMORY);
+    const ctx = testContext({
+      cwd: home,
+      replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
+    });
+    expect(runTidy(ctx, { home, apply: true, schedule: false, force: true })).toBe(0);
+    expect(ctx.out.join("\n")).not.toContain("board posted");
+    expect(resolveTidyBoard({ FM_BOARD_CLI: "/bin/board" }, null)).toBeNull();
+    expect(resolveTidyBoard({ FM_BOARD_URL: "https://board.example.ts.net/api/board" }, null)).toBeNull();
+  });
+
+  test("an applied run posts flags, loss cap, protected skips and the undo command", () => {
+    const rule = "- Rule: never merge while CI is red";
+    const ok = "- 2026-06-01 A dated lesson that may retire";
+    const extra = "- 2026-06-02 Another dated lesson";
+    const more = "- 2026-06-03 A third dated lesson";
+    const text = `${rule}\n${ok}\n${extra}\n${more}\n`;
+    const home = botHome(text);
+    const board = stubBoard();
+    const snap = snapshotFile("MEMORY.md", text);
+    const ctx = testContext({
+      cwd: home,
+      env: board.env,
+      replies: [
+        {
+          ops: [
+            { op: "retire", line: snap[0]?.ref, reason: "stale" },
+            { op: "retire", line: snap[1]?.ref, reason: "stale" },
+            { op: "retire", line: snap[2]?.ref, reason: "stale" },
+          ],
+        },
+      ],
+    });
+    expect(runTidy(ctx, { home, apply: true, schedule: false, force: true })).toBe(0);
+    expect(ctx.out.join("\n")).toContain("board posted to orcabots/memory");
+    const argv = readFileSync(board.argv, "utf8");
+    const stdin = readFileSync(board.stdin, "utf8");
+    const id = /\b([0-9a-f]{16})\b/.exec(ctx.out.find((line) => line.startsWith("tidy: applied")) ?? "")?.[1];
+    expect(id).toBeTruthy();
+    expect(argv).toContain("post\n");
+    expect(argv).toContain("orcabots/memory\n");
+    expect(argv).toContain("--file\n-\n");
+    expect(argv).toContain("--url\nhttps://board.example.ts.net/api/board\n");
+    expect(argv).toContain(`--idempotency-key\n${botNameOf(home)}:${id}\n`);
+    expect(argv).toContain("--json\n");
+    expect(argv).toContain("kind=memory-tidy\n");
+    expect(stdin).toContain("protected");
+    expect(stdin).toContain(rule.includes("Rule") ? "owner" : "protected");
+    expect(stdin).toContain("loss cap:");
+    expect(stdin).toContain("MEMORY.md 1/1");
+    expect(stdin).toContain(`ak learn memory undo ${id} --home ${home}`);
+    expect(readFileSync(join(home, "MEMORY.md"), "utf8")).toContain(rule);
+  });
+
+  test("a dry-run posts and names no undo row", () => {
+    const home = botHome(MEMORY);
+    const board = stubBoard();
+    const ctx = testContext({
+      cwd: home,
+      env: board.env,
+      replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
+    });
+    expect(runTidy(ctx, { home, apply: false, schedule: false, force: true })).toBe(0);
+    expect(readFileSync(join(home, "MEMORY.md"), "utf8")).toBe(MEMORY);
+    expect(ctx.out.join("\n")).toContain("board posted");
+    const stdin = readFileSync(board.stdin, "utf8");
+    expect(stdin).toContain("dry-run");
+    expect(stdin).toContain("undo: dry-run");
+    expect(stdin).not.toContain("ak learn memory undo");
+  });
+
+  test("a board failure is reported and does not roll back history", () => {
+    const home = botHome(MEMORY);
+    const board = stubBoard(true);
+    const ctx = testContext({
+      cwd: home,
+      env: board.env,
+      replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
+    });
+    expect(runTidy(ctx, { home, apply: true, schedule: false, force: true })).toBe(0);
+    expect(readFileSync(join(home, "MEMORY.md"), "utf8")).not.toContain(LINE_D);
+    expect(ctx.err.join("\n")).toContain("board post failed");
+    expect(ctx.err.join("\n")).not.toContain("BOARD_TOKEN");
+    const id = /\b([0-9a-f]{16})\b/.exec(ctx.out.find((line) => line.startsWith("tidy: applied")) ?? "")?.[1];
+    expect(id).toBeTruthy();
+    expect(undoTidy(home, id ?? "").ok).toBe(true);
+    expect(readFileSync(join(home, "MEMORY.md"), "utf8")).toBe(MEMORY);
+  });
+
+  test("the home setting selects the channel; BOARD_PROFILE is passed as --as", () => {
+    const home = botHome(MEMORY);
+    mkdirSync(tidyDir(home), { recursive: true });
+    writeFileSync(join(tidyDir(home), "settings.json"), `${JSON.stringify({ boardChannel: "orcabots/nightly" })}\n`);
+    const board = stubBoard();
+    const ctx = testContext({
+      cwd: home,
+      env: { ...board.env, BOARD_PROFILE: "orca-tidy" },
+      replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
+    });
+    expect(runTidy(ctx, { home, apply: true, schedule: false, force: true })).toBe(0);
+    const argv = readFileSync(board.argv, "utf8");
+    expect(argv).toContain("orcabots/nightly\n");
+    expect(argv).toContain("--as\norca-tidy\n");
+  });
+
+  test("the message names applied ops, skips, protected lines and loss without a network client", () => {
+    expect(isProtectedSkip("retire 1: names a line that reads as the owner's decision, which stays")).toBe(true);
+    expect(isProtectedSkip("retire 2: takes out more lines than one tidy-up may")).toBe(false);
+    const report = {
+      bot: "orca",
+      home: "/bots/orca",
+      id: "aabbccddeeff0011",
+      mode: "apply" as const,
+      applied: [{ op: "retire" as const, line: "L4#015a", reason: "done" as const }],
+      skipped: ["retire 2: takes out more lines than one tidy-up may"],
+      protectedSkips: ["retire 1: names a line that reads as the owner's decision, which stays"],
+      loss: [{ file: "MEMORY.md" as const, used: 1, cap: 1 }],
+      files: ["MEMORY.md", "memory/archive.md"],
+      undo: "ak learn memory undo aabbccddeeff0011 --home /bots/orca",
+    };
+    const text = formatTidyBoardMessage(report);
+    expect(text).toContain("orca memory tidy  apply  run=aabbccddeeff0011");
+    expect(text).toContain("retire L4#015a (done)");
+    expect(text).toContain("takes out more lines than one tidy-up may");
+    expect(text).toContain("owner's decision");
+    expect(text).toContain("MEMORY.md 1/1");
+    expect(text).toContain(report.undo);
+    const argv = tidyBoardArgv(
+      {
+        cli: ["board"],
+        url: "https://board.example.ts.net/api/board",
+        channel: "orcabots/memory",
+        profile: null,
+      },
+      report,
+    );
+    expect(argv).toEqual([
+      "board",
+      "post",
+      "orcabots/memory",
+      "--file",
+      "-",
+      "--url",
+      "https://board.example.ts.net/api/board",
+      "--idempotency-key",
+      "orca:aabbccddeeff0011",
+      "--json",
+      "--label",
+      "kind=memory-tidy",
+      "--label",
+      "bot=orca",
+      "--label",
+      "run=aabbccddeeff0011",
+      "--label",
+      "mode=apply",
+    ]);
+    expect(botNameOf("/tmp/My Bot")).toBe("my-bot");
   });
 });

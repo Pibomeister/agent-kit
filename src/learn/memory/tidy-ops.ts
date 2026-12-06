@@ -68,6 +68,12 @@ export interface TidyPlan {
   archive: string[];
 }
 
+export interface TidyLossUse {
+  file: IndexFile;
+  used: number;
+  cap: number;
+}
+
 export interface SplitFile {
   lines: string[];
   eol: string;
@@ -102,6 +108,36 @@ export function hashOf(raw: string): string {
 
 export function lossCap(snapshotLines: number): number {
   return Math.max(1, Math.floor(snapshotLines * TIDY_OPS_MAX_LOSS));
+}
+
+/** True when a skip is a protected line, not a stale, invalid or cap skip. */
+export function isProtectedSkip(why: string): boolean {
+  return (
+    why.includes(TIDY_KEEP_SKIP) ||
+    why.includes("undated") ||
+    why.includes("looks like a secret") ||
+    why.includes("states more than once") ||
+    why.includes("owner's rule") ||
+    why.includes("owner's decision")
+  );
+}
+
+/** Merge and retire removals counted against each index file's loss cap. Demote is omitted. */
+export function lossUse(snapshot: readonly SnapshotLine[], checked: readonly CheckedOp[]): TidyLossUse[] {
+  const used = new Map<IndexFile, number>();
+  for (const row of checked) {
+    if (row.skip !== null) continue;
+    if (row.op.op !== "merge" && row.op.op !== "retire") continue;
+    const file = row.removed[0]?.file;
+    if (file === undefined) continue;
+    used.set(file, (used.get(file) ?? 0) + row.removed.length);
+  }
+  const files = INDEX_FILES.filter((file) => snapshot.some((line) => line.file === file) || used.has(file));
+  return files.map((file) => ({
+    file,
+    used: used.get(file) ?? 0,
+    cap: lossCap(snapshot.filter((line) => line.file === file).length),
+  }));
 }
 
 function factBody(raw: string): { date: string | null; text: string } | null {
