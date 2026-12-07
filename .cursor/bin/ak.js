@@ -33870,10 +33870,39 @@ var init_tidy_board = __esm(() => {
 
 // src/learn/memory/tidy.ts
 import { randomBytes as randomBytes3 } from "crypto";
-import { existsSync as existsSync27, mkdirSync as mkdirSync15, readdirSync as readdirSync9, readFileSync as readFileSync21, renameSync as renameSync4, rmSync as rmSync10, statSync as statSync14, writeFileSync as writeFileSync10 } from "fs";
-import { dirname as dirname16, join as join32, resolve as resolve12 } from "path";
+import {
+  existsSync as existsSync27,
+  lstatSync as lstatSync7,
+  mkdirSync as mkdirSync15,
+  readdirSync as readdirSync9,
+  readFileSync as readFileSync21,
+  renameSync as renameSync4,
+  rmSync as rmSync10,
+  statSync as statSync14,
+  writeFileSync as writeFileSync10
+} from "fs";
+import { dirname as dirname16, join as join32, resolve as resolve12, sep as sep9 } from "path";
 function tidyDir(home) {
   return join32(home, TIDY_DIR);
+}
+function confined(home, rel) {
+  const root = resolve12(home);
+  const target = resolve12(root, rel);
+  if (target === root || target.startsWith(`${root}${sep9}`))
+    return target;
+  return null;
+}
+function isDirectorySymlink(path) {
+  try {
+    if (!lstatSync7(path).isSymbolicLink())
+      return false;
+    return statSync14(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function memoryEscapesHome(home) {
+  return isDirectorySymlink(join32(home, "memory"));
 }
 function isBotHome(home) {
   return existsSync27(join32(home, "SOUL.md"));
@@ -34057,7 +34086,10 @@ function publishBoard(ctx, settings, report) {
     ctx.io.err("tidy: board post failed; local history is unchanged");
   }
 }
-function writeAtomic(path, text3) {
+function writeAtomic(home, rel, text3) {
+  const path = confined(home, rel);
+  if (path === null)
+    return;
   mkdirSync15(dirname16(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync10(tmp, text3);
@@ -34111,7 +34143,7 @@ function applyPlan(home, plan) {
     const next = appendTopicText(topic, prev, lines);
     if (next === null)
       continue;
-    writeAtomic(path, next);
+    writeAtomic(home, rel, next);
     remember(rel, prev, next);
   }
   const archiveLines = plan.archive.filter((line) => [...dropped].some((raw) => line === raw || line.startsWith(`${raw} `)));
@@ -34121,13 +34153,13 @@ function applyPlan(home, plan) {
     const prev = existsSync27(path) ? readFileSync21(path, "utf8") : null;
     const next = appendTopicText(TIDY_ARCHIVE, prev, archiveLines);
     if (next !== null) {
-      writeAtomic(path, next);
+      writeAtomic(home, rel, next);
       remember(rel, prev, next);
     }
   }
   let applied = 0;
   for (const [file, change] of indexNext) {
-    writeAtomic(join32(home, file), change.next);
+    writeAtomic(home, file, change.next);
     remember(file, change.live, change.next);
     applied += change.count;
   }
@@ -34147,6 +34179,10 @@ function runTidy(ctx, options) {
   const now = options.now ?? new Date;
   if (!isBotHome(home)) {
     ctx.io.err(`ak learn memory tidy: ${home} is not a bot home (missing SOUL.md)`);
+    return 1;
+  }
+  if (memoryEscapesHome(home)) {
+    ctx.io.err(`ak learn memory tidy: ${join32(home, "memory")} is a directory symlink; refusing to write outside the home`);
     return 1;
   }
   mkdirSync15(tidyDir(home), { recursive: true });
@@ -34301,9 +34337,17 @@ function undoTidy(home, runId) {
   const row = readHistory(home).find((entry) => entry.id === runId);
   if (row === undefined)
     return { ok: false, message: `unknown tidy run ${runId}` };
-  const changed = [];
+  if (memoryEscapesHome(home))
+    return { ok: false, message: `refusing undo of ${runId}: memory/ is a directory symlink outside the home` };
+  const targets = [];
   for (const file of row.files) {
-    const path = join32(home, file.path);
+    const path = confined(home, file.path);
+    if (path === null)
+      return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
+    targets.push({ file, path });
+  }
+  const changed = [];
+  for (const { file, path } of targets) {
     const live = existsSync27(path) ? readFileSync21(path, "utf8") : null;
     if (live !== file.after)
       changed.push(file.path);
@@ -34315,15 +34359,14 @@ function undoTidy(home, runId) {
   if (release === null)
     return { ok: false, message: "another run holds the tidy lock" };
   try {
-    for (const file of row.files) {
-      const path = join32(home, file.path);
+    for (const { file, path } of targets) {
       const live = existsSync27(path) ? readFileSync21(path, "utf8") : null;
       if (live !== file.after)
         return { ok: false, message: `refusing undo of ${runId}: ${file.path} changed after the run` };
       if (file.before === null)
         rmSync10(path, { force: true });
       else
-        writeAtomic(path, file.before);
+        writeAtomic(home, file.path, file.before);
     }
     return { ok: true, message: `undid tidy ${runId}` };
   } finally {
@@ -37760,7 +37803,7 @@ var init_json = __esm(() => {
 // src/learn/doctor/collect.ts
 import { createHash as createHash11 } from "crypto";
 import { existsSync as existsSync38, openSync as openSync4, readFileSync as readFileSync29, readSync as readSync2, closeSync as closeSync4, readdirSync as readdirSync14, statSync as statSync18 } from "fs";
-import { basename as basename21, dirname as dirname19, join as join42, resolve as resolve17, sep as sep9 } from "path";
+import { basename as basename21, dirname as dirname19, join as join42, resolve as resolve17, sep as sep10 } from "path";
 function parseLine(line) {
   return object2(parseJson2(line) ?? undefined);
 }
@@ -38055,7 +38098,7 @@ function parseGrokSession2(dir) {
 function belongsTo(cwd, root) {
   const top = resolve17(root);
   const place = resolve17(cwd);
-  return place === top || place.startsWith(`${top}${sep9}`);
+  return place === top || place.startsWith(`${top}${sep10}`);
 }
 function files(dir, accept, depth) {
   if (depth < 0 || !existsSync38(dir))
@@ -43149,7 +43192,7 @@ async function dispatch(argv, options) {
 }
 
 // src/guard/cli.ts
-import { lstatSync as lstatSync7, readFileSync as readFileSync33, readlinkSync as readlinkSync5, statSync as statSync19 } from "fs";
+import { lstatSync as lstatSync8, readFileSync as readFileSync33, readlinkSync as readlinkSync5, statSync as statSync19 } from "fs";
 import { dirname as dirname23, isAbsolute as isAbsolute16, join as join47, resolve as resolvePath } from "path";
 
 // src/guard/glob.ts
@@ -45162,7 +45205,7 @@ function resolveLink(absolute) {
       continue;
     }
     const next = join47(target, part);
-    if (lstatSync7(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    if (lstatSync8(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
       hops += 1;
       if (hops > 40)
         throw new Error("too many symlink hops");
@@ -45207,7 +45250,7 @@ import {
   copyFileSync as copyFileSync2,
   existsSync as existsSync45,
   fstatSync,
-  lstatSync as lstatSync10,
+  lstatSync as lstatSync11,
   mkdirSync as mkdirSync28,
   mkdtempSync as mkdtempSync5,
   openSync as openSync5,
@@ -45221,7 +45264,7 @@ import {
   writeFileSync as writeFileSync19
 } from "fs";
 import { hostname as hostname2, tmpdir as tmpdir4, userInfo as userInfo3 } from "os";
-import { basename as basename24, dirname as dirname27, isAbsolute as isAbsolute19, join as join55, relative as relative14, resolve as resolve21, sep as sep12 } from "path";
+import { basename as basename24, dirname as dirname27, isAbsolute as isAbsolute19, join as join55, relative as relative14, resolve as resolve21, sep as sep13 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
 // src/lifecycle/protected-export.ts
@@ -45276,11 +45319,11 @@ function exportProtectedRevision(stateDir, workerRoot, revision) {
 
 // src/lifecycle/protected-command.ts
 import { spawnSync as spawnSync8 } from "child_process";
-import { lstatSync as lstatSync8, readFileSync as readFileSync34, realpathSync as realpathSync13, statSync as statSync20 } from "fs";
-import { dirname as dirname24, isAbsolute as isAbsolute17, join as join49, relative as relative13, sep as sep10 } from "path";
+import { lstatSync as lstatSync9, readFileSync as readFileSync34, realpathSync as realpathSync13, statSync as statSync20 } from "fs";
+import { dirname as dirname24, isAbsolute as isAbsolute17, join as join49, relative as relative13, sep as sep11 } from "path";
 var inside = (parent, path) => {
   const rel = relative13(parent, path);
-  return rel === "" || !isAbsolute17(rel) && rel !== ".." && !rel.startsWith(`..${sep10}`);
+  return rel === "" || !isAbsolute17(rel) && rel !== ".." && !rel.startsWith(`..${sep11}`);
 };
 function protectedStateProblem(stateDir, workerRoot) {
   if (process.platform !== "linux")
@@ -45305,12 +45348,12 @@ function protectedStateProblem(stateDir, workerRoot) {
         return "protected evidence unavailable: runner state has a worker-writable ancestor";
     }
     for (const folder of ["evidence", "attestations", "lifecycle-verify"]) {
-      const entry = lstatSync8(join49(state, folder), { throwIfNoEntry: false });
+      const entry = lstatSync9(join49(state, folder), { throwIfNoEntry: false });
       if (entry !== undefined && (!entry.isDirectory() || entry.uid !== uid || (entry.mode & 18) !== 0))
         return `protected evidence unavailable: ${folder} must be a supervisor-owned directory inside state`;
     }
     const enrollment = join49(state, "worker-process");
-    const seal = lstatSync8(enrollment, { throwIfNoEntry: false });
+    const seal = lstatSync9(enrollment, { throwIfNoEntry: false });
     if (seal?.isFile() !== true || seal.uid !== uid || (seal.mode & 63) !== 0)
       return "protected evidence unavailable: a supervisor-private worker-process enrollment is required";
     const enrolled = /^([1-9]\d*) ([1-9]\d*)$/.exec(readFileSync34(enrollment, "utf8").trim());
@@ -45420,7 +45463,7 @@ function protectedCommand(stateDir, workerRoot, tree, argv) {
     throw new Error("protected command unavailable: runner state must be owned by the supervisor with mode 0700");
   const { sandbox, env } = protectedSandbox(runtime);
   const git5 = join49(tree, ".git");
-  const gitKind = lstatSync8(git5, { throwIfNoEntry: false });
+  const gitKind = lstatSync9(git5, { throwIfNoEntry: false });
   if (gitKind?.isSymbolicLink())
     throw new Error("protected command unavailable: .git is a symlink");
   const metadata = gitKind?.isDirectory() ? ["--tmpfs", "/candidate/.git"] : gitKind?.isFile() ? ["--ro-bind", "/dev/null", "/candidate/.git"] : [];
@@ -45775,7 +45818,7 @@ var import__202011 = __toESM(require_2020(), 1);
 var import_ajv_formats5 = __toESM(require_dist(), 1);
 import { createHash as createHash14 } from "crypto";
 import { appendFileSync as appendFileSync5, existsSync as existsSync42, readFileSync as readFileSync36, realpathSync as realpathSync14, statSync as statSync21 } from "fs";
-import { join as join51, sep as sep11 } from "path";
+import { join as join51, sep as sep12 } from "path";
 // schemas/review-ledger.schema.json
 var review_ledger_schema_default = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -47100,7 +47143,7 @@ function snapshotText2(snapshot, file) {
   if (!existsSync42(target))
     return null;
   const real = realpathSync14(target);
-  if (!real.startsWith(`${root}${sep11}`))
+  if (!real.startsWith(`${root}${sep12}`))
     throw new Error(`${file} resolves outside the snapshot`);
   return statSync21(real).isFile() ? readFileSync36(real, "utf8") : null;
 }
@@ -53784,7 +53827,7 @@ function charterAllowsProtectedStart(charter, hash, extras = {}) {
 
 // src/lifecycle/persist-run.ts
 import { createHash as createHash17 } from "crypto";
-import { lstatSync as lstatSync9, mkdirSync as mkdirSync27, readFileSync as readFileSync39, renameSync as renameSync7, unlinkSync as unlinkSync2, writeFileSync as writeFileSync18 } from "fs";
+import { lstatSync as lstatSync10, mkdirSync as mkdirSync27, readFileSync as readFileSync39, renameSync as renameSync7, unlinkSync as unlinkSync2, writeFileSync as writeFileSync18 } from "fs";
 import { dirname as dirname26, join as join54 } from "path";
 var safeRunId = (id) => id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 128);
 var toBytes = (value) => new Uint8Array(value);
@@ -53799,7 +53842,7 @@ var isEnoent = (cause) => cause instanceof Error && ("code" in cause) && cause.c
 var removeRegularFile = (path) => {
   let st;
   try {
-    st = lstatSync9(path);
+    st = lstatSync10(path);
   } catch (error2) {
     if (isEnoent(error2))
       return;
@@ -53819,7 +53862,7 @@ var ignoreCleanupFailure = (cleanup) => {
 var stillOurBytes = (path, expected) => {
   let st;
   try {
-    st = lstatSync9(path);
+    st = lstatSync10(path);
   } catch (error2) {
     if (isEnoent(error2))
       return false;
@@ -53839,7 +53882,7 @@ function persistFrozenRun(dir, record, ticketBytes, read2 = (path) => new Uint8A
   const ticketStaging = stagingFor(ticketPath);
   if (hash !== record.ticket.hash)
     throw new Error(`lifecycle persist: ticket hash mismatch: ${ticketPath}`);
-  const skipTicket = lstatSync9(ticketPath, { throwIfNoEntry: false })?.isFile() === true && sha2562(readFileSync39(ticketPath)) === hash;
+  const skipTicket = lstatSync10(ticketPath, { throwIfNoEntry: false })?.isFile() === true && sha2562(readFileSync39(ticketPath)) === hash;
   let usedJsonStaging = false;
   let usedTicketStaging = false;
   let wroteJson = false;
@@ -55943,7 +55986,7 @@ function structuredShipEvidenceRefusal(dir, run2, project) {
       return "canonical unattended child has no supervisor declaration stamp";
     const location = outsideRepo(project, stamp.declaration_path, "unattended child supervisor declaration");
     const state = realpathSync16(dirname27(dir));
-    if (!location.ok || !location.real.startsWith(state + sep12))
+    if (!location.ok || !location.real.startsWith(state + sep13))
       return "canonical unattended child declaration must be inside supervisor state";
     const declaration = loadDeclaration(project, {
       [DECLARATION_ENV]: location.real,
@@ -56018,7 +56061,7 @@ function workTreeHoldingGit(start) {
   let dir = existsSync45(start) ? realpathSync16(start) : resolve21(start);
   for (;; ) {
     try {
-      lstatSync10(join55(dir, ".git"));
+      lstatSync11(join55(dir, ".git"));
       return dir;
     } catch {
       const parent = dirname27(dir);
@@ -56043,7 +56086,7 @@ var realNative = (path) => {
 };
 var containedIn = (path, dir) => {
   const rel = relative14(dir, path);
-  return rel === "" || rel !== ".." && !rel.startsWith(`..${sep12}`) && !isAbsolute19(rel);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${sep13}`) && !isAbsolute19(rel);
 };
 function checkoutPlaces(dir, gitDir) {
   const named = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];
@@ -56070,7 +56113,7 @@ function supervisorWritable(project) {
   const places = [...own.writable, real, ...tops(own)].map((path) => ({ path }));
   for (let dir = real;; dir = dirname27(dir)) {
     const entry = join55(dir, ".git");
-    if (lstatSync10(entry, { throwIfNoEntry: false }) !== undefined) {
+    if (lstatSync11(entry, { throwIfNoEntry: false }) !== undefined) {
       const found = checkoutPlaces(dir, entry);
       if (found === undefined)
         return { ok: false, reason: `${entry} is not a repository git can read` };
@@ -59811,8 +59854,8 @@ import { arch, platform, release } from "os";
 import { basename as basename27, join as join58, resolve as resolve24 } from "path";
 
 // src/runner/observation-oracle.ts
-import { lstatSync as lstatSync11, readFileSync as readFileSync44, realpathSync as realpathSync21 } from "fs";
-import { isAbsolute as isAbsolute22, resolve as resolve23, sep as sep13 } from "path";
+import { lstatSync as lstatSync12, readFileSync as readFileSync44, realpathSync as realpathSync21 } from "fs";
+import { isAbsolute as isAbsolute22, resolve as resolve23, sep as sep14 } from "path";
 function readbackReport(tree, oracle, reproduction) {
   const root = realpathSync21(tree);
   const values = new Map;
@@ -59820,10 +59863,10 @@ function readbackReport(tree, oracle, reproduction) {
     if (isAbsolute22(path))
       continue;
     const file = resolve23(root, path);
-    if (!file.startsWith(root + sep13))
+    if (!file.startsWith(root + sep14))
       continue;
     try {
-      const info = lstatSync11(file);
+      const info = lstatSync12(file);
       if (info.isFile() && info.size <= 1048576 && realpathSync21(file) === file)
         values.set(id, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync44(file)));
     } catch {
@@ -64214,9 +64257,9 @@ function runReview(argv, io) {
 }
 
 // src/semantic-lint/key.ts
-import { lstatSync as lstatSync12, readFileSync as readFileSync57 } from "fs";
+import { lstatSync as lstatSync13, readFileSync as readFileSync57 } from "fs";
 function readKeyFile(path) {
-  const stat = lstatSync12(path, { throwIfNoEntry: false });
+  const stat = lstatSync13(path, { throwIfNoEntry: false });
   if (stat === undefined)
     return null;
   if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 511) !== 384 || process.getuid !== undefined && stat.uid !== process.getuid())
@@ -64511,7 +64554,7 @@ function settleClaim(claim4, state, trace2, now = Date.now) {
 
 // src/semantic-lint/input.ts
 init_proc();
-import { lstatSync as lstatSync13, readFileSync as readFileSync59, realpathSync as realpathSync28 } from "fs";
+import { lstatSync as lstatSync14, readFileSync as readFileSync59, realpathSync as realpathSync28 } from "fs";
 import { isAbsolute as isAbsolute25, join as join76, relative as relative21, resolve as resolve31 } from "path";
 var EXCLUDED_PATH = /(?:^|\/)(?:\.[^/]+|node_modules|dist|provenance|research|fixtures?|vendor|coverage|logs?|private|secrets?)(?:\/|$)|(?:^|[/. _-])(?:credentials?|secrets?|tokens?|id_rsa|id_ed25519)(?:[/. _-]|$)|\.(?:env|pem|key|p12|pfx|lock)$/i;
 var SECRET_CONTENT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:^|[^A-Za-z0-9_$])["']?[A-Za-z0-9_$-]*(?:api[_-]?key|access[_-]?(?:token|key)|client[_-]?secret|secret|private[_-]?key|token|password|authorization)[A-Za-z0-9_$-]*["']?\s*[=:]\s*["']?[^\s"']{4,}|\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{35}|AKIA[A-Z0-9]{16})|:\/\/[^/\s:@]+:[^/\s@]+@/i;
@@ -64549,7 +64592,7 @@ function collectInput(cwd) {
       reason2 = "unsupported";
     else {
       try {
-        const stat = lstatSync13(absolute);
+        const stat = lstatSync14(absolute);
         const rel = relative21(root, realpathSync28(absolute));
         if (stat.isSymbolicLink() || rel.startsWith("..") || isAbsolute25(rel) || !stat.isFile())
           reason2 = "symlink";

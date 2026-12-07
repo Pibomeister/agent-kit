@@ -10,8 +10,18 @@
  * absent the run skips it; it is never created empty.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import type { LearnContext } from "../core/context.ts";
 import { acquireLock } from "../core/ledger.ts";
 import { assemblePrompt } from "../core/roles.ts";
@@ -162,6 +172,26 @@ interface IndexChange {
 
 export function tidyDir(home: string): string {
   return join(home, TIDY_DIR);
+}
+
+function confined(home: string, rel: string): string | null {
+  const root = resolve(home);
+  const target = resolve(root, rel);
+  if (target === root || target.startsWith(`${root}${sep}`)) return target;
+  return null;
+}
+
+function isDirectorySymlink(path: string): boolean {
+  try {
+    if (!lstatSync(path).isSymbolicLink()) return false;
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function memoryEscapesHome(home: string): boolean {
+  return isDirectorySymlink(join(home, "memory"));
 }
 
 export function isBotHome(home: string): boolean {
@@ -368,7 +398,9 @@ function publishBoard(
   }
 }
 
-function writeAtomic(path: string, text: string): void {
+function writeAtomic(home: string, rel: string, text: string): void {
+  const path = confined(home, rel);
+  if (path === null) return;
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, text);
@@ -421,7 +453,7 @@ function applyPlan(home: string, plan: TidyPlan): TidyApplyResult {
     const prev = existsSync(path) ? readFileSync(path, "utf8") : null;
     const next = appendTopicText(topic, prev, lines);
     if (next === null) continue;
-    writeAtomic(path, next);
+    writeAtomic(home, rel, next);
     remember(rel, prev, next);
   }
 
@@ -434,14 +466,14 @@ function applyPlan(home: string, plan: TidyPlan): TidyApplyResult {
     const prev = existsSync(path) ? readFileSync(path, "utf8") : null;
     const next = appendTopicText(TIDY_ARCHIVE, prev, archiveLines);
     if (next !== null) {
-      writeAtomic(path, next);
+      writeAtomic(home, rel, next);
       remember(rel, prev, next);
     }
   }
 
   let applied = 0;
   for (const [file, change] of indexNext) {
-    writeAtomic(join(home, file), change.next);
+    writeAtomic(home, file, change.next);
     remember(file, change.live, change.next);
     applied += change.count;
   }
@@ -464,6 +496,12 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
   const now = options.now ?? new Date();
   if (!isBotHome(home)) {
     ctx.io.err(`ak learn memory tidy: ${home} is not a bot home (missing SOUL.md)`);
+    return 1;
+  }
+  if (memoryEscapesHome(home)) {
+    ctx.io.err(
+      `ak learn memory tidy: ${join(home, "memory")} is a directory symlink; refusing to write outside the home`,
+    );
     return 1;
   }
   mkdirSync(tidyDir(home), { recursive: true });
@@ -629,9 +667,16 @@ export function formatHistory(home: string): string[] {
 export function undoTidy(home: string, runId: string): TidyUndoResult {
   const row = readHistory(home).find((entry) => entry.id === runId);
   if (row === undefined) return { ok: false, message: `unknown tidy run ${runId}` };
-  const changed: string[] = [];
+  if (memoryEscapesHome(home))
+    return { ok: false, message: `refusing undo of ${runId}: memory/ is a directory symlink outside the home` };
+  const targets: Array<{ file: TidyHistoryFile; path: string }> = [];
   for (const file of row.files) {
-    const path = join(home, file.path);
+    const path = confined(home, file.path);
+    if (path === null) return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
+    targets.push({ file, path });
+  }
+  const changed: string[] = [];
+  for (const { file, path } of targets) {
     const live = existsSync(path) ? readFileSync(path, "utf8") : null;
     if (live !== file.after) changed.push(file.path);
   }
@@ -641,13 +686,12 @@ export function undoTidy(home: string, runId: string): TidyUndoResult {
   const release = acquireLock(join(tidyDir(home), ".lock"));
   if (release === null) return { ok: false, message: "another run holds the tidy lock" };
   try {
-    for (const file of row.files) {
-      const path = join(home, file.path);
+    for (const { file, path } of targets) {
       const live = existsSync(path) ? readFileSync(path, "utf8") : null;
       if (live !== file.after)
         return { ok: false, message: `refusing undo of ${runId}: ${file.path} changed after the run` };
       if (file.before === null) rmSync(path, { force: true });
-      else writeAtomic(path, file.before);
+      else writeAtomic(home, file.path, file.before);
     }
     return { ok: true, message: `undid tidy ${runId}` };
   } finally {
