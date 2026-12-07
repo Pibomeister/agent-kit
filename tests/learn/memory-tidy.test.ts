@@ -3,8 +3,8 @@
  * edits, archive, undo, schedule gates, and chat text treated as data.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import {
   botNameOf,
@@ -923,5 +923,63 @@ describe("dated owner-rule and protected-line pins", () => {
     const live = readFileSync(join(home, "MEMORY.md"), "utf8");
     expect(live).toContain(standing);
     expect(live).not.toContain(ok);
+  });
+});
+
+describe("home confinement", () => {
+  test("poisoned history with a path outside --home writes nothing outside and refuses undo", () => {
+    const home = botHome(MEMORY);
+    const canary = join(scratch("ak-canary-"), "nested", "canary");
+    const poison = relative(home, canary);
+    expect(poison.startsWith("..")).toBe(true);
+    mkdirSync(tidyDir(home), { recursive: true });
+    const id = "aabbccddeeff0011";
+    writeFileSync(
+      join(tidyDir(home), "history.jsonl"),
+      `${JSON.stringify({
+        id,
+        ts: "2026-12-06T10:00:00Z",
+        applied: 1,
+        skipped: [],
+        files: [{ path: poison, before: "pwned\n", after: null }],
+      })}\n`,
+    );
+    const result = undoTidy(home, id);
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/outside|home/i);
+    expect(existsSync(canary)).toBe(false);
+    expect(existsSync(dirname(canary))).toBe(false);
+  });
+
+  test("a directory symlink at memory/ writes and deletes nothing outside --home", () => {
+    const home = botHome(MEMORY);
+    const outside = scratch("ak-mem-out-");
+    symlinkSync(outside, join(home, "memory"));
+    const ctx = testContext({
+      cwd: home,
+      replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
+    });
+    expect(runTidy(ctx, { home, apply: false, schedule: false, force: true })).not.toBeUndefined();
+    expect(existsSync(join(outside, ".ak-tidy"))).toBe(false);
+    expect(existsSync(join(outside, "archive.md"))).toBe(false);
+    runTidy(ctx, { home, apply: true, schedule: false, force: true });
+    expect(existsSync(join(outside, ".ak-tidy"))).toBe(false);
+    expect(existsSync(join(outside, "archive.md"))).toBe(false);
+    writeFileSync(join(outside, "archive.md"), "keep-outside\n");
+    mkdirSync(join(outside, ".ak-tidy"), { recursive: true });
+    const id = "bbccddeeff001122";
+    writeFileSync(
+      join(outside, ".ak-tidy", "history.jsonl"),
+      `${JSON.stringify({
+        id,
+        ts: "2026-12-06T10:00:00Z",
+        applied: 1,
+        skipped: [],
+        files: [{ path: join("memory", "archive.md"), before: null, after: "keep-outside\n" }],
+      })}\n`,
+    );
+    const result = undoTidy(home, id);
+    expect(result.ok).toBe(false);
+    expect(readFileSync(join(outside, "archive.md"), "utf8")).toBe("keep-outside\n");
   });
 });
