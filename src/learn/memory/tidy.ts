@@ -181,6 +181,10 @@ function confined(home: string, rel: string): string | null {
   return null;
 }
 
+export function confineTidyPath(home: string, rel: string): string | null {
+  return confined(home, rel);
+}
+
 function isDirectorySymlink(path: string): boolean {
   try {
     if (!lstatSync(path).isSymbolicLink()) return false;

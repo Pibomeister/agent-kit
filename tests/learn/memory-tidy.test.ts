@@ -3,7 +3,7 @@
  * edits, archive, undo, schedule gates, and chat text treated as data.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import {
@@ -21,7 +21,15 @@ import {
   lossCap,
   snapshotFile,
 } from "../../src/learn/memory/tidy-ops.ts";
-import { runTidy, slotIso, tidyDir, tidyGate, tidyPrompt, undoTidy } from "../../src/learn/memory/tidy.ts";
+import {
+  confineTidyPath,
+  runTidy,
+  slotIso,
+  tidyDir,
+  tidyGate,
+  tidyPrompt,
+  undoTidy,
+} from "../../src/learn/memory/tidy.ts";
 import { scratch, testContext, type TestContext } from "./helpers.ts";
 
 function botHome(memory: string, extra: Record<string, string> = {}): string {
@@ -982,4 +990,86 @@ describe("home confinement", () => {
     expect(result.ok).toBe(false);
     expect(readFileSync(join(outside, "archive.md"), "utf8")).toBe("keep-outside\n");
   });
+
+  test("a directory symlink under memory/ is not written or deleted by undo", () => {
+    const home = botHome(MEMORY);
+    const outside = scratch("ak-topics-out-");
+    mkdirSync(join(home, "memory"));
+    symlinkSync(outside, join(home, "memory", "topics"));
+    mkdirSync(tidyDir(home), { recursive: true });
+    const written = join(outside, "written.md");
+    const rel = join("memory", "topics", "written.md");
+    const writeId = "cc11223344556677";
+    writeFileSync(
+      join(tidyDir(home), "history.jsonl"),
+      `${JSON.stringify({
+        id: writeId,
+        ts: "2026-12-06T10:00:00Z",
+        applied: 1,
+        skipped: [],
+        files: [{ path: rel, before: "pwned\n", after: null }],
+      })}\n`,
+    );
+    const wrote = undoTidy(home, writeId);
+    expect(wrote.ok).toBe(false);
+    expect(existsSync(written)).toBe(false);
+    writeFileSync(written, "keep-outside\n");
+    const rmId = "dd11223344556677";
+    writeFileSync(
+      join(tidyDir(home), "history.jsonl"),
+      `${JSON.stringify({
+        id: rmId,
+        ts: "2026-12-06T10:00:00Z",
+        applied: 1,
+        skipped: [],
+        files: [{ path: rel, before: null, after: "keep-outside\n" }],
+      })}\n`,
+    );
+    const removed = undoTidy(home, rmId);
+    expect(removed.ok).toBe(false);
+    expect(readFileSync(written, "utf8")).toBe("keep-outside\n");
+  });
+
+  test("a directory symlink at memory/.ak-tidy makes apply write nothing outside", () => {
+    const home = botHome(MEMORY);
+    const outside = scratch("ak-tidy-out-");
+    mkdirSync(join(home, "memory"));
+    symlinkSync(outside, join(home, "memory", ".ak-tidy"));
+    const ctx = testContext({
+      cwd: home,
+      replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
+    });
+    expect(runTidy(ctx, { home, apply: true, schedule: false, force: true })).toBe(0);
+    expect(existsSync(join(outside, "history.jsonl"))).toBe(false);
+    expect(existsSync(join(outside, "state.json"))).toBe(false);
+    expect(existsSync(join(outside, ".lock"))).toBe(false);
+  });
+
+  test("confineTidyPath fails closed on a realpath error", () => {
+    const home = botHome(MEMORY);
+    mkdirSync(join(home, "memory"));
+    symlinkSync("loop", join(home, "memory", "loop"));
+    expect(confineTidyPath(home, join("memory", "loop", "written.md"))).toBeNull();
+  });
+
+  test("a memory/ symlink introduced after the run starts is refused", () => {
+    const home = botHome(MEMORY);
+    mkdirSync(join(home, "memory"));
+    const outside = scratch("ak-late-out-");
+    const ctx = testContext({
+      cwd: home,
+      replies: [
+        () => {
+          rmSync(join(home, "memory"), { recursive: true, force: true });
+          symlinkSync(outside, join(home, "memory"));
+          return { ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] };
+        },
+      ],
+    });
+    runTidy(ctx, { home, apply: true, schedule: false, force: true });
+    expect(existsSync(join(outside, "archive.md"))).toBe(false);
+    expect(existsSync(join(outside, ".ak-tidy"))).toBe(false);
+    expect(existsSync(join(outside, "history.jsonl"))).toBe(false);
+  });
 });
+
