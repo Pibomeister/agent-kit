@@ -16,6 +16,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -174,28 +175,52 @@ export function tidyDir(home: string): string {
   return join(home, TIDY_DIR);
 }
 
-function confined(home: string, rel: string): string | null {
+function isEnoent(cause: unknown): boolean {
+  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+}
+
+/**
+ * Lexical join of `rel` under `home`, then the deepest existing ancestor of the
+ * target (its parent) must realpath to `home` or a path under it. ENOENT on the
+ * final file is allowed. Any other lstat or realpath error refuses. Call
+ * immediately before each write, mkdir, rename or rm.
+ */
+export function confineTidyPath(
+  home: string,
+  rel: string,
+  lstat: (path: string) => void = (path) => {
+    lstatSync(path);
+  },
+): string | null {
   const root = resolve(home);
   const target = resolve(root, rel);
-  if (target === root || target.startsWith(`${root}${sep}`)) return target;
-  return null;
-}
-
-export function confineTidyPath(home: string, rel: string): string | null {
-  return confined(home, rel);
-}
-
-function isDirectorySymlink(path: string): boolean {
+  if (target !== root && !target.startsWith(`${root}${sep}`)) return null;
+  let homeReal: string;
   try {
-    if (!lstatSync(path).isSymbolicLink()) return false;
-    return statSync(path).isDirectory();
+    homeReal = realpathSync(home);
   } catch {
-    return false;
+    return null;
   }
-}
-
-function memoryEscapesHome(home: string): boolean {
-  return isDirectorySymlink(join(home, "memory"));
+  let at = dirname(target);
+  for (;;) {
+    try {
+      lstat(at);
+      break;
+    } catch (cause) {
+      if (!isEnoent(cause)) return null;
+      const parent = dirname(at);
+      if (parent === at) return null;
+      at = parent;
+    }
+  }
+  let ancestorReal: string;
+  try {
+    ancestorReal = realpathSync(at);
+  } catch {
+    return null;
+  }
+  if (ancestorReal !== homeReal && !ancestorReal.startsWith(`${homeReal}${sep}`)) return null;
+  return target;
 }
 
 export function isBotHome(home: string): boolean {
@@ -238,8 +263,12 @@ export function readTidyState(home: string): TidyState {
 }
 
 function saveTidyState(home: string, state: TidyState): void {
-  mkdirSync(tidyDir(home), { recursive: true });
-  writeJson(join(tidyDir(home), "state.json"), state);
+  const dir = confineTidyPath(home, TIDY_DIR);
+  if (dir === null) return;
+  mkdirSync(dir, { recursive: true });
+  const path = confineTidyPath(home, join(TIDY_DIR, "state.json"));
+  if (path === null) return;
+  writeJson(path, state);
 }
 
 export function readHistory(home: string): TidyHistoryRow[] {
@@ -247,8 +276,11 @@ export function readHistory(home: string): TidyHistoryRow[] {
 }
 
 function appendHistory(home: string, row: TidyHistoryRow): void {
-  mkdirSync(tidyDir(home), { recursive: true });
-  const path = join(tidyDir(home), "history.jsonl");
+  const dir = confineTidyPath(home, TIDY_DIR);
+  if (dir === null) return;
+  mkdirSync(dir, { recursive: true });
+  const path = confineTidyPath(home, join(TIDY_DIR, "history.jsonl"));
+  if (path === null) return;
   writeFileSync(path, `${existsSync(path) ? readFileSync(path, "utf8") : ""}${JSON.stringify(row)}\n`);
 }
 
@@ -402,13 +434,18 @@ function publishBoard(
   }
 }
 
-function writeAtomic(home: string, rel: string, text: string): void {
-  const path = confined(home, rel);
-  if (path === null) return;
+function writeAtomic(home: string, rel: string, text: string): boolean {
+  const path = confineTidyPath(home, rel);
+  if (path === null) return false;
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
+  const afterMkdir = confineTidyPath(home, rel);
+  if (afterMkdir === null) return false;
+  const tmp = `${afterMkdir}.${process.pid}.tmp`;
   writeFileSync(tmp, text);
-  renameSync(tmp, path);
+  const afterWrite = confineTidyPath(home, rel);
+  if (afterWrite === null) return false;
+  renameSync(tmp, afterWrite);
+  return true;
 }
 
 function applyPlan(home: string, plan: TidyPlan): TidyApplyResult {
@@ -457,8 +494,7 @@ function applyPlan(home: string, plan: TidyPlan): TidyApplyResult {
     const prev = existsSync(path) ? readFileSync(path, "utf8") : null;
     const next = appendTopicText(topic, prev, lines);
     if (next === null) continue;
-    writeAtomic(home, rel, next);
-    remember(rel, prev, next);
+    if (writeAtomic(home, rel, next)) remember(rel, prev, next);
   }
 
   const archiveLines = plan.archive.filter((line) =>
@@ -469,15 +505,12 @@ function applyPlan(home: string, plan: TidyPlan): TidyApplyResult {
     const path = join(home, rel);
     const prev = existsSync(path) ? readFileSync(path, "utf8") : null;
     const next = appendTopicText(TIDY_ARCHIVE, prev, archiveLines);
-    if (next !== null) {
-      writeAtomic(home, rel, next);
-      remember(rel, prev, next);
-    }
+    if (next !== null && writeAtomic(home, rel, next)) remember(rel, prev, next);
   }
 
   let applied = 0;
   for (const [file, change] of indexNext) {
-    writeAtomic(home, file, change.next);
+    if (!writeAtomic(home, file, change.next)) continue;
     remember(file, change.live, change.next);
     applied += change.count;
   }
@@ -502,14 +535,18 @@ export function runTidy(ctx: LearnContext, options: TidyRunOptions): number {
     ctx.io.err(`ak learn memory tidy: ${home} is not a bot home (missing SOUL.md)`);
     return 1;
   }
-  if (memoryEscapesHome(home)) {
-    ctx.io.err(
-      `ak learn memory tidy: ${join(home, "memory")} is a directory symlink; refusing to write outside the home`,
-    );
+  const tidy = confineTidyPath(home, TIDY_DIR);
+  if (tidy === null) {
+    ctx.io.err(`ak learn memory tidy: ${join(home, TIDY_DIR)} is outside the home`);
     return 1;
   }
-  mkdirSync(tidyDir(home), { recursive: true });
-  const release = acquireLock(join(tidyDir(home), ".lock"));
+  mkdirSync(tidy, { recursive: true });
+  const lock = confineTidyPath(home, join(TIDY_DIR, ".lock"));
+  if (lock === null) {
+    ctx.io.err(`ak learn memory tidy: ${join(home, TIDY_DIR, ".lock")} is outside the home`);
+    return 1;
+  }
+  const release = acquireLock(lock);
   if (release === null) {
     ctx.io.err("ak learn memory tidy: another run holds the tidy lock");
     return 0;
@@ -671,11 +708,9 @@ export function formatHistory(home: string): string[] {
 export function undoTidy(home: string, runId: string): TidyUndoResult {
   const row = readHistory(home).find((entry) => entry.id === runId);
   if (row === undefined) return { ok: false, message: `unknown tidy run ${runId}` };
-  if (memoryEscapesHome(home))
-    return { ok: false, message: `refusing undo of ${runId}: memory/ is a directory symlink outside the home` };
   const targets: Array<{ file: TidyHistoryFile; path: string }> = [];
   for (const file of row.files) {
-    const path = confined(home, file.path);
+    const path = confineTidyPath(home, file.path);
     if (path === null) return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
     targets.push({ file, path });
   }
@@ -686,16 +721,27 @@ export function undoTidy(home: string, runId: string): TidyUndoResult {
   }
   if (changed.length > 0)
     return { ok: false, message: `refusing undo of ${runId}: ${changed.join(", ")} changed after the run` };
-  mkdirSync(tidyDir(home), { recursive: true });
-  const release = acquireLock(join(tidyDir(home), ".lock"));
+  const tidy = confineTidyPath(home, TIDY_DIR);
+  if (tidy === null) return { ok: false, message: `refusing undo of ${runId}: ${TIDY_DIR} is outside the home` };
+  mkdirSync(tidy, { recursive: true });
+  const lock = confineTidyPath(home, join(TIDY_DIR, ".lock"));
+  if (lock === null) return { ok: false, message: `refusing undo of ${runId}: ${TIDY_DIR} is outside the home` };
+  const release = acquireLock(lock);
   if (release === null) return { ok: false, message: "another run holds the tidy lock" };
   try {
-    for (const { file, path } of targets) {
+    for (const { file } of targets) {
+      const path = confineTidyPath(home, file.path);
+      if (path === null) return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
       const live = existsSync(path) ? readFileSync(path, "utf8") : null;
       if (live !== file.after)
         return { ok: false, message: `refusing undo of ${runId}: ${file.path} changed after the run` };
-      if (file.before === null) rmSync(path, { force: true });
-      else writeAtomic(home, file.path, file.before);
+      if (file.before === null) {
+        if (confineTidyPath(home, file.path) === null)
+          return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
+        rmSync(path, { force: true });
+      } else if (!writeAtomic(home, file.path, file.before)) {
+        return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
+      }
     }
     return { ok: true, message: `undid tidy ${runId}` };
   } finally {

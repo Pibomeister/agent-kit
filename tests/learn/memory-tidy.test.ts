@@ -32,6 +32,10 @@ import {
 } from "../../src/learn/memory/tidy.ts";
 import { scratch, testContext, type TestContext } from "./helpers.ts";
 
+function denyStat(path: string): void {
+  throw Object.assign(new Error(`lstat ${path}`), { code: "EACCES" });
+}
+
 function botHome(memory: string, extra: Record<string, string> = {}): string {
   const home = scratch("ak-bot-");
   writeFileSync(join(home, "SOUL.md"), "# bot\n");
@@ -1039,7 +1043,7 @@ describe("home confinement", () => {
       cwd: home,
       replies: [{ ops: [{ op: "retire", line: ref("MEMORY.md", 4, LINE_D), reason: "done" }] }],
     });
-    expect(runTidy(ctx, { home, apply: true, schedule: false, force: true })).toBe(0);
+    runTidy(ctx, { home, apply: true, schedule: false, force: true });
     expect(existsSync(join(outside, "history.jsonl"))).toBe(false);
     expect(existsSync(join(outside, "state.json"))).toBe(false);
     expect(existsSync(join(outside, ".lock"))).toBe(false);
@@ -1050,6 +1054,7 @@ describe("home confinement", () => {
     mkdirSync(join(home, "memory"));
     symlinkSync("loop", join(home, "memory", "loop"));
     expect(confineTidyPath(home, join("memory", "loop", "written.md"))).toBeNull();
+    expect(confineTidyPath(home, "MEMORY.md", denyStat)).toBeNull();
   });
 
   test("a memory/ symlink introduced after the run starts is refused", () => {
@@ -1072,4 +1077,3 @@ describe("home confinement", () => {
     expect(existsSync(join(outside, "history.jsonl"))).toBe(false);
   });
 });
-

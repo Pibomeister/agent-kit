@@ -33876,6 +33876,7 @@ import {
   mkdirSync as mkdirSync15,
   readdirSync as readdirSync9,
   readFileSync as readFileSync21,
+  realpathSync as realpathSync11,
   renameSync as renameSync4,
   rmSync as rmSync10,
   statSync as statSync14,
@@ -33885,24 +33886,45 @@ import { dirname as dirname16, join as join32, resolve as resolve12, sep as sep9
 function tidyDir(home) {
   return join32(home, TIDY_DIR);
 }
-function confined(home, rel) {
+function isEnoent(cause) {
+  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+}
+function confineTidyPath(home, rel, lstat = (path) => {
+  lstatSync7(path);
+}) {
   const root = resolve12(home);
   const target = resolve12(root, rel);
-  if (target === root || target.startsWith(`${root}${sep9}`))
-    return target;
-  return null;
-}
-function isDirectorySymlink(path) {
+  if (target !== root && !target.startsWith(`${root}${sep9}`))
+    return null;
+  let homeReal;
   try {
-    if (!lstatSync7(path).isSymbolicLink())
-      return false;
-    return statSync14(path).isDirectory();
+    homeReal = realpathSync11(home);
   } catch {
-    return false;
+    return null;
   }
-}
-function memoryEscapesHome(home) {
-  return isDirectorySymlink(join32(home, "memory"));
+  let at = dirname16(target);
+  for (;; ) {
+    try {
+      lstat(at);
+      break;
+    } catch (cause) {
+      if (!isEnoent(cause))
+        return null;
+      const parent = dirname16(at);
+      if (parent === at)
+        return null;
+      at = parent;
+    }
+  }
+  let ancestorReal;
+  try {
+    ancestorReal = realpathSync11(at);
+  } catch {
+    return null;
+  }
+  if (ancestorReal !== homeReal && !ancestorReal.startsWith(`${homeReal}${sep9}`))
+    return null;
+  return target;
 }
 function isBotHome(home) {
   return existsSync27(join32(home, "SOUL.md"));
@@ -33946,15 +33968,26 @@ function readTidyState(home) {
   return readJson(join32(tidyDir(home), "state.json"), {});
 }
 function saveTidyState(home, state) {
-  mkdirSync15(tidyDir(home), { recursive: true });
-  writeJson(join32(tidyDir(home), "state.json"), state);
+  const dir = confineTidyPath(home, TIDY_DIR);
+  if (dir === null)
+    return;
+  mkdirSync15(dir, { recursive: true });
+  const path = confineTidyPath(home, join32(TIDY_DIR, "state.json"));
+  if (path === null)
+    return;
+  writeJson(path, state);
 }
 function readHistory(home) {
   return readJsonl(join32(tidyDir(home), "history.jsonl"));
 }
 function appendHistory(home, row) {
-  mkdirSync15(tidyDir(home), { recursive: true });
-  const path = join32(tidyDir(home), "history.jsonl");
+  const dir = confineTidyPath(home, TIDY_DIR);
+  if (dir === null)
+    return;
+  mkdirSync15(dir, { recursive: true });
+  const path = confineTidyPath(home, join32(TIDY_DIR, "history.jsonl"));
+  if (path === null)
+    return;
   writeFileSync10(path, `${existsSync27(path) ? readFileSync21(path, "utf8") : ""}${JSON.stringify(row)}
 `);
 }
@@ -34087,13 +34120,20 @@ function publishBoard(ctx, settings, report) {
   }
 }
 function writeAtomic(home, rel, text3) {
-  const path = confined(home, rel);
+  const path = confineTidyPath(home, rel);
   if (path === null)
-    return;
+    return false;
   mkdirSync15(dirname16(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
+  const afterMkdir = confineTidyPath(home, rel);
+  if (afterMkdir === null)
+    return false;
+  const tmp = `${afterMkdir}.${process.pid}.tmp`;
   writeFileSync10(tmp, text3);
-  renameSync4(tmp, path);
+  const afterWrite = confineTidyPath(home, rel);
+  if (afterWrite === null)
+    return false;
+  renameSync4(tmp, afterWrite);
+  return true;
 }
 function applyPlan(home, plan) {
   const skipped2 = [...plan.skipped];
@@ -34143,8 +34183,8 @@ function applyPlan(home, plan) {
     const next = appendTopicText(topic, prev, lines);
     if (next === null)
       continue;
-    writeAtomic(home, rel, next);
-    remember(rel, prev, next);
+    if (writeAtomic(home, rel, next))
+      remember(rel, prev, next);
   }
   const archiveLines = plan.archive.filter((line) => [...dropped].some((raw) => line === raw || line.startsWith(`${raw} `)));
   if (archiveLines.length > 0) {
@@ -34152,14 +34192,13 @@ function applyPlan(home, plan) {
     const path = join32(home, rel);
     const prev = existsSync27(path) ? readFileSync21(path, "utf8") : null;
     const next = appendTopicText(TIDY_ARCHIVE, prev, archiveLines);
-    if (next !== null) {
-      writeAtomic(home, rel, next);
+    if (next !== null && writeAtomic(home, rel, next))
       remember(rel, prev, next);
-    }
   }
   let applied = 0;
   for (const [file, change] of indexNext) {
-    writeAtomic(home, file, change.next);
+    if (!writeAtomic(home, file, change.next))
+      continue;
     remember(file, change.live, change.next);
     applied += change.count;
   }
@@ -34181,12 +34220,18 @@ function runTidy(ctx, options) {
     ctx.io.err(`ak learn memory tidy: ${home} is not a bot home (missing SOUL.md)`);
     return 1;
   }
-  if (memoryEscapesHome(home)) {
-    ctx.io.err(`ak learn memory tidy: ${join32(home, "memory")} is a directory symlink; refusing to write outside the home`);
+  const tidy = confineTidyPath(home, TIDY_DIR);
+  if (tidy === null) {
+    ctx.io.err(`ak learn memory tidy: ${join32(home, TIDY_DIR)} is outside the home`);
     return 1;
   }
-  mkdirSync15(tidyDir(home), { recursive: true });
-  const release = acquireLock(join32(tidyDir(home), ".lock"));
+  mkdirSync15(tidy, { recursive: true });
+  const lock = confineTidyPath(home, join32(TIDY_DIR, ".lock"));
+  if (lock === null) {
+    ctx.io.err(`ak learn memory tidy: ${join32(home, TIDY_DIR, ".lock")} is outside the home`);
+    return 1;
+  }
+  const release = acquireLock(lock);
   if (release === null) {
     ctx.io.err("ak learn memory tidy: another run holds the tidy lock");
     return 0;
@@ -34337,11 +34382,9 @@ function undoTidy(home, runId) {
   const row = readHistory(home).find((entry) => entry.id === runId);
   if (row === undefined)
     return { ok: false, message: `unknown tidy run ${runId}` };
-  if (memoryEscapesHome(home))
-    return { ok: false, message: `refusing undo of ${runId}: memory/ is a directory symlink outside the home` };
   const targets = [];
   for (const file of row.files) {
-    const path = confined(home, file.path);
+    const path = confineTidyPath(home, file.path);
     if (path === null)
       return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
     targets.push({ file, path });
@@ -34354,19 +34397,31 @@ function undoTidy(home, runId) {
   }
   if (changed.length > 0)
     return { ok: false, message: `refusing undo of ${runId}: ${changed.join(", ")} changed after the run` };
-  mkdirSync15(tidyDir(home), { recursive: true });
-  const release = acquireLock(join32(tidyDir(home), ".lock"));
+  const tidy = confineTidyPath(home, TIDY_DIR);
+  if (tidy === null)
+    return { ok: false, message: `refusing undo of ${runId}: ${TIDY_DIR} is outside the home` };
+  mkdirSync15(tidy, { recursive: true });
+  const lock = confineTidyPath(home, join32(TIDY_DIR, ".lock"));
+  if (lock === null)
+    return { ok: false, message: `refusing undo of ${runId}: ${TIDY_DIR} is outside the home` };
+  const release = acquireLock(lock);
   if (release === null)
     return { ok: false, message: "another run holds the tidy lock" };
   try {
-    for (const { file, path } of targets) {
+    for (const { file } of targets) {
+      const path = confineTidyPath(home, file.path);
+      if (path === null)
+        return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
       const live = existsSync27(path) ? readFileSync21(path, "utf8") : null;
       if (live !== file.after)
         return { ok: false, message: `refusing undo of ${runId}: ${file.path} changed after the run` };
-      if (file.before === null)
+      if (file.before === null) {
+        if (confineTidyPath(home, file.path) === null)
+          return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
         rmSync10(path, { force: true });
-      else
-        writeAtomic(home, file.path, file.before);
+      } else if (!writeAtomic(home, file.path, file.before)) {
+        return { ok: false, message: `refusing undo of ${runId}: ${file.path} is outside the home` };
+      }
     }
     return { ok: true, message: `undid tidy ${runId}` };
   } finally {
@@ -39382,7 +39437,7 @@ var init_rewrite = __esm(() => {
 
 // src/learn/doctor/loop.ts
 import { createHash as createHash12 } from "crypto";
-import { chmodSync as chmodSync2, existsSync as existsSync40, mkdirSync as mkdirSync22, readFileSync as readFileSync31, realpathSync as realpathSync11 } from "fs";
+import { chmodSync as chmodSync2, existsSync as existsSync40, mkdirSync as mkdirSync22, readFileSync as readFileSync31, realpathSync as realpathSync12 } from "fs";
 import { dirname as dirname21, isAbsolute as isAbsolute15, join as join45, relative as relative12, resolve as resolve18 } from "path";
 function loadRewrites(ledger) {
   return readJson(ledger.path(REWRITES_FILE), []);
@@ -39439,7 +39494,7 @@ function doctorArgs(args) {
 }
 function repoPath(repo, path) {
   try {
-    const inside = relative12(realpathSync11(repo), realpathSync11(path));
+    const inside = relative12(realpathSync12(repo), realpathSync12(path));
     return inside === "" || inside.startsWith("..") || isAbsolute15(inside) ? null : inside;
   } catch {
     return null;
@@ -39723,7 +39778,7 @@ __export(exports_cli5, {
   RUN_FILE: () => RUN_FILE
 });
 import { randomBytes as randomBytes4 } from "crypto";
-import { chmodSync as chmodSync3, existsSync as existsSync41, mkdirSync as mkdirSync23, readlinkSync as readlinkSync4, realpathSync as realpathSync12, writeFileSync as writeFileSync15 } from "fs";
+import { chmodSync as chmodSync3, existsSync as existsSync41, mkdirSync as mkdirSync23, readlinkSync as readlinkSync4, realpathSync as realpathSync13, writeFileSync as writeFileSync15 } from "fs";
 import { basename as basename22, delimiter as delimiter5, dirname as dirname22, join as join46, resolve as resolve19 } from "path";
 function enclosingWorkTree(path) {
   let dir = resolve19(path);
@@ -39748,7 +39803,7 @@ function realOutputPath(path, hops = 0) {
   const missing2 = [];
   for (;; ) {
     try {
-      return join46(realpathSync12(dir), ...missing2);
+      return join46(realpathSync13(dir), ...missing2);
     } catch {
       const link = hops < MAX_LINK_HOPS ? linkTarget(dir) : null;
       if (link !== null)
@@ -40142,7 +40197,7 @@ init_common_schema();
 var import_ajv22 = __toESM(require_ajv(), 1);
 var import__202019 = __toESM(require_2020(), 1);
 import { spawnSync as spawnSync15 } from "child_process";
-import { existsSync as existsSync59, readFileSync as readFileSync61, realpathSync as realpathSync29 } from "fs";
+import { existsSync as existsSync59, readFileSync as readFileSync61, realpathSync as realpathSync30 } from "fs";
 import { homedir as homedir8 } from "os";
 import { basename as basename32, isAbsolute as isAbsolute26, join as join80, relative as relative22 } from "path";
 // schemas/tracker-binding.schema.json
@@ -45222,7 +45277,7 @@ function resolveLink(absolute) {
 // src/runner/cli.ts
 init_hash();
 import { timingSafeEqual } from "crypto";
-import { chmodSync as chmodSync5, existsSync as existsSync47, readFileSync as readFileSync46, realpathSync as realpathSync23, unlinkSync as unlinkSync3 } from "fs";
+import { chmodSync as chmodSync5, existsSync as existsSync47, readFileSync as readFileSync46, realpathSync as realpathSync24, unlinkSync as unlinkSync3 } from "fs";
 import { createConnection, createServer } from "net";
 import { dirname as dirname30, isAbsolute as isAbsolute23, join as join59, relative as relative18, resolve as resolve25 } from "path";
 
@@ -45230,7 +45285,7 @@ import { dirname as dirname30, isAbsolute as isAbsolute23, join as join59, relat
 init_dist();
 init_hash();
 import { createHash as createHash19 } from "crypto";
-import { existsSync as existsSync46, mkdirSync as mkdirSync30, readFileSync as readFileSync42, realpathSync as realpathSync18, renameSync as renameSync9, writeFileSync as writeFileSync21 } from "fs";
+import { existsSync as existsSync46, mkdirSync as mkdirSync30, readFileSync as readFileSync42, realpathSync as realpathSync19, renameSync as renameSync9, writeFileSync as writeFileSync21 } from "fs";
 import { basename as basename25, dirname as dirname28, isAbsolute as isAbsolute21, join as join57, relative as relative16, resolve as resolve22 } from "path";
 
 // src/lifecycle/design-report.ts
@@ -45256,7 +45311,7 @@ import {
   openSync as openSync5,
   readdirSync as readdirSync16,
   readFileSync as readFileSync40,
-  realpathSync as realpathSync16,
+  realpathSync as realpathSync17,
   renameSync as renameSync8,
   rmSync as rmSync19,
   statSync as statSync23,
@@ -45319,7 +45374,7 @@ function exportProtectedRevision(stateDir, workerRoot, revision) {
 
 // src/lifecycle/protected-command.ts
 import { spawnSync as spawnSync8 } from "child_process";
-import { lstatSync as lstatSync9, readFileSync as readFileSync34, realpathSync as realpathSync13, statSync as statSync20 } from "fs";
+import { lstatSync as lstatSync9, readFileSync as readFileSync34, realpathSync as realpathSync14, statSync as statSync20 } from "fs";
 import { dirname as dirname24, isAbsolute as isAbsolute17, join as join49, relative as relative13, sep as sep11 } from "path";
 var inside = (parent, path) => {
   const rel = relative13(parent, path);
@@ -45329,8 +45384,8 @@ function protectedStateProblem(stateDir, workerRoot) {
   if (process.platform !== "linux")
     return "protected evidence unavailable: Linux account isolation is required";
   try {
-    const state = realpathSync13(stateDir);
-    const worker = realpathSync13(workerRoot);
+    const state = realpathSync14(stateDir);
+    const worker = realpathSync14(workerRoot);
     const uid = process.getuid?.();
     const workerUid = statSync20(worker).uid;
     if (workerUid === 0 || workerUid === uid)
@@ -45453,9 +45508,9 @@ function protectedCommand(stateDir, workerRoot, tree, argv) {
     throw new Error("protected command unavailable: use an absolute supervisor-managed runtime");
   if (statSync20(binary, { throwIfNoEntry: false })?.isFile() !== true)
     throw new Error("protected command unavailable: the configured supervisor runtime is missing or is not a file");
-  const runtime = realpathSync13(binary);
-  const worker = realpathSync13(workerRoot);
-  const state = realpathSync13(stateDir);
+  const runtime = realpathSync14(binary);
+  const worker = realpathSync14(workerRoot);
+  const state = realpathSync14(stateDir);
   if (inside(worker, runtime) || inside(state, runtime) || inside(worker, state) || inside(state, worker) || inside("/usr", state) || inside("/usr", worker))
     throw new Error("protected command unavailable: runtime, worker and runner state overlap an exposed mount");
   const stateInfo = statSync20(state);
@@ -45817,7 +45872,7 @@ init_common_schema();
 var import__202011 = __toESM(require_2020(), 1);
 var import_ajv_formats5 = __toESM(require_dist(), 1);
 import { createHash as createHash14 } from "crypto";
-import { appendFileSync as appendFileSync5, existsSync as existsSync42, readFileSync as readFileSync36, realpathSync as realpathSync14, statSync as statSync21 } from "fs";
+import { appendFileSync as appendFileSync5, existsSync as existsSync42, readFileSync as readFileSync36, realpathSync as realpathSync15, statSync as statSync21 } from "fs";
 import { join as join51, sep as sep12 } from "path";
 // schemas/review-ledger.schema.json
 var review_ledger_schema_default = {
@@ -47138,11 +47193,11 @@ function blobOf(file, text4, symbol) {
   return span2 === undefined ? null : bodyBlob(text4, span2);
 }
 function snapshotText2(snapshot, file) {
-  const root = realpathSync14(snapshot);
+  const root = realpathSync15(snapshot);
   const target = join51(root, file);
   if (!existsSync42(target))
     return null;
-  const real = realpathSync14(target);
+  const real = realpathSync15(target);
   if (!real.startsWith(`${root}${sep12}`))
     throw new Error(`${file} resolves outside the snapshot`);
   return statSync21(real).isFile() ? readFileSync36(real, "utf8") : null;
@@ -53770,7 +53825,7 @@ init_behavior_policy();
 
 // src/lifecycle/protected-start.ts
 init_behavior_policy();
-import { realpathSync as realpathSync15 } from "fs";
+import { realpathSync as realpathSync16 } from "fs";
 var STANDING_CAPABILITIES = ["runner-grants", "trusted-evidence", "independent-context"];
 function isText5(value) {
   return Object.prototype.toString.call(value) === "[object String]";
@@ -53784,7 +53839,7 @@ function locationMatches(charter, charterPath) {
   if (location === undefined)
     return false;
   try {
-    return realpathSync15(location) === realpathSync15(charterPath);
+    return realpathSync16(location) === realpathSync16(charterPath);
   } catch {
     return false;
   }
@@ -53838,13 +53893,13 @@ var confirmBytes = (path, expected, observed) => {
 };
 var stagingFor = (path) => `${path}.partial-${process.pid}`;
 var sha2562 = (value) => `sha256:${createHash17("sha256").update(value).digest("hex")}`;
-var isEnoent = (cause) => cause instanceof Error && ("code" in cause) && cause.code === "ENOENT";
+var isEnoent2 = (cause) => cause instanceof Error && ("code" in cause) && cause.code === "ENOENT";
 var removeRegularFile = (path) => {
   let st;
   try {
     st = lstatSync10(path);
   } catch (error2) {
-    if (isEnoent(error2))
+    if (isEnoent2(error2))
       return;
     throw error2;
   }
@@ -53864,7 +53919,7 @@ var stillOurBytes = (path, expected) => {
   try {
     st = lstatSync10(path);
   } catch (error2) {
-    if (isEnoent(error2))
+    if (isEnoent2(error2))
       return false;
     throw error2;
   }
@@ -54400,7 +54455,7 @@ function bindingLedgerDir() {
 function realExisting(path) {
   const at = resolve21(path);
   try {
-    return existsSync45(at) ? realpathSync16(at) : at;
+    return existsSync45(at) ? realpathSync17(at) : at;
   } catch {
     return at;
   }
@@ -54444,7 +54499,7 @@ function loadRunnerBinding(path, runId, project) {
     return;
   let charterPath;
   try {
-    charterPath = realpathSync16(raw.charter_path);
+    charterPath = realpathSync17(raw.charter_path);
   } catch {
     return;
   }
@@ -54550,7 +54605,7 @@ function registeredFirstmateBinding(bindingPath, ledgerDir, project) {
   }
   if (!asJsonObject(parsed))
     return { ok: false, reason: `ledger record ${entry} is unreadable` };
-  const at = realpathSync16(bindingPath);
+  const at = realpathSync17(bindingPath);
   const sha2 = sha256Digest(readFileSync40(bindingPath));
   const namedPath = nonempty2(parsed.binding_path) ? parsed.binding_path : "unknown";
   const namedSha = nonempty2(parsed.binding_sha256) ? parsed.binding_sha256 : "unknown";
@@ -55985,7 +56040,7 @@ function structuredShipEvidenceRefusal(dir, run2, project) {
     if (stamp === undefined)
       return "canonical unattended child has no supervisor declaration stamp";
     const location = outsideRepo(project, stamp.declaration_path, "unattended child supervisor declaration");
-    const state = realpathSync16(dirname27(dir));
+    const state = realpathSync17(dirname27(dir));
     if (!location.ok || !location.real.startsWith(state + sep13))
       return "canonical unattended child declaration must be inside supervisor state";
     const declaration = loadDeclaration(project, {
@@ -56026,7 +56081,7 @@ function defaultBypassLedger() {
 var realOr = (path) => {
   const at = resolve21(path);
   if (existsSync45(at))
-    return realpathSync16(at);
+    return realpathSync17(at);
   return dirname27(at) === at ? at : join55(realOr(dirname27(at)), basename24(at));
 };
 var within = (path, dir) => {
@@ -56058,7 +56113,7 @@ function repoOf2(project) {
   return { common: real, writable: [real, ...worktrees] };
 }
 function workTreeHoldingGit(start) {
-  let dir = existsSync45(start) ? realpathSync16(start) : resolve21(start);
+  let dir = existsSync45(start) ? realpathSync17(start) : resolve21(start);
   for (;; ) {
     try {
       lstatSync11(join55(dir, ".git"));
@@ -56081,7 +56136,7 @@ function placeGit(dir, args) {
 var realNative = (path) => {
   const at = resolve21(path);
   if (existsSync45(at))
-    return realpathSync16.native(at);
+    return realpathSync17.native(at);
   return dirname27(at) === at ? at : join55(realNative(dirname27(at)), basename24(at));
 };
 var containedIn = (path, dir) => {
@@ -56282,12 +56337,12 @@ ${created}`).slice(7, 19)}`.slice(0, 128),
   atomicBytes(out, new TextEncoder().encode(text5));
   const ledgered = {
     grant_id: grant.grant_id,
-    grant_path: realpathSync16(out),
+    grant_path: realpathSync17(out),
     grant_sha256: sha256Digest(text5),
     issued: grant.issued
   };
   atomicJson(join55(a.ledger, `${grant.grant_id}.json`), ledgered);
-  return { ok: true, grant, path: realpathSync16(out) };
+  return { ok: true, grant, path: realpathSync17(out) };
 }
 function checkBypass(a) {
   const no = refuse;
@@ -57525,8 +57580,8 @@ function invokedDirectly() {
   if (script === undefined)
     return false;
   try {
-    const self = realpathSync16(new URL(import.meta.url));
-    if (pathToFileURL(realpathSync16(script)).href !== pathToFileURL(self).href)
+    const self = realpathSync17(new URL(import.meta.url));
+    if (pathToFileURL(realpathSync17(script)).href !== pathToFileURL(self).href)
       return false;
     return GATE_ENTRY || basename24(self) === "gate.ts";
   } catch {
@@ -57543,7 +57598,7 @@ init_local_git();
 init_behavior_policy();
 
 // src/runner/evidence.ts
-import { mkdirSync as mkdirSync29, readFileSync as readFileSync41, realpathSync as realpathSync17, writeFileSync as writeFileSync20 } from "fs";
+import { mkdirSync as mkdirSync29, readFileSync as readFileSync41, realpathSync as realpathSync18, writeFileSync as writeFileSync20 } from "fs";
 import { isAbsolute as isAbsolute20, join as join56, relative as relative15 } from "path";
 
 class PrivateFileEvidenceStore {
@@ -57551,7 +57606,7 @@ class PrivateFileEvidenceStore {
   constructor(stateDir) {
     this.root = join56(stateDir, "evidence");
     mkdirSync29(this.root, { recursive: true, mode: 448 });
-    const resolved = realpathSync17(this.root);
+    const resolved = realpathSync18(this.root);
     const rel = relative15(stateDir, resolved);
     if (rel === "" || rel.startsWith("..") || isAbsolute20(rel))
       throw new Error("evidence store escapes runner state directory");
@@ -57562,7 +57617,7 @@ class PrivateFileEvidenceStore {
     return ref;
   }
   read(ref) {
-    const resolved = realpathSync17(ref);
+    const resolved = realpathSync18(ref);
     const rel = relative15(this.root, resolved);
     if (rel === "" || rel.startsWith("..") || isAbsolute20(rel))
       throw new Error("evidence ref escapes runner store");
@@ -57956,7 +58011,7 @@ function canonicalFuturePath(path) {
     missing2.unshift(basename25(existing));
     existing = dirname28(existing);
   }
-  return join57(realpathSync18(existing), ...missing2);
+  return join57(realpathSync19(existing), ...missing2);
 }
 function digest2(bytes) {
   return `sha256:${createHash19("sha256").update(bytes).digest("hex")}`;
@@ -58003,8 +58058,8 @@ class Runner {
   evidenceStore;
   constructor(stateDir, workerRoot, kitRoot, enforceSnapshot = false) {
     const requestedStateDir = canonicalFuturePath(stateDir);
-    this.workerRoot = realpathSync18(workerRoot);
-    this.kitRoot = realpathSync18(kitRoot);
+    this.workerRoot = realpathSync19(workerRoot);
+    this.kitRoot = realpathSync19(kitRoot);
     if (inside3(this.kitRoot, this.workerRoot))
       throw new Error("runner bundle is worker-writable");
     this.enforceSnapshot = enforceSnapshot;
@@ -58012,13 +58067,13 @@ class Runner {
       throw new Error("runner state is worker-writable");
     const gitContext = resolveRunnerGit(this.workerRoot);
     const commonDir2 = runnerGit(gitContext, this.workerRoot, ["rev-parse", "--git-common-dir"]);
-    this.sharedGitDir = commonDir2.code === 0 ? realpathSync18(isAbsolute21(commonDir2.text) ? commonDir2.text : join57(this.workerRoot, commonDir2.text)) : null;
+    this.sharedGitDir = commonDir2.code === 0 ? realpathSync19(isAbsolute21(commonDir2.text) ? commonDir2.text : join57(this.workerRoot, commonDir2.text)) : null;
     if (this.sharedGitDir !== null && inside3(this.kitRoot, this.sharedGitDir))
       throw new Error("runner bundle cannot use the shared git common directory");
     if (this.sharedGitDir !== null && inside3(requestedStateDir, this.sharedGitDir))
       throw new Error("runner state cannot use the shared git common directory");
     mkdirSync30(requestedStateDir, { recursive: true, mode: 448 });
-    this.stateDir = realpathSync18(requestedStateDir);
+    this.stateDir = realpathSync19(requestedStateDir);
     if (inside3(this.stateDir, this.workerRoot))
       throw new Error("runner state resolves into worker root");
     if (this.sharedGitDir !== null && inside3(this.stateDir, this.sharedGitDir))
@@ -58170,7 +58225,7 @@ class Runner {
     return { bundle_version: manifest.version, hash: `sha256:${sha256Hex(bytes)}` };
   }
   trustInstalledManifest(path) {
-    const real = realpathSync18(path);
+    const real = realpathSync19(path);
     if (inside3(real, this.workerRoot))
       throw new Error("runner bundle manifest is worker-writable");
     if (this.sharedGitDir !== null && inside3(real, this.sharedGitDir))
@@ -58391,7 +58446,7 @@ class Runner {
     const observed = this.observedSnapshot();
     if (observed !== null && observed.revision !== revision)
       throw new Error("start revision differs from worker checkout");
-    const source = realpathSync18(charterPath);
+    const source = realpathSync19(charterPath);
     this.assertPrivatePath(source);
     const charterValue = JSON.parse(readFileSync42(source, "utf8"));
     if (!this.validateCharter(charterValue))
@@ -58763,7 +58818,7 @@ class Runner {
       throw new Error("run is stopped; no new gate evidence can be collected");
     if (!ID.test(evidenceId))
       throw new Error("invalid evidence id");
-    const source = realpathSync18(sourcePath);
+    const source = realpathSync19(sourcePath);
     try {
       this.assertPrivatePath(source);
     } catch {
@@ -59562,7 +59617,7 @@ class Runner {
 
 // src/council/config.ts
 var import__202013 = __toESM(require_2020(), 1);
-import { readFileSync as readFileSync43, realpathSync as realpathSync19, statSync as statSync24 } from "fs";
+import { readFileSync as readFileSync43, realpathSync as realpathSync20, statSync as statSync24 } from "fs";
 var DEFAULT_TIMEOUT_MS = 900000;
 var ajv7 = new import__202013.default({ strict: false });
 var nonEmpty = { type: "string", minLength: 1 };
@@ -59619,7 +59674,7 @@ function rosterProblems(seats) {
   return problems;
 }
 function readCouncilConfig(path) {
-  const real = realpathSync19(path);
+  const real = realpathSync20(path);
   const stat = statSync24(real);
   if (!stat.isFile())
     throw new Error("council configuration is not a regular file");
@@ -59636,7 +59691,7 @@ function readCouncilConfig(path) {
 
 // src/council/outbound.ts
 init_secrets();
-import { realpathSync as realpathSync20 } from "fs";
+import { realpathSync as realpathSync21 } from "fs";
 import { basename as basename26 } from "path";
 var DEFAULT_MAX_BYTES = 262144;
 var BUILT_IN_DENY = [
@@ -59684,7 +59739,7 @@ function deniedBy(path) {
   if (given !== null)
     return given;
   try {
-    return deniedSegment(realpathSync20(path));
+    return deniedSegment(realpathSync21(path));
   } catch {
     return null;
   }
@@ -59854,10 +59909,10 @@ import { arch, platform, release } from "os";
 import { basename as basename27, join as join58, resolve as resolve24 } from "path";
 
 // src/runner/observation-oracle.ts
-import { lstatSync as lstatSync12, readFileSync as readFileSync44, realpathSync as realpathSync21 } from "fs";
+import { lstatSync as lstatSync12, readFileSync as readFileSync44, realpathSync as realpathSync22 } from "fs";
 import { isAbsolute as isAbsolute22, resolve as resolve23, sep as sep14 } from "path";
 function readbackReport(tree, oracle, reproduction) {
-  const root = realpathSync21(tree);
+  const root = realpathSync22(tree);
   const values = new Map;
   for (const [id, path] of Object.entries(oracle.readbacks)) {
     if (isAbsolute22(path))
@@ -59867,7 +59922,7 @@ function readbackReport(tree, oracle, reproduction) {
       continue;
     try {
       const info = lstatSync12(file);
-      if (info.isFile() && info.size <= 1048576 && realpathSync21(file) === file)
+      if (info.isFile() && info.size <= 1048576 && realpathSync22(file) === file)
         values.set(id, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync44(file)));
     } catch {
       continue;
@@ -60179,11 +60234,11 @@ async function runLifecycleVerify(a) {
 }
 
 // src/runner/token.ts
-import { readFileSync as readFileSync45, realpathSync as realpathSync22, statSync as statSync25 } from "fs";
+import { readFileSync as readFileSync45, realpathSync as realpathSync23, statSync as statSync25 } from "fs";
 import { dirname as dirname29, relative as relative17 } from "path";
 function readAdminToken(path, forbiddenRoot) {
-  const at = realpathSync22(path);
-  const root = realpathSync22(forbiddenRoot);
+  const at = realpathSync23(path);
+  const root = realpathSync23(forbiddenRoot);
   const probe = gitProcess(resolveRunnerGit(root), dirname29(at), [
     "rev-parse",
     "--is-inside-work-tree",
@@ -60559,7 +60614,7 @@ async function serve(argv, io) {
   const workerToken = process.env["AK_RUNNER_WORKER_TOKEN"] ?? "";
   if (!socket || !state || !worker || !runId || !adminTokenFile || workerToken.length < 32 || !/^(600|660)$/.test(mode))
     throw new Error("serve needs --socket, --state-dir, --worker-root, --run-id, --admin-token-file, a 32+ character AK_RUNNER_WORKER_TOKEN, and socket mode 600 or 660");
-  const workerRoot = realpathSync23(worker);
+  const workerRoot = realpathSync24(worker);
   const socketPath = resolve25(socket);
   const relativeSocket = relative18(workerRoot, socketPath);
   if (relativeSocket === "" || !relativeSocket.startsWith("..") && !isAbsolute23(relativeSocket))
@@ -60583,12 +60638,12 @@ async function serve(argv, io) {
     if (existsSync47(socketPath))
       unlinkSync3(socketPath);
   }
-  const socketParent = realpathSync23(dirname30(socketPath));
+  const socketParent = realpathSync24(dirname30(socketPath));
   const relativeParent = relative18(workerRoot, socketParent);
   if (relativeParent === "" || !relativeParent.startsWith("..") && !isAbsolute23(relativeParent))
     throw new Error("runner socket parent resolves inside worker root");
   const entry = process.argv[1];
-  const kitRoot = kitRootFlag ?? (entry === undefined ? resolve25(import.meta.dir, "..", "..") : resolve25(realpathSync23(entry), "..", ".."));
+  const kitRoot = kitRootFlag ?? (entry === undefined ? resolve25(import.meta.dir, "..", "..") : resolve25(realpathSync24(entry), "..", ".."));
   const runner = new Runner(state, workerRoot, kitRoot, true);
   runner.assertPrivatePath(socketPath);
   runner.assertPrivatePath(adminTokenFile);
@@ -60601,7 +60656,7 @@ async function serve(argv, io) {
       throw new Error(problem);
     for (const path of [
       socketParent,
-      realpathSync23(adminTokenFile),
+      realpathSync24(adminTokenFile),
       ...[
         verifyConfigPath,
         seatConfigPath,
@@ -60610,7 +60665,7 @@ async function serve(argv, io) {
         eventConfigPath,
         loopConfigPath,
         clockPath
-      ].flatMap((configPath) => configPath === undefined ? [] : [realpathSync23(configPath)])
+      ].flatMap((configPath) => configPath === undefined ? [] : [realpathSync24(configPath)])
     ]) {
       const rel = relative18(runner.stateDir, path);
       if (isAbsolute23(rel) || rel === ".." || rel.startsWith("../"))
@@ -60622,7 +60677,7 @@ async function serve(argv, io) {
     throw new Error("admin and worker tokens must differ");
   let launchers = [];
   if (seatConfigPath !== undefined) {
-    const configPath = realpathSync23(seatConfigPath);
+    const configPath = realpathSync24(seatConfigPath);
     runner.assertPrivatePath(configPath);
     const configValue = JSON.parse(readFileSync46(configPath, "utf8"));
     if (!isSeatConfig(configValue))
@@ -60635,7 +60690,7 @@ async function serve(argv, io) {
   }
   let council = null;
   if (councilConfigPath !== undefined) {
-    runner.assertPrivatePath(realpathSync23(councilConfigPath));
+    runner.assertPrivatePath(realpathSync24(councilConfigPath));
     council = readCouncilConfig(councilConfigPath);
     if (council.pair !== undefined)
       throw new Error("the runner's supervisor pair comes from --seat-config; a council configuration names the veto only");
@@ -60646,7 +60701,7 @@ async function serve(argv, io) {
   }
   let verifyConfig = null;
   if (verifyConfigPath !== undefined) {
-    const configPath = realpathSync23(verifyConfigPath);
+    const configPath = realpathSync24(verifyConfigPath);
     runner.assertPrivatePath(configPath);
     const configValue = JSON.parse(readFileSync46(configPath, "utf8"));
     if (!isVerifyConfig(configValue))
@@ -60661,7 +60716,7 @@ async function serve(argv, io) {
   let eventCommand = null;
   let eventTimeoutMs = null;
   if (eventConfigPath !== undefined) {
-    const configPath = realpathSync23(eventConfigPath);
+    const configPath = realpathSync24(eventConfigPath);
     runner.assertPrivatePath(configPath);
     const configValue = JSON.parse(readFileSync46(configPath, "utf8"));
     if (!isEventConfig(configValue))
@@ -60672,7 +60727,7 @@ async function serve(argv, io) {
   let loopCommand = null;
   let loopTimeoutMs = null;
   if (loopConfigPath !== undefined) {
-    const configPath = realpathSync23(loopConfigPath);
+    const configPath = realpathSync24(loopConfigPath);
     runner.assertPrivatePath(configPath);
     const configValue = JSON.parse(readFileSync46(configPath, "utf8"));
     if (!isEventConfig(configValue))
@@ -60682,7 +60737,7 @@ async function serve(argv, io) {
   }
   const effectAdapters = new Map;
   if (effectConfigPath !== undefined) {
-    const configPath = realpathSync23(effectConfigPath);
+    const configPath = realpathSync24(effectConfigPath);
     runner.assertPrivatePath(configPath);
     const configValue = JSON.parse(readFileSync46(configPath, "utf8"));
     if (!isEffectConfig(configValue))
@@ -61519,13 +61574,13 @@ import { basename as basename31, join as join72, resolve as resolve30 } from "pa
 
 // src/firstmate/audit.ts
 import { createHash as createHash24 } from "crypto";
-import { existsSync as existsSync50, readFileSync as readFileSync50, realpathSync as realpathSync25 } from "fs";
+import { existsSync as existsSync50, readFileSync as readFileSync50, realpathSync as realpathSync26 } from "fs";
 import { join as join63 } from "path";
 
 // src/firstmate/grant.ts
 init_fs();
 import { createHash as createHash23 } from "crypto";
-import { existsSync as existsSync49, mkdirSync as mkdirSync33, readFileSync as readFileSync49, realpathSync as realpathSync24, renameSync as renameSync11, statSync as statSync27, writeFileSync as writeFileSync24 } from "fs";
+import { existsSync as existsSync49, mkdirSync as mkdirSync33, readFileSync as readFileSync49, realpathSync as realpathSync25, renameSync as renameSync11, statSync as statSync27, writeFileSync as writeFileSync24 } from "fs";
 import { dirname as dirname31, join as join62, resolve as resolve26 } from "path";
 
 // src/firstmate/pin.ts
@@ -61630,7 +61685,7 @@ var GRANT_OPERATIONS = {
   "ship.prepare": "ship-preflight"
 };
 var no = (reason2) => ({ ok: false, reason: reason2 });
-var real = (path) => existsSync49(path) ? realpathSync24(path) : resolve26(path);
+var real = (path) => existsSync49(path) ? realpathSync25(path) : resolve26(path);
 function grant2(args, akRoot, ledgerDir) {
   if (!Object.hasOwn(GRANT_OPERATIONS, args.operation)) {
     return no(`${args.operation} is not an operation a Firstmate binding grants; only ${Object.keys(GRANT_OPERATIONS).join(", ")} are`);
@@ -61650,7 +61705,7 @@ function grant2(args, akRoot, ledgerDir) {
   if (invalid.length > 0)
     return no(`binding ${path} does not validate: ${invalid.join("; ")}`);
   const binding = parsed;
-  const at = realpathSync24(path);
+  const at = realpathSync25(path);
   const sha2 = `sha256:${createHash23("sha256").update(bytes).digest("hex")}`;
   const entry = join62(ledgerDir, `${binding.run_id}.json`);
   if (!existsSync49(entry))
@@ -61726,7 +61781,7 @@ function auditRun(a) {
   }
   const bytes = readFileSync50(a.bindingPath);
   const sha2 = `sha256:${createHash24("sha256").update(bytes).digest("hex")}`;
-  const at = realpathSync25(a.bindingPath);
+  const at = realpathSync26(a.bindingPath);
   if (ledger !== undefined) {
     if (ledger.binding_path !== at)
       refusals.push(`refused: binding ${at} is not the ${ledger.binding_path} the ledger registered`);
@@ -61765,7 +61820,7 @@ function auditRun(a) {
     const expected = ledger?.binding_sha256 ?? sha2;
     if (g.binding_sha256 !== expected)
       refusals.push(`refused: grant ${operation} names binding hash ${g.binding_sha256}, not the registered ${expected}`);
-    const named = typeof g.binding === "string" && existsSync50(g.binding) ? realpathSync25(g.binding) : g.binding;
+    const named = typeof g.binding === "string" && existsSync50(g.binding) ? realpathSync26(g.binding) : g.binding;
     if (named !== (ledger?.binding_path ?? at))
       refusals.push(`refused: grant ${operation} names binding ${g.binding}, not the registered ${ledger?.binding_path ?? at}`);
     if (g.run_id !== b.run_id)
@@ -61784,7 +61839,7 @@ import {
   mkdirSync as mkdirSync35,
   readdirSync as readdirSync18,
   readFileSync as readFileSync52,
-  realpathSync as realpathSync26,
+  realpathSync as realpathSync27,
   renameSync as renameSync12,
   statSync as statSync29,
   writeFileSync as writeFileSync25
@@ -62245,7 +62300,7 @@ function bind(args, opts) {
   const record = {
     run_id: runId,
     task_id: args.taskId,
-    binding_path: realpathSync26(out),
+    binding_path: realpathSync27(out),
     binding_sha256: `sha256:${createHash25("sha256").update(text5).digest("hex")}`
   };
   mkdirSync35(opts.ledgerDir, { recursive: true });
@@ -62488,7 +62543,7 @@ judgments before calling decide; do not poll for them.
 // src/firstmate/seat.ts
 var import__202017 = __toESM(require_2020(), 1);
 import { createHash as createHash26 } from "crypto";
-import { existsSync as existsSync56, readFileSync as readFileSync54, readdirSync as readdirSync20, realpathSync as realpathSync27, writeFileSync as writeFileSync27 } from "fs";
+import { existsSync as existsSync56, readFileSync as readFileSync54, readdirSync as readdirSync20, realpathSync as realpathSync28, writeFileSync as writeFileSync27 } from "fs";
 import { basename as basename30, dirname as dirname34, isAbsolute as isAbsolute24, join as join71, relative as relative20 } from "path";
 var ajv8 = new import__202017.default({ strict: false });
 var seatPacket = ajv8.compile({
@@ -62530,8 +62585,8 @@ var seatAnswer = ajv8.compile({
 });
 var ID2 = /^[a-z0-9][a-z0-9-]*$/;
 function privateFile(home, path) {
-  const at = realpathSync27(path);
-  const rel = relative20(realpathSync27(home), at);
+  const at = realpathSync28(path);
+  const rel = relative20(realpathSync28(home), at);
   if (rel === "" || rel.startsWith("..") || isAbsolute24(rel))
     throw new Error(`${path} is outside the Firstmate home`);
   return at;
@@ -62582,7 +62637,7 @@ ${bytes.toString("utf8")}`;
 function launchSeat2(args) {
   if (!ID2.test(args.taskId))
     throw new Error("seat task id must be lowercase kebab case");
-  const home = realpathSync27(args.fmHome);
+  const home = realpathSync28(args.fmHome);
   const packet = packetFrom(home, args.packetPath);
   const intent = readFileSync54(privateFile(home, args.captainIntentFile), "utf8").trim();
   if (!intent)
@@ -62629,7 +62684,7 @@ function kitEntry(akRoot) {
   if (running === undefined || !existsSync56(running)) {
     throw new Error(`agent-kit CLI not found at ${source}`);
   }
-  const entry = realpathSync27(running);
+  const entry = realpathSync28(running);
   if (basename30(dirname34(entry)) !== "bin") {
     throw new Error(`agent-kit CLI not found at ${source}`);
   }
@@ -62638,7 +62693,7 @@ function kitEntry(akRoot) {
 function judgeSeat(args) {
   if (![args.taskId, args.seat, args.actor].every((id) => ID2.test(id)))
     throw new Error("invalid seat identity");
-  const home = realpathSync27(args.fmHome);
+  const home = realpathSync28(args.fmHome);
   const packet = packetFrom(home, args.packetPath);
   scoutWorktree(home, args.taskId);
   const report = privateFile(home, join71(home, "data", args.taskId, "report.md"));
@@ -62648,7 +62703,7 @@ function judgeSeat(args) {
   if (!seatAnswer(value) || !packet.card.options.includes(value.choice))
     throw new Error("seat report ends without a declared option and rationale");
   const token = readAdminToken(args.adminTokenFile, home);
-  const request = join71(dirname34(realpathSync27(args.adminTokenFile)), `ak-judge-${packet.run}-${packet.card.id}-${args.seat}.json`);
+  const request = join71(dirname34(realpathSync28(args.adminTokenFile)), `ak-judge-${packet.run}-${packet.card.id}-${args.seat}.json`);
   const body = {
     run: packet.run,
     card_id: packet.card.id,
@@ -64554,7 +64609,7 @@ function settleClaim(claim4, state, trace2, now = Date.now) {
 
 // src/semantic-lint/input.ts
 init_proc();
-import { lstatSync as lstatSync14, readFileSync as readFileSync59, realpathSync as realpathSync28 } from "fs";
+import { lstatSync as lstatSync14, readFileSync as readFileSync59, realpathSync as realpathSync29 } from "fs";
 import { isAbsolute as isAbsolute25, join as join76, relative as relative21, resolve as resolve31 } from "path";
 var EXCLUDED_PATH = /(?:^|\/)(?:\.[^/]+|node_modules|dist|provenance|research|fixtures?|vendor|coverage|logs?|private|secrets?)(?:\/|$)|(?:^|[/. _-])(?:credentials?|secrets?|tokens?|id_rsa|id_ed25519)(?:[/. _-]|$)|\.(?:env|pem|key|p12|pfx|lock)$/i;
 var SECRET_CONTENT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:^|[^A-Za-z0-9_$])["']?[A-Za-z0-9_$-]*(?:api[_-]?key|access[_-]?(?:token|key)|client[_-]?secret|secret|private[_-]?key|token|password|authorization)[A-Za-z0-9_$-]*["']?\s*[=:]\s*["']?[^\s"']{4,}|\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{35}|AKIA[A-Z0-9]{16})|:\/\/[^/\s:@]+:[^/\s@]+@/i;
@@ -64573,7 +64628,7 @@ function collectInput(cwd) {
   const top = run(["git", "rev-parse", "--show-toplevel"], { cwd, timeoutMs: 1500 });
   if (top.code !== 0)
     throw new Error("repository");
-  const root = realpathSync28(top.stdout.trim());
+  const root = realpathSync29(top.stdout.trim());
   const changed = run(["git", "diff", "HEAD", "--name-only", "-z", "--diff-filter=ACMR", "--"], {
     cwd: root,
     timeoutMs: 1500
@@ -64593,7 +64648,7 @@ function collectInput(cwd) {
     else {
       try {
         const stat = lstatSync14(absolute);
-        const rel = relative21(root, realpathSync28(absolute));
+        const rel = relative21(root, realpathSync29(absolute));
         if (stat.isSymbolicLink() || rel.startsWith("..") || isAbsolute25(rel) || !stat.isFile())
           reason2 = "symlink";
         else if (input.files.length >= 32 || stat.size > 16384 || bytes + stat.size + Buffer.byteLength(path) + 64 > 49152)
@@ -65048,7 +65103,7 @@ function jsonCommand(binary2, args, cwd = process.cwd()) {
 }
 function projectRoot() {
   const top = command("git", ["rev-parse", "--show-toplevel"]);
-  return realpathSync29(top.ok ? top.output : process.cwd());
+  return realpathSync30(top.ok ? top.output : process.cwd());
 }
 function inProject(row, root) {
   if (row.projectEnabled === true)
@@ -65056,7 +65111,7 @@ function inProject(row, root) {
   if (row.projectPath === undefined)
     return true;
   try {
-    return realpathSync29(row.projectPath) === root;
+    return realpathSync30(row.projectPath) === root;
   } catch {
     return false;
   }
@@ -65192,13 +65247,13 @@ function checkLinearis(root, backend) {
   if (!root || backend !== "linear-linearis")
     return finding("WARN", "linearis", "no linear-linearis binding to check", "Add the binding if this repo uses Linear.");
   const topResult = command("git", ["rev-parse", "--show-toplevel"], root);
-  const top = topResult.ok ? realpathSync29(topResult.output) : realpathSync29(root);
+  const top = topResult.ok ? realpathSync30(topResult.output) : realpathSync30(root);
   for (const base2 of new Set([root, top])) {
     const binary2 = join80(base2, "node_modules", ".bin", "linearis");
     if (!existsSync59(binary2))
       continue;
-    const target = realpathSync29(binary2);
-    if ([root, top].every((folder) => relative22(join80(realpathSync29(folder), "node_modules"), target).startsWith("..")))
+    const target = realpathSync30(binary2);
+    if ([root, top].every((folder) => relative22(join80(realpathSync30(folder), "node_modules"), target).startsWith("..")))
       return finding("FAIL", "linearis", "project binary resolves outside the dependency tree", "Install linearis in this project's node_modules.");
     const version2 = command(binary2, ["--version"], root, { ...process.env, NO_UPDATE_NOTIFIER: "1" });
     if (version2.ok && version2.output === "2026.8.0")
