@@ -19,6 +19,8 @@
     "lint:growth": "bun tools/oxlint/growth.ts origin/main",
     "budget": "bun tools/budget/ratchet.ts",
     "budget:baseline": "bun tools/budget/ratchet.ts --update",
+    "arch": "bun tools/arch/check.ts",
+    "arch:baseline": "bun tools/arch/check.ts --update",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check ."
   },
