@@ -37,8 +37,9 @@ import {
 
 const PINNED_SEED = 20_261_208;
 const NUM_RUNS = 200;
-const seedEnv = Number(process.env["AK_PARSER_SEED"] ?? "");
-const SEED = Number.isInteger(seedEnv) && seedEnv !== 0 ? seedEnv : PINNED_SEED;
+const rawSeed = process.env["AK_PARSER_SEED"];
+const parsedSeed = rawSeed !== undefined && rawSeed.trim() !== "" ? Number(rawSeed) : Number.NaN;
+const SEED = Number.isSafeInteger(parsedSeed) ? parsedSeed : PINNED_SEED;
 
 function charsFrom(alphabet: string, minLength: number, maxLength: number): Arbitrary<string> {
   const pool = alphabet.split("");
@@ -74,6 +75,10 @@ describe("shell parser properties", () => {
   test("totality, determinism, and DYNAMIC sentinel soundness on arbitrary NUL-free input", () => {
     const inputArb = oneof(shellChaosArb, string({ maxLength: 64 })).filter((src) => !src.includes(DYNAMIC));
     checkProp(inputArb, (src) => {
+      const subsFirst = substitutionsIn(src);
+      const subsSecond = substitutionsIn(src);
+      expect(subsSecond).toEqual(subsFirst);
+
       const first = parseShell(src);
       const second = parseShell(src);
       expect(second).toEqual(first);
@@ -87,9 +92,6 @@ describe("shell parser properties", () => {
           if (redir.target.text.includes(DYNAMIC)) expect(redir.target.dynamic).toBe(true);
         }
       }
-      const subsFirst = substitutionsIn(src);
-      const subsSecond = substitutionsIn(src);
-      expect(subsSecond).toEqual(subsFirst);
     });
   });
 
@@ -112,11 +114,14 @@ describe("shell parser properties", () => {
     const safeFragment = charsFrom("abc012 _-./", 0, 16);
     const brokenArb = oneof(
       tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} '${tail}`),
+      tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} $'${tail}`),
       tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} "${tail}`),
       tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} $(${tail}`),
+      tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} $((${tail}`),
       tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} \`${tail}`),
       tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} \${${tail}`),
       tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} <(${tail}`),
+      tuple(safeWordArb, safeFragment).map(([cmd, tail]) => `${cmd} >(${tail}`),
       tuple(safeWordArb, constantFrom(">", ">>", "<", "<<", "<<<", "&>", "&>>")).map(([cmd, op]) => `${cmd} ${op}`),
     );
     checkProp(brokenArb, (src) => {
@@ -257,7 +262,46 @@ const literalSegmentArb = charsFrom("abc012._-+^$()[]\\", 1, 8);
 const literalPathArb = array(literalSegmentArb, { minLength: 1, maxLength: 4 }).map((segs) => segs.join("/"));
 const simpleGlobTokenArb = constantFrom("a", "b", "c", ".", "/", "*", "?", "**", "**/");
 const braceFreeGlobArb = array(simpleGlobTokenArb, { minLength: 1, maxLength: 7 }).map((parts) => parts.join(""));
-const singleLinePathArb = array(charsFrom("abc.", 0, 6), { minLength: 1, maxLength: 5 }).map((segs) => segs.join("/"));
+const singleLinePathArb = array(charsFrom("abc.+^$()[]\\", 0, 6), { minLength: 1, maxLength: 5 }).map((segs) =>
+  segs.join("/"),
+);
+
+type SegmentKind = "literal" | "star" | "question" | "globstar" | "brace" | "nested-brace";
+
+interface MatchedGlobCase {
+  pattern: string;
+  path: string;
+}
+
+function segmentPatternFor(seg: string, kind: SegmentKind, decoyA: string, decoyB: string): string {
+  if (kind === "literal") return seg;
+  if (kind === "star") return "*";
+  if (kind === "question") return "?".repeat(seg.length);
+  if (kind === "globstar") return "**";
+  if (kind === "brace") return `{${decoyA},${seg}}`;
+  return `{${decoyA},{${seg},${decoyB}}}`;
+}
+
+function constructiveGlobArb(allowBraces: boolean): Arbitrary<MatchedGlobCase> {
+  const kindArb: Arbitrary<SegmentKind> = allowBraces
+    ? constantFrom("literal", "star", "question", "globstar", "brace", "nested-brace")
+    : constantFrom("literal", "star", "question", "globstar");
+  const entryArb = tuple(literalSegmentArb, kindArb, literalSegmentArb, literalSegmentArb);
+  return tuple(array(entryArb, { minLength: 2, maxLength: 5 }), boolean()).map(([entries, collapseHead]) => {
+    const pathSegments = entries.map(([seg]) => seg);
+    const globSegments = entries.map(([seg, kind, decoyA, decoyB]) => segmentPatternFor(seg, kind, decoyA, decoyB));
+    if (collapseHead && globSegments.length >= 3) {
+      return {
+        pattern: `**/${globSegments.slice(2).join("/")}`,
+        path: pathSegments.join("/"),
+      };
+    }
+    return {
+      pattern: globSegments.join("/"),
+      path: pathSegments.join("/"),
+    };
+  });
+}
 
 function hasBalancedBraces(glob: string): boolean {
   let depth = 0;
@@ -335,39 +379,52 @@ describe("glob parser properties", () => {
     });
   });
 
-  test("brace alternation {a,b} is equivalent to the union of its branches, including nested braces", () => {
+  test("brace alternation {a,b} is equivalent to the union of its branches when no wildcard token fuses across {", () => {
+    // Disallow `pre` ending in `*` so flattening `${pre}{${a},${b}}` cannot fuse `*`+`*` -> `**`
+    // or `**`+`/` -> `**/` across the brace boundary.
+    const prefixArb = charsFrom("abc/*", 0, 6).filter((pre) => !pre.endsWith("*"));
     const branchArb = charsFrom("abc/*", 0, 6);
-    checkProp(tuple(branchArb, branchArb, branchArb, branchArb, singleLinePathArb), ([pre, a, b, c, candidate]) => {
-      const flat = compileGlob(`${pre}{${a},${b}}`);
-      const left = compileGlob(`${pre}${a}`);
-      const right = compileGlob(`${pre}${b}`);
-      expect(flat).not.toBeNull();
-      expect(left).not.toBeNull();
-      expect(right).not.toBeNull();
-      if (flat === null || left === null || right === null) return;
-      expect(flat.regex.test(candidate)).toBe(left.regex.test(candidate) || right.regex.test(candidate));
+    const fillArb = charsFrom("abc", 0, 3);
+    checkProp(
+      tuple(prefixArb, branchArb, branchArb, branchArb, singleLinePathArb, fillArb),
+      ([pre, a, b, c, randomCandidate, fill]) => {
+        const flat = compileGlob(`${pre}{${a},${b}}`);
+        const left = compileGlob(`${pre}${a}`);
+        const right = compileGlob(`${pre}${b}`);
+        expect(flat).not.toBeNull();
+        expect(left).not.toBeNull();
+        expect(right).not.toBeNull();
+        if (flat === null || left === null || right === null) return;
 
-      const nested = compileGlob(`${pre}{${a},{${b},${c}}}`);
-      const third = compileGlob(`${pre}${c}`);
-      expect(nested).not.toBeNull();
-      expect(third).not.toBeNull();
-      if (nested === null || third === null) return;
-      expect(nested.regex.test(candidate)).toBe(
-        left.regex.test(candidate) || right.regex.test(candidate) || third.regex.test(candidate),
-      );
-    });
+        const nested = compileGlob(`${pre}{${a},{${b},${c}}}`);
+        const third = compileGlob(`${pre}${c}`);
+        expect(nested).not.toBeNull();
+        expect(third).not.toBeNull();
+        if (nested === null || third === null) return;
+
+        // Test both constructively matching candidates and an independent random path.
+        const candidates = [
+          randomCandidate,
+          `${pre}${a}`.replaceAll("*", fill),
+          `${pre}${b}`.replaceAll("*", fill),
+          `${pre}${c}`.replaceAll("*", fill),
+        ];
+        for (const candidate of candidates) {
+          expect(flat.regex.test(candidate)).toBe(left.regex.test(candidate) || right.regex.test(candidate));
+          expect(nested.regex.test(candidate)).toBe(
+            left.regex.test(candidate) || right.regex.test(candidate) || third.regex.test(candidate),
+          );
+        }
+      },
+    );
   });
 
-  test("prefixRegex accepts every directory prefix of any single-line path matched by regex (including braces)", () => {
-    const segOrStar = charsFrom("abc/*", 0, 5);
-    const bracedGlobArb = tuple(segOrStar, segOrStar, segOrStar, segOrStar).map(
-      ([pre, a, b, post]) => `${pre}{${a},${b}}${post}`,
-    );
-    checkProp(tuple(oneof(braceFreeGlobArb, bracedGlobArb), singleLinePathArb), ([pattern, path]) => {
+  test("prefixRegex accepts every directory prefix of any constructively matched single-line path (including braces)", () => {
+    checkProp(constructiveGlobArb(true), ({ pattern, path }) => {
       const compiled = compileGlob(pattern);
       expect(compiled).not.toBeNull();
       if (compiled === null) return;
-      if (!compiled.regex.test(path)) return;
+      expect(compiled.regex.test(path)).toBe(true);
       expect(compiled.prefixRegex.test("")).toBe(true);
       const segments = path.split("/");
       for (let k = 1; k < segments.length; k += 1) {
@@ -377,8 +434,12 @@ describe("glob parser properties", () => {
     });
   });
 
-  test("compileGlob and globToRegExp agree on all brace-free globs over single-line paths", () => {
-    checkProp(tuple(braceFreeGlobArb, singleLinePathArb), ([pattern, path]) => {
+  test("compileGlob and globToRegExp agree on brace-free globs over both matched and random single-line paths", () => {
+    const pairArb = oneof(
+      constructiveGlobArb(false),
+      tuple(braceFreeGlobArb, singleLinePathArb).map(([pattern, path]) => ({ pattern, path })),
+    );
+    checkProp(pairArb, ({ pattern, path }) => {
       const compiled = compileGlob(pattern);
       expect(compiled).not.toBeNull();
       if (compiled === null) return;
@@ -388,9 +449,10 @@ describe("glob parser properties", () => {
 
   test("documented boundary: globToRegExp spans newlines under ** while guard compileGlob currently uses dot-star", () => {
     // src/util/glob.ts compiles `**` as `[\s\S]*` (spanning `\n` in paths), while
-    // src/guard/glob.ts:28,32 compiles `**` as `.*` (stopping at `\n`) even though
-    // single-segment `*` (`[^/]*`) matches `\n`. Pin this boundary explicitly so a
-    // dedicated follow-up PR with the required bundle version bump can align them.
+    // src/guard/glob.ts:28-29,32-33 compiles `**` as `.*` (stopping at `\n` in both
+    // `regex` and `prefixRegex`) even though single-segment `*` (`[^/]*`) matches `\n`.
+    // Pin this fail-open boundary explicitly so a dedicated follow-up PR with the
+    // required bundle version bump can align both matchers.
     const segArb = charsFrom("abc012._-", 1, 6);
     checkProp(tuple(segArb, segArb), ([head, tail]) => {
       const newlineSeg = `${head}\n${tail}`;
@@ -423,17 +485,29 @@ const proseLineArb = oneof(
     "  VERDICT: WORTHY",
     "Summary VERDICT: WORTHY",
     "verdict: WORTHY",
+    "VERDICT WORTHY",
     "",
   ),
-  charsFrom("abcWORTHYREJECT :0123\t", 0, 28).filter((line) => !line.startsWith("VERDICT:")),
+  charsFrom("abcVERDICTWORTHYREJECT :0123\t", 0, 28).filter((line) => !line.startsWith("VERDICT:")),
 );
 const eolArb = constantFrom("\n", "\r\n", "\r");
 const hSpaceArb = charsFrom(" \t", 1, 4);
 const optHSpaceArb = charsFrom(" \t", 0, 4);
 
 describe("verdict parser properties", () => {
-  test("totality, determinism, and fail-closed adversarial wrapper equivalence on arbitrary text", () => {
-    const textArb = oneof(string({ maxLength: 80 }), charsFrom("VERDICT: WORTHY REJECT \t\r\nabc", 0, 80));
+  test("totality, determinism, and fail-closed adversarial wrapper equivalence on both arbitrary and valid transcripts", () => {
+    const validAdversarialArb = tuple(
+      array(proseLineArb, { maxLength: 3 }),
+      hSpaceArb,
+      constantFrom("WORTHY", "REJECT"),
+      optHSpaceArb,
+      eolArb,
+    ).map(([prose, sep, verdict, trail, eol]) => [...prose, `VERDICT:${sep}${verdict}${trail}`].join(eol));
+    const textArb = oneof(
+      validAdversarialArb,
+      string({ maxLength: 80 }),
+      charsFrom("VERDICT: WORTHY REJECT \t\r\nabc", 0, 80),
+    );
     checkProp(textArb, (text) => {
       const parsed = parseAdversarialVerdict(text);
       expect(parseAdversarialVerdict(text)).toEqual(parsed);
@@ -469,6 +543,11 @@ describe("verdict parser properties", () => {
         const lines = [...prose, `VERDICT:${sep}${chosen}${trail}`, ...blankAfter];
         const transcript = lines.join(eol);
         expect(parseFinalVerdict(transcript, allowed)).toEqual({ ok: true, verdict: chosen });
+
+        const worthyTranscript = [...prose, `VERDICT:${sep}WORTHY${trail}`, ...blankAfter].join(eol);
+        const rejectTranscript = [...prose, `VERDICT:${sep}REJECT${trail}`, ...blankAfter].join(eol);
+        expect(failClosedAdversarialVerdict(worthyTranscript)).toBe("WORTHY");
+        expect(failClosedAdversarialVerdict(rejectTranscript)).toBe("REJECT");
       },
     );
   });
@@ -526,19 +605,20 @@ describe("verdict parser properties", () => {
 // ---------------------------------------------------------------------------
 
 const FRONTMATTER_CHAOS_ALPHABET = "-: \t\n\r#[]{}'\"abc012\u0000";
+const YAML_RESERVED_SCALAR = /^(?:true|false|null|yes|no|on|off|y|n|~)$/i;
 const frontmatterChaosArb = charsFrom(FRONTMATTER_CHAOS_ALPHABET, 0, 80);
 const fmKeyArb = tuple(
   charsFrom("abcdefghijklmnopqrstuvwxyz", 1, 1),
   charsFrom("abcdefghijklmnopqrstuvwxyz0123456789_-", 1, 10),
 )
   .map(([head, tail]) => `${head}${tail}`)
-  .filter((key) => !Object.prototype.hasOwnProperty.call(Object.prototype, key));
+  .filter((key) => !Object.prototype.hasOwnProperty.call(Object.prototype, key) && !YAML_RESERVED_SCALAR.test(key));
 const fmSafeStringArb = tuple(
   charsFrom("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 1, 1),
   charsFrom("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/", 0, 19),
 )
   .map(([head, tail]) => `${head}${tail}`)
-  .filter((value) => !/^(?:true|false|null|yes|no|on|off|y|n)$/i.test(value));
+  .filter((value) => !YAML_RESERVED_SCALAR.test(value));
 const fmScalarArb = oneof(fmSafeStringArb, integer({ min: -1000, max: 1000 }), boolean());
 const bodyLineArb = oneof(
   constantFrom("---", "# Heading", "key: value", "```yaml", "```", ""),
