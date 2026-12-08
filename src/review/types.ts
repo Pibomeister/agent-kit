@@ -396,22 +396,94 @@ export interface CouncilCard {
   approve: "follow-up";
 }
 
-export interface Decision {
+export type BlockedAction = Exclude<Action, "none" | "file-follow-ups" | "supply-evidence">;
+
+export type IncompleteAction = Exclude<Action, "none" | "fix" | "council" | "bounded-closure">;
+
+interface DecisionBase {
+  scope: number;
+  round: number;
+  cap: number;
+  /** Seats whose review carries to the head. */
+  seats: string[];
+}
+
+export interface ApprovedDecision extends DecisionBase {
+  verdict: "approved";
+  action: "none";
+  reasons: [];
+  covered_head: string;
+  /** Ids of rows that block at this head. Always empty when approved. */
+  blocking: [];
+  /** Ids of blocking rows the cap escalated. Always empty when approved. */
+  escalate: [];
+  /** One card per row the council may be asked about. Always empty when approved. */
+  cards: [];
+  /** Ids of deferred rows with no follow-up reference. Always empty when approved. */
+  followups_needed: [];
+}
+
+export interface BlockedCouncilDecision extends DecisionBase {
+  verdict: "blocked";
+  action: "council";
+  reasons: [string, ...string[]];
+  covered_head: string;
+  /** Ids of rows that block at this head. */
+  blocking: [string, ...string[]];
+  /** Ids of blocking rows the cap escalated. */
+  escalate: [string, ...string[]];
+  /** One card per row the council may be asked about. Non-empty when the action is `council`. */
+  cards: [CouncilCard, ...CouncilCard[]];
+  /** Ids of deferred rows with no follow-up reference. */
+  followups_needed: string[];
+}
+
+export interface BlockedOtherDecision extends DecisionBase {
+  verdict: "blocked";
+  action: Exclude<BlockedAction, "council">;
+  reasons: [string, ...string[]];
+  covered_head: string | null;
+  /** Ids of rows that block at this head. */
+  blocking: [string, ...string[]];
+  /** Ids of blocking rows the cap escalated. */
+  escalate: string[];
+  /** Always empty unless the action is `council`. */
+  cards: [];
+  /** Ids of deferred rows with no follow-up reference. */
+  followups_needed: string[];
+}
+
+export type BlockedDecision = BlockedCouncilDecision | BlockedOtherDecision;
+
+export interface IncompleteDecision extends DecisionBase {
+  verdict: "incomplete";
+  action: IncompleteAction;
+  reasons: [string, ...string[]];
+  covered_head: string | null;
+  /** Ids of rows that block at this head. Always empty when incomplete. */
+  blocking: [];
+  /** Ids of blocking rows the cap escalated. Always empty when incomplete. */
+  escalate: [];
+  /** Always empty unless the action is `council`. */
+  cards: [];
+  /** Ids of deferred rows with no follow-up reference. */
+  followups_needed: string[];
+}
+
+export type Decision = ApprovedDecision | BlockedDecision | IncompleteDecision;
+
+/** Flat view of a `Decision` used at runtime invariant boundaries. */
+export interface UncheckedDecision {
   verdict: Verdict;
   action: Action;
-  reasons: string[];
+  reasons: readonly string[];
   scope: number;
   round: number;
   cap: number;
   covered_head: string | null;
-  /** Ids of rows that block at this head. */
-  blocking: string[];
-  /** Ids of blocking rows the cap escalated. */
-  escalate: string[];
-  /** One card per row the council may be asked about. Empty unless the action is `council`. */
-  cards: CouncilCard[];
-  /** Ids of deferred rows with no follow-up reference. */
-  followups_needed: string[];
-  /** Seats whose review carries to the head. */
-  seats: string[];
+  blocking: readonly string[];
+  escalate: readonly string[];
+  cards: readonly CouncilCard[];
+  followups_needed: readonly string[];
+  seats: readonly string[];
 }

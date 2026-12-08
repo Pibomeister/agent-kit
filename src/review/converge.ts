@@ -21,6 +21,9 @@ import {
   PIPELINE_SEAT,
   UNRESOLVED,
   type Action,
+  type ApprovedDecision,
+  type BlockedAction,
+  type BlockedDecision,
   type ClosureEvent,
   type ConvergencePolicy,
   type CouncilCard,
@@ -30,6 +33,8 @@ import {
   type DuplicateEvent,
   type EvidenceEvent,
   type FindingEvent,
+  type IncompleteAction,
+  type IncompleteDecision,
   type LedgerEvent,
   type LedgerState,
   type OpenRound,
@@ -37,6 +42,7 @@ import {
   type RoundMode,
   type RoundOpenEvent,
   type Row,
+  type UncheckedDecision,
   type Verdict,
 } from "./types.ts";
 
@@ -711,9 +717,85 @@ function card(row: Row): CouncilCard {
 }
 
 interface NextStep {
-  action: Action;
+  action: BlockedAction;
   reason: string;
   cards: CouncilCard[];
+}
+
+function asNonEmpty<T>(items: readonly T[]): [T, ...T[]] | null {
+  const [first, ...rest] = items;
+  return first === undefined ? null : [first, ...rest];
+}
+
+const BLOCKED_ONLY_ACTIONS: readonly Action[] = ["fix", "council", "bounded-closure"];
+const INCOMPLETE_ONLY_ACTIONS: readonly Action[] = ["file-follow-ups", "supply-evidence"];
+
+/**
+ * Runtime post-condition assertion for `decide()`. Rejects any decision whose
+ * fields contradict its verdict/action contract or, when approved, any
+ * approval precondition from `(state, policy, context)`.
+ */
+export function assertDecisionInvariants(
+  decision: UncheckedDecision,
+  state?: LedgerState,
+  policy?: ConvergencePolicy,
+  context?: DecideContext,
+): void {
+  const violations: string[] = [];
+  if (decision.verdict === "approved") {
+    if (decision.action !== "none") violations.push(`approved action must be "none", got ${decision.action}`);
+    if (decision.reasons.length > 0) violations.push("approved decision must have empty reasons");
+    if (decision.covered_head === null || decision.covered_head.length === 0)
+      violations.push("approved decision must carry a non-empty covered_head");
+    if (decision.blocking.length > 0) violations.push("approved decision must have empty blocking");
+    if (decision.escalate.length > 0) violations.push("approved decision must have empty escalate");
+    if (decision.cards.length > 0) violations.push("approved decision must have empty cards");
+    if (decision.followups_needed.length > 0) violations.push("approved decision must have empty followups_needed");
+    if (decision.seats.length === 0) violations.push("approved decision must record at least one seat");
+    if (state !== undefined && policy !== undefined && context !== undefined) {
+      const checks: readonly [boolean, string][] = [
+        [state.scope <= policy.max_scopes, "approved past max_scopes"],
+        [
+          state.problems.length === 0 && context.integrity_failures.length === 0,
+          "approved with ledger problems or integrity failures",
+        ],
+        [state.open === null, "approved while a round is open"],
+        [state.covered_head === context.head, "approved for an uncovered head"],
+        [state.full_seats.length >= Math.max(1, context.seats_required), "approved with fewer than required seats"],
+        [state.approving.length > 0, "approved with no approving seat"],
+        [context.evidence_missing.length === 0, "approved with missing evidence"],
+        [state.round < state.max_rounds, "approved at or past round cap"],
+        [!state.rows.some(blocks), "approved with a blocking row"],
+        [
+          !state.rows.some((row) => row.status === "deferred" && row.followup === null),
+          "approved with an unfiled deferred row",
+        ],
+      ];
+      for (const [ok, message] of checks) if (!ok) violations.push(message);
+    }
+  } else {
+    if (decision.action === "none") violations.push(`${decision.verdict} decision cannot have action "none"`);
+    if (decision.reasons.length === 0) violations.push(`${decision.verdict} decision requires at least one reason`);
+    if (decision.verdict === "blocked") {
+      if (INCOMPLETE_ONLY_ACTIONS.includes(decision.action))
+        violations.push(`blocked decision cannot have action "${decision.action}"`);
+      if (decision.blocking.length === 0) violations.push("blocked decision requires at least one blocking row");
+      if (decision.action === "council") {
+        if (decision.covered_head === null) violations.push("council decision requires non-null covered_head");
+        if (decision.escalate.length === 0) violations.push("council decision requires escalated rows");
+        if (decision.cards.length === 0) violations.push("council decision requires non-empty cards");
+      } else if (decision.cards.length > 0) {
+        violations.push(`non-council action "${decision.action}" must have empty cards`);
+      }
+    } else {
+      if (BLOCKED_ONLY_ACTIONS.includes(decision.action))
+        violations.push(`incomplete decision cannot have action "${decision.action}"`);
+      if (decision.blocking.length > 0) violations.push("incomplete decision must have empty blocking");
+      if (decision.escalate.length > 0) violations.push("incomplete decision must have empty escalate");
+      if (decision.cards.length > 0) violations.push("incomplete decision must have empty cards");
+    }
+  }
+  if (violations.length > 0) throw new Error(`decision invariant violated: ${violations.join("; ")}`);
 }
 
 /** The next action while rows block, and why. */
@@ -755,21 +837,127 @@ export function decide(events: readonly LedgerEvent[], policy: ConvergencePolicy
   const escalated = blocking.filter((row) => row.escalate !== null);
   const unfiled = state.rows.filter((row) => row.status === "deferred" && row.followup === null);
   const covered = state.covered_head !== null && state.covered_head === context.head;
-  const held: Verdict = blocking.length > 0 ? "blocked" : "incomplete";
-  const result = (verdict: Verdict, action: Action, reasons: string[], cards: CouncilCard[] = []): Decision => ({
-    verdict,
-    action,
-    reasons,
+  const blockingIds = blocking.map((row) => row.id);
+  const escalateIds = escalated.map((row) => row.id);
+  const followupIds = unfiled.map((row) => row.id);
+  const base = {
     scope: state.scope,
     round: state.round,
     cap,
-    covered_head: state.covered_head,
-    blocking: blocking.map((row) => row.id),
-    escalate: escalated.map((row) => row.id),
-    cards,
-    followups_needed: unfiled.map((row) => row.id),
     seats: covered ? [...state.full_seats] : [],
-  });
+  };
+  const held: "blocked" | "incomplete" = blocking.length > 0 ? "blocked" : "incomplete";
+
+  const finalize = <T extends Decision>(decision: T): T => {
+    assertDecisionInvariants(decision, state, policy, context);
+    return decision;
+  };
+
+  function result(verdict: "approved", action: "none", reasons: []): ApprovedDecision;
+  function result(
+    verdict: "blocked",
+    action: BlockedAction,
+    reasons: [string, ...string[]],
+    cards?: CouncilCard[],
+  ): BlockedDecision;
+  function result(verdict: "incomplete", action: IncompleteAction, reasons: [string, ...string[]]): IncompleteDecision;
+  function result(
+    verdict: "blocked" | "incomplete",
+    action: BlockedAction & IncompleteAction,
+    reasons: string[],
+  ): BlockedDecision | IncompleteDecision;
+  function result(verdict: Verdict, action: Action, reasons: string[], cards: CouncilCard[] = []): Decision {
+    if (verdict === "approved") {
+      if (
+        action !== "none" ||
+        reasons.length > 0 ||
+        state.covered_head === null ||
+        blockingIds.length > 0 ||
+        escalateIds.length > 0 ||
+        cards.length > 0 ||
+        followupIds.length > 0
+      ) {
+        throw new Error("decision invariant violated: approved verdict carries blockers, cards, or null head");
+      }
+      return finalize({
+        verdict: "approved",
+        action: "none",
+        reasons: [],
+        ...base,
+        covered_head: state.covered_head,
+        blocking: [],
+        escalate: [],
+        cards: [],
+        followups_needed: [],
+      });
+    }
+    const nonEmptyReasons = asNonEmpty(reasons);
+    if (nonEmptyReasons === null) {
+      throw new Error(`decision invariant violated: ${verdict} verdict requires at least one reason`);
+    }
+    if (verdict === "blocked") {
+      const nonEmptyBlocking = asNonEmpty(blockingIds);
+      if (nonEmptyBlocking === null) {
+        throw new Error("decision invariant violated: blocked verdict requires at least one blocking row");
+      }
+      if (action === "council") {
+        const nonEmptyCards = asNonEmpty(cards);
+        const nonEmptyEscalate = asNonEmpty(escalateIds);
+        if (state.covered_head === null || nonEmptyCards === null || nonEmptyEscalate === null) {
+          throw new Error(
+            "decision invariant violated: council action requires covered_head, escalated rows, and non-empty cards",
+          );
+        }
+        return finalize({
+          verdict: "blocked",
+          action: "council",
+          reasons: nonEmptyReasons,
+          ...base,
+          covered_head: state.covered_head,
+          blocking: nonEmptyBlocking,
+          escalate: nonEmptyEscalate,
+          cards: nonEmptyCards,
+          followups_needed: followupIds,
+        });
+      }
+      if (action === "none" || action === "file-follow-ups" || action === "supply-evidence" || cards.length > 0) {
+        throw new Error(`decision invariant violated: invalid blocked action "${action}" or unexpected cards`);
+      }
+      return finalize({
+        verdict: "blocked",
+        action,
+        reasons: nonEmptyReasons,
+        ...base,
+        covered_head: state.covered_head,
+        blocking: nonEmptyBlocking,
+        escalate: escalateIds,
+        cards: [],
+        followups_needed: followupIds,
+      });
+    }
+    if (
+      action === "none" ||
+      action === "fix" ||
+      action === "council" ||
+      action === "bounded-closure" ||
+      blockingIds.length > 0 ||
+      escalateIds.length > 0 ||
+      cards.length > 0
+    ) {
+      throw new Error(`decision invariant violated: invalid incomplete action "${action}" or non-empty blockers/cards`);
+    }
+    return finalize({
+      verdict: "incomplete",
+      action,
+      reasons: nonEmptyReasons,
+      ...base,
+      covered_head: state.covered_head,
+      blocking: [],
+      escalate: [],
+      cards: [],
+      followups_needed: followupIds,
+    });
+  }
 
   if (state.scope > policy.max_scopes)
     return result(held, "captain-hold", [

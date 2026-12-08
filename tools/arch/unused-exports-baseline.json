@@ -356,7 +356,6 @@
     "EffectConfig",
     "EventAck",
     "EventConfig",
-    "Response",
     "SeatAnswer",
     "SeatConfig",
     "VersionManifest"
