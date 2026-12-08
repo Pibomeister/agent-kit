@@ -20,6 +20,7 @@ import {
 import { delegationRunProblem, scoreDelegationRun, type DelegationRun } from "../delegation.ts";
 import { findKbProjectRoot, registryPath, resolveKnowledgebase } from "../kb/binding.ts";
 import { IN_REPO_MISSING_REMEDY } from "../kb/in-repo.ts";
+import { runCleanup } from "../cleanup/cli.ts";
 import { runKb } from "../kb/cli.ts";
 import { readHookStdin, runLearn } from "../learn/cli.ts";
 import { readGuardStdin, runGuard } from "../guard/cli.ts";
@@ -789,6 +790,9 @@ if (import.meta.main) {
     // The knowledgebase operations travel here too: a lifecycle skill calls them from an install with no checkout.
     const io = { out: (line: string) => console.log(line), err: (line: string) => console.error(line) };
     process.exitCode = runKb(flags, { cwd: process.cwd(), io });
+  } else if (action === "cleanup") {
+    const io = { out: (line: string) => console.log(line), err: (line: string) => console.error(line) };
+    process.exitCode = runCleanup(flags, { cwd: process.cwd(), io });
   } else if (action === "runner") {
     const io = { out: (line: string) => console.log(line), err: (line: string) => console.error(line) };
     process.exitCode = await runRunner(flags, io);
@@ -828,7 +832,7 @@ if (import.meta.main) {
     }
   } else {
     console.error(
-      "Usage: ak doctor [--json] [--lessons <dir>] | ak update | ak delegation <ticket> --project <path> [--stage merge --base <rev> [--head <rev>] [--evidence <file>] [--previous <record>]] | ak learn … | ak guard hook <event> … | ak kb … | ak runner serve|call … | ak council run … | ak review ledger add|show … | ak review scope … | ak review decide … | ak semantic-lint hook [--host codex]",
+      "Usage: ak doctor [--json] [--lessons <dir>] | ak update | ak delegation <ticket> --project <path> [--stage merge --base <rev> [--head <rev>] [--evidence <file>] [--previous <record>]] | ak learn … | ak guard hook <event> … | ak kb … | ak cleanup … | ak runner serve|call … | ak council run … | ak review ledger add|show … | ak review scope … | ak review decide … | ak semantic-lint hook [--host codex]",
     );
     process.exitCode = 2;
   }

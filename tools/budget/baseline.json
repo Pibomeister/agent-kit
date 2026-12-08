@@ -18,8 +18,8 @@
     },
     "bundle/claude-code:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/claude-code:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -38,8 +38,8 @@
     },
     "bundle/claude-code:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21402,
+      "tokens": 5351
     },
     "bundle/claude-code:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -208,8 +208,38 @@
     },
     "bundle/claude-code:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/claude-code:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -468,8 +498,8 @@
     },
     "bundle/claude-code:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/claude-code:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -503,8 +533,8 @@
     },
     "bundle/claude-code:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/claude-code:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -923,8 +953,8 @@
     },
     "bundle/codex:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/codex:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -943,8 +973,8 @@
     },
     "bundle/codex:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21402,
+      "tokens": 5351
     },
     "bundle/codex:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -1113,8 +1143,38 @@
     },
     "bundle/codex:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/codex:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/codex:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/codex:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/codex:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/codex:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/codex:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/codex:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -1373,8 +1433,8 @@
     },
     "bundle/codex:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/codex:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -1408,8 +1468,8 @@
     },
     "bundle/codex:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/codex:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -1828,8 +1888,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13124,
-      "tokens": 3276
+      "bytes": 13117,
+      "tokens": 3274
     },
     "bundle/cursor:.cursor/references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -1848,8 +1908,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20659,
-      "tokens": 5165
+      "bytes": 21474,
+      "tokens": 5369
     },
     "bundle/cursor:.cursor/references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -2018,8 +2078,38 @@
     },
     "bundle/cursor:.cursor/references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/cursor:.cursor/references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -2278,8 +2368,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/cursor:.cursor/references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -2313,8 +2403,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/cursor:.cursor/references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -2733,8 +2823,8 @@
     },
     "bundle/droid:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/droid:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -2753,8 +2843,8 @@
     },
     "bundle/droid:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21402,
+      "tokens": 5351
     },
     "bundle/droid:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -2923,8 +3013,38 @@
     },
     "bundle/droid:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/droid:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/droid:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/droid:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/droid:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/droid:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/droid:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/droid:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -3183,8 +3303,8 @@
     },
     "bundle/droid:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/droid:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -3218,8 +3338,8 @@
     },
     "bundle/droid:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/droid:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -3638,8 +3758,8 @@
     },
     "bundle/grok:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/grok:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -3658,8 +3778,8 @@
     },
     "bundle/grok:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21402,
+      "tokens": 5351
     },
     "bundle/grok:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -3828,8 +3948,38 @@
     },
     "bundle/grok:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/grok:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/grok:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/grok:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/grok:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/grok:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/grok:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/grok:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -4088,8 +4238,8 @@
     },
     "bundle/grok:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/grok:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -4123,8 +4273,8 @@
     },
     "bundle/grok:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/grok:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -4543,8 +4693,8 @@
     },
     "bundle/kimi:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/kimi:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -4563,8 +4713,8 @@
     },
     "bundle/kimi:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21402,
+      "tokens": 5351
     },
     "bundle/kimi:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -4733,8 +4883,38 @@
     },
     "bundle/kimi:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/kimi:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -4993,8 +5173,8 @@
     },
     "bundle/kimi:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 22393,
+      "tokens": 5599
     },
     "bundle/kimi:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -5028,8 +5208,8 @@
     },
     "bundle/kimi:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/kimi:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -5443,7 +5623,7 @@
     },
     "firstmate:adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 12942,
+      "bytes": 12941,
       "tokens": 3230
     },
     "firstmate:adapters/firstmate/WORKER.md": {

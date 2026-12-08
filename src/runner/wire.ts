@@ -240,6 +240,23 @@ const lifecycleVerifySchema = {
           argv: argvSchema,
           supports: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
           timeout_ms: { type: "integer", minimum: 1 },
+          oracle: {
+            type: "object",
+            additionalProperties: false,
+            required: ["version", "expected", "readbacks"],
+            properties: {
+              version: { const: 3 },
+              readbacks: { type: "object", minProperties: 1, additionalProperties: { type: "string", minLength: 1 } },
+              expected: { type: "object", minProperties: 1, additionalProperties: { type: "string" } },
+              baseline: { type: "string" },
+            },
+          },
+          required_results: {
+            type: "array",
+            minItems: 1,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1 },
+          },
         },
       },
     },

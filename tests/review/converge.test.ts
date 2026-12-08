@@ -40,6 +40,11 @@ describe("closure: how a resolution is verified", () => {
     expect(script.decide(1).verdict).toBe("blocked");
     script.fixed(id).open(2).verdict().repro(id, 0).close();
     expect(script.row(id)).toMatchObject({ status: "closed", disposition: "fixed", repro: "green" });
+    expect(script.row(id).closure_basis).toMatchObject({
+      kind: "executed-behavior",
+      head: head(2),
+      trust: "ledger-attested",
+    });
     expect(script.decide(2).verdict).toBe("approved");
   });
 
@@ -60,6 +65,49 @@ describe("closure: how a resolution is verified", () => {
     script.open(2).verdict().vote(id, "addressed").close();
     expect(script.row(id)).toMatchObject({ status: "closed", disposition: "fixed" });
     expect(script.decide(2).verdict).toBe("approved");
+  });
+
+  test("source and exception closure preserve scoped ledger provenance", () => {
+    const { script, id } = oneFinding();
+    const evidence = { kind: "reading" as const, ref: "src/a.ts:5", head: head(2), sha256: digest(91) };
+    script
+      .fixed(id)
+      .open(2)
+      .verdict()
+      .line({ kind: "closure", id, seat: "a", vote: "addressed", basis: evidence })
+      .close();
+    expect(script.row(id).closure_basis).toMatchObject({
+      kind: "source-rule",
+      head: head(2),
+      seats: [{ seat: "a", evidence }],
+    });
+    script.line({
+      kind: "owner",
+      id,
+      order: "approved-risk",
+      status: "closed",
+      exception: { head: head(2), sha256: digest(92), reason: "Authorized for this snapshot" },
+    });
+    expect(script.row(id).closure_basis).toMatchObject({
+      kind: "authorized-exception",
+      head: head(2),
+      order: "approved-risk",
+      sha256: digest(92),
+      trust: "ledger-attested",
+    });
+  });
+
+  test("a stale exception leaves the finding open", () => {
+    const { script, id } = oneFinding();
+    script.line({
+      kind: "owner",
+      id,
+      order: "old-order",
+      status: "closed",
+      exception: { head: head(0), sha256: digest(93), reason: "Approved on an earlier revision" },
+    });
+    expect(script.row(id).status).toBe("open");
+    expect(script.state().problems).toHaveLength(1);
   });
 
   test("NOT-ADDRESSED with no reproduction defers the row to a follow-up: an unreproduced claim does not block", () => {

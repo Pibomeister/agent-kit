@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Protected lifecycle commands run in read-only Bubblewrap exports under a
+verified Linux worker-account boundary. A supervisor-held version-3 oracle
+checks tracked readbacks. Runner delivery follows the authorized unattended
+child. Existing evidence requires replay under the new boundary.
+
+## 0.1.157
+
+Verification case playbooks E01 through E30 ship in `references/verification-evidence/`.
+They cover product and interfaces, code and developer tooling, data and integrations,
+delivery and operations, performance and reliability, and security and durable knowledge.
+
 ## 0.1.114
 
 The semantic-lint Stop hook is opt-in. It no longer POSTs changed files just because

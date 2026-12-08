@@ -274,6 +274,19 @@ owner-only roster and a launcher's answer. The record grants no authority.
 [ADR-0015](docs/decisions/0015-council-blind-veto.md) owns the rule and the outbound gate;
 [`adapters/runner-contract/CLI.md`](adapters/runner-contract/CLI.md) owns the runner's `--council-config`.
 
+Supervisor-owned lifecycle verification checks can set `required_results` to a
+list of required outcome IDs. The command writes a JSON array to stdout with
+one `{ "id": "smoke", "status": "passed" }` entry per outcome. The runner keeps
+stdout as a report and checks the named outcomes alongside the exit status.
+See the [evidence readiness plan](docs/evidence-readiness-plan.md) for enforcement
+and reviewer package work.
+
+Export a local reviewer package with
+`ak lifecycle check --run <run-id> --reviewer-evidence <new-directory>`.
+The package includes an HTML report, Markdown summary, JSON evidence index,
+and native receipts and artifacts. The [runnable demo](docs/evidence-readiness-plan.md#local-reviewer-package)
+generates both an allowed and a refused ship decision.
+
 **Every review keeps a convergence ledger.** super-review runs the loop in
 [`skills/super-review/references/convergence.md`](skills/super-review/references/convergence.md). `ak review ledger add --ledger <ledger.jsonl> --event <file|->` appends what
 seats, the author and a gate reported for one pull request, `ak review ledger show --ledger <ledger.jsonl>` prints the
@@ -353,7 +366,10 @@ bun run ak build          # validates, then writes dist/ for every host
 bun run ak attach <path>  # show which packs attach, and why
 bun run ak tracker check <project-dir>  # a project's tracker binding, and that its secret stays out of git
 bun run ak kb check <project-dir>       # a project's knowledgebase binding, and whether this machine can reach it
+bun run ak cleanup                      # dry-run leftovers this package created; delete only with --apply --receipt <path> from a human tty
 ```
+
+`ak cleanup` prints a plan of leftover temp dirs, gitignored `.work/` entries and git worktrees this package created. Dry-run is the default and writes nothing. `--apply --receipt <file>` deletes only from a human tty on stdin and stdout after a live re-check. It never removes live workers, unmerged work, unmarked Firstmate worktrees, Orca, herdr, tmux sessions or Chrome caches. A `/proc/<pid>/cwd` this user owns and cannot read makes liveness unsure for paths that do not match a readable cwd. Other users' pids that cannot be read are skipped. `lesson.capture` stays inside super-ship. Cleanup runs after that capture, not instead of it.
 
 `bun run test` runs every test file once. The ordinary lane uses four parallel workers
 when the one-minute load average per CPU is below 2, two workers from 2 up to 4, and one

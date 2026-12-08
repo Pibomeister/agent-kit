@@ -147,6 +147,7 @@ function reopen(state: LedgerState, row: Row, open: OpenRound): void {
   row.disposition = null;
   row.followup = null;
   row.claim = null;
+  delete row.closure_basis;
   row.bar = open.mode === "full" ? "full" : "closure";
   row.reopened += 1;
   hitTheme(state, row.theme, open);
@@ -265,6 +266,11 @@ function inRoundRefusal(state: LedgerState, event: LedgerEvent, open: OpenRound)
   if (event.kind === "repeat") return isUnresolved(row) ? `${row.id} is unresolved: report a seat` : null;
   if (event.kind === "closure") {
     if (!isUnresolved(row)) return `${row.id} is ${row.status}: there is nothing to close`;
+    if (
+      event.basis !== undefined &&
+      (event.vote !== "addressed" || event.basis.kind !== "reading" || event.basis.head !== open.head)
+    )
+      return "a source or rule closure needs an addressed vote and reading evidence at the open head";
     return row.votes.some((vote) => vote.seat === event.seat) ? `${event.seat} already ruled on ${row.id}` : null;
   }
   if (row.seats.includes(event.seat)) return `${event.seat} already holds ${row.id}`;
@@ -309,8 +315,12 @@ export function refusal(state: LedgerState, event: LedgerEvent): string | null {
       return isUnresolved(row) ? null : `${row.id} is ${row.status}: the author answers an unresolved row`;
     }
     case "followup":
-    case "owner":
       return rowOf(state, event.id) === undefined ? `no row ${event.id}` : null;
+    case "owner":
+      if (rowOf(state, event.id) === undefined) return `no row ${event.id}`;
+      if (event.exception !== undefined && (state.open !== null || event.exception.head !== state.covered_head))
+        return "an authorized exception must name the exact closed review head";
+      return null;
     case "council":
       return councilRefusal(state, event);
     case "extension":
@@ -382,6 +392,12 @@ function applyEvidence(state: LedgerState, event: EvidenceEvent, open: OpenRound
     row.status = "closed";
     row.disposition = "fixed";
     row.escalate = null;
+    row.closure_basis = {
+      kind: "executed-behavior",
+      head: open.head,
+      evidence: item,
+      trust: "ledger-attested",
+    };
     return;
   }
   if (item.base_exit === undefined) return;
@@ -426,7 +442,9 @@ function applyRepeat(state: LedgerState, event: RepeatEvent, open: OpenRound, po
 function applyClosure(state: LedgerState, event: ClosureEvent, open: OpenRound): void {
   const row = rowOf(state, event.id);
   if (row === undefined) return;
-  row.votes.push({ seat: event.seat, vote: event.vote });
+  const vote: Row["votes"][number] = { seat: event.seat, vote: event.vote };
+  if (event.basis !== undefined) Object.assign(vote, { basis: event.basis, seq: event.seq });
+  row.votes.push(vote);
   if (event.vote === "not-addressed") hitTheme(state, row.theme, open);
 }
 
@@ -502,7 +520,15 @@ function applyCap(state: LedgerState, open: OpenRound): void {
 function applyRoundClose(state: LedgerState, open: OpenRound): void {
   state.open = null;
   if (open.mode === "import") return;
-  for (const row of state.rows) if (isUnresolved(row)) resolveRow(row, open, state.full_seats.length);
+  for (const row of state.rows) {
+    if (!isUnresolved(row)) continue;
+    resolveRow(row, open, state.full_seats.length);
+    if (row.status !== "closed" && row.status !== "dropped") continue;
+    const seats = row.votes.flatMap(({ seat, seq, basis }) =>
+      basis === undefined || seq === undefined ? [] : [{ seat, seq, evidence: basis }],
+    );
+    if (seats.length > 0) row.closure_basis = { kind: "source-rule", head: open.head, rule: row.rule, seats };
+  }
   if (open.mode === "bounded" || open.round >= state.max_rounds) applyCap(state, open);
   state.covered_head = open.head;
 }
@@ -627,6 +653,15 @@ function applyBetweenRounds(state: LedgerState, event: LedgerEvent, policy: Conv
       row.status = event.status;
       row.disposition = `owner:${event.order}`;
       row.escalate = null;
+      delete row.closure_basis;
+      if (event.exception !== undefined)
+        row.closure_basis = {
+          kind: "authorized-exception",
+          ...event.exception,
+          seq: event.seq,
+          order: event.order,
+          trust: "ledger-attested",
+        };
       return;
     }
     case "extension":

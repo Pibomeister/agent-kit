@@ -2800,7 +2800,8 @@ any of them fails `schemas.document-invalid`. Three things are this contract's:
 2. **The ids are shared with the body.** Every `activation.rules[].id` appears in backticks under
    `## Attaches when`, and every `constraints[].id` under `## Constraints`. An `attachment_record`
    cites rule ids and a finding cites a constraint, and a reader holding either has to land on the
-   sentence that states it. Nothing checks this.
+   sentence that states it. `tests/pack-constraint-ids.test.ts` checks that each constraint id heads
+   its own bullet there with its kind; nothing checks the rule ids.
 3. **A manifest carries no signals and no switch.** The schema admits neither an `enabled` key nor an
    `activation.signals` list, so a manifest carrying either fails validation, and `ak attach` reads
    neither. Its classifier-free lookup is the built-in signal table in `src/attach/signals.ts`,
