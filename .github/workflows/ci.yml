@@ -2,6 +2,8 @@
 # the same lint gates .no-mistakes.yaml runs, on GitHub's runner.
 # Firstmate is never installed here: the adapter tests use temp-dir fixtures,
 # and anything that needs a real Firstmate clone runs outside CI.
+# Every run tests. The push to main also records its pass, which publish-bundle.yml
+# reads to skip its second run of the suite for that exact tree (tools/ci/tree-pass.ts).
 name: ci
 
 on:
@@ -18,15 +20,28 @@ jobs:
     steps:
       # Full history: catalog-progress.sh checks the commits the catalog
       # expansions record cites, and its test fails if they were skipped.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.3.14
+      # The record's key (tools/ci/tree-key.sh), taken before any other repository code runs, so no
+      # later step can change what it says about the tree checked out. A key that cannot be computed
+      # leaves the record unwritten, never the job red.
+      - name: Compute the tree-pass key
+        id: tree-key
+        env:
+          AK_REQUIRE_DONORS: "1"
+        run: |
+          if value="$(tools/ci/tree-key.sh)"; then
+            echo "value=$value" >> "$GITHUB_OUTPUT"
+          else
+            echo "No tree-pass key: publish-bundle runs the suite for this commit"
+          fi
       # oxlint loads the vendored anti-slop plugin as TypeScript, which needs
       # a Node that strips types natively; the runner's default may not.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
@@ -34,15 +49,37 @@ jobs:
       # The baseline may only shrink relative to main; fetch-depth 0 above is what gives it a merge base.
       - run: bun run lint:growth
       - run: bun run fmt:check
-      # The donor snapshot byte comparison needs the clones, which are gitignored; without
-      # this step it was skipped on every CI run. AK_REQUIRE_DONORS turns that skip into a failure.
-      - run: tools/donors/clone.sh
-      - run: bun run test
-        env:
-          AK_REQUIRE_DONORS: "1"
+      # Quick checks first, so a red one reports before the donor clone and the full suite.
       - run: bun run validate
       - run: bun run build
       - run: tools/cursor/self-host.sh --check
       # The publish job refuses the same thing after merge; this refuses it while the PR can still change.
       - name: Refuse a bundle change without a version bump
+        run: tools/publish/version-gate.sh dist
+      # Also part of `bun run test` below; run here only to report sooner.
+      - run: bun test --timeout=30000 tests/token-budget.test.ts
+      # The suite starts from a checkout with no build output.
+      - run: rm -rf dist
+      # The donor snapshot byte comparison needs the clones, which are gitignored; without
+      # this step it was skipped on every CI run. AK_REQUIRE_DONORS turns that skip into a failure.
+      - run: tools/donors/clone.sh
+      # The validate above ran with no clones and skipped `donor paths at pin`; this one checks it.
+      - run: bun run validate
+      - name: Full test suite
+        id: test
+        run: bun run test
+        env:
+          AK_REQUIRE_DONORS: "1"
+      # The record publish-bundle reads (tools/ci/tree-pass.ts). It runs nothing, and only after the
+      # suite really passed on the first attempt of a push to main: a pull request, a re-run, a failed
+      # suite or a missing key leaves it skipped.
+      - name: ak-tree-pass ${{ steps.tree-key.outputs.value }}
+        id: tree-pass
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+          && steps.test.outcome == 'success' && steps.tree-key.outputs.value != ''
+        run: "true"
+      # Again after the suite: `origin/published` may have moved while it ran.
+      - run: bun run build
+      - name: Refuse a bundle change without a version bump, after the suite
         run: tools/publish/version-gate.sh dist

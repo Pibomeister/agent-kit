@@ -54,6 +54,13 @@ pass_1:
       activation: every pass-1 review, without exception
       required: true
 
+    - role: code-review/generalist
+      tier: single-reviewer
+      activation: >-
+        The review depth is `single`. The seat does not sit at `reduced` or `full`, where the
+        seats whose axes it holds sit in its place.
+      required: true
+
     - role: code-review/project-standards
       tier: standards-gate
       activation: >-
@@ -170,10 +177,10 @@ pass_1:
       red: full
     baseline:
       single: >-
-        One reviewer seat that holds the five review points of the owner's ask: the patterns and
-        conventions of the surrounding code, the project's rules cited rule by rule, likely bugs,
-        reuse of an existing helper where the change adds a new one, and correctness against the
-        acceptance criteria.
+        One reviewer seat, `code-review/generalist`, that holds the five review points of the
+        owner's ask: the patterns and conventions of the surrounding code, the project's rules
+        cited rule by rule, likely bugs, reuse of an existing helper where the change adds a new
+        one, and correctness against the acceptance criteria.
       reduced: >-
         The lean panel as `pass_1.proportionality.lean_panel.seats` defines it. The class selects
         it. The size guidance does not.
@@ -477,7 +484,7 @@ delta:
       full scope.
     only_p3_open_at_cap: >-
       The decision recommends merge, with each open P3 listed as a follow-up rather than
-      blocking.
+      blocking. It parks with `captain-hold` and a human merges.
     same_theme_reopened: >-
       When two consecutive cycles reopen the same finding theme, the decision is a design
       decision naming the theme, not another fix cycle.

@@ -78,12 +78,12 @@ again from the actual diff; that merge-stage record selects the review depth
 ([ADR-0017](docs/decisions/0017-review-depth-follows-delegation-class.md)). The command also carries `ak learn`, the opt-in learning runtime
 ([`adapters/claude-code/CONTRACT.md`](adapters/claude-code/CONTRACT.md) §7). The `published` branch
 is created by `.github/workflows/publish-bundle.yml` after a green run for a merged commit. Publication
-requires the release tag `v<version>` at the merged commit on `main`. The run for the push to `main`
-creates a missing tag at the merged commit before it publishes, and refuses when the tag already
-exists at another commit. Pushing that tag by hand runs the workflow at the tagged commit, which it
+requires the release tag `v<version>` at the merged commit on `main`. A merge's publish-bundle run
+starts when the push-to-`main` `ci` run completes, creates a missing tag at the merged commit before it
+publishes, and refuses when the tag already exists at another commit. Pushing that tag by hand runs the workflow at the tagged commit, which it
 builds and publishes once it confirms the commit is on `main`. To retry, dispatch the workflow with
 the tag as its ref; a dispatch at the tip of `main` refuses once `main` has moved past the tagged
-commit. On the first merge, wait for the push-to-main run of publish-bundle to complete, then use
+commit. On the first merge, wait for the publish-bundle run that follows the push-to-main `ci` run, then use
 the commands above. Later bundle changes require a new matching version in `catalog.yaml` and
 `package.json`;
 `tools/publish/version-gate.sh` refuses changed bundles at the old version, in pull-request CI and
@@ -274,7 +274,21 @@ owner-only roster and a launcher's answer. The record grants no authority.
 [ADR-0015](docs/decisions/0015-council-blind-veto.md) owns the rule and the outbound gate;
 [`adapters/runner-contract/CLI.md`](adapters/runner-contract/CLI.md) owns the runner's `--council-config`.
 
-**The convergence ledger is optional.** `ak review ledger add --ledger <ledger.jsonl> --event <file|->` appends what
+Supervisor-owned lifecycle verification checks can set `required_results` to a
+list of required outcome IDs. The command writes a JSON array to stdout with
+one `{ "id": "smoke", "status": "passed" }` entry per outcome. The runner keeps
+stdout as a report and checks the named outcomes alongside the exit status.
+See the [evidence readiness plan](docs/evidence-readiness-plan.md) for enforcement
+and reviewer package work.
+
+Export a local reviewer package with
+`ak lifecycle check --run <run-id> --reviewer-evidence <new-directory>`.
+The package includes an HTML report, Markdown summary, JSON evidence index,
+and native receipts and artifacts. The [runnable demo](docs/evidence-readiness-plan.md#local-reviewer-package)
+generates both an allowed and a refused ship decision.
+
+**Every review keeps a convergence ledger.** super-review runs the loop in
+[`skills/super-review/references/convergence.md`](skills/super-review/references/convergence.md). `ak review ledger add --ledger <ledger.jsonl> --event <file|->` appends what
 seats, the author and a gate reported for one pull request, `ak review ledger show --ledger <ledger.jsonl>` prints the
 state the lines fold to, and `ak review decide --ledger <ledger.jsonl> --head <sha> --seats <n>` prints the verdict for
 one exact head: `approved`, `blocked` or `incomplete`, with one next action. `runReview` in `src/review/cli.ts` defines
@@ -352,7 +366,10 @@ bun run ak build          # validates, then writes dist/ for every host
 bun run ak attach <path>  # show which packs attach, and why
 bun run ak tracker check <project-dir>  # a project's tracker binding, and that its secret stays out of git
 bun run ak kb check <project-dir>       # a project's knowledgebase binding, and whether this machine can reach it
+bun run ak cleanup                      # dry-run leftovers this package created; delete only with --apply --receipt <path> from a human tty
 ```
+
+`ak cleanup` prints a plan of leftover temp dirs, gitignored `.work/` entries and git worktrees this package created. Dry-run is the default and writes nothing. `--apply --receipt <file>` deletes only from a human tty on stdin and stdout after a live re-check. It never removes live workers, unmerged work, unmarked Firstmate worktrees, Orca, herdr, tmux sessions or Chrome caches. A `/proc/<pid>/cwd` this user owns and cannot read makes liveness unsure for paths that do not match a readable cwd. Other users' pids that cannot be read are skipped. `lesson.capture` stays inside super-ship. Cleanup runs after that capture, not instead of it.
 
 `bun run test` runs every test file once. The ordinary lane uses four parallel workers
 when the one-minute load average per CPU is below 2, two workers from 2 up to 4, and one
@@ -367,6 +384,16 @@ must print a path or a hash exits 0 with empty output. A silent success, such as
 deleting or setting a symbolic ref, is left as it is. Both lanes finish even if an earlier file fails;
 the command then returns failure. CI uses `bun run test`; the no-mistakes gate does not run the
 suite (`.no-mistakes.yaml` says why).
+
+Every `ci.yml` run, pull request or push to `main`, runs the suite. `publish-bundle` skips its own
+run only when the push-to-`main` `ci.yml` run that started it ran the full suite on this exact tree,
+on its first attempt, and recorded that. Pull-request runs never count. `tools/ci/tree-pass.ts`
+reads the run's own job record and states its conditions: a fork's run of the commit, any failed,
+cancelled or re-run `ci.yml` run of it, and any lookup error run the suite. A tag push and a dispatch
+always run it, and so does a merge that changes `.github/` or `tools/ci/`, as judged by the copy of
+that check in the commit being published. Whoever can change `main` could make `publish-bundle`
+skip without a real pass, through `main`'s `ci.yml` writing a false record or through
+`tools/ci/tree-pass.ts` itself, and could equally change `publish-bundle` itself.
 
 The runner gives both lanes a private `TMPDIR` and removes it at exit. Shared fixture
 helpers use a separate process directory; [`tests/helpers/process-tmp.ts`](tests/helpers/process-tmp.ts)

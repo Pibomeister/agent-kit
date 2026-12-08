@@ -315,6 +315,10 @@ const BLOCK_PINS: BlockPin[] = [
 const OVERLAY_COPIES: Array<{ src: string; dest: string }> = [
   { src: "NOTICE", dest: ".cursor/licenses/NOTICE" },
   {
+    src: "adapters/claude-code/CONTRACT.md",
+    dest: ".cursor/adapters/claude-code/CONTRACT.md",
+  },
+  {
     src: "roles/doc-review/comprehension/ROLE.md",
     dest: ".cursor/roles/doc-review/comprehension/ROLE.md",
   },

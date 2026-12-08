@@ -30,7 +30,7 @@ import Ajv2020, { type ValidateFunction } from "ajv/dist/2020.js";
 
 import { CLASS_RANK, readMergeRecord, scoreDelegationRun } from "../delegation.ts";
 import { decide, fold } from "./converge.ts";
-import { readDelta, readHead, resolveCommit } from "./delta.ts";
+import { comparisonPin, isAncestor, mergeBase, readDelta, readHead, resolveCommit } from "./delta.ts";
 import {
   addEvents,
   appendLedger,
@@ -42,7 +42,13 @@ import {
   type LedgerFile,
 } from "./ledger.ts";
 import { scopeOutcome, scopeTriggers, type ScopeFacts } from "./scope.ts";
-import { DEFAULT_POLICY, type ConvergencePolicy } from "./types.ts";
+import {
+  DEFAULT_POLICY,
+  SCOPE_TRIGGERS,
+  type ConvergencePolicy,
+  type LedgerEvent,
+  type ScopeTrigger,
+} from "./types.ts";
 
 export interface ReviewIo {
   out: (line: string) => void;
@@ -52,7 +58,7 @@ export interface ReviewIo {
 }
 
 const USAGE = [
-  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--out <record.json>]",
+  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--base <rev>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--out <record.json>]",
   "       ak review ledger show --ledger <ledger.jsonl> [--out <record.json>]",
   "       ak review scope --ledger <ledger.jsonl> --base <rev> --head <rev> [--repo <dir>] [--previous <scope.json>] [--record <merge-record.json>] [--ticket <file>] [--project <file>] [--intent <file>] [--criteria <file>] [--out <record.json>]",
   "       ak review decide --ledger <ledger.jsonl> --head <sha> --seats <n> [--missing-evidence <item>]... [--integrity-failure <reason>]... [--out <record.json>]",
@@ -65,7 +71,7 @@ const NOTE = "This record grants no authority. It approves no checkpoint, ticket
 const REPEATED = new Set(["--missing-evidence", "--integrity-failure"]);
 
 const FLAGS = {
-  add: ["--ledger", "--event", "--repo", "--previous", "--snapshot", "--max-rounds", "--out"],
+  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--out"],
   show: ["--ledger", "--out"],
   scope: [
     "--ledger",
@@ -147,6 +153,7 @@ function maxRounds(flags: Flags, policy: ConvergencePolicy): number | undefined 
 }
 
 const COMMIT = { type: "string", pattern: "^[0-9a-f]{40}([0-9a-f]{24})?$" };
+const DIGEST = { type: ["string", "null"], pattern: "^sha256:[0-9a-f]{64}$" };
 
 interface CarryScope {
   schema: "review-scope";
@@ -158,8 +165,22 @@ interface CarryScope {
   event: { kind: "carry"; head: string };
 }
 
+interface NewScopeRecord {
+  schema: "review-scope";
+  outcome: "new-scope";
+  head: string;
+  base: string;
+  class: keyof typeof CLASS_RANK | null;
+  intent: string | null;
+  criteria: string | null;
+  review_surface_changed: boolean | null;
+  previous: { head: string };
+  event: { kind: "scope-open"; trigger: ScopeTrigger; head: string };
+}
+
 let scopeRecordValidator: ValidateFunction<{ schema: "review-scope" }> | null = null;
 let carryValidator: ValidateFunction<CarryScope> | null = null;
+let newScopeValidator: ValidateFunction<NewScopeRecord> | null = null;
 
 function validateScopeRecord(): ValidateFunction<{ schema: "review-scope" }> {
   scopeRecordValidator ??= new Ajv2020({ strict: false }).compile<{ schema: "review-scope" }>({
@@ -191,14 +212,169 @@ function validateCarryScope(): ValidateFunction<CarryScope> {
   return carryValidator;
 }
 
+function validateNewScope(): ValidateFunction<NewScopeRecord> {
+  newScopeValidator ??= new Ajv2020({ strict: false }).compile<NewScopeRecord>({
+    type: "object",
+    required: [
+      "schema",
+      "outcome",
+      "head",
+      "base",
+      "class",
+      "intent",
+      "criteria",
+      "review_surface_changed",
+      "previous",
+      "event",
+    ],
+    properties: {
+      schema: { const: "review-scope" },
+      outcome: { const: "new-scope" },
+      head: COMMIT,
+      base: COMMIT,
+      class: { enum: [...Object.keys(CLASS_RANK), null] },
+      intent: DIGEST,
+      criteria: DIGEST,
+      review_surface_changed: { type: ["boolean", "null"] },
+      previous: { type: "object", required: ["head"], properties: { head: COMMIT } },
+      event: {
+        type: "object",
+        required: ["kind", "trigger", "head"],
+        properties: {
+          kind: { const: "scope-open" },
+          trigger: { enum: [...SCOPE_TRIGGERS] },
+          head: COMMIT,
+        },
+      },
+    },
+  });
+  return newScopeValidator;
+}
+
+function refuseUntrustedBase(
+  repo: string,
+  claimed: string,
+  pin: string,
+  covered: string,
+  kind: "scope-open" | "carry",
+): void {
+  const resolved = resolveCommit(
+    repo,
+    claimed,
+    kind === "scope-open" ? "the scope record's comparison base" : "the carry record's comparison base",
+  );
+  if (resolved === covered || mergeBase(repo, resolved, covered) !== pin) {
+    throw new Error(
+      kind === "scope-open"
+        ? "a scope-open line needs a scope record whose base is the last reviewed comparison base"
+        : "a carry line needs a scope record whose base is the last reviewed comparison base",
+    );
+  }
+}
+
+/**
+ * Covered heads and the first reviewed head of the current scope, read from
+ * ledger lines. Round-close has no head: it takes the open round's. Import
+ * rounds are not a review. A later scope-open starts a new current scope.
+ */
+function reviewedHeads(events: readonly LedgerEvent[]) {
+  const covered: string[] = [];
+  let first: string | null = null;
+  let open: { head: string; imported: boolean } | null = null;
+  for (const event of events) {
+    if (event.kind === "scope-open") {
+      first = null;
+      open = null;
+    } else if (event.kind === "round-open") {
+      open = { head: event.head, imported: event.mode === "import" };
+    } else if (event.kind === "round-close" && open !== null && !open.imported) {
+      covered.push(open.head);
+      first ??= open.head;
+      open = null;
+    } else if (event.kind === "carry") {
+      covered.push(event.head);
+    }
+  }
+  return { first, covered };
+}
+
+/**
+ * The pin `--base` or the trunk fallback computed. It is the PR base only
+ * when it is a strict ancestor of the first reviewed head of the current
+ * scope and is not a commit the ledger already covers. `--previous.base`
+ * matching the pin is not that proof.
+ */
+function refuseUnprovenPin(
+  repo: string,
+  pin: string,
+  events: readonly LedgerEvent[],
+  kind: "scope-open" | "carry",
+): void {
+  const { first, covered } = reviewedHeads(events);
+  const lineage = first !== null && pin !== first && isAncestor(repo, pin, first);
+  const already = covered.some((head) => isAncestor(repo, head, pin));
+  if (!lineage || already) {
+    throw new Error(
+      kind === "scope-open"
+        ? "a scope-open line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers"
+        : "a carry line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers",
+    );
+  }
+}
+
 /** A carry line is admitted only from a scope record whose delta is empty against the last reviewed head. */
-function carryFromScope(record: CarryScope, covered: string | null, repo: string): InputItem {
+function carryFromScope(
+  record: CarryScope,
+  covered: string,
+  baseline: ScopeBaseline,
+  repo: string,
+  events: readonly LedgerEvent[],
+  prBase?: string,
+): InputItem {
   if (record.event.head !== record.head) throw new Error("a carry line needs a scope record of the carried head");
   if (record.previous.head !== covered)
     throw new Error("a carry line needs a scope record whose previous.head is the last reviewed head");
+  const pin = comparisonPin(repo, covered, prBase);
+  refuseUnprovenPin(repo, pin, events, "carry");
+  refuseUntrustedBase(repo, baseline.base, pin, covered, "carry");
+  refuseUntrustedBase(repo, record.base, pin, covered, "carry");
   const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
   if (!reading.delta.empty) throw new Error("a carry line needs a scope record whose delta is empty against that head");
   const item = { kind: "carry", head: record.event.head };
+  return item;
+}
+
+/** A scope-open line is admitted only when git, not the record's facts, proves a trigger. */
+function scopeOpenFromScope(
+  record: NewScopeRecord,
+  covered: string,
+  scope: number,
+  baseline: ScopeBaseline,
+  repo: string,
+  events: readonly LedgerEvent[],
+  prBase?: string,
+): InputItem {
+  if (record.event.head !== record.head) throw new Error("a scope-open line needs a scope record of the opened head");
+  if (record.previous.head !== covered)
+    throw new Error("a scope-open line needs a scope record whose previous.head is the last reviewed head");
+  const pin = comparisonPin(repo, covered, prBase);
+  refuseUnprovenPin(repo, pin, events, "scope-open");
+  refuseUntrustedBase(repo, baseline.base, pin, covered, "scope-open");
+  refuseUntrustedBase(repo, record.base, pin, covered, "scope-open");
+  const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
+  const facts: ScopeFacts = {
+    delta: reading.delta,
+    class_rose: null,
+    surface_changed: null,
+    intent: { before: null, now: null },
+    criteria: { before: null, now: null },
+  };
+  const triggers = scopeTriggers(facts, DEFAULT_POLICY);
+  const outcome = scopeOutcome({ scope, reviewed: true }, triggers, reading.delta, DEFAULT_POLICY);
+  const trigger = triggers.fired[0];
+  if (outcome !== "new-scope" || trigger === undefined || record.event.trigger !== trigger)
+    throw new Error("a scope-open line needs a scope record from ak review scope whose triggers opened a new scope");
+  const item = { kind: "scope-open", trigger, head: record.event.head };
   return item;
 }
 
@@ -216,19 +392,42 @@ function add(flags: Flags, io: ReviewIo): number {
   const parsed: unknown = JSON.parse(text);
   const asScope = validateScopeRecord();
   const asCarry = validateCarryScope();
+  const asOpened = validateNewScope();
   let items: InputItem[];
   if (asScope(parsed)) {
-    if (!asCarry(parsed)) throw new Error("a carry line needs a scope record whose outcome is carry");
-    const covered = fold(before.events, DEFAULT_POLICY).covered_head;
+    const state = fold(before.events, DEFAULT_POLICY);
+    const covered = state.covered_head;
     const previousPath = flags.one.get("--previous");
-    if (previousPath === undefined || covered === null)
-      throw new UsageError("--previous is required: a carry line needs the last reviewed scope record");
-    readBaseline(previousPath, covered);
-    items = [carryFromScope(parsed, covered, repo)];
+    const prBase = flags.one.get("--base");
+    if (asCarry(parsed)) {
+      if (previousPath === undefined || covered === null)
+        throw new UsageError("--previous is required: a carry line needs the last reviewed scope record");
+      items = [carryFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase)];
+    } else if (asOpened(parsed)) {
+      if (previousPath === undefined || covered === null)
+        throw new UsageError("--previous is required: a scope-open line needs the last reviewed scope record");
+      items = [
+        scopeOpenFromScope(
+          parsed,
+          covered,
+          state.scope,
+          readBaseline(previousPath, covered),
+          repo,
+          before.events,
+          prBase,
+        ),
+      ];
+    } else if ("outcome" in parsed && parsed.outcome === "new-scope") {
+      throw new Error("a scope-open line needs a scope record from ak review scope");
+    } else {
+      throw new Error("a carry line needs a scope record whose outcome is carry");
+    }
   } else {
     items = parseInput(text);
     if (items.some((item) => item.kind === "carry"))
       throw new Error("a carry line needs a scope record whose outcome is carry");
+    if (items.some((item) => item.kind === "scope-open"))
+      throw new Error("a scope-open line needs a scope record from ak review scope");
   }
   const result = addEvents(before.events, items, options);
   appendLedger(path, result.appended, before.unterminated);
@@ -314,8 +513,6 @@ interface ScopeBaseline {
   criteria: string | null;
   review_surface_changed: boolean | null;
 }
-
-const DIGEST = { type: ["string", "null"], pattern: "^sha256:[0-9a-f]{64}$" };
 
 let baselineValidator: ValidateFunction<ScopeBaseline> | null = null;
 

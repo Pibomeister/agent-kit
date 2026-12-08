@@ -72,6 +72,7 @@ import { hasBlockingSkips, hasErrors } from "../src/validation/types.ts";
 import { expectError } from "./helpers/issues.ts";
 import { parseJson, type JsonValue } from "./helpers/json.ts";
 import { EMPTY_ADAPTATIONS, EMPTY_LOCK, makeTree } from "./helpers/tree.ts";
+import { BUILD_RECORD, HOSTS } from "../src/firstmate/constants.ts";
 
 const HEAD = (name: string) => `---\nname: ${name}\ndescription: Use when asked.\n---\n`;
 
@@ -4080,6 +4081,8 @@ const SHEBANG = "#!/usr/bin/env bun\n";
 function withMaintenance() {
   return ctxFor({
     "src/maintenance/cli.ts": 'import { parse } from "yaml";\nconsole.log(parse("a: 1"));\n',
+    // What bin/ak reads at run time; a bundle that ships bin/ak without it fails the build.
+    "policies/invocation.yaml": "schema_version: 1\n",
     "node_modules/yaml/package.json": '{"name":"yaml","main":"index.js"}\n',
     "node_modules/yaml/index.js": "module.exports = { parse: (s) => s };\n",
   });
@@ -4267,4 +4270,8 @@ describe("semantic lint Stop hook in the plugin bundles", () => {
     });
     expect(JSON.parse(hook(["--host", "codex"]).stdout)).toEqual({});
   }, 60_000);
+});
+
+test("bin/ak reads each Firstmate host's build record where the packager writes it", () => {
+  for (const host of HOSTS) expect(`${host}:${BUILD_RECORD[host]}`).toBe(`${host}:${BUILD_RECORD_FILE[host]}`);
 });

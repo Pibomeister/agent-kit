@@ -64,10 +64,19 @@ import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
+import { exportProtectedRevision } from "./protected-export.ts";
+import { protectedActivationProblem, protectedCommand, protectedStateProblem } from "./protected-command.ts";
+import { structuredOutcome } from "../runner/structured-result.ts";
+import { writeReviewerEvidence, type ReviewerContext, type ReviewerEvidenceInput } from "./reviewer-evidence.ts";
+import { readLedger } from "../review/ledger.ts";
+import { fold } from "../review/converge.ts";
+import { DEFAULT_POLICY } from "../review/types.ts";
 import {
   gitEnv,
   isolatedGitArgv,
+  isolationArgs,
   lsTreeToStageZ,
+  rawIdenticalToHead,
   resolveTrustedGit,
   TRUSTED_GIT_PATH,
   unfilteredTrackedDirt,
@@ -239,7 +248,11 @@ export function unknownSelector(kind: string, input: string, candidates: readonl
  * and assume-unchanged bits are cleared on the index copy, and attr.tree is the empty tree so clean
  * and smudge filters do not run. Ship-preflight then compares worktree bytes to HEAD blobs: eol
  * conversion, ident expansion, a sparse-missing path and an executable-bit mismatch count as dirt.
- * A byte-clean checkout is core.autocrlf=false, no ident, and a full checkout. Snapshot diffs pass
+ * A byte-clean checkout is core.autocrlf=false, no ident, and a full checkout. The converse holds
+ * too: attributes that attr.tree does not cover ($GIT_DIR/info/attributes, core.attributesFile, or a
+ * git that predates attr.tree) can make the diff name a path whose bytes equal HEAD, such as a
+ * committed CRLF blob under an eol rule; such a path is settled on the index copy and diffed again
+ * (`settleByteIdenticalPaths`). Snapshot diffs pass
  * `--ignore-submodules=none --submodule=short` so `diff.ignoreSubmodules=all` cannot hide a gitlink
  * bump, a -dirty submodule, or an untracked nested repo. Gitlink worktrees are walked against nested
  * HEAD bytes; ignored untracked files inside a gitlink stay out of scope (ADV-006).
@@ -285,7 +298,9 @@ export function git(cwd: string, args: readonly string[], extra?: NodeJS.Process
       if (value !== undefined) env[key] = value;
     }
   }
-  const proc = spawnSync(pinned.binary, [...args], {
+  const owner = statSync(cwd, { throwIfNoEntry: false })?.uid;
+  const differentOwner = process.platform === "linux" && owner !== undefined && owner !== process.getuid?.();
+  const proc = spawnSync(pinned.binary, differentOwner ? [...isolationArgs(cwd), ...args] : [...args], {
     cwd,
     env,
     input,
@@ -475,7 +490,7 @@ function snapshotWithPinnedGit(
       const add = raw(["add", "--force", "--intent-to-add", "--", ...chunk]);
       if (add.code !== 0) return `cannot mark untracked files in ${project}: ${add.stderr}`;
     }
-    const diff = raw([
+    const diffArgs = [
       "diff",
       "--no-ext-diff",
       "--no-textconv",
@@ -483,14 +498,30 @@ function snapshotWithPinnedGit(
       "--ignore-submodules=none",
       "--submodule=short",
       head.text,
-    ]);
+    ];
+    let diff = raw(diffArgs);
     if (diff.code !== 0) return `cannot diff ${project} against ${head.text}: ${diff.stderr}`;
+    let settled = new Map<string, string>();
+    if (diff.stdout.length > 0) {
+      const marked = settleByteIdenticalPaths(project, workTree, raw, head.text);
+      if (!(marked instanceof Map)) return marked;
+      settled = marked;
+      if (settled.size > 0) {
+        diff = raw(diffArgs);
+        if (diff.code !== 0) return `cannot diff ${project} against ${head.text}: ${diff.stderr}`;
+      }
+    }
     let digest = createHash("sha256").update(diff.stdout).digest("hex");
     if (diff.stdout.length === 0) {
       const staged = raw(["ls-files", "-s", "-z"]);
       if (staged.code !== 0) return `cannot list tracked files in ${project}: ${staged.stderr}`;
       const hidden = unfilteredTrackedDirt(workTree, staged.stdout, nestedGitWalker());
       if (hidden !== undefined) digest = hidden.digest;
+    } else if (settled.size > 0) {
+      // A settled path edited after its byte check is hidden from the second diff; its bytes count here.
+      const rows = new TextEncoder().encode([...settled.values()].map((row) => `${row}\0`).join(""));
+      const moved = unfilteredTrackedDirt(workTree, rows);
+      if (moved !== undefined) digest = createHash("sha256").update(diff.stdout).update(moved.digest).digest("hex");
     }
 
     const remote = git(workTree, isolate(["config", "--get", "remote.origin.url"]), env);
@@ -502,6 +533,46 @@ function snapshotWithPinnedGit(
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * Marks assume-unchanged, on the snapshot's index copy, each path the diff names whose index entry
+ * equals HEAD and whose worktree bytes equal that blob (`rawIdenticalToHead`), and returns those
+ * rows. Git named it only because an eol, ident or filter attribute outside `attr.tree` cleaned the
+ * bytes first, so the shipped revision carries exactly what the worktree holds. The caller diffs
+ * again; an empty second diff still walks every tracked file's raw bytes, so the mark hides nothing
+ * from a clean verdict.
+ */
+function settleByteIdenticalPaths(
+  project: string,
+  workTree: string,
+  raw: (args: readonly string[]) => GitResult,
+  revision: string,
+): Map<string, string> | string {
+  const named = raw([
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-ext-diff",
+    "--ignore-submodules=none",
+    "--submodule=short",
+    revision,
+  ]);
+  if (named.code !== 0) return `cannot diff ${project} against ${revision}: ${named.stderr}`;
+  const paths = new Set(nulPaths(named.stdout));
+  if (paths.size === 0) return new Map();
+  const tree = raw(["ls-tree", "-r", "-z", revision]);
+  if (tree.code !== 0) return `cannot list the files of ${revision} in ${project}: ${tree.stderr}`;
+  const staged = raw(["ls-files", "-s", "-z"]);
+  if (staged.code !== 0) return `cannot list tracked files in ${project}: ${staged.stderr}`;
+  const settled = rawIdenticalToHead(workTree, staged.stdout, lsTreeToStageZ(tree.stdout), paths);
+  const marked = [...settled.keys()];
+  for (let i = 0; i < marked.length; i += 200) {
+    const chunk = marked.slice(i, i + 200);
+    const set = raw(["update-index", "--assume-unchanged", "--", ...chunk]);
+    if (set.code !== 0) return `cannot settle byte-identical paths in ${project}: ${set.stderr}`;
+  }
+  return settled;
 }
 
 /** A path that may appear in a ship-preflight refusal: relative, no parent segments. */
@@ -535,13 +606,17 @@ function shipDirtReason(project: string): string {
       isolate(["diff", "--name-only", "-z", "--ignore-submodules=none", "--submodule=short", "HEAD"]),
       env,
     );
-    const firstDiff =
-      named.code === 0
-        ? nulPaths(named.stdout)
-            .map(shipDirtPath)
-            .find((path) => path !== undefined)
-        : undefined;
     const tree = git(workTree, isolate(["ls-tree", "-r", "-z", "HEAD"]), env);
+    const staged = git(workTree, isolate(["ls-files", "-s", "-z"]), env);
+    const namedPaths = named.code === 0 ? nulPaths(named.stdout) : [];
+    const identical =
+      tree.code === 0 && staged.code === 0
+        ? rawIdenticalToHead(workTree, staged.stdout, lsTreeToStageZ(tree.stdout), new Set(namedPaths))
+        : new Map<string, string>();
+    const firstDiff = namedPaths
+      .filter((path) => !identical.has(path))
+      .map(shipDirtPath)
+      .find((path) => path !== undefined);
     const vsHead =
       tree.code === 0 ? unfilteredTrackedDirt(workTree, lsTreeToStageZ(tree.stdout), nestedGitWalker()) : undefined;
     const at = firstUntracked ?? firstDiff ?? shipDirtPath(vsHead?.path) ?? "the working tree";
@@ -576,14 +651,22 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 const BUNDLED_ADAPTER_IDS: readonly string[] = [];
 const GATE_ENTRY = false;
 
-/** The ids a gate record's host may carry: the directories under `adapters/`, which `ak build` writes into the bundled copy. */
+/**
+ * The ids a gate record's host may carry: the directories under `adapters/`, which `ak build` writes
+ * into each bundled copy. An unreadable or empty list throws: read as "no host is known" it would
+ * silently drop every record that names an implementer.
+ */
 export function adapterIds(): readonly string[] {
   if (BUNDLED_ADAPTER_IDS.length > 0) return BUNDLED_ADAPTER_IDS;
   const at = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "adapters");
-  if (!existsSync(at)) return [];
-  return readdirSync(at, { withFileTypes: true })
-    .flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
-    .toSorted();
+  const ids = existsSync(at)
+    ? readdirSync(at, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
+    : [];
+  if (ids.length === 0)
+    throw new Error(
+      `cannot read the adapter list: no adapter directory at ${at}, so a record that names an implementer cannot be judged`,
+    );
+  return ids.toSorted();
 }
 
 /** What super-ship checks before it starts: every phase before it. */
@@ -625,6 +708,7 @@ export interface GateRecord {
 }
 
 export interface CommandEntry {
+  isolation?: "protected-bubblewrap";
   argv: string[];
   exit_status: number;
   /** The captured output's sha256, stored under that digest in the run's store. */
@@ -673,7 +757,7 @@ export interface RunSupervisor {
 
 const isGate = (g: string): g is Gate => (GATES as readonly string[]).includes(g);
 const isPhaseGate = (g: string): g is (typeof PHASE_GATES)[number] => PHASE_GATES.some((phase) => phase === g);
-const isSnapshot = (s: Snapshot | string): s is Snapshot => Object(s) === s;
+export const isSnapshot = (s: Snapshot | string): s is Snapshot => Object(s) === s;
 const short = (s: Snapshot) => `${s.revision.slice(0, 12)}/${s.diff_hash.replace(/^sha256:/, "").slice(0, 12)}`;
 const same = (a: Snapshot, b: Snapshot) => a.revision === b.revision && a.diff_hash === b.diff_hash;
 
@@ -769,7 +853,7 @@ function readObject(path: string): Record<string, unknown> | undefined {
   }
 }
 
-function readRunRecord(dir: string, run: string): RunRecord | undefined {
+export function readRunRecord(dir: string, run: string): RunRecord | undefined {
   const value = readObject(runRecordPath(dir, run));
   if (
     value === undefined ||
@@ -931,7 +1015,7 @@ function validatedBoundParent(run: RunRecord | undefined, evidenceDir: string, p
   return classifyFromParent(run, run, parent, creationTicketForRun(evidenceDir, run)).kind === "bound";
 }
 
-function runnerOwnedEvidence(evidenceDir: string): boolean {
+export function runnerOwnedEvidence(evidenceDir: string): boolean {
   const stateDir = dirname(evidenceDir);
   if (!existsSync(stateDir)) return false;
   for (const name of readdirSync(stateDir)) {
@@ -940,6 +1024,23 @@ function runnerOwnedEvidence(evidenceDir: string): boolean {
     if (raw !== undefined && nonempty(raw.id) && nonempty(raw.charter_path)) return true;
   }
   return false;
+}
+
+/** Protect every command sharing a store enrolled for structured evidence. */
+export function isolatedEvidenceStore(evidenceDir: string): boolean {
+  const state = dirname(evidenceDir);
+  if (!existsSync(state)) return false;
+  return readdirSync(state).some((name) => {
+    if (!name.endsWith(".json")) return false;
+    const raw = readObject(join(state, name));
+    if (raw === undefined || !nonempty(raw.charter_path)) return false;
+    const binding = parseBehaviorBinding(asJsonObject(raw.behavior) ? raw.behavior : undefined);
+    return (
+      binding !== undefined &&
+      binding.mode !== "off" &&
+      binding.required_checks.some((check) => check.structured_command !== undefined)
+    );
+  });
 }
 
 function registeredFirstmateBinding(
@@ -1056,6 +1157,18 @@ function classifyOpenedRun(
 function policyShadowRetain(run: RunRecord, evidenceDir: string, project?: string): boolean {
   const classified = classifyOpenedRun(run, undefined, evidenceDir, project);
   return classified.kind === "bound" && classified.binding.mode === "shadow";
+}
+
+export function openedBehaviorBinding(run: RunRecord, dir: string, project: string): BehaviorBinding | undefined {
+  const classified = classifyOpenedRun(run, creationTicketForRun(dir, run), dir, project);
+  return classified.kind === "bound" ? classified.binding : undefined;
+}
+
+export function hasProtectedBehaviorSource(run: RunRecord, dir: string, project: string): boolean {
+  return (
+    loadRunnerBinding(join(dirname(dir), `${run.run_id}.json`), run.run_id, project) !== undefined ||
+    validatedBoundParent(run, dir, project)
+  );
 }
 
 export interface OpenArgs {
@@ -1279,6 +1392,7 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
   };
   if (a.policy !== undefined) run.policy = a.policy;
   if (a.supervisor !== undefined) run.supervisor = a.supervisor;
+  const parent = bound === undefined ? undefined : loadProtectedParentRun(bound.binding_run_id, a.dir, a.project);
   const boundPolicy = bindBehaviorPolicy({
     runId,
     ticket: ticketDoc,
@@ -1288,18 +1402,26 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
     lookup,
     callerProjectHash: callerHash,
     capturedAt: openedAt,
+    defaultStructured: parent?.mode === "on",
   });
   if (!boundPolicy.ok) return { ok: false, reason: boundPolicy.reason };
-  const parent = bound === undefined ? undefined : loadProtectedParentRun(bound.binding_run_id, a.dir, a.project);
-  if (
-    (boundPolicy.binding.mode === "on" && boundPolicy.binding.required_checks.length > 0) ||
-    (parent !== undefined && parent.mode === "on" && parent.required_checks.length > 0)
-  )
+  const monitored = boundPolicy.binding.required_checks.length > 0 || (parent?.required_checks.length ?? 0) > 0;
+  const protectedChild =
+    parent !== undefined &&
+    parent.ticket_hash === ticketHash &&
+    parent.required_checks.every((check) => check.structured_command !== undefined) &&
+    canonicalJson(parent.required_checks) === canonicalJson(boundPolicy.binding.required_checks) &&
+    parent.mode === boundPolicy.binding.mode;
+  if (monitored && !protectedChild)
     return {
       ok: false,
       reason:
         "lifecycle open cannot start enabled mandatory behavior checks; only the protected runner can freeze them",
     };
+  if (protectedChild && monitored) {
+    const unavailable = protectedActivationProblem(dirname(a.dir), a.project);
+    if (unavailable !== undefined) return { ok: false, reason: unavailable };
+  }
   run.behavior = parent === undefined ? boundPolicy.binding : rebindSnapshot(parent, runId);
   atomicJson(runRecordPath(a.dir, runId), run);
   storeArtifact(a.dir, runId, canonical);
@@ -1354,6 +1476,30 @@ export interface RecordArgs {
   now?: () => Date;
   /** Shadow-policy collection only. Ordinary receipts keep existing admission. */
   retainOnly?: boolean;
+  observationOnly?: boolean;
+}
+
+/** Use a supervisor-created tracked export so a worker cannot swap the sandbox mount source. */
+function runProtectedPhase(dir: string, project: string, snapshot: Snapshot, argv: readonly string[]) {
+  const state = dirname(dir);
+  const problem = protectedStateProblem(state, project);
+  if (problem !== undefined) throw new Error(problem);
+  if (snapshot.diff_hash !== EMPTY_DIFF) throw new Error("protected phase commands require a clean committed tree");
+  const tree = exportProtectedRevision(state, project, snapshot.revision);
+  try {
+    rmSync(join(tree, ".git"), { recursive: true, force: true });
+    const command = protectedCommand(state, project, tree, argv);
+    const [program, ...rest] = command.argv;
+    if (program === undefined) throw new Error("missing protected phase command");
+    return spawnSync(program, rest, {
+      cwd: command.cwd,
+      env: command.env,
+      timeout: 30 * 60 * 1000,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } finally {
+    rmSync(dirname(tree), { recursive: true, force: true });
+  }
 }
 
 /** Runs an evidence command in the project and returns its entry, or why the tree it ran in moved. */
@@ -1366,7 +1512,15 @@ function runEvidence(
   const [program, ...rest] = argv;
   if (program === undefined) return { reason: "the evidence command after `--` is empty" };
   const started = now().toISOString();
-  const r = spawnSync(program, rest, { cwd: a.project, maxBuffer: 64 * 1024 * 1024 });
+  const isolated = isolatedEvidenceStore(a.dir);
+  let r;
+  try {
+    r = isolated
+      ? runProtectedPhase(a.dir, a.project, snapshot, argv)
+      : spawnSync(program, rest, { cwd: a.project, maxBuffer: 64 * 1024 * 1024 });
+  } catch (cause) {
+    return { reason: cause instanceof Error ? cause.message : String(cause) };
+  }
   const finished = now().toISOString();
   const output = Buffer.concat([r.stdout ?? Buffer.alloc(0), r.stderr ?? Buffer.alloc(0)]);
   const after = takeSnapshot(a.project);
@@ -1377,6 +1531,7 @@ function runEvidence(
   return {
     entry: {
       argv: [...argv],
+      isolation: isolated ? "protected-bubblewrap" : undefined,
       exit_status: r.status ?? 127,
       output: storeArtifact(a.dir, a.run, output),
       started_at: started,
@@ -1486,13 +1641,14 @@ export function recordGate(
     const shadowArtifact =
       shadowMark !== undefined && shadowMark.mode === "shadow" && shadowMark.gate_eligible === false;
     const retainOnly =
-      a.retainOnly === true &&
+      (a.retainOnly === true || a.observationOnly === true) &&
       openedRun !== undefined &&
       policyShadowRetain(openedRun, a.dir, a.project) &&
-      shadowArtifact;
+      (shadowArtifact || a.observationOnly === true);
     if (retainOnly) {
       retained.push({ id: receipt.id, schema: "verification", hash: storedHash });
-      skipped.push(`receipt ${receipt.id} is a shadow behavior artifact; retained and not gate evidence`);
+      if (a.observationOnly !== true)
+        skipped.push(`receipt ${receipt.id} is a shadow behavior artifact; retained and not gate evidence`);
       continue;
     }
     refs.push({ id: receipt.id, schema: "verification", hash: storedHash });
@@ -1509,12 +1665,16 @@ export function recordGate(
     ...(strengthenedVerify ? { evidence: refs } : {}),
   };
   if (a.verdict !== undefined) record.verdict = a.verdict;
-  if (retained.length > 0) record.retained = retained;
   // One file per gate and snapshot: re-recording the same state is idempotent, and a fix cycle adds a
   // record rather than replacing the one before it.
   const name = `${snapshot.revision}-${snapshot.diff_hash.replace(/^sha256:/, "").slice(0, 16)}.json`;
   const path = join(a.dir, safeRunId(a.run), a.gate, name);
   const previous = readObject(path) as Partial<GateRecord> | undefined;
+  const retainedRefs = [...(Array.isArray(previous?.retained) ? previous.retained : []), ...retained];
+  if (retainedRefs.length > 0)
+    record.retained = retainedRefs.filter(
+      (ref, index) => retainedRefs.findIndex((prior) => prior.id === ref.id && prior.hash === ref.hash) === index,
+    );
   if (previous !== undefined && previous.run_id !== a.run)
     return refuse(`${a.gate} at this snapshot was recorded for run ${String(previous.run_id)}, not ${a.run}`);
   const recordedClass = a.delegationClass ?? DELEGATION_CLASSES.find((known) => known === previous?.class);
@@ -1677,7 +1837,7 @@ export interface DecisionRecord {
   head: Snapshot;
   outcome: "allowed" | "refused" | "unavailable";
   reasons: DecisionReason[];
-  inputs: { phase: string[]; evidence: ArtifactRef[] };
+  inputs: { phase: string[]; evidence: ArtifactRef[]; admitted?: ArtifactRef[] };
   trust: "worker-attested" | "collector-attested";
   decided_at: string;
   /** Present when the run was opened under the unattended policy. */
@@ -1691,12 +1851,13 @@ export interface CheckResult {
   notes: string[];
   decision?: DecisionRecord;
   decisionPath?: string;
+  reviewerContext?: ReviewerContext;
 }
 
 const isAncestor = (project: string, older: string, newer: string): boolean =>
   older === newer || git(project, ["merge-base", "--is-ancestor", older, newer]).code === 0;
 
-const EMPTY_DIFF = `sha256:${createHash("sha256").digest("hex")}`;
+export const EMPTY_DIFF = `sha256:${createHash("sha256").digest("hex")}`;
 
 /** A git call that failed outright: a silent must-print exit, a spawn error or a git fatal, not an absent answer. */
 const gitFailed = (r: GitResult): boolean => r.code === -1 || r.code >= 128;
@@ -1814,6 +1975,8 @@ interface UnavailableEvidence {
   outcome: "unavailable";
   reasons: DecisionReason[];
   refs: ArtifactRef[];
+  admitted?: ArtifactRef[];
+  reviewerContext?: ReviewerContext;
 }
 
 function evidenceUnavailable(code: string, detail: string): UnavailableEvidence {
@@ -1824,11 +1987,118 @@ function evidenceUnavailable(code: string, detail: string): UnavailableEvidence 
   };
 }
 
+function runnerReceiptAttestation(a: CheckArgs, receipt: NonNullable<ReturnType<typeof object>>) {
+  const seat = object(receipt.verifier_seat);
+  const ref = object(seat?.attestation);
+  if (seat?.isolation !== "runner-attested" || !nonempty(ref?.hash) || !/^sha256:[a-f0-9]{64}$/.test(ref.hash))
+    return undefined;
+  const path = resolve(dirname(a.dir), "attestations", `${ref.hash.slice(7)}.json`);
+  const attestation = readOutsideRepo(a.project, path, "structured verification attestation");
+  if (!attestation.ok || sha256Digest(attestation.bytes) !== ref.hash) return undefined;
+  const observed = object(attestation.value);
+  if (
+    observed?.schema !== "runner-verifier-attestation" ||
+    observed.id !== ref.id ||
+    observed.run_id !== a.run ||
+    observed.receipt_id !== receipt.id ||
+    observed.verifier_seat !== seat.id ||
+    observed.implementer_seat !== seat.implementer_seat
+  )
+    return undefined;
+  return { observed, digest: ref.hash, bytes: attestation.bytes };
+}
+
+function structuredReceiptRefusal(
+  a: CheckArgs,
+  run: RunRecord,
+  binding: BehaviorBinding,
+  check: FrozenBehaviorCheck,
+  head: Snapshot,
+  receipt: NonNullable<ReturnType<typeof object>>,
+): string | undefined {
+  const definition = check.structured_command;
+  if (definition === undefined || receipt.kind !== "command") return "receipt is not a frozen structured command";
+  const attestation = runnerReceiptAttestation(a, receipt);
+  if (attestation === undefined) return "supervisor attestation is absent or does not match the receipt";
+  const { observed } = attestation;
+  const problem = protectedStateProblem(dirname(a.dir), a.project);
+  if (problem !== undefined) return problem;
+  const readback = observed.schema_version === 3 && observed.provenance === "supervisor-readback-bubblewrap-v3";
+  if (!readback || !hashHex(String(observed.oracle_hash)))
+    return "provenance lacks an isolated version-3 supervisor readback; replay the check";
+  const report = object(observed.structured_result);
+  if (receipt.status !== "passed")
+    return `candidate ${String(receipt.status)}: ${nonempty(report?.reason) ? report.reason : `process exit ${String(receipt.exit_status)}`}`;
+  if (
+    observed.check !== check.id ||
+    observed.output_digest !== receipt.output_digest ||
+    observed.exit_status !== 0 ||
+    observed.started_at !== object(receipt.command)?.started_at ||
+    observed.finished_at !== receipt.created_at ||
+    object(observed.environment)?.id !== object(receipt.environment)?.id ||
+    canonicalJson(observed.source_revision) !== canonicalJson(head) ||
+    canonicalJson(observed.argv) !== canonicalJson(definition.argv) ||
+    canonicalJson(object(receipt.command)?.argv) !== canonicalJson(definition.argv) ||
+    canonicalJson(receipt.supports) !== canonicalJson(check.supports) ||
+    observed.behavior_binding !== binding.binding_hash ||
+    observed.check_definition !== artifactHash(check) ||
+    observed.baseline !== run.base ||
+    report?.status !== "passed" ||
+    canonicalJson(report.required) !== canonicalJson(definition.required_results) ||
+    !nonempty(report.digest)
+  )
+    return "attestation does not match the frozen check, policy, head, or candidate receipt";
+  const resultPath = artifactPath(a.dir, a.run, report.digest);
+  if (resultPath === undefined || !existsSync(resultPath)) return "candidate verdict artifact is missing";
+  const bytes = readFileSync(resultPath);
+  if (
+    sha256Digest(bytes) !== report.digest ||
+    structuredOutcome(bytes, 0, definition.required_results).status !== "passed"
+  )
+    return "candidate verdict artifact is changed or does not pass";
+  const pair = definition.regression;
+  if (pair === undefined) return undefined;
+  const runtime = outsideRepo(a.project, definition.argv[0] ?? "", "regression runtime");
+  const baseline = object(observed.regression_baseline);
+  if (
+    !runtime.ok ||
+    baseline?.revision !== pair.baseline ||
+    pair.baseline === head.revision ||
+    !isAncestor(a.project, pair.baseline, head.revision) ||
+    (pair.baseline !== run.base && !isAncestor(a.project, pair.baseline, run.base))
+  )
+    return "baseline revision does not match the frozen ancestor of the run base";
+  if (baseline.exit_status !== 0) return `baseline process exited ${String(baseline.exit_status)}`;
+  const verdict = object(baseline.outcome);
+  if (verdict?.status !== "passed")
+    return `baseline ${String(verdict?.status)}: ${nonempty(verdict?.reason) ? verdict.reason : "expected reproduction was not established"}`;
+  if (!nonempty(baseline.report_digest) || !nonempty(baseline.output_digest)) return "baseline artifacts are missing";
+  const artifacts = Array.isArray(receipt.artifacts) ? receipt.artifacts.map(object) : [];
+  if (
+    !artifacts.some((item) => item?.path === "baseline-result.json" && item.digest === baseline.report_digest) ||
+    !artifacts.some((item) => item?.path === "baseline-output.log" && item.digest === baseline.output_digest)
+  )
+    return "baseline artifacts do not match the receipt";
+  const baselinePath = artifactPath(a.dir, a.run, baseline.report_digest);
+  if (baselinePath === undefined || !existsSync(baselinePath)) return "baseline verdict artifact is missing";
+  const baselineBytes = readFileSync(baselinePath);
+  return sha256Digest(baselineBytes) === baseline.report_digest &&
+    structuredOutcome(baselineBytes, 0, definition.required_results, pair.reproduction).status === "passed"
+    ? undefined
+    : "baseline verdict artifact is changed or does not establish the expected reproduction";
+}
+
 function evaluateEvidence(
   a: CheckArgs,
   head: Snapshot,
   notes: string[],
-): { outcome: DecisionRecord["outcome"]; reasons: DecisionReason[]; refs: ArtifactRef[] } {
+): {
+  outcome: DecisionRecord["outcome"];
+  reasons: DecisionReason[];
+  refs: ArtifactRef[];
+  admitted?: ArtifactRef[];
+  reviewerContext?: ReviewerContext;
+} {
   const run = readRunRecord(a.dir, a.run);
   if (run === undefined)
     return {
@@ -1845,11 +2115,23 @@ function evaluateEvidence(
     const code = classified.reason.includes("behavior snapshot is for run") ? "wrong-run" : "behavior-policy";
     return evidenceUnavailable(code, classified.reason);
   }
+  if (
+    classified.kind === "bound" &&
+    classified.binding.required_checks.some((check) => check.structured_command !== undefined) &&
+    !hasProtectedBehaviorSource(run, a.dir, a.project)
+  )
+    return evidenceUnavailable("behavior-policy", "structured obligations require a protected runner policy binding");
   const criterionRecords = (Array.isArray(ticket.acceptance_criteria) ? ticket.acceptance_criteria : []).flatMap(
     (value) => {
       const criterion = object(value);
       return criterion !== undefined && nonempty(criterion.id) && AC.test(criterion.id)
-        ? [{ id: criterion.id, surface: nonempty(criterion.surface) ? criterion.surface : "none" }]
+        ? [
+            {
+              id: criterion.id,
+              surface: nonempty(criterion.surface) ? criterion.surface : "none",
+              text: nonempty(criterion.text) ? criterion.text : "",
+            },
+          ]
         : [];
     },
   );
@@ -1917,6 +2199,12 @@ function evaluateEvidence(
         all.findIndex((candidate) => candidate.id === ref.id && candidate.hash === ref.hash) === index,
     );
   const reasons: DecisionReason[] = [];
+  const observations: NonNullable<ReviewerContext["observations"]> = [];
+  const observedChecks = new Set(
+    classified.kind === "bound" && classified.binding.mode === "shadow"
+      ? classified.binding.required_checks.map((check) => check.id)
+      : [],
+  );
   const passed = new Set<string>();
   const failed = new Set<string>();
   const validReceipts: {
@@ -2157,6 +2445,34 @@ function evaluateEvidence(
       }
     }
   }
+  const admitted = validReceipts
+    .values()
+    .filter(({ ref, receipt }) => !superseded.has(ref) && receipt.status === "passed")
+    .map(({ ref }) => ref)
+    .toArray();
+  if (classified.kind === "bound" && classified.binding.mode === "on") {
+    const binding = classified.binding;
+    const structuredChecks = binding.required_checks.filter((check) => check.structured_command !== undefined);
+    for (const check of structuredChecks) {
+      const attempts = validReceipts.filter(({ ref, receipt }) => !superseded.has(ref) && receipt.check === check.id);
+      const results = attempts.map(({ ref, receipt }) => ({
+        ref,
+        refusal: buildSeats.has(String(object(receipt.verifier_seat)?.implementer_seat))
+          ? structuredReceiptRefusal(a, run, binding, check, head, receipt)
+          : "receipt does not name the recorded implementer seat",
+      }));
+      for (const { ref, refusal } of results) {
+        if (refusal === undefined) continue;
+        const at = admitted.indexOf(ref);
+        if (at >= 0) admitted.splice(at, 1);
+      }
+      if (!results.some(({ refusal }) => refusal === undefined))
+        reasons.push({
+          code: "structured-obligation",
+          detail: `check ${check.id} (${check.supports.join(", ")}): ${results.map(({ ref, refusal }) => `${ref.id}: ${refusal}`).join("; ") || "no current verification receipt"}`,
+        });
+    }
+  }
   for (const criterion of criteria) {
     if (failed.has(criterion) && passed.has(criterion))
       reasons.push({
@@ -2184,7 +2500,61 @@ function evaluateEvidence(
     } else if (!passed.has(criterion))
       reasons.push({ code: "uncovered", detail: `${criterion} has no passed evidence at this head`, criterion });
   }
-  return { outcome: reasons.length === 0 ? "allowed" : "refused", reasons, refs };
+  const binding = classified.kind === "bound" ? classified.binding : undefined;
+  const observationRefs: ArtifactRef[] = [];
+  if (classified.kind === "bound" && classified.binding.mode === "shadow") {
+    const shadowBinding = classified.binding;
+    for (const ref of current.flatMap((record) => (Array.isArray(record.retained) ? record.retained : []))) {
+      const receipt = storedReceipt(a.dir, a.run, ref);
+      const check = shadowBinding.required_checks.find(({ id }) => id === receipt?.check);
+      if (receipt === undefined || check === undefined) continue;
+      if (!observedChecks.has(check.id)) continue;
+      observationRefs.push(ref);
+      observations.push({
+        check: check.id,
+        receipt: ref.id,
+        refusal: !boundTo(receipt, head)
+          ? "observation is for a different snapshot"
+          : structuredReceiptRefusal(a, run, shadowBinding, check, head, receipt),
+      });
+    }
+  }
+  for (const check of observedChecks)
+    if (!observations.some((attempt) => attempt.check === check))
+      observations.push({ check, refusal: "no current supervisor observation" });
+  const reviewerContext: ReviewerContext = {
+    observations,
+    criteria: criterionRecords.map(({ id, text }) => ({ id, text })),
+    ticket: run.ticket,
+    baseline: run.base,
+    policyBinding: binding?.binding_hash,
+    obligations: binding?.required_checks.flatMap((check) =>
+      check.structured_command === undefined
+        ? []
+        : [
+            {
+              id: check.id,
+              definition: artifactHash(check),
+              criteria: check.supports,
+              required_results: check.structured_command.required_results,
+              regression: check.structured_command.regression,
+            },
+          ],
+    ),
+    staleAttempts: readRecords(a.dir, a.run, "verify").flatMap((record) => {
+      if (same(head, record.snapshot) || (record.evidence?.length ?? 0) === 0) return [];
+      return [
+        { revision: record.snapshot.revision, diff_hash: record.snapshot.diff_hash, receipts: record.evidence ?? [] },
+      ];
+    }),
+  };
+  return {
+    outcome: reasons.length === 0 ? "allowed" : "refused",
+    reasons,
+    refs: [...refs, ...observationRefs],
+    admitted,
+    reviewerContext,
+  };
 }
 
 /** The record a gate is current through: one at the head, else for a gate judged once the latest on the branch line. */
@@ -2274,10 +2644,140 @@ function entryRefusals(a: CheckArgs, gate: Gate, record: GateRecord): string[] {
     const prior = latest.get(key);
     if (prior === undefined || prior.finished_at <= entry.finished_at) latest.set(key, entry);
   }
-  for (const entry of latest.values())
+  const protectedStore = isolatedEvidenceStore(a.dir);
+  for (const entry of latest.values()) {
+    if (protectedStore && entry.builtin === undefined && entry.isolation !== "protected-bubblewrap")
+      out.push(`refused: gate ${gate} has no isolated command provenance; replay it inside protected state`);
     if (entry.exit_status !== 0)
       out.push(`refused: gate ${gate} failed evidence: ${JSON.stringify(entry.argv)} exited ${entry.exit_status}`);
+  }
   return out;
+}
+
+function exportReviewerEvidence(
+  a: CheckArgs,
+  decision: DecisionRecord,
+  directory: string,
+  context: ReviewerContext = { criteria: [] },
+  ledgerPath?: string,
+  proofPath?: string,
+): void {
+  let reviewLedger: ReviewerEvidenceInput["reviewLedger"];
+  if (ledgerPath !== undefined) {
+    const placed = outsideRepo(a.project, ledgerPath, "review ledger");
+    if (!placed.ok) throw new Error(placed.reason);
+    const ledger = readLedger(placed.real);
+    const bytes = readFileSync(placed.real);
+    const state = fold(ledger.events, DEFAULT_POLICY);
+    if (ledger.torn > 0 || ledger.unterminated || sha256Digest(bytes) !== ledger.sha256 || state.problems.length > 0)
+      throw new Error("review ledger is incomplete, invalid or changed while being read");
+    if (state.open !== null || state.covered_head !== decision.head.revision || decision.head.diff_hash !== EMPTY_DIFF)
+      throw new Error("review ledger does not cover the exact clean candidate");
+    reviewLedger = {
+      sha256: ledger.sha256,
+      bytes,
+      closures: state.rows.flatMap((row) => {
+        const basis = row.closure_basis;
+        return basis?.head === decision.head.revision ? [{ finding: row.id, basis }] : [];
+      }),
+    };
+  }
+  let formalPilot: ReviewerEvidenceInput["formalPilot"];
+  if (proofPath !== undefined) {
+    const loaded = readOutsideRepo(a.project, proofPath, "formal pilot record");
+    if (!loaded.ok) throw new Error(loaded.reason);
+    const proof = object(loaded.value);
+    if (
+      proof?.schema !== "agent-kit-admission-model-pilot" ||
+      proof.schema_version !== 1 ||
+      proof.scope !== "bounded model only" ||
+      (proof.completed !== true && proof.completed !== false)
+    )
+      throw new Error("formal pilot record does not match the version 1 envelope");
+    const agreement = object(proof.implementation_replay)?.matches_model;
+    formalPilot = {
+      bytes: loaded.bytes,
+      completed: proof.completed,
+      implementationMatches: agreement === true || agreement === false ? agreement : undefined,
+    };
+  }
+  writeReviewerEvidence(directory, {
+    ...context,
+    decision,
+    reviewLedger,
+    formalPilot,
+    entrypoint: process.argv[1],
+    readArtifact: (hash) => {
+      const path = artifactPath(a.dir, a.run, hash);
+      if (path === undefined) return undefined;
+      try {
+        return readFileSync(path);
+      } catch {
+        return undefined;
+      }
+    },
+    describeReceipt: (ref) => {
+      const receipt = storedReceipt(a.dir, a.run, ref);
+      if (receipt === undefined || receipt.id !== ref.id || receipt.run_id !== decision.run_id) return undefined;
+      const source = object(receipt.source_revision);
+      const subject =
+        nonempty(source?.revision) && nonempty(source.diff_hash)
+          ? { revision: source.revision, diff_hash: source.diff_hash }
+          : undefined;
+      const artifacts = (Array.isArray(receipt.artifacts) ? receipt.artifacts : []).flatMap((entry) => {
+        const artifact = object(entry);
+        if (!nonempty(artifact?.digest)) return [];
+        return [
+          {
+            digest: artifact.digest,
+            kind:
+              artifact.path === "baseline-result.json"
+                ? "baseline-result"
+                : artifact.path === "baseline-output.log"
+                  ? "baseline-log"
+                  : artifact.path === "result.json"
+                    ? "result"
+                    : nonempty(artifact.kind)
+                      ? artifact.kind
+                      : "artifact",
+            extension: nonempty(artifact.path) ? /\.([a-z0-9]+)$/i.exec(artifact.path)?.[1]?.toLowerCase() : undefined,
+          },
+        ];
+      });
+      if (nonempty(receipt.output_digest) && !artifacts.some(({ digest }) => digest === receipt.output_digest))
+        artifacts.push({ kind: "log", digest: receipt.output_digest, extension: "log" });
+      const provenance = object(receipt.verifier_seat)?.isolation;
+      const disagreement = object(receipt.exit_disagreement)?.output_reports;
+      const exitStatus = receipt.exit_status;
+      const attestation = runnerReceiptAttestation(a, receipt);
+      const baseline = object(attestation?.observed.regression_baseline);
+      const baselineOutcome = object(baseline?.outcome);
+      return {
+        baseline:
+          nonempty(baseline?.revision) && nonempty(baselineOutcome?.status)
+            ? {
+                revision: baseline.revision,
+                status: baselineOutcome.status,
+                exit_status: Number(baseline.exit_status),
+                reason: nonempty(baselineOutcome.reason) ? baselineOutcome.reason : undefined,
+              }
+            : undefined,
+        check: nonempty(receipt.check) ? receipt.check : undefined,
+        supports: strings(receipt.supports) ?? [],
+        status: nonempty(receipt.status) ? receipt.status : undefined,
+        exit_status: Number.isInteger(exitStatus) ? Number(exitStatus) : undefined,
+        reason: nonempty(receipt.reason) ? receipt.reason : nonempty(disagreement) ? disagreement : undefined,
+        provenance: nonempty(attestation?.observed.provenance)
+          ? attestation.observed.provenance
+          : nonempty(provenance)
+            ? provenance
+            : "unspecified",
+        subject,
+        artifacts,
+        attestation,
+      };
+    },
+  });
 }
 
 function writeDecision(a: CheckArgs, decision: DecisionRecord): string {
@@ -2382,7 +2882,7 @@ export function checkGates(a: CheckArgs): CheckResult {
 
   const policy = readRunRecord(a.dir, a.run)?.policy;
   if (policy !== undefined) for (const gate of a.gates) refusals.push(...commandRefusals(a, gate, head, fork));
-  const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined;
+  const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined || runnerOwnedEvidence(a.dir);
   if (!strengthened) return { ok: refusals.length === 0, head, refusals, notes: refusals.length === 0 ? notes : [] };
 
   const judged = evaluateEvidence(a, head, notes);
@@ -2409,6 +2909,7 @@ export function checkGates(a: CheckArgs): CheckResult {
     trust: "worker-attested",
     decided_at: (a.now ?? (() => new Date()))().toISOString(),
   };
+  if (judged.admitted !== undefined) decision.inputs.admitted = judged.admitted;
   if (policy !== undefined) decision.policy = policy;
   const decisionPath = writeDecision(a, decision);
   const directRefusal = new Set(["surface-evidence", "self-verification", "unattested-verifier"]);
@@ -2425,7 +2926,60 @@ export function checkGates(a: CheckArgs): CheckResult {
     notes: outcome === "allowed" ? notes : [],
     decision,
     decisionPath,
+    reviewerContext: judged.reviewerContext,
   };
+}
+
+/** Runner checkpoints already own phase sequencing. Reuse the lifecycle predicate for their structured receipts. */
+export function structuredShipEvidenceRefusal(dir: string, run: string, project: string): string | undefined {
+  const head = takeSnapshot(project);
+  if (!isSnapshot(head)) return head;
+  const childrenDir = join(dir, "runs");
+  const parent = readRunRecord(dir, run);
+  const hasUnattendedChild =
+    existsSync(childrenDir) &&
+    readdirSync(childrenDir).some((id) => {
+      const child = readRunRecord(dir, id);
+      return child?.binding_run_id === run && child.policy?.name === "unattended";
+    });
+  if (hasUnattendedChild && parent?.binding_run_id === undefined) {
+    const branch = gitMustPrint(project, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const pointer = branch.code === 0 ? pointerRun(dir, branch.text) : undefined;
+    const child = pointer?.run === undefined ? undefined : readRunRecord(dir, pointer.run);
+    if (
+      child?.policy?.name !== "unattended" ||
+      child.binding_run_id !== run ||
+      !validatedBoundParent(child, dir, project) ||
+      parent?.ticket.hash !== child.ticket.hash
+    )
+      return "current branch has no canonical unattended child for this protected run and ticket";
+    if (
+      parent === undefined ||
+      (child.base !== parent.base && !isAncestor(project, parent.base, child.base)) ||
+      (child.base !== head.revision && !isAncestor(project, child.base, head.revision))
+    )
+      return "canonical unattended child is outside the protected run's revision lineage";
+    const stamp = child.supervisor;
+    if (stamp === undefined) return "canonical unattended child has no supervisor declaration stamp";
+    const location = outsideRepo(project, stamp.declaration_path, "unattended child supervisor declaration");
+    const state = realpathSync(dirname(dir));
+    if (!location.ok || !location.real.startsWith(state + sep))
+      return "canonical unattended child declaration must be inside supervisor state";
+    const declaration = loadDeclaration(project, {
+      [DECLARATION_ENV]: location.real,
+      AK_LIFECYCLE_SUPERVISOR: stamp.name,
+    });
+    if (declaration.state !== "valid" || declaration.digest !== stamp.declaration_digest)
+      return "canonical unattended child supervisor declaration is unavailable or changed";
+    const childArgs = { dir, run: child.run_id, project, gates: UNATTENDED_PRE_SHIP_GATES };
+    const mismatch = supervisorMismatch(childArgs, head, stamp.name);
+    if (mismatch !== undefined) return mismatch;
+    const checked = checkGates(childArgs);
+    return checked.ok ? undefined : checked.refusals.join("; ");
+  }
+  const judged = evaluateEvidence({ dir, run, project, gates: PRE_SHIP_GATES }, head, []);
+  if (judged.outcome === "allowed") return undefined;
+  return judged.reasons.map(({ detail }) => detail).join("; ") || "structured evidence is unavailable";
 }
 
 // ── the command ──────────────────────────────────────────────────────────────
@@ -3063,7 +3617,7 @@ export const LIFECYCLE_USAGE = [
   "",
   "  ak lifecycle open --ticket <file> [--binding <file>] [--project-record <file>] [--dir <dir>] [--project <dir>]",
   "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
-  "  ak lifecycle check [--evidence] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
+  "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--reviewer-ledger <file>] [--reviewer-proof <file>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle bypass grant --task <id> --by <who> --reason <why> --out <file> --project <dir> --worktree <dir> [--hours <n>]",
   "  ak lifecycle bypass check --grant <file> --task <id> [--phase <phase>] [--run <id>] [--project <dir>]",
   "  ak lifecycle publish-scan --repo <owner/name> [--visibility <v>] [--title <text>] [--body-file <file>] [--commits <range>] [--markers <file>] [--project <dir>]",
@@ -3073,7 +3627,7 @@ export const LIFECYCLE_USAGE = [
   "  ak lifecycle lanes status [--dir <dir>] [--project <dir>] [--json]",
   "  ak lifecycle lanes release [--lane <name>] [--dir <dir>] [--project <dir>]",
   "  ak lifecycle lanes unpublished [--max-age-minutes <n>] [--project <dir>] [--json]",
-  "  ak lifecycle lanes publish [--project <dir>]",
+  "  ak lifecycle lanes publish [--project <dir>] [--dir <evidence-dir>]",
   "  ak lifecycle human-step --kind <kind> --started-at <epoch-ms> --now <epoch-ms> [--overnight] [--escalated]",
   "    [--channel page|human-needed|morning-handoff] [--target pull-request|deploy] [--blocked-on <reason>]",
   "    [--prompt-held-open]",
@@ -3154,7 +3708,20 @@ const FLAGS: Record<string, readonly string[]> = {
     "pool",
     "timeout-minutes",
   ],
-  check: ["evidence", "gates", "run", "dir", "project", "json", "lanes", "pool", "timeout-minutes"],
+  check: [
+    "evidence",
+    "reviewer-evidence",
+    "reviewer-ledger",
+    "reviewer-proof",
+    "gates",
+    "run",
+    "dir",
+    "project",
+    "json",
+    "lanes",
+    "pool",
+    "timeout-minutes",
+  ],
   "bypass grant": ["task", "by", "reason", "out", "hours", "project", "worktree"],
   "bypass check": ["grant", "task", "phase", "run", "dir", "project"],
   "publish-scan": ["repo", "visibility", "title", "body-file", "commits", "markers", "project"],
@@ -3163,7 +3730,7 @@ const FLAGS: Record<string, readonly string[]> = {
   "lanes status": ["dir", "project", "json"],
   "lanes release": ["lane", "dir", "project"],
   "lanes unpublished": ["max-age-minutes", "project", "json"],
-  "lanes publish": ["project"],
+  "lanes publish": ["project", "dir"],
   "human-step": HUMAN_STEP_FLAGS,
 };
 
@@ -3669,6 +4236,11 @@ export function main(
       return 0;
     }
     if (sub === "lanes publish") {
+      const evidence = str("dir");
+      if (isolatedEvidenceStore(evidence === undefined ? defaultEvidenceDir(project) : resolve(cwd, evidence))) {
+        io.err("ak lifecycle lanes publish: protected runs require the Runner authorized delivery route");
+        return 1;
+      }
       try {
         const published = publishLane(project);
         io.out(`published ${published.sha.slice(0, 12)} on ${published.branch} to origin (gate lock not taken)`);
@@ -3741,6 +4313,15 @@ export function main(
         `acquired: lane ${identity.lane} (${identity.branch}) after ${Math.floor(acquired.waited_ms / 1000)}s in queue`,
       );
     try {
+      const evidenceDir = dirname(dir);
+      if (isolatedEvidenceStore(evidenceDir)) {
+        const head = takeSnapshot(project);
+        if (!isSnapshot(head)) throw new Error(head);
+        const isolated = runProtectedPhase(evidenceDir, project, head, command);
+        io.out((isolated.stdout ?? Buffer.alloc(0)).toString());
+        if (isolated.stderr?.length) io.err(isolated.stderr.toString());
+        return isolated.status ?? 1;
+      }
       const [program, ...rest] = command;
       if (program === undefined) return 2;
       const child = spawnSync(program, rest, {
@@ -3749,6 +4330,9 @@ export function main(
         env: { ...process.env, [LANE_HOLDER_ENV]: laneHolderToken(acquired.holder) },
       });
       return child.status ?? 1;
+    } catch (cause) {
+      io.err(`ak lifecycle lanes run: ${cause instanceof Error ? cause.message : String(cause)}`);
+      return 1;
     } finally {
       acquired.release();
     }
@@ -4182,6 +4766,21 @@ export function main(
           attestation: str("attestation"),
           body: str("body-file"),
         });
+      const classification =
+        (gate === "review-readiness" || gate === "ship-preflight") && openedNow !== undefined
+          ? classifyOpenedRun(openedNow, creationTicketForRun(dir, openedNow), dir, project)
+          : undefined;
+      const structured =
+        classification?.kind === "bound" &&
+        classification.binding.mode === "on" &&
+        classification.binding.required_checks.some((check) => check.structured_command !== undefined);
+      if (gate === "review-readiness" && (structured || (openedNow === undefined && runnerOwnedEvidence(dir)))) {
+        const refusal = structuredShipEvidenceRefusal(dir, run, project);
+        if (refusal !== undefined) {
+          io.err(`ak lifecycle record: refused: ${refusal}`);
+          return 1;
+        }
+      }
       // The ship handoff itself judges the receipts, not only a `check` a caller remembered to run:
       // an opened run whose ticket declares evidence may not record ship-preflight (and so may not
       // close, merge or publish) until the pre-ship gates hold for the exact head. Runs with no
@@ -4189,13 +4788,14 @@ export function main(
       // keep the routes they had.
       // A Firstmate-bound run whose binding_run_id names a parent that passes Runner.start's
       // charter checks, and whose child classifies as bound against that parent with a matching
-      // ticket hash, is audited by `firstmate status`; that audit, not this record, is its merge
-      // boundary. A forged or weaker parent is not a skip, so the re-check still runs.
+      // ticket hash can use the Firstmate audit for ordinary evidence. A frozen structured
+      // obligation is checked before lifecycle preflight as well.
       if (
         policy === undefined &&
         gate === "ship-preflight" &&
-        ticketDeclaresEvidence(dir, run, opened) &&
-        !validatedBoundParent(opened, dir, project)
+        ((openedNow === undefined && runnerOwnedEvidence(dir)) ||
+          (ticketDeclaresEvidence(dir, run, openedNow) &&
+            (structured || !validatedBoundParent(openedNow, dir, project))))
       ) {
         const pre = checkGates({ dir, run, gates: PRE_SHIP_GATES, project, forkBound });
         if (!pre.ok) {
@@ -4259,14 +4859,39 @@ export function main(
   const held = holdLane(io, "check", project, dir, flags.has("lanes"), str("timeout-minutes"), str("pool"));
   if (!held.ok) return held.code;
   try {
-    const result = checkGates({
+    const checks: CheckArgs = {
       dir,
       run,
       gates: names as Gate[],
       project,
       forkBound,
       evidence: flags.get("evidence") === true,
-    });
+    };
+    const result = checkGates(checks);
+    const reviewerDirectory = str("reviewer-evidence");
+    if (reviewerDirectory !== undefined) {
+      if (result.decision === undefined) {
+        io.err("ak lifecycle check: no task-bound ship decision to export");
+        return 1;
+      }
+      try {
+        const destination = resolve(cwd, reviewerDirectory);
+        const ledger = str("reviewer-ledger");
+        const proof = str("reviewer-proof");
+        exportReviewerEvidence(
+          checks,
+          result.decision,
+          destination,
+          result.reviewerContext,
+          ledger === undefined ? undefined : resolve(cwd, ledger),
+          proof === undefined ? undefined : resolve(cwd, proof),
+        );
+        io.err(`Reviewer report: ${join(destination, "index.html")}`);
+      } catch (error) {
+        io.err(`ak lifecycle check: reviewer export failed: ${String(error)}`);
+        return 1;
+      }
+    }
     if (result.ok) for (const note of result.notes) io.err(note);
     if (flags.get("json") === true)
       io.out(JSON.stringify(result.decision ?? { run, dir, gates: names, ...result }, null, 2));

@@ -327,7 +327,7 @@ conflicts:
     binds:
       skills: [super-verify, super-review, diagnose, super-build, ultraqa]
       protocols: [apply-findings, review-delta, tdd]
-      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
+      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/generalist, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
       schemas: [finding, verification, review]
       policies: [review, authority-defaults]
       doctrine: [AUTHORING.md]
@@ -674,7 +674,7 @@ conflicts:
     discharged_in: [hard-gates, outputs]
     binds:
       skills: [super-review, receiving-review]
-      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
+      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/generalist, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
       protocols: [review-delta]
       schemas: [review]
       policies: [review, authority-defaults]
@@ -752,7 +752,7 @@ conflicts:
     binds:
       skills: [super-review, doc-review, receiving-review, super-build]
       protocols: [apply-findings]
-      roles: [code-review/correctness, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, reviewer-spec, reviewer-standards, doc-review/coherence]
+      roles: [code-review/correctness, code-review/generalist, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, reviewer-spec, reviewer-standards, doc-review/coherence]
       packs: [pack-secure, pack-perf]
       schemas: [finding]
       policies: [review]
@@ -1519,6 +1519,7 @@ conflicts:
     discharged_in: [inputs, workflow]
     binds:
       policies: [review]
+      roles: [code-review/generalist]
     scenario: 1
     coverage: indirect
     note: >-
@@ -1527,8 +1528,8 @@ conflicts:
       of its own. `inputs` carries the class and the depth, which the first pass receives;
       `workflow` carries the selection step. Rejected `hard-gates`, the near miss: the never-drop
       rule reads as a gate, but the row decides a selection. The binding is the policy record
-      alone; the review skill and the generalist seat join the row when the changes that
-      implement it land, rather than receiving citations first.
+      and the generalist seat; the review skill joins the row when the change that implements it
+      lands, rather than receiving a citation first.
     source:
       plan: "§6.1"
       adr: docs/decisions/0017-review-depth-follows-delegation-class.md

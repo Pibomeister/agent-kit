@@ -1276,6 +1276,23 @@ capabilities:
       decision (GS-004k). The locator grammar admits G:L, plan §, arch § and amalgam, and has no
       form for a captain decision.
 
+  - id: single-reviewer-seat
+    capability: The one baseline seat of a single-depth first pass, holding the five review points of the owner's ask of 2026-11-10
+    disposition: retained
+    destination: roles/code-review/generalist
+    locator: plan §6.1
+    origin: conversation
+    acceptance_test: >-
+      A green change at review depth `single` sits this seat as its only baseline seat. A
+      standards finding without a cited rule is not raised, and evidence on another seat's axis
+      returns as an escalation signal rather than a finding.
+    note: >-
+      No pinned donor implements this seat. Plan §6.1 keeps the first-pass panel the seat joins;
+      the five-point charter comes from the owner's ask, whose capture is cited on the
+      anchored-local rows in provenance/adaptations.d/review-routing.yaml, and
+      docs/decisions/0017-review-depth-follows-delegation-class.md records the decision. The
+      locator grammar has no form for an owner record.
+
   - id: structural-checks
     capability: Project-declared diff-scoped check commands and the receipt semantics for structural and test-strength evidence
     disposition: reference

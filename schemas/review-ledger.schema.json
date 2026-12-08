@@ -334,6 +334,9 @@
         "id": { "$ref": "#/$defs/finding_id" },
         "seat": { "$ref": "#/$defs/seat_id" },
         "vote": { "enum": ["addressed", "not-addressed"] },
+        "basis": {
+          "allOf": [{ "$ref": "#/$defs/evidence_item" }, { "properties": { "kind": { "const": "reading" } } }]
+        },
         "location": {
           "description": "The file and line in the delta the seat points at.",
           "$ref": "common.schema.json#/$defs/nonempty_string"
@@ -389,7 +392,17 @@
         "kind": { "const": "owner" },
         "order": { "$ref": "common.schema.json#/$defs/nonempty_string" },
         "id": { "$ref": "#/$defs/finding_id" },
-        "status": { "enum": ["closed", "deferred", "dropped"] }
+        "status": { "enum": ["closed", "deferred", "dropped"] },
+        "exception": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["head", "sha256", "reason"],
+          "properties": {
+            "head": { "$ref": "#/$defs/head" },
+            "sha256": { "$ref": "common.schema.json#/$defs/hash" },
+            "reason": { "$ref": "common.schema.json#/$defs/nonempty_string" }
+          }
+        }
       }
     },
     "extension": {

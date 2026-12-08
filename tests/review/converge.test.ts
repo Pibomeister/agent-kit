@@ -40,6 +40,11 @@ describe("closure: how a resolution is verified", () => {
     expect(script.decide(1).verdict).toBe("blocked");
     script.fixed(id).open(2).verdict().repro(id, 0).close();
     expect(script.row(id)).toMatchObject({ status: "closed", disposition: "fixed", repro: "green" });
+    expect(script.row(id).closure_basis).toMatchObject({
+      kind: "executed-behavior",
+      head: head(2),
+      trust: "ledger-attested",
+    });
     expect(script.decide(2).verdict).toBe("approved");
   });
 
@@ -60,6 +65,49 @@ describe("closure: how a resolution is verified", () => {
     script.open(2).verdict().vote(id, "addressed").close();
     expect(script.row(id)).toMatchObject({ status: "closed", disposition: "fixed" });
     expect(script.decide(2).verdict).toBe("approved");
+  });
+
+  test("source and exception closure preserve scoped ledger provenance", () => {
+    const { script, id } = oneFinding();
+    const evidence = { kind: "reading" as const, ref: "src/a.ts:5", head: head(2), sha256: digest(91) };
+    script
+      .fixed(id)
+      .open(2)
+      .verdict()
+      .line({ kind: "closure", id, seat: "a", vote: "addressed", basis: evidence })
+      .close();
+    expect(script.row(id).closure_basis).toMatchObject({
+      kind: "source-rule",
+      head: head(2),
+      seats: [{ seat: "a", evidence }],
+    });
+    script.line({
+      kind: "owner",
+      id,
+      order: "approved-risk",
+      status: "closed",
+      exception: { head: head(2), sha256: digest(92), reason: "Authorized for this snapshot" },
+    });
+    expect(script.row(id).closure_basis).toMatchObject({
+      kind: "authorized-exception",
+      head: head(2),
+      order: "approved-risk",
+      sha256: digest(92),
+      trust: "ledger-attested",
+    });
+  });
+
+  test("a stale exception leaves the finding open", () => {
+    const { script, id } = oneFinding();
+    script.line({
+      kind: "owner",
+      id,
+      order: "old-order",
+      status: "closed",
+      exception: { head: head(0), sha256: digest(93), reason: "Approved on an earlier revision" },
+    });
+    expect(script.row(id).status).toBe("open");
+    expect(script.state().problems).toHaveLength(1);
   });
 
   test("NOT-ADDRESSED with no reproduction defers the row to a follow-up: an unreproduced claim does not block", () => {
@@ -238,7 +286,7 @@ describe("what blocks", () => {
     script.fixed(id).open(3).verdict("a").verdict("b");
     script.vote(id, "addressed", "a").vote(id, "addressed", "b").close();
     expect(script.row(id).status).toBe("closed");
-    expect(script.decide(3, 2).verdict).toBe("approved");
+    expect(script.decide(3, 2)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("an always-block row leaves the blocking set by a reproduction-backed fix", () => {
@@ -417,10 +465,10 @@ describe("the cap: every row gets an outcome by rule", () => {
     expect(script.row(id)).toMatchObject({ status: "deferred", disposition: "cap" });
   });
 
-  test("only P3 open at the cap: approve with follow-ups", () => {
+  test("only P3 open at the cap: follow-ups filed, the change parks for a human", () => {
     const { script, id } = oneFinding({ severity: "P3" });
     script.pass(2).pass(3).followup(id);
-    expect(script.decide(3).verdict).toBe("approved");
+    expect(script.decide(3)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("below the cap the same rows still wait: nothing is deferred early", () => {
@@ -435,7 +483,7 @@ describe("the cap: every row gets an outcome by rule", () => {
     expect(script.row(id)).toMatchObject({ status: "deferred", disposition: `council:${digest(4000)}` });
     expect(script.decide(3).action).toBe("file-follow-ups");
     script.followup(id);
-    expect(script.decide(3).verdict).toBe("approved");
+    expect(script.decide(3)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("a council ruling of fix gives one bounded closure round, and a green reproduction there closes the row", () => {
@@ -443,7 +491,7 @@ describe("the cap: every row gets an outcome by rule", () => {
     script.council([{ id, choice: "fix" }]);
     expect(script.decide(3)).toMatchObject({ verdict: "blocked", action: "bounded-closure" });
     script.fixed(id).open(4, "bounded").verdict().repro(id, 0).close();
-    expect(script.decide(4).verdict).toBe("approved");
+    expect(script.decide(4)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("still red after the bounded round: one owner hold", () => {
@@ -456,7 +504,7 @@ describe("the cap: every row gets an outcome by rule", () => {
       .close();
     expect(script.decide(4)).toMatchObject({ verdict: "blocked", action: "owner-hold", blocking: [id] });
     script.owner(id, "deferred").followup(id);
-    expect(script.decide(4).verdict).toBe("approved");
+    expect(script.decide(4)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("a bounded round admits no new finding except an always-block one", () => {
@@ -581,9 +629,19 @@ describe("the cap: every row gets an outcome by rule", () => {
     script.extension();
     expect(script.decide(3)).toMatchObject({ verdict: "blocked", action: "fix", cap: 4 });
     script.fixed(id).open(4).verdict().repro(id, 0).close();
-    expect(script.decide(4).verdict).toBe("approved");
+    expect(script.decide(4)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
     script.extension();
     expect(script.state().problems).toHaveLength(1);
+  });
+
+  test("an extension line alone does not approve a parked round at the cap", () => {
+    const script = new Script().pass(1).pass(2).pass(3);
+    expect(script.decide(3)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
+    script.extension();
+    expect(script.state().problems).toEqual([]);
+    expect(script.decide(3)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
+    script.carry(4);
+    expect(script.decide(4)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("the head moving after the last round is the owner's call, not another automatic round", () => {
@@ -635,7 +693,7 @@ describe("reopening a terminal row", () => {
     script.repeat(id, { blob: digest(2001) }).close();
     expect(script.row(id)).toMatchObject({ status: "closed", reopened: 0 });
     expect(script.state().repeats).toBe(1);
-    expect(script.decide(3).verdict).toBe("approved");
+    expect(script.decide(3)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("a repeat reopens the row when the anchor's body changed and the report is inside the delta scope", () => {
@@ -671,7 +729,7 @@ describe("reopening a terminal row", () => {
     const { script, id } = closedRow();
     headOnlyRed(script, id, 3).close();
     expect(script.row(id)).toMatchObject({ status: "closed", reopened: 0 });
-    expect(script.decide(3).verdict).toBe("approved");
+    expect(script.decide(3)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
   });
 
   test("a red reproduction does not reopen a filed note", () => {
