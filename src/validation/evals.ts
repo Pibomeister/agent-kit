@@ -24,6 +24,8 @@ import { error, note, warning, type Issue } from "./types.ts";
 
 export const EVALS_DIR = "evals";
 export const CASE_FILE = "case.yaml";
+/** The alternate host case form this contract does not specify (AUTHORING.md §9). */
+export const UNSUPPORTED_CASE_FILE = "prompt.md";
 
 /** The three kinds §9 requires of every skill, whatever else it also carries. */
 export const REQUIRED_CASE_KINDS: ReadonlyArray<string> = ["positive", "negative", "adversarial"];
@@ -327,7 +329,8 @@ function checkOneSkill(ctx: CheckContext, id: string, coverage: Coverage): Issue
   const caseRoot = `${EVALS_DIR}/${id}`;
   for (const decl of byId.values()) {
     const casePath = `${caseRoot}/${decl.id}/${CASE_FILE}`;
-    if (!exists(join(ctx.root, casePath))) {
+    const promptPath = `${caseRoot}/${decl.id}/${UNSUPPORTED_CASE_FILE}`;
+    if (!exists(join(ctx.root, casePath)) && !exists(join(ctx.root, promptPath))) {
       issues.push(
         error(
           "evals.declaration-without-case",
@@ -361,6 +364,16 @@ function checkOneSkill(ctx: CheckContext, id: string, coverage: Coverage): Issue
 
   // Executable case -> declaration, and the scenario tags each case claims.
   for (const caseId of listDirs(join(ctx.root, caseRoot))) {
+    const promptPath = `${caseRoot}/${caseId}/${UNSUPPORTED_CASE_FILE}`;
+    if (exists(join(ctx.root, promptPath))) {
+      issues.push(
+        error(
+          "evals.unsupported-case-format",
+          promptPath,
+          `found \`${UNSUPPORTED_CASE_FILE}\` under ${caseRoot}/${caseId}/. AUTHORING.md §9 specifies only the \`${CASE_FILE}\` case form, not \`${UNSUPPORTED_CASE_FILE}\` + \`graders/*.md\`. Rewrite this case as \`${caseRoot}/${caseId}/${CASE_FILE}\` and remove \`${UNSUPPORTED_CASE_FILE}\`.`,
+        ),
+      );
+    }
     const casePath = `${caseRoot}/${caseId}/${CASE_FILE}`;
     const doc = readYaml(ctx.root, casePath);
     if (doc === null) continue;

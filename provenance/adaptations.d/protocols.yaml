@@ -19,8 +19,8 @@
 # written here.
 #
 # Two files in this batch carry no `adaptations` row because catalog.yaml declares them
-# provenance_origin: conversation. They are under `conversation_origin:` at the bottom,
-# a key the fragment parser does not read.
+# provenance_origin: conversation; those capabilities are recorded in
+# provenance/conversation-map.yaml rather than under sibling keys here (AUTHORING.md §5).
 
 adaptations:
   - path: protocols/invocation-authority.md
@@ -131,9 +131,8 @@ adaptations:
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-code-review/scripts/packs-resolve.py
     rationale: "Pack resolution and loading only: resolving a declared pack source to a usable pack
       root, selection by pack id, and warn-and-continue on an unavailable pack. The semantic
-      matching that decides WHICH pack is relevant has no donor source and is recorded under the
-      `conversation_origin_fragments` key of provenance/adaptations.d/protocols.yaml, which the
-      merge into provenance/adaptations.yaml does not carry."
+      matching and ambiguity tie-break that decide WHICH pack is relevant have no donor source and
+      are recorded under destination protocols/attach-pack in provenance/conversation-map.yaml."
   - path: roles/implementer/ROLE.md
     source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/subagent-driven-development/implementer-prompt.md
     rationale: "The seat itself: one approved ticket, no dispatching, the four self-review
@@ -180,54 +179,3 @@ adaptations:
     source: omc@5281b19e0d64f8e6dc6767f2130299a88af2dc71:skills/ralplan/SKILL.md
     rationale: The critic kills or passes, never sees the architect's analysis, and is bounded by
       the five-round cap that a repeated disagreement runs into.
-
-# Not read by the fragment parser. Recorded for the owner of
-# provenance/conversation-map.yaml; this batch does not write that file. Substance under
-# `conversation_origin_fragments` has no donor source but is carried by a file that also
-# has donor rows above.
-conversation_origin:
-  - id: phase-operations
-    path: protocols/phase-operations/PROTOCOL.md
-    locator: G:L1668-1676
-    rationale: The entrypoint / phase-operation split and the runner-validated grant that gates it
-      are a design resolution, not a donor mechanism. No donor implements a generic
-      grant-validation primitive.
-    related_patterns:
-      - compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-code-review/references/finish-review.md
-      - omc@5281b19e0d64f8e6dc6767f2130299a88af2dc71:skills/plan/SKILL.md
-    related_patterns_note: Worked examples of phase-operation granularity and of separating a
-      handoff from a terminal exit. Reinforcing analogs, never this protocol's source.
-  - id: supervisor
-    path: roles/supervisor/ROLE.md
-    locator: G:L2038-2254
-    rationale: The whole supervisor-pair proxy-user checkpoint design. No donor implements a
-      two-independent-judgment checkpoint where the pair stands in for the human.
-    related_patterns:
-      - superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/subagent-driven-development/SKILL.md
-    related_patterns_note: Breaker adjudication (park or rule and continue, always ledgered) is
-      structurally related but is a fix-loop mechanism, not a proxy-user checkpoint. Reinforcing
-      analog only.
-conversation_origin_fragments:
-  - path: protocols/invocation-authority.md
-    locator: G:L1668-1676
-    rationale: The two-list shape of the invocation law. Named in the transcript as Pocock's
-      principle, but no single file in the pocock donor states a repo-wide invocation law; its
-      skills scope invocation class per skill.
-  - path: protocols/attach-pack/PROTOCOL.md
-    locator: G:L1768-1779
-    rationale: Semantic pack matching (deciding which pack is relevant from artifact and semantics
-      rather than file extension) as distinct from pack resolution and loading. The donor script
-      resolves a pack list that was already declared.
-  - path: protocols/worktree-ownership/PROTOCOL.md
-    locator: G:L1668-1676
-    rationale: Overlapping writers are serialized even with no dependency edge between them. The
-      worktree donors solve isolation and the dispatch donor solves prompt independence; neither
-      names the write-conflict-without-an-edge case. Anchored in the plan at §5.3 and §10
-      scenario 13; the G:L value here is the nearest transcript anchor for the surrounding
-      dispatch-authority discussion and is NOT a locator for this rule itself. Flagged rather
-      than invented.
-  - path: protocols/apply-findings/PROTOCOL.md
-    locator: G:L1083-1214
-    rationale: Carrying spec_quality and autofix_class as two co-equal axes on one finding. Neither
-      donor holds both axes on one object; the combination is this repository's synthesis of a
-      transcript proposal the donor had not adopted at its pin.

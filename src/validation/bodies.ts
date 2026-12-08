@@ -133,6 +133,34 @@ export const ANTI_RATIONALIZATION_HEADER = "| The thought | Why it is wrong | Do
 const ANTI_RATIONALIZATION_COLUMNS = ["The thought", "Why it is wrong", "Do this instead"];
 
 /**
+ * Prose shapes AUTHORING.md §8 bans from canonical `SKILL.md` bodies because
+ * they read as authority while carrying no gate.
+ */
+export const SKILL_BANNED_PHRASES = [
+  "remember to",
+  "it is important to",
+  "make sure you",
+  "be careful",
+  "always strive",
+] as const;
+
+const SKILL_BANNED_PHRASE_PATTERNS = SKILL_BANNED_PHRASES.map((phrase) => ({
+  phrase,
+  // Match across spaces/tabs or a single line wrap, never across blank lines or fenced blocks.
+  pattern: new RegExp(`\\b${phrase.split(" ").join("(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*)")}\\b`, "gi"),
+}));
+
+/**
+ * Emoji pattern enforced on canonical `SKILL.md` bodies (AUTHORING.md §8:
+ * "No emoji."). Matches default emoji presentation, text pictographs with
+ * emoji variation selector (U+FE0F), regional-indicator flags, and keycaps,
+ * without flagging technical punctuation or symbols such as `§`, `—`, `→`,
+ * `↔`, `©`, `®`, or `™`.
+ */
+export const SKILL_EMOJI_PATTERN =
+  /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)/u;
+
+/**
  * A `## Never` row §12.2 governs.
  *
  * `clauses` are the row's distinguishing wording, matched against the row with
@@ -750,6 +778,60 @@ function checkSections(
   return issues;
 }
 
+/** Replace fenced code block lines with empty lines so prose scans skip fences while keeping 1-based line numbers. */
+function unfencedLines(text: string): string[] {
+  const out: string[] = [];
+  let fenced = false;
+  for (const raw of text.split("\n")) {
+    if (/^\s*(?:```|~~~)/.test(raw)) {
+      fenced = !fenced;
+      out.push("");
+      continue;
+    }
+    out.push(fenced ? "" : raw);
+  }
+  return out;
+}
+
+/**
+ * AUTHORING.md §8 writing standard enforced on canonical `SKILL.md` bodies:
+ * banned advisory prose shapes and emoji.
+ */
+function checkSkillWritingStandard(file: string, bodyText: string, lineOffset: number): Issue[] {
+  const issues: Issue[] = [];
+  const lines = unfencedLines(bodyText);
+  const unfenced = lines.join("\n");
+
+  for (const { phrase, pattern } of SKILL_BANNED_PHRASE_PATTERNS) {
+    for (const match of unfenced.matchAll(pattern)) {
+      const line = lineOffset + unfenced.slice(0, match.index).split("\n").length;
+      issues.push(
+        error(
+          "body.skill-banned-phrase",
+          file,
+          `carries banned prose shape "${phrase}" (AUTHORING.md §8). Advisory phrasing reads as authority while carrying none; replace it with the gate or refusal condition that enforces it.`,
+          line,
+        ),
+      );
+    }
+  }
+
+  for (const [index, lineText] of lines.entries()) {
+    const hit = SKILL_EMOJI_PATTERN.exec(lineText);
+    if (hit === null) continue;
+    issues.push(
+      error(
+        "body.skill-emoji-forbidden",
+        file,
+        `carries emoji "${hit[0]}" (AUTHORING.md §8: no emoji in canonical SKILL.md bodies).`,
+        lineOffset + index + 1,
+      ),
+    );
+  }
+
+  return issues;
+}
+
 function checkOneBody(
   ctx: CheckContext,
   section: DirectorySection,
@@ -835,6 +917,9 @@ function checkOneBody(
           gates.line,
         ),
       );
+    }
+    if (skill) {
+      issues.push(...checkSkillWritingStandard(file, front.present ? front.body : text, front.bodyStartLine - 1));
     }
     return issues;
   }
