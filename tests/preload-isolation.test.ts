@@ -14,14 +14,23 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, relative, resolve } from "node:path";
 import {
+  isArrayBindingPattern,
   isAsExpression,
   isBinaryExpression,
+  isBindingElement,
   isBlock,
   isCallExpression,
   isCaseClause,
+  isCatchClause,
   isComputedPropertyName,
   isDefaultClause,
   isElementAccessExpression,
+  isForInStatement,
+  isForOfStatement,
+  isForStatement,
+  isFunctionDeclaration,
+  isFunctionExpression,
+  isFunctionLikeDeclaration,
   isIdentifier,
   isImportDeclaration,
   isModuleBlock,
@@ -29,6 +38,7 @@ import {
   isNamespaceImport,
   isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
+  isObjectBindingPattern,
   isObjectLiteralExpression,
   isParenthesizedExpression,
   isPropertyAccessExpression,
@@ -39,9 +49,11 @@ import {
   isSpreadAssignment,
   isStringLiteral,
   isTypeAssertion,
+  isVariableDeclarationList,
   isVariableStatement,
   NodeFlags,
   SyntaxKind,
+  type BindingName,
   type CallExpression,
   type Expression,
   type Node,
@@ -165,67 +177,129 @@ function statementsOfContainer(node: Node): readonly Statement[] | null {
   return null;
 }
 
-function mutatesClaudeConfigDir(statements: readonly Statement[], identifier: string, beforePos: number): boolean {
-  let mutated = false;
-  const visit = (node: Node): void => {
-    if (mutated || node.pos >= beforePos) return;
-    if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken) {
-      const left = unwrapExpression(node.left);
-      if (
-        isPropertyAccessExpression(left) &&
-        isIdentifier(left.expression) &&
-        left.expression.text === identifier &&
-        left.name.text === "CLAUDE_CONFIG_DIR"
-      ) {
-        mutated = true;
-        return;
-      }
-      if (isElementAccessExpression(left) && isIdentifier(left.expression) && left.expression.text === identifier) {
-        const arg = unwrapExpression(left.argumentExpression);
-        if ((isStringLiteral(arg) || isNoSubstitutionTemplateLiteral(arg)) && arg.text === "CLAUDE_CONFIG_DIR") {
-          mutated = true;
-          return;
-        }
-      }
-    }
-    node.forEachChild(visit);
-  };
-  for (const stmt of statements) {
-    if (stmt.pos >= beforePos) break;
-    visit(stmt);
-    if (mutated) return true;
+function bindingPatternContainsIdentifier(name: BindingName | undefined, identifier: string): boolean {
+  if (name === undefined) return false;
+  if (isIdentifier(name)) return name.text === identifier;
+  if (isObjectBindingPattern(name)) {
+    return name.elements.some((elem) => bindingPatternContainsIdentifier(elem.name, identifier));
+  }
+  if (isArrayBindingPattern(name)) {
+    return name.elements.some(
+      (elem) => isBindingElement(elem) && bindingPatternContainsIdentifier(elem.name, identifier),
+    );
   }
   return false;
 }
 
-function findConstInitializer(
+function setsNonBlankClaudeConfigDir(
+  statements: readonly Statement[],
+  afterIndex: number,
+  identifier: string,
+  beforePos: number,
+): boolean {
+  let isolated = false;
+  const visit = (node: Node): void => {
+    if (isolated || node.pos >= beforePos) return;
+    if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.EqualsToken) {
+      const left = unwrapExpression(node.left);
+      const assignsConfigDir =
+        (isPropertyAccessExpression(left) &&
+          isIdentifier(left.expression) &&
+          left.expression.text === identifier &&
+          left.name.text === "CLAUDE_CONFIG_DIR") ||
+        (isElementAccessExpression(left) &&
+          isIdentifier(left.expression) &&
+          left.expression.text === identifier &&
+          (() => {
+            const arg = unwrapExpression(left.argumentExpression);
+            return (isStringLiteral(arg) || isNoSubstitutionTemplateLiteral(arg)) && arg.text === "CLAUDE_CONFIG_DIR";
+          })());
+      if (assignsConfigDir && !isBlankOrUndefinedExpression(node.right)) {
+        isolated = true;
+        return;
+      }
+    }
+    node.forEachChild(visit);
+  };
+  for (let index = afterIndex + 1; index < statements.length; index += 1) {
+    const stmt = statements[index];
+    if (stmt === undefined || stmt.pos >= beforePos) break;
+    visit(stmt);
+    if (isolated) return true;
+  }
+  return false;
+}
+
+type LexicalBinding =
+  | { readonly kind: "const"; readonly initializer: Expression }
+  | { readonly kind: "shadowed" }
+  | { readonly kind: "none" };
+
+function resolveLexicalBinding(
   identifier: string,
   fromNode: Node,
   requireNoConfigDirMutation: boolean,
-): Expression | null {
+): LexicalBinding {
   let cursor: Node | undefined = fromNode;
   while (cursor !== undefined) {
+    if (isFunctionLikeDeclaration(cursor)) {
+      if (cursor.parameters.some((param) => bindingPatternContainsIdentifier(param.name, identifier))) {
+        return { kind: "shadowed" };
+      }
+      if (
+        (isFunctionDeclaration(cursor) || isFunctionExpression(cursor)) &&
+        cursor.name !== undefined &&
+        isIdentifier(cursor.name) &&
+        cursor.name.text === identifier
+      ) {
+        return { kind: "shadowed" };
+      }
+    } else if (isCatchClause(cursor)) {
+      if (
+        cursor.variableDeclaration !== undefined &&
+        bindingPatternContainsIdentifier(cursor.variableDeclaration.name, identifier)
+      ) {
+        return { kind: "shadowed" };
+      }
+    } else if (isForStatement(cursor) || isForInStatement(cursor) || isForOfStatement(cursor)) {
+      const init = cursor.initializer;
+      if (
+        init !== undefined &&
+        isVariableDeclarationList(init) &&
+        init.declarations.some((decl) => bindingPatternContainsIdentifier(decl.name, identifier))
+      ) {
+        return { kind: "shadowed" };
+      }
+    }
+
     const statements = statementsOfContainer(cursor);
     if (statements !== null) {
       for (let index = statements.length - 1; index >= 0; index -= 1) {
         const stmt = statements[index];
-        if (stmt === undefined || stmt.pos >= fromNode.pos) continue;
-        if (!isVariableStatement(stmt)) continue;
+        if (stmt === undefined) continue;
+        if (isFunctionDeclaration(stmt) && stmt.name !== undefined && stmt.name.text === identifier) {
+          return { kind: "shadowed" };
+        }
+        if (stmt.pos >= fromNode.pos || !isVariableStatement(stmt)) continue;
         const declList = stmt.declarationList;
         const isConst = (declList.flags & NodeFlags.Const) !== 0;
-        for (const decl of declList.declarations) {
-          if (!isIdentifier(decl.name) || decl.name.text !== identifier) continue;
-          if (!isConst || decl.initializer === undefined) return null;
-          if (requireNoConfigDirMutation && mutatesClaudeConfigDir(statements, identifier, fromNode.pos)) {
-            return null;
+        for (let dIdx = declList.declarations.length - 1; dIdx >= 0; dIdx -= 1) {
+          const decl = declList.declarations[dIdx];
+          if (decl === undefined || decl.end > fromNode.pos) continue;
+          if (!bindingPatternContainsIdentifier(decl.name, identifier)) continue;
+          if (!isIdentifier(decl.name) || !isConst || decl.initializer === undefined) {
+            return { kind: "shadowed" };
           }
-          return decl.initializer;
+          if (requireNoConfigDirMutation && setsNonBlankClaudeConfigDir(statements, index, identifier, fromNode.pos)) {
+            return { kind: "shadowed" };
+          }
+          return { kind: "const", initializer: decl.initializer };
         }
       }
     }
     cursor = cursor.parent;
   }
-  return null;
+  return { kind: "none" };
 }
 
 function inspectObjectLiteral(node: ObjectLiteralExpression, scopeNode: Node, seen: Set<Node>): EnvStatus {
@@ -251,17 +325,20 @@ function inspectEnvExpression(expr: Expression, scopeNode: Node, seen: Set<Node>
   const inner = unwrapExpression(expr);
   if (seen.has(inner)) return "safe";
   seen.add(inner);
-
-  if (isObjectLiteralExpression(inner)) {
-    return inspectObjectLiteral(inner, scopeNode, seen);
-  }
-  if (isIdentifier(inner)) {
-    const init = findConstInitializer(inner.text, scopeNode, true);
-    if (init !== null) {
-      return inspectEnvExpression(init, scopeNode, seen);
+  try {
+    if (isObjectLiteralExpression(inner)) {
+      return inspectObjectLiteral(inner, scopeNode, seen);
     }
+    if (isIdentifier(inner)) {
+      const binding = resolveLexicalBinding(inner.text, scopeNode, true);
+      if (binding.kind === "const") {
+        return inspectEnvExpression(binding.initializer, binding.initializer, seen);
+      }
+    }
+    return "safe";
+  } finally {
+    seen.delete(inner);
   }
-  return "safe";
 }
 
 function resolvesToLearnConfig(file: string, specifier: string): boolean {
@@ -313,33 +390,42 @@ function isLoadConfigCallee(
   const inner = unwrapExpression(expr);
   if (seen.has(inner)) return false;
   seen.add(inner);
-
-  if (isIdentifier(inner)) {
-    if (bindings.directNames.has(inner.text)) return true;
-    const init = findConstInitializer(inner.text, scopeNode, false);
-    if (init !== null) {
-      return isLoadConfigCallee(init, scopeNode, bindings, seen);
+  try {
+    if (isIdentifier(inner)) {
+      const binding = resolveLexicalBinding(inner.text, scopeNode, false);
+      if (binding.kind === "const") {
+        return isLoadConfigCallee(binding.initializer, binding.initializer, bindings, seen);
+      }
+      if (binding.kind === "shadowed") return false;
+      return bindings.directNames.has(inner.text);
     }
+
+    if (isPropertyAccessExpression(inner)) {
+      const obj = unwrapExpression(inner.expression);
+      return (
+        isIdentifier(obj) &&
+        resolveLexicalBinding(obj.text, scopeNode, false).kind === "none" &&
+        bindings.namespaceNames.has(obj.text) &&
+        inner.name.text === "loadConfig"
+      );
+    }
+
+    if (isElementAccessExpression(inner)) {
+      const obj = unwrapExpression(inner.expression);
+      const arg = unwrapExpression(inner.argumentExpression);
+      return (
+        isIdentifier(obj) &&
+        resolveLexicalBinding(obj.text, scopeNode, false).kind === "none" &&
+        bindings.namespaceNames.has(obj.text) &&
+        (isStringLiteral(arg) || isNoSubstitutionTemplateLiteral(arg)) &&
+        arg.text === "loadConfig"
+      );
+    }
+
     return false;
+  } finally {
+    seen.delete(inner);
   }
-
-  if (isPropertyAccessExpression(inner)) {
-    const obj = unwrapExpression(inner.expression);
-    return isIdentifier(obj) && bindings.namespaceNames.has(obj.text) && inner.name.text === "loadConfig";
-  }
-
-  if (isElementAccessExpression(inner)) {
-    const obj = unwrapExpression(inner.expression);
-    const arg = unwrapExpression(inner.argumentExpression);
-    return (
-      isIdentifier(obj) &&
-      bindings.namespaceNames.has(obj.text) &&
-      (isStringLiteral(arg) || isNoSubstitutionTemplateLiteral(arg)) &&
-      arg.text === "loadConfig"
-    );
-  }
-
-  return false;
 }
 
 function readOnlyAccessedProperty(call: CallExpression): string | null {
@@ -580,19 +666,30 @@ describe("loadConfig AST isolation gate", () => {
         'loadConfig({ CLAUDE_CONFIG_DIR: "   " });',
         "loadConfig({ ...process.env, CLAUDE_CONFIG_DIR: undefined });",
         'loadConfig({ ...{}, AK_LEARN_JUDGE: "x" });',
+        "loadConfig({ ...emptyEnv, ...emptyEnv });",
+        "const branchA = { ...emptyEnv };",
+        "const branchB = { ...emptyEnv };",
+        "loadConfig({ ...branchA, ...branchB });",
+        "const outerEmpty = {};",
+        "const outerWrap = { ...outerEmpty };",
+        '{ const outerEmpty = { CLAUDE_CONFIG_DIR: "/tmp" }; void outerEmpty; loadConfig(outerWrap); }',
       ].join("\n"),
     });
 
-    expect(report.violations.map((v) => v.line)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    expect(report.violations.map((v) => v.line)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 24]);
   }, 30_000);
 
-  test("accepts process.env, zero-arg, explicit CLAUDE_CONFIG_DIR, safe spreads, and ignores non-AST text", async () => {
+  test("accepts process.env, zero-arg, explicit CLAUDE_CONFIG_DIR, safe spreads, lexical shadowing, and ignores non-AST text", async () => {
     const report = await scanVirtualTests({
       "tests/good.test.ts": [
         'import { loadConfig } from "../src/learn/core/config.ts";',
         "declare const tmp: string;",
         "declare const env: Record<string, string>;",
         "const isolated = { CLAUDE_CONFIG_DIR: tmp };",
+        "const outerBase = { CLAUDE_CONFIG_DIR: tmp };",
+        "const outerFromBase = { ...outerBase };",
+        "const emptyAtTop = {};",
+        "void emptyAtTop;",
         "loadConfig();",
         "loadConfig(process.env);",
         "loadConfig({ CLAUDE_CONFIG_DIR: tmp });",
@@ -601,6 +698,12 @@ describe("loadConfig AST isolation gate", () => {
         'loadConfig({ ...env, AK_LEARN_DRY_RUN: "1" });',
         "loadConfig({ ...isolated });",
         "loadConfig(isolated);",
+        "{ const outerBase = {}; void outerBase; loadConfig(outerFromBase); }",
+        "function withParam(emptyAtTop: Record<string, string>) { return loadConfig(emptyAtTop); }",
+        "void withParam;",
+        "{ const { emptyAtTop } = { emptyAtTop: env }; loadConfig(emptyAtTop); }",
+        "function shadowedCallee(loadConfig: (v: Record<string, string>) => void) { loadConfig({}); }",
+        "void shadowedCallee;",
         "// loadConfig({}) in a comment",
         'const text = "loadConfig({})";',
         "const tmpl = `loadConfig({ AK_LEARN_JUDGE: 'x' })`;",
@@ -612,7 +715,7 @@ describe("loadConfig AST isolation gate", () => {
     expect(report.violations).toEqual([]);
   }, 30_000);
 
-  test("enforces strict allowlist matching and flags stale or widened entries", async () => {
+  test("enforces strict allowlist matching and flags stale, over-count, or widened entries", async () => {
     const allowlist: readonly ReadOnlyFallbackAllowlistEntry[] = [
       {
         file: "tests/fallback.test.ts",
@@ -648,5 +751,20 @@ describe("loadConfig AST isolation gate", () => {
     expect(widened.violations.length).toBe(1);
     expect(widened.staleAllowlist.length).toBe(1);
     expect(widened.staleAllowlist[0]?.actualCount).toBe(0);
+
+    // Duplicating an allowlisted call past expectedCount must also fail closed.
+    const overCount = await scanVirtualTests(
+      {
+        "tests/fallback.test.ts": [
+          'import { loadConfig } from "../src/learn/core/config.ts";',
+          "void loadConfig({}).configDir;",
+          "void loadConfig({}).configDir;",
+        ].join("\n"),
+      },
+      allowlist,
+    );
+    expect(overCount.violations).toEqual([]);
+    expect(overCount.staleAllowlist.length).toBe(1);
+    expect(overCount.staleAllowlist[0]?.actualCount).toBe(2);
   }, 30_000);
 });
