@@ -350,6 +350,10 @@ const hasAdaptationPath = new Ajv2020({ strict: false }).compile<AdaptationPathR
   },
 });
 
+const isMappingObject = new Ajv2020({ strict: false }).compile<object>({
+  type: "object",
+});
+
 export interface Adaptation {
   path: string;
   source: string;
@@ -386,13 +390,27 @@ export function loadAdaptationFragments(root: string): { rows: Adaptation[]; iss
   const claimed = new Map<string, { file: string; sources: Map<string, Adaptation> }>();
   for (const name of names) {
     const file = `${ADAPTATIONS_FRAGMENT_DIR}/${name}`;
-    const doc = readYaml(root, file);
-    if (doc === null) continue;
-    if ("error" in doc) {
-      issues.push(doc.error);
+    const text = readTextIfPresent(join(root, file));
+    if (text === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(text);
+    } catch (cause) {
+      issues.push(error("provenance.unparseable", file, cause instanceof Error ? cause.message : String(cause)));
       continue;
     }
-    for (const key of Object.keys(doc.value).toSorted()) {
+    if (!isMappingObject(parsed)) {
+      issues.push(
+        error(
+          "provenance.adaptation-missing-path",
+          file,
+          `Fragment root must be a YAML mapping carrying top-level 'adaptations:' (AUTHORING.md §5).`,
+        ),
+      );
+      continue;
+    }
+    const docValue = record(parsed);
+    for (const key of Object.keys(docValue).toSorted()) {
       if (ALLOWED_FRAGMENT_KEYS.has(key)) continue;
       issues.push(
         error(
@@ -402,19 +420,18 @@ export function loadAdaptationFragments(root: string): { rows: Adaptation[]; iss
         ),
       );
     }
-    const rawAdaptations = doc.value["adaptations"];
-    if (rawAdaptations !== undefined && !Array.isArray(rawAdaptations)) {
+    const rawAdaptations = docValue["adaptations"];
+    if (!Array.isArray(rawAdaptations)) {
       issues.push(
         error(
           "provenance.adaptation-missing-path",
           file,
-          `Top-level 'adaptations:' must be a list of rows keyed 'path:' (AUTHORING.md §5).`,
+          `Top-level 'adaptations:' must be present and must be a list of rows keyed 'path:' (AUTHORING.md §5).`,
         ),
       );
       continue;
     }
-    const entries = Array.isArray(rawAdaptations) ? rawAdaptations : [];
-    for (const [index, item] of entries.entries()) {
+    for (const [index, item] of rawAdaptations.entries()) {
       const entry = record(item);
       if (!hasAdaptationPath(item)) {
         const found = Object.keys(entry).toSorted();
@@ -945,7 +962,8 @@ const RATIONALE_SECTION = /(?:(\S+)[ \t]+)?§\s*(\d+(?:\.\d+)*)/g;
  */
 function sectionAnchor(token: string | undefined): "plan" | "arch" | null {
   if (token === undefined) return null;
-  const word = token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").toLowerCase();
+  const match = /^[^A-Za-z0-9]*(plan|arch)[^A-Za-z0-9]*$/i.exec(token);
+  const word = match?.[1]?.toLowerCase();
   return word === "plan" || word === "arch" ? word : null;
 }
 

@@ -158,7 +158,9 @@ const SKILL_BANNED_PHRASE_PATTERNS = SKILL_BANNED_PHRASES.map((phrase) => ({
  * `↔`, `©`, `®`, or `™`.
  */
 export const SKILL_EMOJI_PATTERN =
-  /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)/u;
+  /(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}\uFE0F|\p{Emoji_Presentation})/u;
+
+const SKILL_EMOJI_ALL = new RegExp(SKILL_EMOJI_PATTERN.source, "gu");
 
 /**
  * A `## Never` row §12.2 governs.
@@ -781,14 +783,24 @@ function checkSections(
 /** Replace fenced code block lines with empty lines so prose scans skip fences while keeping 1-based line numbers. */
 function unfencedLines(text: string): string[] {
   const out: string[] = [];
-  let fenced = false;
+  let fence: { char: string; length: number } | null = null;
   for (const raw of text.split("\n")) {
-    if (/^\s*(?:```|~~~)/.test(raw)) {
-      fenced = !fenced;
-      out.push("");
+    const line = raw.replace(/\r$/, "");
+    if (fence === null) {
+      const open = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (open?.[1] !== undefined && (open[1][0] === "~" || !(open[2] ?? "").includes("`"))) {
+        fence = { char: open[1][0] ?? "`", length: open[1].length };
+        out.push("");
+        continue;
+      }
+      out.push(line);
       continue;
     }
-    out.push(fenced ? "" : raw);
+    const close = /^\s*(`{3,}|~{3,})[ \t]*$/.exec(line);
+    if (close?.[1] !== undefined && close[1][0] === fence.char && close[1].length >= fence.length) {
+      fence = null;
+    }
+    out.push("");
   }
   return out;
 }
@@ -817,16 +829,16 @@ function checkSkillWritingStandard(file: string, bodyText: string, lineOffset: n
   }
 
   for (const [index, lineText] of lines.entries()) {
-    const hit = SKILL_EMOJI_PATTERN.exec(lineText);
-    if (hit === null) continue;
-    issues.push(
-      error(
-        "body.skill-emoji-forbidden",
-        file,
-        `carries emoji "${hit[0]}" (AUTHORING.md §8: no emoji in canonical SKILL.md bodies).`,
-        lineOffset + index + 1,
-      ),
-    );
+    for (const hit of lineText.matchAll(SKILL_EMOJI_ALL)) {
+      issues.push(
+        error(
+          "body.skill-emoji-forbidden",
+          file,
+          `carries emoji "${hit[0]}" (AUTHORING.md §8: no emoji in canonical SKILL.md bodies).`,
+          lineOffset + index + 1,
+        ),
+      );
+    }
   }
 
   return issues;

@@ -112,6 +112,16 @@ describe("AUTHORING §5: adaptations.d fragment and row contracts", () => {
     expect(hits).toHaveLength(2);
   });
 
+  test("bare-list, bare-scalar, empty, and missing-adaptations fragments fail instead of silently yielding zero rows", () => {
+    const fragments = [`- path: skills/alpha/SKILL.md\n  source: ${SOURCE}\n`, '"bare-scalar"\n', "", "{}\n"];
+    for (const content of fragments) {
+      const ctx = catalogCtx({ [`${ADAPTATIONS_FRAGMENT_DIR}/batch-1.yaml`]: content });
+      const hit = loadAdaptationFragments(ctx.root).issues.find((i) => i.rule === "provenance.adaptation-missing-path");
+      expect(hit?.severity).toBe("error");
+      expect(hit?.file).toBe(`${ADAPTATIONS_FRAGMENT_DIR}/batch-1.yaml`);
+    }
+  });
+
   test("a non-array adaptations: value fails with adaptation-missing-path", () => {
     const ctx = catalogCtx({
       [`${ADAPTATIONS_FRAGMENT_DIR}/batch-1.yaml`]: "adaptations: not-a-list\n",
@@ -160,8 +170,13 @@ describe("AUTHORING §5: adaptations.d fragment and row contracts", () => {
     expect(hit?.message).toContain("conversation_origin");
   });
 
-  test("unanchored positional refs in rationale: (dossier §N, bare §N, and non-plan tokens like plan2 §N) fail", () => {
-    const cases = ["Adopted per dossier §24.2.", "See §5 for details.", "Matches plan2 §5.5."];
+  test("unanchored positional refs in rationale: (dossier §N, bare §N, non-plan tokens, and long punctuated tokens) fail in linear time", () => {
+    const cases = [
+      "Adopted per dossier §24.2.",
+      "See §5 for details.",
+      "Matches plan2 §5.5.",
+      `a${"!".repeat(10_000)}b §5`,
+    ];
     for (const rationale of cases) {
       const ctx = catalogCtx({
         [`${ADAPTATIONS_FRAGMENT_DIR}/batch-1.yaml`]: [
@@ -303,16 +318,78 @@ describe("AUTHORING §8: banned prose shapes and emoji in canonical SKILL.md bod
     expect(safeHits).toEqual([]);
   });
 
-  test("banned phrases and emoji inside fenced code blocks are ignored", () => {
+  test("banned phrases and emoji inside fenced code blocks are ignored, including nested fences and mismatched delimiters", () => {
     const fenced = wellFormedSkill(
       "alpha",
       "Runs the alpha workflow.",
-      "```text\nRemember to run tests 🚀\nMake sure you check ⚠️\n```",
+      [
+        "```text",
+        "Remember to run tests 🚀",
+        "~~~",
+        "Make sure you check ⚠️",
+        "```",
+        "",
+        "~~~markdown",
+        "```bash",
+        "Always strive for green ✅",
+        "```",
+        "~~~",
+        "",
+        "````markdown",
+        "```text",
+        "Be careful here 🔥",
+        "```",
+        "````",
+      ].join("\n"),
     );
     const hits = skillBodyIssues(fenced).filter(
       (i) => i.rule === "body.skill-banned-phrase" || i.rule === "body.skill-emoji-forbidden",
     );
     expect(hits).toEqual([]);
+  });
+
+  test("mismatched fence markers and inline triple-backtick spans at line start cannot disable scanning for later lines", () => {
+    const afterMismatched = wellFormedSkill(
+      "alpha",
+      "Runs the alpha workflow.",
+      ["```text", "~~~", "```", "", "Remember to verify after the fence."].join("\n"),
+    );
+    const mismatchedHits = skillBodyIssues(afterMismatched).filter((i) => i.rule === "body.skill-banned-phrase");
+    expect(mismatchedHits).toHaveLength(1);
+    expect(mismatchedHits[0]?.message).toContain("remember to");
+
+    const inlineBackticks = wellFormedSkill(
+      "alpha",
+      "Runs the alpha workflow.",
+      "```token``` Be careful on the same line.\nAnd remember to check the next line 🚀",
+    );
+    const inlineHits = skillBodyIssues(inlineBackticks).filter(
+      (i) => i.rule === "body.skill-banned-phrase" || i.rule === "body.skill-emoji-forbidden",
+    );
+    expect(inlineHits.map((i) => i.rule).toSorted()).toEqual([
+      "body.skill-banned-phrase",
+      "body.skill-banned-phrase",
+      "body.skill-emoji-forbidden",
+    ]);
+  });
+
+  test("no-frontmatter bodies, CRLF wrapped phrases, and multiple emoji on one line report exact 1-based line numbers", () => {
+    const noFrontmatter = "# alpha\n\nRemember to stop on missing inputs.\n";
+    const noFmHits = skillBodyIssues(noFrontmatter).filter((i) => i.rule === "body.skill-banned-phrase");
+    expect(noFmHits).toHaveLength(1);
+    expect(noFmHits[0]?.line).toBe(3);
+
+    const crlfSkill = wellFormedSkill("alpha", "Runs the alpha workflow.", "Make sure\nyou verify.\n✅ pass / ❌ fail")
+      .split("\n")
+      .join("\r\n");
+    const crlfIssues = skillBodyIssues(crlfSkill);
+    const phraseHit = crlfIssues.find((i) => i.rule === "body.skill-banned-phrase");
+    const emojiHits = crlfIssues.filter((i) => i.rule === "body.skill-emoji-forbidden");
+    const expectedPhraseLine = crlfSkill.split("\n").findIndex((line) => line.includes("Make sure")) + 1;
+    const expectedEmojiLine = crlfSkill.split("\n").findIndex((line) => line.includes("✅ pass")) + 1;
+    expect(phraseHit?.line).toBe(expectedPhraseLine);
+    expect(emojiHits).toHaveLength(2);
+    expect(emojiHits.map((i) => i.line)).toEqual([expectedEmojiLine, expectedEmojiLine]);
   });
 
   test("emoji in canonical SKILL.md bodies are rejected while technical symbols and punctuation pass", () => {

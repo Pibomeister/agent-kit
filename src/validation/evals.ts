@@ -330,7 +330,7 @@ function checkOneSkill(ctx: CheckContext, id: string, coverage: Coverage): Issue
   for (const decl of byId.values()) {
     const casePath = `${caseRoot}/${decl.id}/${CASE_FILE}`;
     const promptPath = `${caseRoot}/${decl.id}/${UNSUPPORTED_CASE_FILE}`;
-    if (!exists(join(ctx.root, casePath)) && !exists(join(ctx.root, promptPath))) {
+    if (!exists(join(ctx.root, casePath)) && readTextIfPresent(join(ctx.root, promptPath)) === null) {
       issues.push(
         error(
           "evals.declaration-without-case",
@@ -365,7 +365,7 @@ function checkOneSkill(ctx: CheckContext, id: string, coverage: Coverage): Issue
   // Executable case -> declaration, and the scenario tags each case claims.
   for (const caseId of listDirs(join(ctx.root, caseRoot))) {
     const promptPath = `${caseRoot}/${caseId}/${UNSUPPORTED_CASE_FILE}`;
-    if (exists(join(ctx.root, promptPath))) {
+    if (readTextIfPresent(join(ctx.root, promptPath)) !== null) {
       issues.push(
         error(
           "evals.unsupported-case-format",
