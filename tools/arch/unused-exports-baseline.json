@@ -333,7 +333,6 @@
   "src/review/ledger.ts": ["AddResult", "SymbolAnchor"],
   "src/review/scope.ts": ["Compared", "SCOPE_OUTCOMES", "ScopeOutcome", "ScopePosition", "Triggers", "Unevaluated"],
   "src/review/types.ts": [
-    "ACTIONS",
     "CarryEvent",
     "ExtensionEvent",
     "FlipEvent",
@@ -356,7 +355,6 @@
     "EffectConfig",
     "EventAck",
     "EventConfig",
-    "Response",
     "SeatAnswer",
     "SeatConfig",
     "VersionManifest"
