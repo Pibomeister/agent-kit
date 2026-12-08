@@ -413,6 +413,8 @@ export interface ApprovedDecision extends DecisionBase {
   action: "none";
   reasons: [];
   covered_head: string;
+  /** Seats whose review carries to the head. Non-empty when approved. */
+  seats: [string, ...string[]];
   /** Ids of rows that block at this head. Always empty when approved. */
   blocking: [];
   /** Ids of blocking rows the cap escalated. Always empty when approved. */
@@ -474,8 +476,8 @@ export type Decision = ApprovedDecision | BlockedDecision | IncompleteDecision;
 
 /** Flat view of a `Decision` used at runtime invariant boundaries. */
 export interface UncheckedDecision {
-  verdict: Verdict;
-  action: Action;
+  verdict: string;
+  action: string;
   reasons: readonly string[];
   scope: number;
   round: number;

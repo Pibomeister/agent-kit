@@ -95,6 +95,7 @@ describe("review Decision discriminated union", () => {
       Expect<Not<Assignable<Omit<ApprovedDecision, "cards"> & { cards: [CouncilCard] }, Decision>>>,
       Expect<Not<Assignable<Omit<ApprovedDecision, "followups_needed"> & { followups_needed: [string] }, Decision>>>,
       Expect<Not<Assignable<Omit<ApprovedDecision, "reasons"> & { reasons: [string] }, Decision>>>,
+      Expect<Not<Assignable<Omit<ApprovedDecision, "seats"> & { seats: [] }, Decision>>>,
       Expect<Not<Assignable<Omit<BlockedOtherDecision, "action"> & { action: "none" }, Decision>>>,
       Expect<Not<Assignable<Omit<BlockedOtherDecision, "action"> & { action: "file-follow-ups" }, Decision>>>,
       Expect<Not<Assignable<Omit<BlockedOtherDecision, "action"> & { action: "supply-evidence" }, Decision>>>,
@@ -139,6 +140,7 @@ describe("review Decision discriminated union", () => {
       true,
       true,
       true,
+      true,
     ];
 
     expect(typeChecks.every(Boolean)).toBe(true);
@@ -152,11 +154,13 @@ describe("review Decision discriminated union", () => {
     if (approved.verdict === "approved") {
       const coveredHead: string = approved.covered_head;
       const action: "none" = approved.action;
+      const firstSeat: string = approved.seats[0];
       const emptyBlockers: [] = approved.blocking;
       const emptyCards: [] = approved.cards;
       const emptyFollowups: [] = approved.followups_needed;
       expect(coveredHead).toBe(head(1));
       expect(action).toBe("none");
+      expect(firstSeat).toBe("a");
       expect(emptyBlockers).toEqual([]);
       expect(emptyCards).toEqual([]);
       expect(emptyFollowups).toEqual([]);
@@ -215,13 +219,24 @@ describe("review Decision discriminated union", () => {
       "blocked council with null covered_head",
       baseBlocked({ action: "council", covered_head: null, escalate: ["F1"], cards: [SAMPLE_CARD] }),
     ],
+    [
+      "blocked council with empty covered_head",
+      baseBlocked({ action: "council", covered_head: "", escalate: ["F1"], cards: [SAMPLE_CARD] }),
+    ],
     ["blocked council with empty escalate", baseBlocked({ action: "council", escalate: [], cards: [SAMPLE_CARD] })],
+    ["blocked with unknown runtime action", baseBlocked({ action: "bypass" })],
+    ["blocked with empty runtime action", baseBlocked({ action: "" })],
     ["incomplete with action none", baseIncomplete({ action: "none" })],
     ["incomplete with blocked-only action", baseIncomplete({ action: "fix" })],
+    ["incomplete with unknown runtime action", baseIncomplete({ action: "bypass" })],
+    ["incomplete with empty runtime action", baseIncomplete({ action: "" })],
     ["incomplete with empty reasons", baseIncomplete({ reasons: [] })],
     ["incomplete with blocking rows", baseIncomplete({ blocking: ["F1"] })],
     ["incomplete with escalated rows", baseIncomplete({ escalate: ["F1"] })],
     ["incomplete with cards", baseIncomplete({ cards: [SAMPLE_CARD] })],
+    ["unknown runtime verdict 'approve'", baseIncomplete({ verdict: "approve" })],
+    ["unknown runtime verdict empty string", baseIncomplete({ verdict: "" })],
+    ["unknown runtime verdict 'unknown'", baseIncomplete({ verdict: "unknown" })],
   ])("assertDecisionInvariants rejects %s", (_label, candidate) => {
     expect(() => assertDecisionInvariants(candidate)).toThrow("decision invariant violated");
   });
@@ -280,5 +295,44 @@ describe("review Decision discriminated union", () => {
     expect(() =>
       assertDecisionInvariants(validDecision, fold(withBlocker.events, DEFAULT_POLICY), DEFAULT_POLICY, validContext),
     ).toThrow("approved with a blocking row");
+  });
+
+  test("assertDecisionInvariants cross-checks approved decision fields against context and rejects partial triples", () => {
+    const twoSeat = new Script();
+    twoSeat.open(1).verdict("a").verdict("b").close();
+    const twoSeatContext: DecideContext = {
+      head: head(1),
+      seats_required: 2,
+      evidence_missing: [],
+      integrity_failures: [],
+    };
+    const twoSeatState = fold(twoSeat.events, DEFAULT_POLICY);
+    const validTwoSeatDecision = decide(twoSeat.events, DEFAULT_POLICY, twoSeatContext);
+    expect(() =>
+      assertDecisionInvariants(validTwoSeatDecision, twoSeatState, DEFAULT_POLICY, twoSeatContext),
+    ).not.toThrow();
+
+    expect(() =>
+      assertDecisionInvariants(
+        { ...validTwoSeatDecision, covered_head: head(9) },
+        twoSeatState,
+        DEFAULT_POLICY,
+        twoSeatContext,
+      ),
+    ).toThrow("covered_head");
+
+    expect(() =>
+      assertDecisionInvariants({ ...validTwoSeatDecision, seats: ["a"] }, twoSeatState, DEFAULT_POLICY, twoSeatContext),
+    ).toThrow("fewer than required seats");
+
+    expect(() => assertDecisionInvariants(validTwoSeatDecision, twoSeatState)).toThrow("partial");
+    expect(() => assertDecisionInvariants(validTwoSeatDecision, twoSeatState, DEFAULT_POLICY)).toThrow("partial");
+    expect(() => assertDecisionInvariants(validTwoSeatDecision, undefined, DEFAULT_POLICY, twoSeatContext)).toThrow(
+      "partial",
+    );
+    expect(() => assertDecisionInvariants(validTwoSeatDecision, undefined, undefined, twoSeatContext)).toThrow(
+      "partial",
+    );
+    expect(() => assertDecisionInvariants(baseIncomplete(), twoSeatState)).toThrow("partial");
   });
 });
