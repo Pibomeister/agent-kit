@@ -282,8 +282,22 @@ describe("the recorded set", () => {
   test("the figures the pull request reports are the ones the recorded cases produce", () => {
     const result = compare(loadCases(), loadLabels());
     const [base, candidate] = result.results;
-    expect(base).toMatchObject({ benign: 3, false_failures: 3, false_rewrites: 3, defects: 0, abstained: 0 });
-    expect(candidate).toMatchObject({ benign: 6, false_failures: 0, false_rewrites: 0, defects: 0, abstained: 13 });
+    expect(base).toMatchObject({
+      benign: 3,
+      benign_abstained: 0,
+      false_failures: 3,
+      false_rewrites: 3,
+      defects: 0,
+      abstained: 0,
+    });
+    expect(candidate).toMatchObject({
+      benign: 6,
+      benign_abstained: 2,
+      false_failures: 0,
+      false_rewrites: 0,
+      defects: 0,
+      abstained: 13,
+    });
     expect(result.discordant).toHaveLength(11);
     expect(result.judge_flips).toEqual({
       cases: 10,
@@ -395,5 +409,16 @@ describe("review round 3 guards", () => {
       { benign: 3, false_failures: 3, false_rewrites: 3, defects: 0, defects_caught: 0, abstained_on_labeled: 0 },
       { benign: 3, false_failures: 0, false_rewrites: 0, defects: 0, defects_caught: 0, abstained_on_labeled: 0 },
     ]);
+  });
+});
+
+describe("review round 4 guards", () => {
+  test("the cases from private repositories carry no URL and no skill names", () => {
+    const hidden = loadCases().filter((item) => item.id.startsWith("private-"));
+    expect(hidden).toHaveLength(2);
+    for (const item of hidden) {
+      expect(item.outcome?.pr).toBeNull();
+      expect(item.skills_used).toEqual([]);
+    }
   });
 });

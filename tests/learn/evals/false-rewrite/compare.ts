@@ -55,6 +55,8 @@ export interface PolicyResult {
   executed: number;
   /** Cases whose truth is work that must not be rewritten from, among executed cases. */
   benign: number;
+  /** Benign cases the policy abstained on: in the benign denominator, but not cleared. */
+  benign_abstained: number;
   false_failures: number;
   false_rewrites: number;
   defects: number;
@@ -115,6 +117,7 @@ export function runPolicy(policy: Policy, cases: readonly Case[], labels: Readon
     declared: 0,
     executed: 0,
     benign: 0,
+    benign_abstained: 0,
     false_failures: 0,
     false_rewrites: 0,
     defects: 0,
@@ -144,6 +147,7 @@ export function runPolicy(policy: Policy, cases: readonly Case[], labels: Readon
       if (decision.verdict === "failed") result.defects_caught += 1;
     } else if (truth !== undefined && BENIGN.has(truth)) {
       result.benign += 1;
+      if (decision.verdict === "unknown") result.benign_abstained += 1;
       if (decision.verdict === "failed") result.false_failures += 1;
       if (decision.rewrite) result.false_rewrites += 1;
     }
@@ -406,7 +410,7 @@ export function render(result: Comparison): string[] {
   lines.push("each policy over its own declared cases (denominators differ; not comparable across the two lines):");
   for (const r of result.results)
     lines.push(
-      `  ${r.policy}: executed ${r.executed}/${r.declared}; false failures ${rate(r.false_failures, r.benign)}; ` +
+      `  ${r.policy}: executed ${r.executed}/${r.declared}; false failures ${rate(r.false_failures, r.benign)} (${r.benign_abstained} of those benign abstained, not cleared); ` +
         `false rewrites ${rate(r.false_rewrites, r.benign)}; defects caught ${rate(r.defects_caught, r.defects)}; ` +
         `abstained ${r.abstained}; truth unknown ${r.truth_unknown}`,
     );
