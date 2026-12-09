@@ -3,10 +3,11 @@
  * head, and the pull request at a new head against the one at the last
  * reviewed head.
  *
- * Every diff here has no context lines, so a change beside the pull request's
- * lines on the base branch is not a change to the pull request. Renames are
- * not detected, user diff drivers do not run, gitlinks are not ignored, and the
- * algorithm is fixed, so two machines read the same patch from the same commits.
+ * Every diff a patch is read from has no context lines, so a change beside the
+ * pull request's lines on the base branch is not a change to the pull request.
+ * Renames are not detected, user diff drivers do not run, gitlinks are not
+ * ignored, and the algorithm is fixed, so two machines read the same patch from
+ * the same commits. `git range-diff` only pairs commits.
  * Empty is the raw tree: the same path, mode and blob at both heads, no novel
  * non-merge commit in previous..head excluding base, and no two-parent merge
  * whose tree is not the isolated merge-tree of its parents. A commit is novel
@@ -15,7 +16,8 @@
  * matching.
  *
  * This file changes no work tree, index or ref of the author's repository.
- * Merge-tree runs in a throwaway GIT_DIR. It needs git 2.38 or later.
+ * Merge-tree and range-diff run in a throwaway GIT_DIR. It needs git 2.38 or
+ * later.
  */
 
 import { spawnSync } from "node:child_process";
@@ -158,6 +160,44 @@ function pathIdentity(before: Map<string, TreeEntry>, now: Map<string, TreeEntry
     }
   }
   return [...hits].toSorted();
+}
+
+/**
+ * Pair two commit ranges. `git range-diff` does not pass its diff flags to the
+ * inner log, so this runs in the throwaway object store, where the repository's
+ * config and attributes do not apply. `-c` does reach that inner log.
+ */
+function rangeDiff(repo: string, left: string, right: string): string {
+  const home = mkdtempSync(join(tmpdir(), "ak-review-"));
+  try {
+    const context = { ...resolveRunnerGit(repo), home };
+    return withThrowawayObjectStore(context, repo, (extraEnv) => {
+      const result = gitProcess(
+        context,
+        repo,
+        [
+          "-c",
+          "diff.renames=false",
+          "-c",
+          "diff.algorithm=myers",
+          "range-diff",
+          "--no-patch",
+          "--no-color",
+          "--no-abbrev",
+          "--no-notes",
+          left,
+          right,
+        ],
+        120_000,
+        undefined,
+        extraEnv,
+      );
+      if (result.code !== 0) throw new Error(`git range-diff failed: ${result.stderr}`);
+      return decode(result.stdout);
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
 /** Run git in `repo` and return what it printed. A status outside `statuses` is an error. */
@@ -308,12 +348,12 @@ function ownCommits(repo: string, from: string, head: string): { commit: string;
  * Changed lines that a rewrite changed, as `DeltaFacts.rewritten_lines` states.
  *
  * A commit of the new head is reviewed work when a reviewed commit has its
- * patch, or when the pull request at the last reviewed head holds at least
- * half of its changed lines. The pull request is read again at the last such
- * commit, the cut, from the cut's own merge base, and compared with the
- * reviewed one as a whole, so a line added and removed again nets to nothing
- * and a squash or a reword moves no line. With no reviewed work at the new
- * head, the pull request at the cut is empty.
+ * patch, or git range-diff pairs it with a reviewed commit. The pull request
+ * is read again at the last such commit, the cut, from its own merge base,
+ * and compared with the reviewed one as a whole, so a line added and removed
+ * again nets to nothing and a squash or a reword moves no line. With no
+ * reviewed work at the new head, the pull request at the cut is empty. Later
+ * unpaired prefixes can lower the count when they retain aggregate reviewed work.
  */
 function linesRewritten(repo: string, base: string, reviewed: HeadPatch, now: HeadReading, head: string): number {
   const older = ownCommits(repo, reviewed.reading.merge_base, reviewed.reading.head);
@@ -321,13 +361,25 @@ function linesRewritten(repo: string, base: string, reviewed: HeadPatch, now: He
   const kept = new Set(newer.map(({ patch }) => patch.id));
   if (older.every(({ patch }) => kept.has(patch.id))) return 0;
   const held = new Set(older.map(({ patch }) => patch.id));
+  const comparison =
+    newer.length === 0
+      ? ""
+      : rangeDiff(repo, `${reviewed.reading.merge_base}..${reviewed.reading.head}`, `${now.merge_base}..${head}`);
+  const paired = new Set<string>();
+  for (const line of comparison.split("\n")) {
+    const commit = /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+([a-f0-9]+)\s/.exec(line)?.[1];
+    if (commit !== undefined) paired.add(commit);
+  }
   const old = reviewed.patch;
-  const work = newer.filter(
-    ({ patch }) => held.has(patch.id) || (patch.lines > 0 && 2 * (patch.lines - linesNotIn(patch, old)) >= patch.lines),
-  );
+  const work = newer.filter(({ commit, patch }) => held.has(patch.id) || paired.has(commit));
   const cut = work.at(-1)?.commit;
   const atCut = cut === undefined ? readPatch("") : headPatch(repo, base, cut).patch;
-  return Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  let rewritten = Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  for (const { commit } of newer.slice(newer.findIndex((entry) => entry.commit === cut) + 1)) {
+    const aggregate = headPatch(repo, base, commit).patch;
+    rewritten = Math.min(rewritten, Math.max(linesNotIn(old, aggregate), linesNotIn(aggregate, old)));
+  }
+  return rewritten;
 }
 
 /**
