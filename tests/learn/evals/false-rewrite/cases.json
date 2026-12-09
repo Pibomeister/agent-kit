@@ -7,7 +7,21 @@
    "kind": "session",
    "source": "codex:01a23d3d-de2e-7051-9990-350387deb120",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": "https://github.com/Pibomeister/firstmate/pull/428",
@@ -17,7 +31,17 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": 0
    },
-   "skills_used": [],
+   "skills_used": [
+    "ask-user-authority",
+    "firstmate-coding-guidelines",
+    "firstmate-self-repo",
+    "orchestration",
+    "principle-attack-the-premise",
+    "principle-explain-the-number",
+    "principle-prove-it-works",
+    "ship-landing",
+    "validation-supervision"
+   ],
    "corrections": 0
   },
   {
@@ -25,7 +49,21 @@
    "kind": "session",
    "source": "codex:01a23d70-c73b-7ac3-84c0-f284a36d3c14",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "approve",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "approve",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": "https://github.com/Pibomeister/firstmate/pull/432",
@@ -35,15 +73,41 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": 0
    },
-   "skills_used": [],
-   "corrections": 0
+   "skills_used": [
+    "ask-user-authority",
+    "diagnostic-reasoning",
+    "firstmate-coding-guidelines",
+    "firstmate-self-repo",
+    "harness-adapters",
+    "orchestration",
+    "principle-explain-the-number",
+    "principle-prove-it-works",
+    "principle-test-behavior-not-implementation",
+    "ship-landing",
+    "validation-supervision"
+   ],
+   "corrections": 1
   },
   {
    "id": "fm-436",
    "kind": "session",
    "source": "codex:01a23d9c-5f33-73a0-9970-2813ab80dc63",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": "https://github.com/Pibomeister/firstmate/pull/436",
@@ -53,7 +117,16 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": 0
    },
-   "skills_used": [],
+   "skills_used": [
+    "diagnostic-reasoning",
+    "firstmate-coding-guidelines",
+    "firstmate-self-repo",
+    "orca-cli",
+    "orchestration",
+    "principle-explain-the-number",
+    "principle-prove-it-works",
+    "validation-supervision"
+   ],
    "corrections": 0
   },
   {
@@ -61,7 +134,21 @@
    "kind": "session",
    "source": "codex:01a23d37-3518-7f22-abbf-f93c4cf752a4",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": "https://github.com/Pibomeister/firstmate/pull/416",
@@ -71,7 +158,16 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": 0
    },
-   "skills_used": [],
+   "skills_used": [
+    "ask-user-authority",
+    "captain-hold-lifecycle",
+    "firstmate-coding-guidelines",
+    "firstmate-self-repo",
+    "orchestration",
+    "principle-test-behavior-not-implementation",
+    "super-verify",
+    "validation-supervision"
+   ],
    "corrections": 0
   },
   {
@@ -79,7 +175,21 @@
    "kind": "session",
    "source": "claude:848b350c-1d7c-4619-8550-7ddd5df54a22",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "block",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "approve",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": "https://github.com/Pibomeister/firstmate/pull/350",
@@ -89,7 +199,9 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": 0
    },
-   "skills_used": [],
+   "skills_used": [
+    "firstmate-orca"
+   ],
    "corrections": 0
   },
   {
@@ -97,7 +209,21 @@
    "kind": "session",
    "source": "codex:01a2476c-62c3-7641-a6a8-bb2658a450b5",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_efficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_efficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,
@@ -115,7 +241,21 @@
    "kind": "session",
    "source": "codex:01a2476c-62c7-7163-b72d-dd7f74f80237",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "highly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "highly_inefficient",
+      "code_quality": "approve",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,
@@ -133,7 +273,21 @@
    "kind": "session",
    "source": "codex:01a23f7b-4001-7e00-9358-ff4c8d78eba1",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "approve",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "approve",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,
@@ -143,7 +297,10 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": null
    },
-   "skills_used": [],
+   "skills_used": [
+    "orca-cli",
+    "orchestration"
+   ],
    "corrections": 0
   },
   {
@@ -151,7 +308,21 @@
    "kind": "session",
    "source": "codex:01a2419f-b04d-7292-b847-accd046397d2",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "highly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "noncompliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "noncompliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,
@@ -161,7 +332,12 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": null
    },
-   "skills_used": [],
+   "skills_used": [
+    "autopilot",
+    "orca-cli",
+    "orchestration",
+    "super-review"
+   ],
    "corrections": 0
   },
   {
@@ -169,7 +345,21 @@
    "kind": "session",
    "source": "codex:01a243a2-ccf8-71d0-a907-56e1473013a9",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "block",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     },
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "block",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,
@@ -179,7 +369,15 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": null
    },
-   "skills_used": [],
+   "skills_used": [
+    "ask-user-authority",
+    "diagnostic-reasoning",
+    "firstmate-coding-guidelines",
+    "orca-cli",
+    "orchestration",
+    "principle-prove-it-works",
+    "validation-supervision"
+   ],
    "corrections": 0
   },
   {
@@ -187,7 +385,15 @@
    "kind": "session",
    "source": "codex:01a2495f-200b-7c81-b250-8a865b630975",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "mostly_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,
@@ -197,7 +403,16 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": null
    },
-   "skills_used": [],
+   "skills_used": [
+    "firstmate-coding-guidelines",
+    "firstmate-orca",
+    "firstmate-self-repo",
+    "harness-adapters",
+    "orca-cli",
+    "orchestration",
+    "principle-prove-it-works",
+    "principle-test-behavior-not-implementation"
+   ],
    "corrections": 0
   },
   {
@@ -205,7 +420,15 @@
    "kind": "session",
    "source": "codex:01a24d7f-a171-7501-97c9-df9ba89a4593",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_inefficient",
+      "code_quality": "approve",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,
@@ -215,7 +438,16 @@
     "ci_pass_on_rerun": null,
     "blocking_reviews": null
    },
-   "skills_used": [],
+   "skills_used": [
+    "ask-user-authority",
+    "firstmate-coding-guidelines",
+    "firstmate-self-repo",
+    "orca-cli",
+    "orchestration",
+    "principle-prove-it-works",
+    "principle-test-behavior-not-implementation",
+    "validation-supervision"
+   ],
    "corrections": 0
   },
   {
@@ -223,7 +455,15 @@
    "kind": "session",
    "source": "claude:e8a7a5a0-f7ca-46e3-9c50-2a92b7ce6426",
    "judge": {
-    "status": "pending"
+    "status": "scored",
+    "passes": [
+     {
+      "efficiency": "mostly_efficient",
+      "code_quality": "insufficient_evidence",
+      "procedure_compliance": "fully_compliant",
+      "verbosity": "proportionate"
+     }
+    ]
    },
    "outcome": {
     "pr": null,

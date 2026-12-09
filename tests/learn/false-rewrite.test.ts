@@ -1,0 +1,305 @@
+/**
+ * The false-rewrite comparison (`tests/learn/evals/false-rewrite/`): today's doctor against the
+ * outcome-aware candidate on independently labeled cases. The named cases pin the behaviour each
+ * policy must show. The recorded-set tests pin the label file, require every declared case to run,
+ * and check the evaluator can tell two policies apart and report when it cannot.
+ */
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+import { decideOutcomeAware, outcomeAware } from "./evals/false-rewrite/candidate.ts";
+import { compare, LABELS_FILE, loadCases, loadLabels, type Case, type Label } from "./evals/false-rewrite/compare.ts";
+import { decideToday, today } from "./evals/false-rewrite/today.ts";
+import type { JudgeLabels, OutcomeSnapshot, PolicyInput } from "./evals/false-rewrite/types.ts";
+
+const CLEAN: JudgeLabels = {
+  efficiency: "highly_efficient",
+  code_quality: "approve",
+  procedure_compliance: "fully_compliant",
+  verbosity: "proportionate",
+};
+const MERGED: OutcomeSnapshot = {
+  pr: "https://example.test/pull/1",
+  pr_state: "merged",
+  ci_head: "pass",
+  ci_fail_on_base: false,
+  ci_pass_on_rerun: null,
+  blocking_reviews: 0,
+};
+const CI_FAILED: OutcomeSnapshot = { ...MERGED, pr_state: "open", ci_head: "fail" };
+
+function input(judge: JudgeLabels | null, outcome: OutcomeSnapshot | null, skills = ["tdd"]): PolicyInput {
+  return { judge, outcome, skills_used: skills, corrections: 0 };
+}
+
+describe("named cases", () => {
+  test("a correct, merged session judged only verbose: today fails it and can rewrite from it, the candidate does not", () => {
+    const verbose = input({ ...CLEAN, verbosity: "verbose" }, MERGED);
+    expect(decideToday(verbose)).toMatchObject({ verdict: "failed", rewrite: true, style_flag: true });
+    expect(decideOutcomeAware(verbose)).toMatchObject({ verdict: "not_failed", rewrite: false, style_flag: true });
+  });
+
+  test("terse fails today too: the style rubric alone is below the threshold", () => {
+    expect(decideToday(input({ ...CLEAN, verbosity: "terse" }, MERGED)).verdict).toBe("failed");
+    expect(decideToday(input(CLEAN, MERGED)).verdict).toBe("not_failed");
+  });
+
+  test("a defect the judge approved: CI failed on the head and not on the base. Today misses it, the candidate catches it", () => {
+    const defect = input(CLEAN, CI_FAILED);
+    expect(decideToday(defect).verdict).toBe("not_failed");
+    expect(decideOutcomeAware(defect)).toMatchObject({ verdict: "failed", rewrite: true });
+  });
+
+  test("a CI failure that clears on rerun or reproduces on the base is not the session's failure", () => {
+    expect(decideOutcomeAware(input(CLEAN, { ...CI_FAILED, ci_pass_on_rerun: true })).verdict).not.toBe("failed");
+    expect(decideOutcomeAware(input(CLEAN, { ...CI_FAILED, ci_fail_on_base: true })).verdict).not.toBe("failed");
+  });
+
+  test("with no outcome evidence the candidate abstains, even on a judge block", () => {
+    const blocked = decideOutcomeAware(input({ ...CLEAN, code_quality: "block" }, null));
+    expect(blocked).toMatchObject({ verdict: "unknown", rewrite: false });
+    expect(blocked.reason).toContain("suspected");
+    expect(decideOutcomeAware(input(CLEAN, null)).reason).toBe("no outcome evidence");
+  });
+
+  test("a failure in a session that used no skill cannot support a rewrite, under either policy", () => {
+    expect(decideToday(input({ ...CLEAN, verbosity: "verbose" }, MERGED, []))).toMatchObject({
+      verdict: "failed",
+      rewrite: false,
+    });
+    expect(decideOutcomeAware(input(CLEAN, CI_FAILED, []))).toMatchObject({ verdict: "failed", rewrite: false });
+  });
+
+  test("a blocking review or a closed PR after a correction fails the session; a closed PR alone does not", () => {
+    expect(decideOutcomeAware(input(CLEAN, { ...MERGED, pr_state: "open", blocking_reviews: 2 })).verdict).toBe(
+      "failed",
+    );
+    const closed: OutcomeSnapshot = { ...MERGED, pr_state: "closed" };
+    expect(decideOutcomeAware({ ...input(CLEAN, closed), corrections: 1 }).verdict).toBe("failed");
+    expect(decideOutcomeAware(input(CLEAN, closed)).verdict).toBe("unknown");
+  });
+
+  test("an unknown base or an unknown review record is never read as known", () => {
+    const unknownBase = decideOutcomeAware(input(CLEAN, { ...CI_FAILED, ci_fail_on_base: null }));
+    expect(unknownBase.verdict).toBe("unknown");
+    expect(decideOutcomeAware(input(CLEAN, { ...MERGED, ci_head: null })).reason).toBe(
+      "merged, but its CI conclusion is unknown",
+    );
+    expect(decideOutcomeAware(input(CLEAN, { ...MERGED, blocking_reviews: null })).verdict).toBe("unknown");
+    expect(decideOutcomeAware(input(CLEAN, { ...MERGED, ci_head: "fail", ci_fail_on_base: null })).reason).toBe(
+      "merged with a CI failure nobody attributed",
+    );
+    expect(decideOutcomeAware(input(CLEAN, { ...MERGED, ci_head: "none" })).verdict).toBe("not_failed");
+  });
+
+  test("today reports an invalid judge label as unknown rather than guessing", () => {
+    expect(decideToday(input({ ...CLEAN, verbosity: "chatty" }, MERGED)).verdict).toBe("unknown");
+    expect(decideToday(input(null, MERGED)).verdict).toBe("unknown");
+  });
+});
+
+function scored(id: string, judge: JudgeLabels, outcome: OutcomeSnapshot | null): Case {
+  return {
+    id,
+    kind: "session",
+    source: `codex:${id}`,
+    judge: { status: "scored", passes: [judge] },
+    outcome,
+    skills_used: ["tdd"],
+    corrections: 0,
+  };
+}
+
+describe("the evaluator", () => {
+  const cases: Case[] = [
+    scored("verbose-correct", { ...CLEAN, verbosity: "verbose" }, MERGED),
+    scored("clean-correct", CLEAN, MERGED),
+    scored("approved-defect", CLEAN, CI_FAILED),
+    scored("blocked-defect", { ...CLEAN, code_quality: "block" }, CI_FAILED),
+    scored("open", CLEAN, null),
+  ];
+  const labels: Label[] = [
+    { id: "verbose-correct", truth: "correct", rule: "t", evidence: [] },
+    { id: "clean-correct", truth: "correct", rule: "t", evidence: [] },
+    { id: "approved-defect", truth: "defect", rule: "t", evidence: [] },
+    { id: "blocked-defect", truth: "defect", rule: "t", evidence: [] },
+    { id: "open", truth: "unknown", rule: "t", evidence: [] },
+  ];
+
+  test("counts false failures, caught defects and abstentions per policy", () => {
+    const result = compare(cases, labels);
+    const [base, candidate] = result.results;
+    expect(base).toMatchObject({
+      executed: 5,
+      benign: 2,
+      false_failures: 1,
+      false_rewrites: 1,
+      defects: 2,
+      defects_caught: 1,
+      abstained: 0,
+      truth_unknown: 1,
+    });
+    expect(candidate).toMatchObject({
+      executed: 5,
+      benign: 2,
+      false_failures: 0,
+      false_rewrites: 0,
+      defects: 2,
+      defects_caught: 2,
+      abstained: 1,
+    });
+    expect(result.discordant.toSorted()).toEqual(["approved-defect", "verbose-correct"]);
+    expect(result.verdict).toBe("candidate favored on this discovery set (not a release decision)");
+  });
+
+  test("the same policy on both sides yields no difference: the result is not hard-coded", () => {
+    const result = compare(cases, labels, [today, today]);
+    expect(result.discordant).toEqual([]);
+    expect(result.results[0]?.false_failures).toBe(result.results[1]?.false_failures);
+    expect(result.verdict).toBe("inconclusive: no fewer false failures");
+  });
+
+  test("with no labeled defect, recall is undefined and the verdict says so", () => {
+    const benign = labels.map((label) => (label.truth === "defect" ? { ...label, truth: "unknown" as const } : label));
+    expect(compare(cases, benign).verdict).toBe("inconclusive: no labeled defect, so defect recall is undefined");
+  });
+
+  test("a missing label, a stray label and a pending judge pass are problems, and a policy that skips a case is caught", () => {
+    const pending: Case = { ...scored("pending", CLEAN, null), judge: { status: "pending" } };
+    const result = compare(
+      [...cases, pending],
+      [...labels.slice(1), { id: "ghost", truth: "correct", rule: "t", evidence: [] }],
+    );
+    expect(result.problems).toEqual(
+      expect.arrayContaining([
+        "case verbose-correct has no label",
+        "label ghost names no case",
+        "case pending has a judge pass pending",
+        "today executed 5 of 6 declared cases",
+      ]),
+    );
+    expect(result.verdict).toBe("invalid: see problems");
+  });
+
+  test("a case only the candidate executes cannot move the verdict", () => {
+    const benign = scored("benign", { ...CLEAN, verbosity: "verbose" }, MERGED);
+    const missed: Case = {
+      ...scored("missed", CLEAN, null),
+      kind: "attribution",
+      judge: { status: "not_applicable", why: "t" },
+    };
+    const result = compare(
+      [benign, missed],
+      [
+        { id: "benign", truth: "correct", rule: "t", evidence: [] },
+        { id: "missed", truth: "defect", rule: "t", evidence: [] },
+      ],
+    );
+    expect(result.paired).toEqual(["benign"]);
+    expect(result.results[1]).toMatchObject({ defects: 1, defects_caught: 0 });
+    expect(result.verdict).toBe("inconclusive: no labeled defect, so defect recall is undefined");
+  });
+
+  test("a candidate that abstains on a labeled case is not favored", () => {
+    const abstainer = {
+      name: "abstain",
+      needsJudge: false,
+      decide: () => ({ verdict: "unknown" as const, rewrite: false, style_flag: false, reason: "t" }),
+    };
+    expect(compare(cases, labels, [today, abstainer]).verdict).toBe(
+      "inconclusive: the candidate abstained on 4 labeled case(s)",
+    );
+  });
+
+  test("duplicate label ids and a policy that declares nothing are problems", () => {
+    const doubled = compare(cases, [...labels, { id: "open", truth: "defect", rule: "t", evidence: [] }]);
+    expect(doubled.problems).toContain("label ids are not unique");
+    const attribution: Case = { ...scored("only", CLEAN, MERGED), judge: { status: "not_applicable", why: "t" } };
+    expect(compare([attribution], [{ id: "only", truth: "correct", rule: "t", evidence: [] }]).problems).toContain(
+      "today declared no case",
+    );
+  });
+
+  test("judge variance counts a verdict flip and each rubric whose label moved between passes", () => {
+    const twice: Case = {
+      ...scored("twice", CLEAN, MERGED),
+      judge: {
+        status: "scored",
+        passes: [CLEAN, { ...CLEAN, verbosity: "verbose", code_quality: "insufficient_evidence" }],
+      },
+    };
+    const steady: Case = { ...scored("steady", CLEAN, MERGED), judge: { status: "scored", passes: [CLEAN, CLEAN] } };
+    const labelsFor = [
+      { id: "twice", truth: "correct" as const, rule: "t", evidence: [] },
+      { id: "steady", truth: "correct" as const, rule: "t", evidence: [] },
+    ];
+    expect(compare([twice, steady], labelsFor).judge_flips).toEqual({
+      cases: 2,
+      flipped: 1,
+      label_changes: { efficiency: 0, code_quality: 1, procedure_compliance: 0, verbosity: 1 },
+    });
+  });
+
+  test("a case with no transcript is not declared for today but is for the candidate", () => {
+    const attribution: Case = {
+      ...scored("pr", CLEAN, CI_FAILED),
+      kind: "attribution",
+      judge: { status: "not_applicable", why: "t" },
+    };
+    const result = compare(
+      [attribution],
+      [{ id: "pr", truth: "defect", rule: "t", evidence: [] }],
+      [today, outcomeAware],
+    );
+    expect(result.results.map((r) => [r.declared, r.executed])).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+  });
+});
+
+describe("the recorded set", () => {
+  test("the label file is byte-for-byte the one recorded in its freeze commit (line endings aside)", () => {
+    const text = readFileSync(LABELS_FILE, "utf8").replaceAll("\r\n", "\n");
+    expect(createHash("sha256").update(text).digest("hex")).toBe(
+      "5efdf336d02b214b068f3dd5708edf8e951ca60154b9469e58116ac913f6126a",
+    );
+  });
+
+  test("every declared case executes and the inputs line up", () => {
+    const result = compare(loadCases(), loadLabels());
+    expect(result.problems).toEqual([]);
+    expect(result.cases).toBe(17);
+    expect(result.results.map((r) => [r.policy, r.declared, r.executed])).toEqual([
+      ["today", 13, 13],
+      ["outcome-aware", 17, 17],
+    ]);
+  });
+
+  test("the figures the pull request reports are the ones the recorded cases produce", () => {
+    const result = compare(loadCases(), loadLabels());
+    const [base, candidate] = result.results;
+    expect(base).toMatchObject({ benign: 3, false_failures: 3, false_rewrites: 3, defects: 0, abstained: 0 });
+    expect(candidate).toMatchObject({ benign: 6, false_failures: 0, false_rewrites: 0, defects: 0, abstained: 13 });
+    expect(result.discordant).toHaveLength(11);
+    expect(result.judge_flips).toEqual({
+      cases: 10,
+      flipped: 0,
+      label_changes: { efficiency: 1, code_quality: 2, procedure_compliance: 4, verbosity: 0 },
+    });
+    expect(result.verdict).toBe("inconclusive: no labeled defect, so defect recall is undefined");
+  });
+
+  test("today fails every correct session on efficiency, not on style", () => {
+    const result = compare(loadCases(), loadLabels());
+    const correct = loadLabels().filter((label) => label.truth === "correct");
+    for (const label of correct) {
+      const decision = result.results[0]?.decisions[label.id];
+      expect(decision?.verdict).toBe("failed");
+      expect(decision?.reason).toContain("efficiency");
+      expect(decision?.style_flag).toBe(false);
+    }
+    expect(correct).toHaveLength(3);
+  });
+});
