@@ -481,3 +481,53 @@ describe("review round 5 guards", () => {
     expect(result.verdict).toBe("inconclusive: the candidate caught none of the 1 labeled defect(s)");
   });
 });
+
+describe("review round 6 guards", () => {
+  // The non-private sessions' skill lists come from the local skill homes the scorer read, so the
+  // only thing allowed to leave the machine is each skill's bare name: no path, no URL, no home.
+  const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+  function skillListProblems(cases: readonly Case[]): string[] {
+    return cases
+      .filter((item) => !item.id.startsWith("private-"))
+      .flatMap((item) => {
+        const problems = item.skills_used
+          .filter((name) => !SKILL_NAME.test(name))
+          .map((name) => `${item.id}: ${JSON.stringify(name)} is not a bare skill name`);
+        const sorted = [...new Set(item.skills_used)].toSorted();
+        if (JSON.stringify(sorted) !== JSON.stringify(item.skills_used)) {
+          problems.push(`${item.id}: skills_used is not sorted and unique`);
+        }
+        if (item.kind === "attribution" && item.skills_used.length > 0) {
+          problems.push(`${item.id}: an attribution case has no session to take skills from`);
+        }
+        return problems;
+      });
+  }
+
+  test("the non-private cases carry only bare, sorted, unique skill names", () => {
+    const cases = loadCases();
+    expect(cases.filter((item) => !item.id.startsWith("private-")).some((c) => c.skills_used.length > 0)).toBe(true);
+    expect(skillListProblems(cases)).toEqual([]);
+  });
+
+  test("the guard fails on a skill path, a duplicate, and skills on an attribution case", () => {
+    const cases = loadCases();
+    const session = cases.find((item) => item.kind === "session" && item.skills_used.length > 0);
+    const attribution = cases.find((item) => item.kind === "attribution");
+    if (session === undefined || attribution === undefined) throw new Error("recorded set lacks a case kind");
+    const [first = ""] = session.skills_used;
+    const mutate = (id: string, skills_used: string[]): Case[] =>
+      cases.map((item) => (item.id === id ? { ...item, skills_used } : item));
+
+    expect(skillListProblems(mutate(session.id, [`/home/me/.claude/skills/${first}`]))).toEqual([
+      `${session.id}: "/home/me/.claude/skills/${first}" is not a bare skill name`,
+    ]);
+    expect(skillListProblems(mutate(session.id, [first, first]))).toEqual([
+      `${session.id}: skills_used is not sorted and unique`,
+    ]);
+    expect(skillListProblems(mutate(attribution.id, ["tdd"]))).toEqual([
+      `${attribution.id}: an attribution case has no session to take skills from`,
+    ]);
+  });
+});
