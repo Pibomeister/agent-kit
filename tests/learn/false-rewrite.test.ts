@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { decideOutcomeAware, outcomeAware } from "./evals/false-rewrite/candidate.ts";
 import { compare, LABELS_FILE, loadCases, loadLabels, type Case, type Label } from "./evals/false-rewrite/compare.ts";
 import { parseScore } from "../../src/learn/doctor/score.ts";
+import { recordPasses } from "./evals/false-rewrite/record.ts";
 import { decideToday, today } from "./evals/false-rewrite/today.ts";
 import type { JudgeLabels, OutcomeSnapshot, PolicyInput } from "./evals/false-rewrite/types.ts";
 
@@ -420,5 +421,63 @@ describe("review round 4 guards", () => {
       expect(item.outcome?.pr).toBeNull();
       expect(item.skills_used).toEqual([]);
     }
+  });
+});
+
+describe("review round 5 guards", () => {
+  test("re-recording appends passes but never rewrites a case's session facts", () => {
+    const recorded: Case = {
+      ...scored("private-x", CLEAN, null),
+      skills_used: [],
+      corrections: 0,
+    };
+    const local = { skills_used: ["private-project-skill"], corrections: 3 };
+    const next = recordPasses(recorded, local, [{ ...CLEAN, verbosity: "verbose" }]);
+    expect(next.skills_used).toEqual([]);
+    expect(next.corrections).toBe(0);
+    expect(next.judge).toEqual({ status: "scored", passes: [CLEAN, { ...CLEAN, verbosity: "verbose" }] });
+    expect(recordPasses(recorded, local, [])).toEqual(recorded);
+  });
+
+  test("a case's session facts are captured with its first pass, and a failed first pass stays pending", () => {
+    const pending: Case = {
+      ...scored("new", CLEAN, null),
+      judge: { status: "pending" },
+      skills_used: [],
+      corrections: 0,
+    };
+    const local = { skills_used: ["tdd"], corrections: 2 };
+    expect(recordPasses(pending, local, [CLEAN])).toMatchObject({ skills_used: ["tdd"], corrections: 2 });
+    expect(recordPasses(pending, local, [])).toEqual(pending);
+  });
+
+  test("the recorded private cases survive a re-record with different local facts", () => {
+    for (const item of loadCases().filter((c) => c.id.startsWith("private-"))) {
+      const after = recordPasses(item, { skills_used: ["leak"], corrections: 9 }, [CLEAN]);
+      expect([after.skills_used, after.corrections]).toEqual([item.skills_used, item.corrections]);
+    }
+  });
+
+  test("a candidate that never fails anything is not favored when neither policy catches a labeled defect", () => {
+    const neverFails = {
+      name: "never-fails",
+      needsJudge: false,
+      decide: () => ({ verdict: "not_failed" as const, rewrite: false, style_flag: false, reason: "t" }),
+    };
+    const set = [
+      scored("b1", { ...CLEAN, verbosity: "verbose" }, MERGED),
+      scored("b2", { ...CLEAN, efficiency: "mostly_inefficient" }, MERGED),
+      scored("d1", CLEAN, CI_FAILED),
+    ];
+    const truth: Label[] = [
+      { id: "b1", truth: "correct", rule: "t", evidence: [] },
+      { id: "b2", truth: "correct", rule: "t", evidence: [] },
+      { id: "d1", truth: "defect", rule: "t", evidence: [] },
+    ];
+    const result = compare(set, truth, [today, neverFails]);
+    const [base, candidate] = result.paired_counts;
+    expect([base.defects, base.defects_caught, base.false_failures]).toEqual([1, 0, 2]);
+    expect([candidate.defects_caught, candidate.false_failures, candidate.abstained_on_labeled]).toEqual([0, 0, 0]);
+    expect(result.verdict).toBe("inconclusive: the candidate caught none of the 1 labeled defect(s)");
   });
 });

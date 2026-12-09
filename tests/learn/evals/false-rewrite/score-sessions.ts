@@ -10,8 +10,10 @@
  * scored once per missing pass through `scoreSessions`, and written back as labels only: no reason,
  * no transcript text and no path leaves the machine in `cases.json`. Skills come from each `--repo`
  * (project skills) and the global skill homes, as `ak learn doctor run --global-skills` finds them.
- * A pass the judge could not score stays missing, and the case stays `pending`, so the comparison
- * refuses to run on it.
+ * A pass the judge could not score stays missing: a case with no pass stays `pending`, so the
+ * comparison refuses to run on it, and a case with fewer passes than asked keeps the ones it has.
+ * A case's `skills_used` and `corrections` are written only with its first pass and never
+ * rewritten (`record.ts`), so a re-run cannot change them under the frozen labels.
  */
 import { writeFileSync } from "node:fs";
 
@@ -21,6 +23,7 @@ import { commandJudge } from "../../../../src/learn/core/judge.ts";
 import { collect, defaultHomes, DOCTOR_HOSTS } from "../../../../src/learn/doctor/collect.ts";
 import { scoreSessions } from "../../../../src/learn/doctor/score.ts";
 import { CASES_FILE, loadCaseFile } from "./compare.ts";
+import { recordPasses } from "./record.ts";
 import type { JudgeLabels } from "./types.ts";
 
 const argv = process.argv.slice(2);
@@ -67,7 +70,7 @@ const collection = collect(
 const bySource = new Map(collection.sampled.map((session) => [`${session.host}:${session.id}`, session]));
 
 let calls = 0;
-for (const item of document.cases) {
+for (const [index, item] of document.cases.entries()) {
   if (item.kind !== "session" || item.judge.status === "not_applicable") continue;
   const have = item.judge.status === "scored" ? item.judge.passes : [];
   const session = bySource.get(item.source);
@@ -75,30 +78,31 @@ for (const item of document.cases) {
     console.error(`${item.id}: ${item.source} not found among local sessions; left as is`);
     continue;
   }
-  item.skills_used = session.skills_used;
-  item.corrections = session.stats.corrections;
-  const recorded: JudgeLabels[] = [...have];
-  while (recorded.length < passes && calls < maxCalls) {
+  const added: JudgeLabels[] = [];
+  while (have.length + added.length < passes && calls < maxCalls) {
     calls += 1;
     const [score] = scoreSessions(ctx, [session], collection.skills, "false-rewrite-eval");
     if (score === undefined || score.status !== "scored") {
-      console.error(`${item.id}: pass ${recorded.length + 1} unavailable: ${score?.why ?? "no score"}`);
+      console.error(`${item.id}: pass ${have.length + added.length + 1} unavailable: ${score?.why ?? "no score"}`);
       break;
     }
     const { efficiency, code_quality, procedure_compliance, verbosity } = score.results;
     if (!efficiency || !code_quality || !procedure_compliance || !verbosity) {
-      console.error(`${item.id}: pass ${recorded.length + 1} unavailable: a rubric came back without a label`);
+      console.error(
+        `${item.id}: pass ${have.length + added.length + 1} unavailable: a rubric came back without a label`,
+      );
       break;
     }
-    recorded.push({
+    added.push({
       efficiency: efficiency.label,
       code_quality: code_quality.label,
       procedure_compliance: procedure_compliance.label,
       verbosity: verbosity.label,
     });
-    console.log(`${item.id}: pass ${recorded.length} ${JSON.stringify(recorded.at(-1))}`);
+    console.log(`${item.id}: pass ${have.length + added.length} ${JSON.stringify(added.at(-1))}`);
   }
-  item.judge = recorded.length > 0 ? { status: "scored", passes: recorded } : { status: "pending" };
+  const facts = { skills_used: session.skills_used, corrections: session.stats.corrections };
+  document.cases[index] = recordPasses(item, facts, added);
   writeFileSync(file, `${JSON.stringify(document, null, 1)}\n`);
 }
 console.log(`judge calls: ${calls} (cap ${maxCalls})`);

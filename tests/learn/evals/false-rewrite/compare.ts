@@ -206,7 +206,9 @@ function pairedCounts(result: PolicyResult, ids: readonly string[], labels: Read
  * The verdict margin (decision D7, provisional), read on the paired set only, so a case one policy
  * never declared cannot move it. The candidate is favored only when it abstains on no labeled
  * paired case, catches at least as many labeled defects, and marks strictly fewer benign cases as
- * failures. A failure is what lets a session stand as a rewrite exemplar; rewrites are reported
+ * failures. It must also catch at least one labeled defect: a candidate that never fails anything
+ * is never favored, even when today catches none either. A failure is what lets a session stand as
+ * a rewrite exemplar; rewrites are reported
  * beside it. With no labeled defect in the paired set the recall half cannot be judged.
  */
 function verdictOf(base: PairedCounts, candidate: PairedCounts, paired: number): string {
@@ -218,6 +220,8 @@ function verdictOf(base: PairedCounts, candidate: PairedCounts, paired: number):
     return `inconclusive: the candidate abstained on ${candidate.abstained_on_labeled} labeled case(s)`;
   if (candidate.defects_caught < base.defects_caught)
     return "today favored: the candidate misses a defect today catches";
+  if (candidate.defects_caught === 0)
+    return `inconclusive: the candidate caught none of the ${candidate.defects} labeled defect(s)`;
   if (candidate.false_failures < base.false_failures)
     return "candidate favored on this discovery set (not a release decision)";
   return "inconclusive: no fewer false failures";
