@@ -110,7 +110,7 @@
   "src/learn/doctor/publish.ts": ["PullRequestState", "RewriteCommit"],
   "src/learn/doctor/render.ts": ["ReportInput", "escapeHtml"],
   "src/learn/doctor/rewrite.ts": ["REWRITE_CONTRACT", "RewriteRequest", "RewriteResult"],
-  "src/learn/doctor/score.ts": ["LABEL_SCORES", "ScorerResult", "curve", "scorerPrompt"],
+  "src/learn/doctor/score.ts": ["ScorerResult", "curve", "scorerPrompt"],
   "src/learn/doctor/suggest.ts": [
     "AdviseInput",
     "DiffOp",

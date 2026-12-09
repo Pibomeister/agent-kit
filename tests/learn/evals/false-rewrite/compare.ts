@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import Ajv2020 from "ajv/dist/2020.js";
 
-import { SCORERS } from "../../../../src/learn/doctor/score.ts";
+import { LABEL_SCORES, SCORERS } from "../../../../src/learn/doctor/score.ts";
 
 import { outcomeAware } from "./candidate.ts";
 import { today } from "./today.ts";
@@ -208,6 +208,8 @@ function pairedCounts(result: PolicyResult, ids: readonly string[], labels: Read
 function verdictOf(base: PairedCounts, candidate: PairedCounts, paired: number): string {
   if (paired === 0) return "inconclusive: no case was executed by both policies";
   if (candidate.defects === 0) return "inconclusive: no labeled defect, so defect recall is undefined";
+  if (base.abstained_on_labeled > 0)
+    return `inconclusive: today abstained on ${base.abstained_on_labeled} labeled case(s)`;
   if (candidate.abstained_on_labeled > 0)
     return `inconclusive: the candidate abstained on ${candidate.abstained_on_labeled} labeled case(s)`;
   if (candidate.defects_caught < base.defects_caught)
@@ -229,6 +231,14 @@ export function compare(
   for (const label of labels) if (!caseIds.has(label.id)) problems.push(`label ${label.id} names no case`);
   if (caseIds.size !== cases.length) problems.push("case ids are not unique");
   if (byId.size !== labels.length) problems.push("label ids are not unique");
+  for (const item of cases)
+    if (item.judge.status === "scored")
+      for (const [index, pass] of item.judge.passes.entries())
+        for (const rubric of SCORERS)
+          if (!Object.hasOwn(LABEL_SCORES[rubric], pass[rubric]))
+            problems.push(
+              `case ${item.id} pass ${index + 1} has ${rubric} label "${pass[rubric]}", not one the scorer defines`,
+            );
   for (const item of cases)
     if (item.kind === "session" && item.judge.status === "not_applicable")
       problems.push(`case ${item.id} is a session but marks its judge not applicable`);
@@ -389,9 +399,9 @@ export function render(result: Comparison): string[] {
     `paired set, the only like-for-like comparison and the one the verdict reads: ${result.paired.length} case(s); ` +
       `labeled benign ${pc.benign}, defect ${pc.defects}`,
     `  false failures: today ${rate(pb.false_failures, pb.benign)}, candidate ${rate(pc.false_failures, pc.benign)}; ` +
-      `false rewrites: today ${rate(pb.false_rewrites, pb.benign)} (an upper bound), candidate ${rate(pc.false_rewrites, pc.benign)}; ` +
+      `false rewrites: today ${rate(pb.false_rewrites, pb.benign)}, candidate ${rate(pc.false_rewrites, pc.benign)} (both upper bounds: no citation call); ` +
       `defects caught: today ${rate(pb.defects_caught, pb.defects)}, candidate ${rate(pc.defects_caught, pc.defects)}; ` +
-      `candidate abstained on labeled ${pc.abstained_on_labeled}`,
+      `abstained on labeled: today ${pb.abstained_on_labeled}, candidate ${pc.abstained_on_labeled}`,
   );
   lines.push("each policy over its own declared cases (denominators differ; not comparable across the two lines):");
   for (const r of result.results)
@@ -418,7 +428,13 @@ if (import.meta.main) {
   const argv = process.argv.slice(2);
   const value = (name: string): string | undefined => {
     const index = argv.indexOf(name);
-    return index === -1 ? undefined : argv[index + 1];
+    if (index === -1) return undefined;
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith("--")) {
+      console.error(`${name} needs a path`);
+      process.exit(2);
+    }
+    return next;
   };
   const result = compare(loadCases(value("--cases")), loadLabels(value("--labels")));
   if (argv.includes("--json")) console.log(JSON.stringify(result, null, 1));

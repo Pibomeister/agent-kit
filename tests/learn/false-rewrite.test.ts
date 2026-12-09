@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 
 import { decideOutcomeAware, outcomeAware } from "./evals/false-rewrite/candidate.ts";
 import { compare, LABELS_FILE, loadCases, loadLabels, type Case, type Label } from "./evals/false-rewrite/compare.ts";
+import { parseScore } from "../../src/learn/doctor/score.ts";
 import { decideToday, today } from "./evals/false-rewrite/today.ts";
 import type { JudgeLabels, OutcomeSnapshot, PolicyInput } from "./evals/false-rewrite/types.ts";
 
@@ -319,5 +320,80 @@ describe("review round 2 guards", () => {
     expect(compare([hidden], [{ id: "hidden", truth: "unknown", rule: "t", evidence: [] }]).problems).toContain(
       "case hidden is a session but marks its judge not applicable",
     );
+  });
+});
+
+describe("review round 3 guards", () => {
+  const pair = [scored("b1", { ...CLEAN, verbosity: "verbose" }, MERGED), scored("d1", CLEAN, CI_FAILED)];
+  const truths: Label[] = [
+    { id: "b1", truth: "correct", rule: "t", evidence: [] },
+    { id: "d1", truth: "defect", rule: "t", evidence: [] },
+  ];
+
+  test("a judge label the scorer does not define is a problem, not a silent abstention", () => {
+    const typo: Case = { ...scored("typo", { ...CLEAN, code_quality: "blocks" }, MERGED) };
+    expect(compare([typo], [{ id: "typo", truth: "correct", rule: "t", evidence: [] }]).problems).toContain(
+      'case typo pass 1 has code_quality label "blocks", not one the scorer defines',
+    );
+  });
+
+  test("an abstention by today on a labeled paired case makes the verdict inconclusive", () => {
+    const abstainer = {
+      name: "abstain",
+      needsJudge: true,
+      decide: () => ({ verdict: "unknown" as const, rewrite: false, style_flag: false, reason: "t" }),
+    };
+    expect(compare(pair, truths, [abstainer, outcomeAware]).verdict).toBe(
+      "inconclusive: today abstained on 2 labeled case(s)",
+    );
+    expect(compare(pair, truths).verdict).toBe("candidate favored on this discovery set (not a release decision)");
+  });
+
+  test("parseScore's verdict does not depend on the session stats the stub leaves at zero", () => {
+    const reply = Object.fromEntries(
+      Object.entries({ ...CLEAN, efficiency: "mostly_inefficient" }).map(([k, label]) => [k, { label, reason: "" }]),
+    );
+    const base = {
+      key: "k",
+      host: "codex" as const,
+      id: "k",
+      cwd: null,
+      started_at: null,
+      modified_ms: 0,
+      skills_used: ["tdd"],
+      entries: [],
+    };
+    const zero = {
+      user_turns: 0,
+      assistant_turns: 0,
+      tool_calls: 0,
+      repeated_tool_calls: 0,
+      error_outputs: 0,
+      code_edits: false,
+      corrections: 0,
+    };
+    const busy = {
+      user_turns: 40,
+      assistant_turns: 90,
+      tool_calls: 300,
+      repeated_tool_calls: 25,
+      error_outputs: 12,
+      code_edits: true,
+      corrections: 0,
+    };
+    const a = parseScore({ ...base, stats: zero }, reply);
+    const b = parseScore({ ...base, host: "claude", stats: busy }, reply);
+    expect([a.status, a.failed]).toEqual(["scored", true]);
+    expect([b.status, b.failed]).toEqual([a.status, a.failed]);
+    expect(b.results).toEqual(a.results);
+  });
+
+  test("the paired counts the verdict reads are the recorded ones", () => {
+    const result = compare(loadCases(), loadLabels());
+    expect(result.paired).toHaveLength(13);
+    expect(result.paired_counts).toEqual([
+      { benign: 3, false_failures: 3, false_rewrites: 3, defects: 0, defects_caught: 0, abstained_on_labeled: 0 },
+      { benign: 3, false_failures: 0, false_rewrites: 0, defects: 0, defects_caught: 0, abstained_on_labeled: 0 },
+    ]);
   });
 });
