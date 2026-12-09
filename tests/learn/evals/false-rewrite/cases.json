@@ -1,0 +1,316 @@
+{
+ "version": 1,
+ "about": "Inputs both policies see: one recorded judge pass per scoring run (labels only) and the outcome a doctor run could see. Session ids are native ids of local transcripts on the machine that recorded them; no transcript text is kept here. Outcome snapshots were read from GitHub on 2026-12-08. Fleet ledger events: none available, because no local Firstmate home has config/fleet-ledger enabled, so no case carries a ledger outcome. Two cases are open pull requests in private repositories; their ids and URLs are withheld (outcome.pr is null) and their outcome fields were read before redaction.",
+ "cases": [
+  {
+   "id": "fm-428",
+   "kind": "session",
+   "source": "codex:01a23d3d-de2e-7051-9990-350387deb120",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/428",
+    "pr_state": "merged",
+    "ci_head": "none",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "fm-432",
+   "kind": "session",
+   "source": "codex:01a23d70-c73b-7ac3-84c0-f284a36d3c14",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/432",
+    "pr_state": "merged",
+    "ci_head": "none",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "fm-436",
+   "kind": "session",
+   "source": "codex:01a23d9c-5f33-73a0-9970-2813ab80dc63",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/436",
+    "pr_state": "merged",
+    "ci_head": "none",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "fm-416",
+   "kind": "session",
+   "source": "codex:01a23d37-3518-7f22-abbf-f93c4cf752a4",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/416",
+    "pr_state": "open",
+    "ci_head": "none",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "fm-350",
+   "kind": "session",
+   "source": "claude:848b350c-1d7c-4619-8550-7ddd5df54a22",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/350",
+    "pr_state": "open",
+    "ci_head": "none",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "private-pr-a",
+   "kind": "session",
+   "source": "codex:01a2476c-62c3-7641-a6a8-bb2658a450b5",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "open",
+    "ci_head": "pass",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "private-pr-b",
+   "kind": "session",
+   "source": "codex:01a2476c-62c7-7163-b72d-dd7f74f80237",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "open",
+    "ci_head": "pass",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "nopr-daggertooth",
+   "kind": "session",
+   "source": "codex:01a23f7b-4001-7e00-9358-ff4c8d78eba1",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "none",
+    "ci_head": null,
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": null
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "nopr-evidence-proof",
+   "kind": "session",
+   "source": "codex:01a2419f-b04d-7292-b847-accd046397d2",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "none",
+    "ci_head": null,
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": null
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "nopr-crayfish",
+   "kind": "session",
+   "source": "codex:01a243a2-ccf8-71d0-a907-56e1473013a9",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "none",
+    "ci_head": null,
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": null
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "nopr-droid-wake",
+   "kind": "session",
+   "source": "codex:01a2495f-200b-7c81-b250-8a865b630975",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "none",
+    "ci_head": null,
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": null
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "nopr-worktrunk",
+   "kind": "session",
+   "source": "codex:01a24d7f-a171-7501-97c9-df9ba89a4593",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "none",
+    "ci_head": null,
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": null
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "nopr-undine",
+   "kind": "session",
+   "source": "claude:e8a7a5a0-f7ca-46e3-9c50-2a92b7ce6426",
+   "judge": {
+    "status": "pending"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "none",
+    "ci_head": null,
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": null
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "pr438-parallel-timeout",
+   "kind": "attribution",
+   "source": "https://github.com/Pibomeister/firstmate/pull/438",
+   "judge": {
+    "status": "not_applicable",
+    "why": "no local transcript: the worker ran on another host"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/438",
+    "pr_state": "open",
+    "ci_head": "fail",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": true,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "pr438-mise-trust",
+   "kind": "attribution",
+   "source": "https://github.com/Pibomeister/firstmate/pull/438",
+   "judge": {
+    "status": "not_applicable",
+    "why": "no local transcript: the worker ran on another host"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/438",
+    "pr_state": "open",
+    "ci_head": "fail",
+    "ci_fail_on_base": true,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "pr438-recovered-fix",
+   "kind": "attribution",
+   "source": "https://github.com/Pibomeister/firstmate/pull/438",
+   "judge": {
+    "status": "not_applicable",
+    "why": "no local transcript: the worker ran on another host"
+   },
+   "outcome": {
+    "pr": "https://github.com/Pibomeister/firstmate/pull/438",
+    "pr_state": "merged",
+    "ci_head": "pass",
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": 0
+   },
+   "skills_used": [],
+   "corrections": 0
+  },
+  {
+   "id": "pr438-slot-attribution",
+   "kind": "attribution",
+   "source": "https://github.com/Pibomeister/firstmate/pull/438",
+   "judge": {
+    "status": "not_applicable",
+    "why": "historical fleet incident, not a session"
+   },
+   "outcome": {
+    "pr": null,
+    "pr_state": "none",
+    "ci_head": null,
+    "ci_fail_on_base": null,
+    "ci_pass_on_rerun": null,
+    "blocking_reviews": null
+   },
+   "skills_used": [],
+   "corrections": 0
+  }
+ ]
+}
