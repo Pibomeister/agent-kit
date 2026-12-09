@@ -452,15 +452,14 @@ A row is keyed **`path:`**, with one `source:` and a `rationale:`:
   rationale: Panel composition and severity taxonomy adapted; artifact root replaced by KB calls.
 ```
 
-**The key is `path:`, and getting it wrong is silent.** `loadAdaptationFragments`
-(`src/validation/provenance.ts`) reads `path`; a row keyed anything else is skipped without an error
-and the adapted file ends up with no provenance at all, in a fragment that validates clean. A row
-with `path:` and no `source:` at least fails loudly, as `provenance.malformed-source`. Write one row
+**The key is `path:`, and getting it wrong fails validation.** `loadAdaptationFragments`
+(`src/validation/provenance.ts`) requires every row under `adaptations:` to carry a non-empty string
+`path:`, raising `provenance.adaptation-missing-path` otherwise rather than skipping the row
+silently. A row with `path:` and no `source:` fails as `provenance.malformed-source`. Write one row
 per `(path, source)` pair: a file adapted from several donor files carries several rows, and one
 fragment owns each path — a second fragment claiming it raises `provenance.conflicting-adaptation`.
-No other key is read — but an unread key is not a discarded one. The whole row is copied verbatim
-into the generated merge, so an invented key appears in the published record having never been
-checked by anything.
+Rows admit only `ADAPTATION_ROW_KEYS` (`src/validation/provenance.ts`); any extra key raises
+`provenance.adaptation-unknown-key` so unchecked fields cannot leak into the generated merge.
 
 **Every donor file a row cites is also committed as a pristine snapshot.** The snapshot goes under
 `provenance/donor-snapshots/<donor>@<sha12>/<path>`, and `research/probes/snapshot-donors.sh`
@@ -472,20 +471,26 @@ resolve the pin, such as a shallow clone. Without a clone that comparison is ski
 `AK_REQUIRE_DONORS=1` is set, as CI sets it after cloning; then a missing clone fails. A new row is therefore not finished until the
 script has been run and its output committed with the fragment.
 
-**A row may not point at anything outside the merge.** Keys *beside* `adaptations:` in a fragment are
-a different matter: the merge takes the `adaptations` list and nothing else, so a sibling key is
-dropped. A `rationale:` that refers the reader to one — "recorded under `<key>` below" — resolves in
-the fragment and dangles in the generated file, which is the artifact `NOTICE` points a downstream
-consumer at. Write each row to stand alone, and cross-reference only paths and source locators from
-the row itself — `donor@commit:path` or the anchored-local form below — which survive.
+**A row may not point at anything outside the merge.** A fragment admits only
+`ADAPTATION_FRAGMENT_KEYS` (`src/validation/provenance.ts`): any top-level key *beside*
+`adaptations:` is dropped by the merge and raises `provenance.fragment-unknown-top-level-key`. A
+`rationale:` that refers the reader to a sibling key — "recorded under `<key>` below" — would
+resolve in the fragment and dangle in the generated file, which is the artifact `NOTICE` points a
+downstream consumer at. Write each row to stand alone, record non-donor capabilities in
+`provenance/conversation-map.yaml`, and cross-reference only paths and source locators from the row
+itself — `donor@commit:path` or the anchored-local form below — which survive.
 
 **A `rationale:` that cites a section names the document, or it cites nothing.** *per dossier §24.2*
-shipped into `provenance/adaptations.yaml` at `ae061b2` and a reviewer caught it, not a check. It
-fails twice. It is a cross-document positional reference, which §8 rules on — the dossier renumbers
-without the row moving with it. And it names no dossier at all, so a reader of the generated file
-cannot tell which document it was measured against. The sibling-key rule above is the adjacent case
-and does not reach this one: that row points at something the merge drops, this one at something the
-merge never had.
+shipped into `provenance/adaptations.yaml` at `ae061b2` and a reviewer caught it before a check
+existed. `checkProvenance` (`src/validation/provenance.ts`) now enforces this on both the fragment
+and the generated `provenance/adaptations.yaml`: an unanchored `§<number>` raises
+`provenance.rationale-unanchored-section`, and an anchored `plan §<number>` or `arch §<number>`
+that names no numbered heading in the plan raises `provenance.rationale-section-unresolved`. It
+fails twice when left unanchored: it is a cross-document positional reference, which §8 rules on —
+the dossier renumbers without the row moving with it — and it names no dossier at all, so a reader
+of the generated file cannot tell which document it was measured against. The sibling-key rule above
+is the adjacent case and does not reach this one: that row points at something the merge drops, this
+one at something the merge never had.
 
 **The fragment and the generated artifact are two surfaces, and a repair to one is not a repair to
 both.** The merge copies each row verbatim, so a dangling reference exists in two files from the
@@ -938,12 +943,15 @@ after shipping is describing an authority no skill holds.
 Plain declarative sentences. A rule states the condition and the consequence. Second person for
 instructions to the agent executing the skill, never for the human.
 
-Banned shapes, because they read as authority and carry none: "remember to", "it is important to",
-"make sure you", "be careful", "always strive". Replace with the gate that enforces it. "Make sure
-the receipt is fresh" is advice; "a receipt bound to a different revision is not fresh — stop and
+Banned shapes, because they read as authority and carry none: `SKILL_BANNED_PHRASES`
+(`src/validation/bodies.ts`), enforced on canonical `SKILL.md` bodies as
+`body.skill-banned-phrase`. Replace advisory phrasing with the gate that enforces it. "Make sure the
+receipt is fresh" is advice; "a receipt bound to a different revision is not fresh — stop and
 request a new one" is a gate.
 
-No emoji. No decorative headers. Tables where the content is tabular, prose where it is not.
+No emoji (`SKILL_EMOJI_PATTERN` in `src/validation/bodies.ts`, enforced on canonical `SKILL.md`
+bodies as `body.skill-emoji-forbidden`). No decorative headers. Tables where the content is tabular,
+prose where it is not.
 
 **A claim about what the tooling does names the symbol, never its contents.** Where this contract or
 a body says what a check enforces, it names the exported symbol and the rule id, states the
@@ -1197,17 +1205,12 @@ default.
 **Limit on the row above: `case.yaml` is not the only form the host runs.** `claude plugin eval`
 reads *"<eval dir>/**/case.yaml or prompt.md + graders/*.md"* — a case directory qualifies on either
 file, and `claude plugin eval init --bare` writes the second form. This contract specifies only the
-first and `ak validate` discovers only the first, so a valid second-form case is handled two
-different ways depending on whether anything declares it, and neither is the handling it deserves.
-**Undeclared, it sits in the tree neither accepted nor refused nor counted**: `readYaml` returns
-null, the loop passes over it with a bare `continue`, and it raises nothing and never reaches the
-coverage count. **Declared, it is refused, and refused with a message that names the wrong
-cause** — the declaration loop tests for `case.yaml` by name, so `evals.declaration-without-case`
-tells the author *there is no executable case at this path* when there is one, written in the other
-form. That arm is the worse of the two: the author is handed a confident error about their own file
-whose stated cause is false, and the real one — discovery reads a single filename — appears nowhere
-in it. Write the `case.yaml` form until this contract says otherwise. The second form is unspecified
-here, not forbidden by the host.
+`case.yaml` form, and `checkEvals` (`src/validation/evals.ts`, symbol `UNSUPPORTED_CASE_FILE`)
+explicitly rejects `prompt.md` under `evals/<skill-id>/<case-id>/` with
+`evals.unsupported-case-format` whether or not `skill.yaml` declares the case (and suppresses the
+misleading `evals.declaration-without-case` when a declared case is written in the unsupported form).
+Write the `case.yaml` form until this contract says otherwise. The second form is unspecified here,
+not forbidden by the host.
 
 `schemas/skill.schema.json` floors `tests[]` at two entries, one `positive` and one `negative`. **This
 contract requires three**, because a skill with no adversarial case has never been shown to hold a
