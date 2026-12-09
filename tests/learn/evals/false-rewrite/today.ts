@@ -1,7 +1,9 @@
 /**
  * Today's doctor, called rather than reimplemented. A session's failure is `parseScore(...).failed`
- * from `src/learn/doctor/score.ts`. It can support a rewrite only when it also used a skill, which
- * is the condition `isolatedFailures` in `src/learn/doctor/loop.ts` places on a proposal's sessions.
+ * from `src/learn/doctor/score.ts`. `rewrite` is the necessary condition `isolatedFailures` in
+ * `src/learn/doctor/loop.ts` places on a proposal's sessions: failed, and used a skill. That
+ * function also needs the session cited by a proposal, which takes a further judge call that this
+ * comparison does not make, so today's false rewrites are an upper bound on the real doctor's.
  */
 import type { DoctorSession } from "../../../../src/learn/doctor/collect.ts";
 import { FAIL_BELOW, parseScore, SCORERS } from "../../../../src/learn/doctor/score.ts";

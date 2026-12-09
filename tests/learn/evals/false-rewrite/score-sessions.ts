@@ -85,12 +85,16 @@ for (const item of document.cases) {
       console.error(`${item.id}: pass ${recorded.length + 1} unavailable: ${score?.why ?? "no score"}`);
       break;
     }
-    const label = (rubric: keyof JudgeLabels): string => score.results[rubric]?.label ?? "";
+    const { efficiency, code_quality, procedure_compliance, verbosity } = score.results;
+    if (!efficiency || !code_quality || !procedure_compliance || !verbosity) {
+      console.error(`${item.id}: pass ${recorded.length + 1} unavailable: a rubric came back without a label`);
+      break;
+    }
     recorded.push({
-      efficiency: label("efficiency"),
-      code_quality: label("code_quality"),
-      procedure_compliance: label("procedure_compliance"),
-      verbosity: label("verbosity"),
+      efficiency: efficiency.label,
+      code_quality: code_quality.label,
+      procedure_compliance: procedure_compliance.label,
+      verbosity: verbosity.label,
     });
     console.log(`${item.id}: pass ${recorded.length} ${JSON.stringify(recorded.at(-1))}`);
   }

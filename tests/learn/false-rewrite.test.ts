@@ -27,7 +27,7 @@ const MERGED: OutcomeSnapshot = {
   ci_pass_on_rerun: null,
   blocking_reviews: 0,
 };
-const CI_FAILED: OutcomeSnapshot = { ...MERGED, pr_state: "open", ci_head: "fail" };
+const CI_FAILED: OutcomeSnapshot = { ...MERGED, pr_state: "open", ci_head: "fail", ci_pass_on_rerun: false };
 
 function input(judge: JudgeLabels | null, outcome: OutcomeSnapshot | null, skills = ["tdd"]): PolicyInput {
   return { judge, outcome, skills_used: skills, corrections: 0 };
@@ -82,6 +82,7 @@ describe("named cases", () => {
 
   test("an unknown base or an unknown review record is never read as known", () => {
     const unknownBase = decideOutcomeAware(input(CLEAN, { ...CI_FAILED, ci_fail_on_base: null }));
+    expect(decideOutcomeAware(input(CLEAN, { ...CI_FAILED, ci_pass_on_rerun: null })).verdict).toBe("unknown");
     expect(unknownBase.verdict).toBe("unknown");
     expect(decideOutcomeAware(input(CLEAN, { ...MERGED, ci_head: null })).reason).toBe(
       "merged, but its CI conclusion is unknown",
@@ -301,5 +302,22 @@ describe("the recorded set", () => {
       expect(decision?.style_flag).toBe(false);
     }
     expect(correct).toHaveLength(3);
+  });
+});
+
+describe("review round 2 guards", () => {
+  test("a session case cannot hide a judge gap by marking its judge not applicable", () => {
+    const hidden: Case = {
+      id: "hidden",
+      kind: "session",
+      source: "codex:hidden",
+      judge: { status: "not_applicable", why: "t" },
+      outcome: null,
+      skills_used: [],
+      corrections: 0,
+    };
+    expect(compare([hidden], [{ id: "hidden", truth: "unknown", rule: "t", evidence: [] }]).problems).toContain(
+      "case hidden is a session but marks its judge not applicable",
+    );
   });
 });

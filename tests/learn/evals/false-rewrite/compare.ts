@@ -77,6 +77,7 @@ export interface FlipCount {
 export interface PairedCounts {
   benign: number;
   false_failures: number;
+  false_rewrites: number;
   defects: number;
   defects_caught: number;
   /** Labeled (not `unknown`) cases on which the policy abstained. */
@@ -171,10 +172,18 @@ function judgeFlips(cases: readonly Case[], policy: Policy): FlipCount {
 }
 
 function pairedCounts(result: PolicyResult, ids: readonly string[], labels: ReadonlyMap<string, Truth>): PairedCounts {
-  const counts: PairedCounts = { benign: 0, false_failures: 0, defects: 0, defects_caught: 0, abstained_on_labeled: 0 };
+  const counts: PairedCounts = {
+    benign: 0,
+    false_failures: 0,
+    false_rewrites: 0,
+    defects: 0,
+    defects_caught: 0,
+    abstained_on_labeled: 0,
+  };
   for (const id of ids) {
     const truth = labels.get(id);
-    const verdict = result.decisions[id]?.verdict;
+    const decision = result.decisions[id];
+    const verdict = decision?.verdict;
     if (truth === undefined || truth === "unknown") continue;
     if (verdict === "unknown") counts.abstained_on_labeled += 1;
     if (truth === "defect") {
@@ -183,6 +192,7 @@ function pairedCounts(result: PolicyResult, ids: readonly string[], labels: Read
     } else if (BENIGN.has(truth)) {
       counts.benign += 1;
       if (verdict === "failed") counts.false_failures += 1;
+      if (decision?.rewrite === true) counts.false_rewrites += 1;
     }
   }
   return counts;
@@ -219,6 +229,9 @@ export function compare(
   for (const label of labels) if (!caseIds.has(label.id)) problems.push(`label ${label.id} names no case`);
   if (caseIds.size !== cases.length) problems.push("case ids are not unique");
   if (byId.size !== labels.length) problems.push("label ids are not unique");
+  for (const item of cases)
+    if (item.kind === "session" && item.judge.status === "not_applicable")
+      problems.push(`case ${item.id} is a session but marks its judge not applicable`);
   for (const item of cases)
     if (item.judge.status === "pending") problems.push(`case ${item.id} has a judge pass pending`);
   const [first, second] = policies;
@@ -371,16 +384,24 @@ export function render(result: Comparison): string[] {
   const lines = [
     `cases: ${result.cases}; truth: ${TRUTHS.map((truth) => `${truth} ${result.truths[truth]}`).join(", ")}`,
   ];
+  const [pb, pc] = result.paired_counts;
+  lines.push(
+    `paired set, the only like-for-like comparison and the one the verdict reads: ${result.paired.length} case(s); ` +
+      `labeled benign ${pc.benign}, defect ${pc.defects}`,
+    `  false failures: today ${rate(pb.false_failures, pb.benign)}, candidate ${rate(pc.false_failures, pc.benign)}; ` +
+      `false rewrites: today ${rate(pb.false_rewrites, pb.benign)} (an upper bound), candidate ${rate(pc.false_rewrites, pc.benign)}; ` +
+      `defects caught: today ${rate(pb.defects_caught, pb.defects)}, candidate ${rate(pc.defects_caught, pc.defects)}; ` +
+      `candidate abstained on labeled ${pc.abstained_on_labeled}`,
+  );
+  lines.push("each policy over its own declared cases (denominators differ; not comparable across the two lines):");
   for (const r of result.results)
     lines.push(
-      `${r.policy}: executed ${r.executed}/${r.declared}; false failures ${rate(r.false_failures, r.benign)}; ` +
+      `  ${r.policy}: executed ${r.executed}/${r.declared}; false failures ${rate(r.false_failures, r.benign)}; ` +
         `false rewrites ${rate(r.false_rewrites, r.benign)}; defects caught ${rate(r.defects_caught, r.defects)}; ` +
         `abstained ${r.abstained}; truth unknown ${r.truth_unknown}`,
     );
-  const [pb, pc] = result.paired_counts;
   lines.push(
-    `paired set (both executed): ${result.paired.length}; labeled benign ${pc.benign}, defect ${pc.defects}; ` +
-      `false failures today ${pb.false_failures}, candidate ${pc.false_failures}; candidate abstained on labeled ${pc.abstained_on_labeled}`,
+    "caveat: the labels and the candidate read the same forge facts (merge state, rerun and base results), so the candidate's agreement with the labels is partly by construction. Today's false failures are the informative figure; independent blind labels are an owner decision (D2).",
   );
   lines.push(`discordant failure verdicts: ${result.discordant.length} (${result.discordant.join(", ") || "none"})`);
   const flips = result.judge_flips;

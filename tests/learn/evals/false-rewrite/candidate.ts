@@ -6,8 +6,8 @@
  * The rules, from issue #253 and the self-improvement report's first comparison:
  *   - A style label (`verbosity`) never fails a session. It is kept as its own target.
  *   - A session fails only on an outcome signal attributable to it: CI failed on its head, was seen
- *     to pass on its base, and did not clear on an isolated rerun; a review blocked it; or its pull
- *     request was closed unmerged after the user corrected the agent.
+ *     to pass on its base, and was seen to fail again on an isolated rerun; a review blocked it; or
+ *     its pull request was closed unmerged after the user corrected the agent.
  *   - A merged pull request is not a failure, whatever the judge said, but only when its CI
  *     conclusion and its blocking-review count are known and no CI failure is left unattributed.
  *   - Anything short of that is an abstention (`unknown`) and never supports a rewrite: an unknown
@@ -22,14 +22,19 @@ const NON_STYLE_FAILS: ReadonlyArray<readonly [keyof JudgeLabels, ReadonlySet<st
   ["procedure_compliance", new Set(["noncompliant"])],
 ];
 
-/** A CI failure the evidence pins on the session: the base was checked and passed, and no rerun cleared it. */
+/** A CI failure the evidence pins on the session: the base was checked and passed, and a rerun failed again. */
 function attributableCiFailure(outcome: OutcomeSnapshot): boolean {
-  return outcome.ci_head === "fail" && outcome.ci_fail_on_base === false && outcome.ci_pass_on_rerun !== true;
+  return outcome.ci_head === "fail" && outcome.ci_fail_on_base === false && outcome.ci_pass_on_rerun === false;
 }
 
-/** A CI failure nobody has attributed either way: the base was not checked and no rerun cleared it. */
+/** A CI failure neither pinned on the session nor cleared as noise: a base or rerun check is missing. */
 function unattributedCiFailure(outcome: OutcomeSnapshot): boolean {
-  return outcome.ci_head === "fail" && outcome.ci_fail_on_base === null && outcome.ci_pass_on_rerun !== true;
+  return (
+    outcome.ci_head === "fail" &&
+    outcome.ci_fail_on_base !== true &&
+    outcome.ci_pass_on_rerun !== true &&
+    !attributableCiFailure(outcome)
+  );
 }
 
 /** Why a merged pull request's evidence is too thin to call it not failed, or null when it is enough. */
@@ -41,7 +46,7 @@ function mergedEvidenceGap(outcome: OutcomeSnapshot): string | null {
 }
 
 function outcomeFailure(outcome: OutcomeSnapshot, corrections: number): string | null {
-  if (attributableCiFailure(outcome)) return "CI failed on the session's head and not on its base";
+  if (attributableCiFailure(outcome)) return "CI failed on the session's head and on a rerun, and passed on its base";
   if ((outcome.blocking_reviews ?? 0) > 0) return `${outcome.blocking_reviews} blocking review finding(s)`;
   if (outcome.pr_state === "closed" && corrections > 0) return "pull request closed unmerged after a user correction";
   return null;
