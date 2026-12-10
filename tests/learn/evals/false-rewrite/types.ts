@@ -11,6 +11,7 @@ export interface JudgeLabels {
 /** What a doctor run could know about a session's delivered work when it scores the session. */
 export interface OutcomeSnapshot {
   pr: string | null;
+  /** The pull request's state when the session's CI attempt ran, not its later forge state. */
   pr_state: "merged" | "open" | "closed" | "none";
   /** CI conclusion on the session's head; `none` when the repository runs no forge CI, null when unknown. */
   ci_head: "pass" | "fail" | "none" | null;

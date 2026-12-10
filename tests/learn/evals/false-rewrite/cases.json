@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "Inputs both policies see: one recorded judge pass per scoring run (labels only) and the outcome a doctor run could see. Session ids are native ids of local transcripts on the machine that recorded them; no transcript text is kept here. Outcome snapshots were read from GitHub on 2026-12-08. Fleet ledger events: none available, because no local Firstmate home has config/fleet-ledger enabled, so no case carries a ledger outcome. Two cases are open pull requests in private repositories; their ids and URLs are withheld (outcome.pr is null) and their outcome fields were read before redaction.",
+ "about": "Inputs both policies see: one recorded judge pass per scoring run (labels only) and the outcome a doctor run could see. Session ids are native ids of local transcripts on the machine that recorded them; no transcript text is kept here. Outcome snapshots were read from GitHub on 2026-12-08. Each pr_state is the pull request's state when that case's CI attempt ran, not its state on the read date, so cases from one pull request can differ. Fleet ledger events: none available, because no local Firstmate home has config/fleet-ledger enabled, so no case carries a ledger outcome. Two cases are open pull requests in private repositories; their ids and URLs are withheld (outcome.pr is null) and their outcome fields were read before redaction.",
  "cases": [
   {
    "id": "fm-428",
