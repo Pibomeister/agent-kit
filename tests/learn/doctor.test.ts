@@ -434,11 +434,19 @@ function labels(efficiency: string, codeQuality: string, procedure: string, verb
 describe("score", () => {
   const session = synthetic("s1", ["diagnose"], 1);
 
-  test("four valid labels score the session; any applicable score below 0.5 fails it", () => {
+  test("four valid labels score the session; a failure-rubric score below 0.5 fails it, writing style never does", () => {
     const good = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "proportionate"));
     expect(good).toMatchObject({ status: "scored", failed: false });
     const verbose = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "verbose"));
-    expect(verbose).toMatchObject({ status: "scored", failed: true });
+    expect(verbose).toMatchObject({ status: "scored", failed: false });
+    const terse = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "terse"));
+    expect(terse).toMatchObject({ status: "scored", failed: false });
+    const slow = parseScore(session, labels("highly_inefficient", "approve", "fully_compliant", "proportionate"));
+    expect(slow).toMatchObject({ status: "scored", failed: true });
+    const blocked = parseScore(session, labels("highly_efficient", "block", "fully_compliant", "proportionate"));
+    expect(blocked).toMatchObject({ status: "scored", failed: true });
+    const noncompliant = parseScore(session, labels("highly_efficient", "approve", "noncompliant", "verbose"));
+    expect(noncompliant).toMatchObject({ status: "scored", failed: true });
     const unseen = parseScore(
       session,
       labels("mostly_efficient", "insufficient_evidence", "mostly_compliant", "proportionate"),
