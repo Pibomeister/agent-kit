@@ -750,7 +750,7 @@ function scopeCommand(flags: Flags, io: ReviewIo): number {
     facts !== null &&
     triggers !== null &&
     outcome !== "full" &&
-    outcome !== "hold" &&
+    position.scope <= DEFAULT_POLICY.max_scopes &&
     trunkSyncMaySkip(triggers, facts)
   ) {
     const last = resolveCommit(repo, reviewed, "the last reviewed head");

@@ -3031,4 +3031,32 @@ describe("ak review scope: trunk sync", () => {
     const added = ledgerAdd(f, opened, [], second.path);
     expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
   });
+
+  test("a large allowlisted trunk merge in the last scope syncs instead of holding", () => {
+    const f = fixture();
+    f.round(f.head);
+    const grown = f.commit({ "src/a.ts": lines("a", 10) + lines("first", 30) + lines("grown", 200) }, "grown");
+    const opened = f.record(grown);
+    expect(opened).toMatchObject({ outcome: "new-scope" });
+    expect({ code: ledgerAdd(f, opened).code }).toEqual({ code: 0 });
+    f.keep("scope-2.json", grown);
+    f.round(grown);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ ".cursor/overlay.md": lines("overlay", 400) }, "trunk re-vendor");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = f.record(merged);
+    expect(scoped).toMatchObject({
+      scope: 2,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    });
+    expect({ code: ledgerAdd(f, scoped).code }).toEqual({ code: 0 });
+    expect(parseJson(f.decide(merged).out[0] ?? "")).toMatchObject({
+      verdict: "approved",
+      scope: 2,
+      covered_head: merged,
+    });
+  });
 });
