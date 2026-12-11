@@ -223,7 +223,7 @@ export function renderReport(input: ReportInput): string {
   const tldr =
     aggregate.scores === null
       ? "No sampled session could be scored, so there is no grade. Raise the window or check the judge command."
-      : `${aggregate.sessions_scored} recent sessions were scored against four rubrics. The overall grade is ${aggregate.grade} (${percent(aggregate.scores.overall)} of 100). ${aggregate.failed.length} session(s) failed at least one rubric. ${edits} ${decision}`;
+      : `${aggregate.sessions_scored} recent sessions were scored against four rubrics. The overall grade is ${aggregate.grade} (${percent(aggregate.scores.overall)} of 100). ${aggregate.failed.length} session(s) failed efficiency, code quality or procedure compliance. ${edits} ${decision}`;
   const notes = [
     ...aggregate.notes,
     `Scores are curved as 0.5 + 0.5 × the rubric mean. A session fails when any applicable rubric other than verbosity scores below 0.5. Verbosity is scored but never fails a session.`,
