@@ -37246,7 +37246,7 @@ function parseScore(session2, reply) {
   }
   if (missing2.length > 0)
     return { ...base, status: "unavailable", why: `invalid or missing: ${missing2.join(", ")}`, results, failed: false };
-  const failed2 = SCORERS.some((scorer) => {
+  const failed2 = FAILURE_SCORERS.some((scorer) => {
     const score2 = results[scorer]?.score;
     return score2 !== null && score2 !== undefined && score2 < FAIL_BELOW;
   });
@@ -37331,7 +37331,7 @@ function aggregate(scores, skillsFound) {
     notes: [...notes, ...unavailableNotes]
   };
 }
-var SCORERS, LABEL_SCORES, FAIL_BELOW = 0.5, WEIGHTS, GRADES, REASON_CHARS = 600, SESSION_SCORER_CONTRACT = `{
+var SCORERS, LABEL_SCORES, FAIL_BELOW = 0.5, FAILURE_SCORERS, WEIGHTS, GRADES, REASON_CHARS = 600, SESSION_SCORER_CONTRACT = `{
   "efficiency": {"label": "highly_efficient | mostly_efficient | mostly_inefficient | highly_inefficient", "reason": "<1-3 sentences>"},
   "code_quality": {"label": "approve | block | insufficient_evidence", "reason": "<1-3 sentences>"},
   "procedure_compliance": {"label": "fully_compliant | mostly_compliant | noncompliant", "reason": "<1-3 sentences>"},
@@ -37350,6 +37350,7 @@ var init_score = __esm(() => {
     procedure_compliance: { fully_compliant: 1, mostly_compliant: 0.8, noncompliant: 0.2 },
     verbosity: { proportionate: 1, verbose: 0.2, terse: 0.1 }
   };
+  FAILURE_SCORERS = ["efficiency", "code_quality", "procedure_compliance"];
   WEIGHTS = {
     efficiency: 0.25,
     code_quality: 0.25,
@@ -37453,10 +37454,10 @@ function renderReport(input) {
   const findings = advice.findings.length === 0 ? "<p>No finding was returned.</p>" : `<ol class="findings">${advice.findings.map((f) => `<li>${e(f)}</li>`).join("")}</ol>`;
   const decision = advice.suggestions.length === 0 ? "No decision is required." : input.decideRepo === null ? "No decision is required to read this report; these edits are not recorded, and each one below says how to record it." : "No decision is required to read this report; each edit below names the command that accepts or rejects it.";
   const edits = advice.status === "unavailable" ? "The suggestion step was unavailable, so no edit is proposed." : `${advice.suggestions.length} skill edit(s) passed every gate.`;
-  const tldr = aggregate2.scores === null ? "No sampled session could be scored, so there is no grade. Raise the window or check the judge command." : `${aggregate2.sessions_scored} recent sessions were scored against four rubrics. The overall grade is ${aggregate2.grade} (${percent(aggregate2.scores.overall)} of 100). ${aggregate2.failed.length} session(s) failed at least one rubric. ${edits} ${decision}`;
+  const tldr = aggregate2.scores === null ? "No sampled session could be scored, so there is no grade. Raise the window or check the judge command." : `${aggregate2.sessions_scored} recent sessions were scored against four rubrics. The overall grade is ${aggregate2.grade} (${percent(aggregate2.scores.overall)} of 100). ${aggregate2.failed.length} session(s) failed efficiency, code quality or procedure compliance. ${edits} ${decision}`;
   const notes = [
     ...aggregate2.notes,
-    `Scores are curved as 0.5 + 0.5 \xD7 the rubric mean. A session fails when any applicable rubric scores below 0.5.`,
+    `Scores are curved as 0.5 + 0.5 \xD7 the rubric mean. A session fails when any applicable rubric other than verbosity scores below 0.5. Verbosity is scored but never fails a session.`,
     `Skill coverage is the share of scored sessions that used an installed skill.`,
     `Transcripts were read on this machine and are not part of this report. User corrections are counted by the claude-reflect detector; claude-mem summaries were read when present.`
   ];
