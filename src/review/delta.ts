@@ -230,18 +230,13 @@ export function comparisonTrunk(repo: string, head: string, prBase?: string): st
 }
 
 /**
- * The tip a trunk sync must come from: the remote-tracking branch the
- * caller names, or the repository's own trunk. A caller-chosen commit or
- * local side branch is never the trunk, however it is passed.
+ * The tip a trunk sync must come from: the repository's own trunk
+ * (`origin/HEAD`, else `main`, else `master`). Nothing the caller supplies
+ * names it, so a side branch is never the trunk authority, local or
+ * remote-tracking. Null when the repository has no such ref: then no
+ * trunk sync can be proven and scope takes its ordinary outcome.
  */
-export function trunkTip(repo: string, prBase?: string): string {
-  if (prBase !== undefined) {
-    try {
-      return resolveCommit(repo, `refs/remotes/origin/${prBase}`, "the trunk branch");
-    } catch {
-      // Not a remote branch: fall through to the repository's trunk.
-    }
-  }
+export function trunkTip(repo: string): string | null {
   for (const rev of TRUNK) {
     try {
       return resolveCommit(repo, rev, "the comparison trunk");
@@ -249,7 +244,7 @@ export function trunkTip(repo: string, prBase?: string): string {
       continue;
     }
   }
-  throw new Error("the repository has no origin/HEAD, main or master trunk to sync from");
+  return null;
 }
 
 /** Merge-base of `head` with its comparison trunk. */

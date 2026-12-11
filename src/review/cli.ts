@@ -412,9 +412,10 @@ function proveTrunkSync(
   base: string,
   previous: string,
   head: string,
-  tip: string,
+  tip: string | null,
   delta: { empty: boolean; conflict_paths: readonly string[]; path_identity: readonly string[] },
 ): string | null {
+  if (tip === null) return null;
   const parents = commitParents(repo, head);
   if (parents.length !== 2) return null;
   const trunk = parents[1];
@@ -444,16 +445,17 @@ function trunkSyncFromScope(
   refuseUntrustedBase(repo, baseline.base, pin, covered, "trunk-sync");
   refuseUntrustedBase(repo, record.base, pin, covered, "trunk-sync");
   const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
-  const tip = trunkTip(repo, prBase);
+  const tip = trunkTip(repo);
   const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, tip, reading.delta);
   if (trunk === null || record.event.base !== trunk)
     throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
   // Admission applies the same trigger check as `ak review scope`: a sync
   // may skip only the size triggers, never a requirement or surface change.
   if (
-    (baseline.intent !== null && record.intent === undefined) ||
-    (baseline.criteria !== null && record.criteria === undefined) ||
-    (baseline.class !== null && record.class === undefined)
+    (baseline.intent !== null && record.intent == null) ||
+    (baseline.criteria !== null && record.criteria == null) ||
+    (baseline.class !== null && record.class == null) ||
+    (baseline.review_surface_changed !== null && record.review_surface_changed == null)
   )
     throw new Error("a trunk-sync line needs a scope record with the last reviewed round's trigger inputs");
   const facts: ScopeFacts = {
@@ -785,7 +787,7 @@ function scopeCommand(flags: Flags, io: ReviewIo): number {
     trunkSyncMaySkip(triggers, facts)
   ) {
     const last = resolveCommit(repo, reviewed, "the last reviewed head");
-    trunk = proveTrunkSync(repo, base, last, head, trunkTip(repo, revisions.base), reading.delta);
+    trunk = proveTrunkSync(repo, base, last, head, trunkTip(repo), reading.delta);
     if (trunk !== null) outcome = "trunk-sync";
   }
   const trigger = triggers?.fired[0];
