@@ -262,7 +262,24 @@ export function scopeTriggers(facts: ScopeFacts, policy: ConvergencePolicy): Tri
   return { fired, reasons: fired.map((trigger) => reason.get(trigger) ?? ""), unevaluated };
 }
 
-export const SCOPE_OUTCOMES = ["full", "carry", "closure", "new-scope", "hold"] as const;
+/**
+ * Paths a trunk merge may bring into a pull request without spending a
+ * review round: the vendored Cursor overlay, the scripts document, and the
+ * manifest files whose version bumps land on trunk between review rounds.
+ * Anything else in the merge is the pull request's own new work.
+ */
+const TRUNK_SYNC_EXACT: ReadonlySet<string> = new Set(["docs/scripts.md", "package.json", "catalog.yaml"]);
+
+export function isTrunkSyncPath(path: string): boolean {
+  return path.startsWith(".cursor/") || TRUNK_SYNC_EXACT.has(path);
+}
+
+/** Every changed path is allowlisted, and at least one path changed. An empty delta is a carry, not a sync. */
+export function trunkSyncOnly(paths: readonly string[]): boolean {
+  return paths.length > 0 && paths.every(isTrunkSyncPath);
+}
+
+export const SCOPE_OUTCOMES = ["full", "carry", "closure", "new-scope", "hold", "trunk-sync"] as const;
 export type ScopeOutcome = (typeof SCOPE_OUTCOMES)[number];
 
 /** The part of the ledger state the outcome reads. */
@@ -280,6 +297,8 @@ export interface ScopePosition {
  * - `full`: no round of the current scope has closed. Round 1 reviews the whole change.
  * - `new-scope`: a trigger fired and one scope is left.
  * - `carry`: the patch is unchanged and no novel own commit appeared. No seat is called.
+ * - `trunk-sync`: every changed path is allowlisted trunk content, with no
+ *   conflict or path-identity change. The caller still proves the merge.
  * - `closure`: a closure round reviews the delta.
  *
  * `triggers` is null before round 1 of a scope, where there is no reviewed head to compare with.
@@ -292,6 +311,10 @@ export function scopeOutcome(
 ): ScopeOutcome {
   if (position.scope > policy.max_scopes) return "hold";
   if (!position.reviewed || triggers === null || delta === null) return "full";
+  // A candidate sync: the merge proof in `cli.ts` decides whether the delta
+  // really is a trunk merge, and ledger admission proves it again from git.
+  if (trunkSyncOnly(delta.changed_paths) && delta.conflict_paths.length === 0 && delta.path_identity.length === 0)
+    return "trunk-sync";
   if (triggers.fired.length > 0) return position.scope < policy.max_scopes ? "new-scope" : "hold";
   return delta.empty ? "carry" : "closure";
 }

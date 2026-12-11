@@ -2916,3 +2916,41 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     expect(f.record(third, "--base", "release")).toMatchObject({ outcome: "hold" });
   });
 });
+
+describe("ak review scope: trunk sync", () => {
+  test("an allowlisted trunk merge advances the covered head with no new round or scope", () => {
+    const f = fixture();
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit(
+      { "package.json": `${JSON.stringify({ version: "2.0.0" })}\n`, ".cursor/sync.json": "{}\n" },
+      "trunk version bump",
+    );
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = f.record(merged);
+    expect(scoped).toMatchObject({
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    });
+    expect({ code: ledgerAdd(f, scoped).code }).toEqual({ code: 0 });
+    expect(parseJson(f.decide(merged).out[0] ?? "")).toMatchObject({
+      verdict: "approved",
+      scope: 1,
+      round: 1,
+      covered_head: merged,
+    });
+  });
+
+  test("a trunk merge touching a path outside the allowlist does not sync", () => {
+    const f = fixture();
+    f.round(f.head);
+    f.git("checkout", "main");
+    f.commit({ "src/trunk.ts": lines("trunk", 5) }, "trunk code");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged)).not.toMatchObject({ outcome: "trunk-sync" });
+  });
+});

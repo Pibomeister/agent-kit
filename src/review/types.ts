@@ -108,6 +108,13 @@ export interface CarryEvent extends Line {
   head: string;
 }
 
+export interface TrunkSyncEvent extends Line {
+  kind: "trunk-sync";
+  head: string;
+  /** The trunk commit the merge brought in: the base the covered head now advances from. */
+  base: string;
+}
+
 export interface FindingEvent extends Line {
   kind: "finding";
   id: string;
@@ -215,6 +222,7 @@ export type LedgerEvent =
   | VerdictEvent
   | RoundCloseEvent
   | CarryEvent
+  | TrunkSyncEvent
   | FindingEvent
   | SeatEvent
   | RepeatEvent

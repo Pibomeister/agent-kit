@@ -194,6 +194,16 @@ export function mergeBase(repo: string, base: string, head: string): string {
   return id;
 }
 
+/** The parents of `commit`, in order. A merge has two or more; its second parent is what it brought in. */
+export function commitParents(repo: string, commit: string): string[] {
+  const run = git(repo, ["rev-list", "--parents", "-n", "1", commit]);
+  return run.out
+    .trim()
+    .split(" ")
+    .slice(1)
+    .filter((id) => id !== "");
+}
+
 /** Whether `older` is an ancestor of `newer`, including when they are the same commit. */
 export function isAncestor(repo: string, older: string, newer: string): boolean {
   return git(repo, ["merge-base", "--is-ancestor", older, newer], [0, 1]).status === 0;
@@ -285,7 +295,7 @@ function novelNonMerge(
     if (patch.lines === 0) continue;
     if (!known.has(patch.id)) {
       novel = true;
-      for (const path of changedPaths(repo, `${commit}^`, commit)) paths.add(path);
+      for (const path of diffPaths(repo, `${commit}^`, commit)) paths.add(path);
       lines += patch.lines;
     }
   }
@@ -657,7 +667,7 @@ function inspectMerges(repo: string, base: string, previous: string, head: strin
 }
 
 /** Paths `git diff --name-only` names between two commits, sorted. */
-function changedPaths(repo: string, previous: string, head: string): string[] {
+export function diffPaths(repo: string, previous: string, head: string): string[] {
   return git(repo, [
     "diff",
     "--name-only",
@@ -702,7 +712,7 @@ export function readDelta(repo: string, base: string, previous: string, head: st
   const nonMerges = novelNonMerge(repo, base, previous, head, before.reading.merge_base, before.patch.id);
   const empty = identical && !merges.novel_merge && !nonMerges.novel;
   const novelPaths = [...new Set([...merges.novel_paths, ...nonMerges.paths])].toSorted();
-  const visiblePaths = identical ? [] : changedPaths(repo, previous, head);
+  const visiblePaths = identical ? [] : diffPaths(repo, previous, head);
   const nowBlobs = new Set([...nowTree.values()].map((entry) => blobKey(entry.mode, entry.sha)));
   const countedBlobs = new Set<string>();
   let hiddenMergeLines = 0;

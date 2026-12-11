@@ -30,7 +30,16 @@ import Ajv2020, { type ValidateFunction } from "ajv/dist/2020.js";
 
 import { CLASS_RANK, readMergeRecord, scoreDelegationRun } from "../delegation.ts";
 import { decide, fold } from "./converge.ts";
-import { comparisonPin, isAncestor, mergeBase, readDelta, readHead, resolveCommit } from "./delta.ts";
+import {
+  commitParents,
+  comparisonPin,
+  diffPaths,
+  isAncestor,
+  mergeBase,
+  readDelta,
+  readHead,
+  resolveCommit,
+} from "./delta.ts";
 import {
   addEvents,
   appendLedger,
@@ -41,7 +50,7 @@ import {
   type InputItem,
   type LedgerFile,
 } from "./ledger.ts";
-import { scopeOutcome, scopeTriggers, type ScopeFacts } from "./scope.ts";
+import { scopeOutcome, scopeTriggers, trunkSyncOnly, type ScopeFacts } from "./scope.ts";
 import {
   DEFAULT_POLICY,
   SCOPE_TRIGGERS,
@@ -256,19 +265,19 @@ function refuseUntrustedBase(
   claimed: string,
   pin: string,
   covered: string,
-  kind: "scope-open" | "carry",
+  kind: "scope-open" | "carry" | "trunk-sync",
 ): void {
   const resolved = resolveCommit(
     repo,
     claimed,
-    kind === "scope-open" ? "the scope record's comparison base" : "the carry record's comparison base",
+    kind === "scope-open"
+      ? "the scope record's comparison base"
+      : kind === "trunk-sync"
+        ? "the trunk-sync record's comparison base"
+        : "the carry record's comparison base",
   );
   if (resolved === covered || mergeBase(repo, resolved, covered) !== pin) {
-    throw new Error(
-      kind === "scope-open"
-        ? "a scope-open line needs a scope record whose base is the last reviewed comparison base"
-        : "a carry line needs a scope record whose base is the last reviewed comparison base",
-    );
+    throw new Error(`a ${kind} line needs a scope record whose base is the last reviewed comparison base`);
   }
 }
 
@@ -291,7 +300,7 @@ function reviewedHeads(events: readonly LedgerEvent[]) {
       covered.push(open.head);
       first ??= open.head;
       open = null;
-    } else if (event.kind === "carry") {
+    } else if (event.kind === "carry" || event.kind === "trunk-sync") {
       covered.push(event.head);
     }
   }
@@ -308,16 +317,14 @@ function refuseUnprovenPin(
   repo: string,
   pin: string,
   events: readonly LedgerEvent[],
-  kind: "scope-open" | "carry",
+  kind: "scope-open" | "carry" | "trunk-sync",
 ): void {
   const { first, covered } = reviewedHeads(events);
   const lineage = first !== null && pin !== first && isAncestor(repo, pin, first);
   const already = covered.some((head) => isAncestor(repo, head, pin));
   if (!lineage || already) {
     throw new Error(
-      kind === "scope-open"
-        ? "a scope-open line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers"
-        : "a carry line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers",
+      `a ${kind} line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers`,
     );
   }
 }
@@ -341,6 +348,87 @@ function carryFromScope(
   const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
   if (!reading.delta.empty) throw new Error("a carry line needs a scope record whose delta is empty against that head");
   const item = { kind: "carry", head: record.event.head };
+  return item;
+}
+
+interface TrunkSyncScope {
+  schema: "review-scope";
+  outcome: "trunk-sync";
+  head: string;
+  base: string;
+  previous: { head: string };
+  event: { kind: "trunk-sync"; head: string; base: string };
+}
+
+let trunkSyncValidator: ValidateFunction<TrunkSyncScope> | null = null;
+
+function validateTrunkSyncScope(): ValidateFunction<TrunkSyncScope> {
+  trunkSyncValidator ??= new Ajv2020({ strict: false }).compile<TrunkSyncScope>({
+    type: "object",
+    required: ["schema", "outcome", "head", "base", "previous", "event"],
+    properties: {
+      schema: { const: "review-scope" },
+      outcome: { const: "trunk-sync" },
+      head: COMMIT,
+      base: COMMIT,
+      previous: { type: "object", required: ["head"], properties: { head: COMMIT } },
+      event: {
+        type: "object",
+        required: ["kind", "head", "base"],
+        properties: { kind: { const: "trunk-sync" }, head: COMMIT, base: COMMIT },
+      },
+    },
+  });
+  return trunkSyncValidator;
+}
+
+/**
+ * The trunk base `head` merged in, proven from git, or null when the move
+ * from `previous` to `head` is not a merge-only allowlisted trunk sync:
+ * `head` is a two-parent merge whose second parent is the new base, the
+ * last reviewed head is an ancestor of the merge, every changed path is
+ * allowlisted with no conflict or path-identity change, and the pull
+ * request's own patch against the new base is the reviewed patch.
+ */
+function proveTrunkSync(
+  repo: string,
+  base: string,
+  previous: string,
+  head: string,
+  delta: { changed_paths: readonly string[]; conflict_paths: readonly string[]; path_identity: readonly string[] },
+): string | null {
+  const parents = commitParents(repo, head);
+  if (parents.length !== 2) return null;
+  const trunk = parents[1];
+  if (trunk === undefined || !isAncestor(repo, previous, head) || isAncestor(repo, trunk, previous)) return null;
+  // A clean trunk merge reads as an empty delta, so the allowlist reads the
+  // tree diff itself, not the delta's changed paths.
+  if (!trunkSyncOnly(diffPaths(repo, previous, head))) return null;
+  if (delta.conflict_paths.length > 0 || delta.path_identity.length > 0) return null;
+  return readHead(repo, base, previous).patch_id === readHead(repo, trunk, head).patch_id ? trunk : null;
+}
+
+/** A trunk-sync line is admitted only when git, not the record's facts, proves the merge. */
+function trunkSyncFromScope(
+  record: TrunkSyncScope,
+  covered: string,
+  baseline: ScopeBaseline,
+  repo: string,
+  events: readonly LedgerEvent[],
+  prBase?: string,
+): InputItem {
+  if (record.event.head !== record.head) throw new Error("a trunk-sync line needs a scope record of the synced head");
+  if (record.previous.head !== covered)
+    throw new Error("a trunk-sync line needs a scope record whose previous.head is the last reviewed head");
+  const pin = comparisonPin(repo, covered, prBase);
+  refuseUnprovenPin(repo, pin, events, "trunk-sync");
+  refuseUntrustedBase(repo, baseline.base, pin, covered, "trunk-sync");
+  refuseUntrustedBase(repo, record.base, pin, covered, "trunk-sync");
+  const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
+  const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, reading.delta);
+  if (trunk === null || record.event.base !== trunk)
+    throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
+  const item = { kind: "trunk-sync", head: record.event.head, base: trunk };
   return item;
 }
 
@@ -392,6 +480,7 @@ function add(flags: Flags, io: ReviewIo): number {
   const parsed: unknown = JSON.parse(text);
   const asScope = validateScopeRecord();
   const asCarry = validateCarryScope();
+  const asTrunkSync = validateTrunkSyncScope();
   const asOpened = validateNewScope();
   let items: InputItem[];
   if (asScope(parsed)) {
@@ -403,6 +492,10 @@ function add(flags: Flags, io: ReviewIo): number {
       if (previousPath === undefined || covered === null)
         throw new UsageError("--previous is required: a carry line needs the last reviewed scope record");
       items = [carryFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase)];
+    } else if (asTrunkSync(parsed)) {
+      if (previousPath === undefined || covered === null)
+        throw new UsageError("--previous is required: a trunk-sync line needs the last reviewed scope record");
+      items = [trunkSyncFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase)];
     } else if (asOpened(parsed)) {
       if (previousPath === undefined || covered === null)
         throw new UsageError("--previous is required: a scope-open line needs the last reviewed scope record");
@@ -426,6 +519,8 @@ function add(flags: Flags, io: ReviewIo): number {
     items = parseInput(text);
     if (items.some((item) => item.kind === "carry"))
       throw new Error("a carry line needs a scope record whose outcome is carry");
+    if (items.some((item) => item.kind === "trunk-sync"))
+      throw new Error("a trunk-sync line needs a scope record whose outcome is trunk-sync");
     if (items.some((item) => item.kind === "scope-open"))
       throw new Error("a scope-open line needs a scope record from ak review scope");
   }
@@ -636,14 +731,23 @@ function scopeCommand(flags: Flags, io: ReviewIo): number {
           criteria: { before: before?.criteria ?? null, now: now.criteria },
         };
   const triggers = facts === null ? null : scopeTriggers(facts, DEFAULT_POLICY);
-  const outcome = scopeOutcome(position, triggers, facts?.delta ?? null, DEFAULT_POLICY);
+  let outcome = scopeOutcome(position, triggers, facts?.delta ?? null, DEFAULT_POLICY);
+  // The scope outcome names a candidate sync; only the git merge proof below
+  // may emit its event. Without the proof the delta takes its ordinary outcome.
+  let trunk: string | null = null;
+  if (reviewed !== null && reading !== null && outcome !== "full" && outcome !== "hold") {
+    trunk = proveTrunkSync(repo, base, resolveCommit(repo, reviewed, "the last reviewed head"), head, reading.delta);
+    if (trunk !== null) outcome = "trunk-sync";
+  }
   const trigger = triggers?.fired[0];
   const event =
     outcome === "new-scope" && trigger !== undefined
       ? { kind: "scope-open", trigger, head }
       : outcome === "carry" && head !== reviewed
         ? { kind: "carry", head }
-        : null;
+        : outcome === "trunk-sync" && trunk !== null
+          ? { kind: "trunk-sync", head, base: trunk }
+          : null;
   const record = {
     schema: "review-scope",
     schema_version: 1,

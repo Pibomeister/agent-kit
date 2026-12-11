@@ -10,10 +10,12 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  isTrunkSyncPath,
   linesNotIn,
   readPatch,
   scopeOutcome,
   scopeTriggers,
+  trunkSyncOnly,
   type DeltaFacts,
   type ScopeFacts,
 } from "../../src/review/scope.ts";
@@ -163,6 +165,43 @@ describe("scopeOutcome", () => {
     ["a pull request past its last scope is held", { scope: 3, reviewed: false }, null, null, "hold"],
   ] as const)("%s", (_name, position, triggers, given, expected) => {
     expect(scopeOutcome(position, triggers, given, DEFAULT_POLICY)).toBe(expected);
+  });
+
+  test("an allowlisted trunk delta syncs without a new scope, even when its size would fire growth", () => {
+    const syncDelta = facts({ added_lines: 500, changed_paths: [".cursor/bin/ak-gate.mjs", "package.json"] }).delta;
+    expect(scopeOutcome({ scope: 1, reviewed: true }, loud, syncDelta, DEFAULT_POLICY)).toBe("trunk-sync");
+  });
+
+  test("a trunk delta with one path outside the allowlist still opens a new scope", () => {
+    const mixedDelta = facts({ changed_paths: [".cursor/bin/ak-gate.mjs", "src/a.ts"] }).delta;
+    expect(scopeOutcome({ scope: 1, reviewed: true }, loud, mixedDelta, DEFAULT_POLICY)).toBe("new-scope");
+  });
+
+  test("a trunk delta with a conflict or path-identity change still opens a new scope", () => {
+    const conflicted = facts({ changed_paths: ["package.json"], conflict_paths: ["package.json"] }).delta;
+    expect(scopeOutcome({ scope: 1, reviewed: true }, quiet, conflicted, DEFAULT_POLICY)).toBe("closure");
+  });
+});
+
+describe("trunkSyncOnly", () => {
+  test.each([
+    [".cursor/bin/ak-gate.mjs", true],
+    [".cursor/environment.json", true],
+    ["docs/scripts.md", true],
+    ["package.json", true],
+    ["catalog.yaml", true],
+    ["src/review/scope.ts", false],
+    ["docs/other.md", false],
+    ["package.json.bak", false],
+    [".cursor", false],
+  ])("%s allowlisted=%s", (path, expected) => {
+    expect(isTrunkSyncPath(path)).toBe(expected);
+  });
+
+  test("every changed path must be allowlisted, and an empty delta is not a sync", () => {
+    expect(trunkSyncOnly([".cursor/a", "package.json"])).toBe(true);
+    expect(trunkSyncOnly([".cursor/a", "src/a.ts"])).toBe(false);
+    expect(trunkSyncOnly([])).toBe(false);
   });
 });
 
