@@ -13,8 +13,8 @@ The loop has three rules.
    that names the asset at risk and the action that harms it. No single seat vetoes: a seat's
    `block` word is recorded and blocks nothing. Only ledger rows block.
 3. **The cap is three rounds per scope:** one full and two closure. At the cap every open row gets
-   its outcome by rule, the change parks, and the caller reports it. Nothing at the cap approves on
-   its own.
+   its outcome by rule. With no row blocking and each deferred row filed, it approves; a
+   blocking row parks.
 
 ## Contents
 
