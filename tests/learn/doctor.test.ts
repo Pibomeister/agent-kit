@@ -434,7 +434,7 @@ function labels(efficiency: string, codeQuality: string, procedure: string, verb
 describe("score", () => {
   const session = synthetic("s1", ["diagnose"], 1);
 
-  test("four valid labels score the session; any applicable score below 0.5 fails it", () => {
+  test("four valid labels score the session; a failure-rubric score below 0.5 fails it, writing style never does", () => {
     const good = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "proportionate"));
     expect(good).toMatchObject({ status: "scored", failed: false });
     const verbose = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "verbose"));
