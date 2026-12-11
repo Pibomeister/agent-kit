@@ -2953,4 +2953,51 @@ describe("ak review scope: trunk sync", () => {
     const merged = f.git("rev-parse", "HEAD");
     expect(f.record(merged)).not.toMatchObject({ outcome: "trunk-sync" });
   });
+
+  test("the author's own commit on an allowlisted path is reviewed, not synced", () => {
+    const f = fixture();
+    f.round(f.head);
+    const own = f.commit({ ".cursor/bin/ak-gate.mjs": lines("gate", 500), "package.json": "{}\n" }, "own gate");
+    expect(f.record(own)).toMatchObject({ outcome: "new-scope", event: { kind: "scope-open", head: own } });
+  });
+
+  test("a merge of a side branch that is not on the base branch does not sync, and its forged line is refused", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fork = f.git("merge-base", "main", "pr");
+    f.git("checkout", "-b", "side", fork);
+    const side = f.commit({ ".cursor/bin/ak-gate.mjs": lines("gate", 5) }, "side gate");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "side");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = jsonObject(f.record(merged));
+    expect(scoped).not.toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...scoped,
+      base: side,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: side },
+    };
+    const added = ledgerAdd(f, forged);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
+  test("changed acceptance criteria arriving with an allowlisted trunk merge still open a new scope", () => {
+    const f = fixture();
+    const criteria = f.file("criteria.json", JSON.stringify(["AC1: both exports exist"]));
+    const kept = f.keep("round-1.json", f.head, "--criteria", criteria);
+    f.round(f.head);
+    f.git("checkout", "main");
+    f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged, "--previous", kept, "--criteria", criteria)).toMatchObject({ outcome: "trunk-sync" });
+    const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
+    expect(f.record(merged, "--previous", kept, "--criteria", changed)).toMatchObject({
+      outcome: "new-scope",
+      triggers: ["requirement-change"],
+    });
+  });
 });

@@ -15,6 +15,7 @@ import {
   readPatch,
   scopeOutcome,
   scopeTriggers,
+  trunkSyncMaySkip,
   trunkSyncOnly,
   type DeltaFacts,
   type ScopeFacts,
@@ -167,19 +168,29 @@ describe("scopeOutcome", () => {
     expect(scopeOutcome(position, triggers, given, DEFAULT_POLICY)).toBe(expected);
   });
 
-  test("an allowlisted trunk delta syncs without a new scope, even when its size would fire growth", () => {
-    const syncDelta = facts({ added_lines: 500, changed_paths: [".cursor/bin/ak-gate.mjs", "package.json"] }).delta;
-    expect(scopeOutcome({ scope: 1, reviewed: true }, loud, syncDelta, DEFAULT_POLICY)).toBe("trunk-sync");
+  test("an allowlisted delta takes its ordinary outcome: only the git merge proof sets trunk-sync", () => {
+    const allowlisted = facts({ changed_paths: [".cursor/bin/ak-gate.mjs", "package.json"] }).delta;
+    expect(scopeOutcome({ scope: 1, reviewed: true }, loud, allowlisted, DEFAULT_POLICY)).toBe("new-scope");
+    expect(scopeOutcome({ scope: 1, reviewed: true }, quiet, allowlisted, DEFAULT_POLICY)).toBe("closure");
+  });
+});
+
+describe("trunkSyncMaySkip", () => {
+  test("a sync stands in for the size triggers alone", () => {
+    const grown = facts({ added_lines: 500 });
+    expect(trunkSyncMaySkip(scopeTriggers(grown, DEFAULT_POLICY), grown)).toBe(true);
+    const rewritten = facts({ rewritten_lines: 500 });
+    expect(trunkSyncMaySkip(scopeTriggers(rewritten, DEFAULT_POLICY), rewritten)).toBe(true);
   });
 
-  test("a trunk delta with one path outside the allowlist still opens a new scope", () => {
-    const mixedDelta = facts({ changed_paths: [".cursor/bin/ak-gate.mjs", "src/a.ts"] }).delta;
-    expect(scopeOutcome({ scope: 1, reviewed: true }, loud, mixedDelta, DEFAULT_POLICY)).toBe("new-scope");
-  });
-
-  test("a trunk delta with a conflict or path-identity change still opens a new scope", () => {
-    const conflicted = facts({ changed_paths: ["package.json"], conflict_paths: ["package.json"] }).delta;
-    expect(scopeOutcome({ scope: 1, reviewed: true }, quiet, conflicted, DEFAULT_POLICY)).toBe("closure");
+  test.each([
+    ["a changed intent file", { intent: { before: A, now: B } }],
+    ["changed acceptance criteria", { criteria: { before: A, now: B } }],
+    ["a risen class", { class_rose: true }],
+    ["a changed review surface", { surface_changed: true }],
+  ] as const)("a sync never stands in for %s", (_name, extra) => {
+    const given = facts({}, extra);
+    expect(trunkSyncMaySkip(scopeTriggers(given, DEFAULT_POLICY), given)).toBe(false);
   });
 });
 

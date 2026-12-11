@@ -33,6 +33,7 @@ import { decide, fold } from "./converge.ts";
 import {
   commitParents,
   comparisonPin,
+  comparisonTrunk,
   diffPaths,
   isAncestor,
   mergeBase,
@@ -50,7 +51,7 @@ import {
   type InputItem,
   type LedgerFile,
 } from "./ledger.ts";
-import { scopeOutcome, scopeTriggers, trunkSyncOnly, type ScopeFacts } from "./scope.ts";
+import { scopeOutcome, scopeTriggers, trunkSyncMaySkip, trunkSyncOnly, type ScopeFacts } from "./scope.ts";
 import {
   DEFAULT_POLICY,
   SCOPE_TRIGGERS,
@@ -385,8 +386,8 @@ function validateTrunkSyncScope(): ValidateFunction<TrunkSyncScope> {
 /**
  * The trunk base `head` merged in, proven from git, or null when the move
  * from `previous` to `head` is not a merge-only allowlisted trunk sync:
- * `head` is a two-parent merge whose second parent is the new base, the
- * last reviewed head is an ancestor of the merge, every changed path is
+ * `head` is a two-parent merge whose second parent is the new base and is on
+ * the base branch at `tip`, the last reviewed head is an ancestor of the merge, every changed path is
  * allowlisted with no conflict or path-identity change, and the pull
  * request's own patch against the new base is the reviewed patch.
  */
@@ -395,12 +396,14 @@ function proveTrunkSync(
   base: string,
   previous: string,
   head: string,
-  delta: { changed_paths: readonly string[]; conflict_paths: readonly string[]; path_identity: readonly string[] },
+  tip: string,
+  delta: { conflict_paths: readonly string[]; path_identity: readonly string[] },
 ): string | null {
   const parents = commitParents(repo, head);
   if (parents.length !== 2) return null;
   const trunk = parents[1];
-  if (trunk === undefined || !isAncestor(repo, previous, head) || isAncestor(repo, trunk, previous)) return null;
+  if (trunk === undefined || !isAncestor(repo, trunk, tip)) return null;
+  if (!isAncestor(repo, previous, head) || isAncestor(repo, trunk, previous)) return null;
   // A clean trunk merge reads as an empty delta, so the allowlist reads the
   // tree diff itself, not the delta's changed paths.
   if (!trunkSyncOnly(diffPaths(repo, previous, head))) return null;
@@ -425,7 +428,8 @@ function trunkSyncFromScope(
   refuseUntrustedBase(repo, baseline.base, pin, covered, "trunk-sync");
   refuseUntrustedBase(repo, record.base, pin, covered, "trunk-sync");
   const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
-  const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, reading.delta);
+  const tip = comparisonTrunk(repo, covered, prBase);
+  const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, tip, reading.delta);
   if (trunk === null || record.event.base !== trunk)
     throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
   const item = { kind: "trunk-sync", head: record.event.head, base: trunk };
@@ -732,11 +736,19 @@ function scopeCommand(flags: Flags, io: ReviewIo): number {
         };
   const triggers = facts === null ? null : scopeTriggers(facts, DEFAULT_POLICY);
   let outcome = scopeOutcome(position, triggers, facts?.delta ?? null, DEFAULT_POLICY);
-  // The scope outcome names a candidate sync; only the git merge proof below
-  // may emit its event. Without the proof the delta takes its ordinary outcome.
+  // Only the git merge proof sets trunk-sync, and only over the size triggers it may skip.
   let trunk: string | null = null;
-  if (reviewed !== null && reading !== null && outcome !== "full" && outcome !== "hold") {
-    trunk = proveTrunkSync(repo, base, resolveCommit(repo, reviewed, "the last reviewed head"), head, reading.delta);
+  if (
+    reviewed !== null &&
+    reading !== null &&
+    facts !== null &&
+    triggers !== null &&
+    outcome !== "full" &&
+    outcome !== "hold" &&
+    trunkSyncMaySkip(triggers, facts)
+  ) {
+    const last = resolveCommit(repo, reviewed, "the last reviewed head");
+    trunk = proveTrunkSync(repo, base, last, head, base, reading.delta);
     if (trunk !== null) outcome = "trunk-sync";
   }
   const trigger = triggers?.fired[0];

@@ -212,19 +212,26 @@ export function isAncestor(repo: string, older: string, newer: string): boolean 
 const TRUNK = ["refs/remotes/origin/HEAD", "main", "master"] as const;
 
 /**
- * Merge-base of `head` with `prBase` when supplied, else origin/HEAD, else
- * main, else master. The revision is resolved in `repo`.
+ * The base branch tip `head` is compared against: `prBase` when supplied, else
+ * origin/HEAD, else main, else master, the first that shares history with `head`.
  */
-export function comparisonPin(repo: string, head: string, prBase?: string): string {
-  if (prBase !== undefined) return mergeBase(repo, resolveCommit(repo, prBase, "--base"), head);
+export function comparisonTrunk(repo: string, head: string, prBase?: string): string {
+  if (prBase !== undefined) return resolveCommit(repo, prBase, "--base");
   for (const rev of TRUNK) {
     try {
-      return mergeBase(repo, resolveCommit(repo, rev, "the comparison trunk"), head);
+      const tip = resolveCommit(repo, rev, "the comparison trunk");
+      mergeBase(repo, tip, head);
+      return tip;
     } catch {
       continue;
     }
   }
   throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
+}
+
+/** Merge-base of `head` with its comparison trunk. */
+export function comparisonPin(repo: string, head: string, prBase?: string): string {
+  return mergeBase(repo, comparisonTrunk(repo, head, prBase), head);
 }
 
 /** The pull request at one head: what its commits change against the merge base with the base branch. */
