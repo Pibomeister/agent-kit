@@ -108,7 +108,7 @@ export interface CarryEvent extends Line {
   head: string;
 }
 
-export interface TrunkSyncEvent extends Line {
+interface TrunkSyncEvent extends Line {
   kind: "trunk-sync";
   head: string;
   /** The trunk commit the merge brought in: the base the covered head now advances from. */

@@ -45357,9 +45357,6 @@ function refusal(state, event) {
     case "round-open":
       return roundOpenRefusal(state, event);
     case "carry":
-      if (state.open !== null)
-        return "a round is open";
-      return state.covered_head === null ? "no round of this scope has closed: there is no review to carry" : null;
     case "trunk-sync":
       if (state.open !== null)
         return "a round is open";
@@ -45697,8 +45694,6 @@ function applyBetweenRounds(state, event, policy) {
         row.votes = [];
       return;
     case "carry":
-      state.covered_head = event.head;
-      return;
     case "trunk-sync":
       state.covered_head = event.head;
       return;
