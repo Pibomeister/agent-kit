@@ -450,7 +450,11 @@ describe("the cap: every row gets an outcome by rule", () => {
     const { script, id } = oneFinding();
     script.open(2).verdict().close().open(3).verdict().close();
     expect(script.row(id)).toMatchObject({ status: "deferred", disposition: "cap" });
-    expect(script.decide(3)).toMatchObject({ verdict: "approved", action: "file-follow-ups", followups_needed: [id] });
+    expect(script.decide(3)).toMatchObject({
+      verdict: "incomplete",
+      action: "file-follow-ups",
+      followups_needed: [id],
+    });
   });
 
   test("the author's unverified fix is deferred at the cap", () => {
@@ -471,31 +475,21 @@ describe("the cap: every row gets an outcome by rule", () => {
     expect(script.decide(3)).toMatchObject({ verdict: "approved", action: "none" });
   });
 
-  test("at the cap with zero blocking rows, the review auto-proceeds and files what remains", () => {
+  test("at the cap with zero blocking rows, an unfiled deferred row holds the review until it is filed", () => {
     const { script, id } = oneFinding({ severity: "P3" });
     script.pass(2).pass(3);
     expect(script.decide(3)).toMatchObject({
-      verdict: "approved",
+      verdict: "incomplete",
       action: "file-follow-ups",
       followups_needed: [id],
     });
+    script.followup(id);
+    expect(script.decide(3)).toMatchObject({ verdict: "approved", action: "none", followups_needed: [] });
   });
 
   test("at the cap with zero blocking rows and nothing remaining, the review auto-proceeds clean", () => {
     const script = new Script().pass(1).pass(2).pass(3);
     expect(script.decide(3)).toMatchObject({ verdict: "approved", action: "none", followups_needed: [] });
-  });
-
-  test("an extension raises the auto-proceed threshold to the extended cap", () => {
-    const { script, id } = oneFinding({ severity: "P3" });
-    script.pass(2).pass(3).extension();
-    expect(script.decide(3)).toMatchObject({ verdict: "incomplete", action: "file-follow-ups" });
-    script.pass(4);
-    expect(script.decide(4)).toMatchObject({
-      verdict: "approved",
-      action: "file-follow-ups",
-      followups_needed: [id],
-    });
   });
 
   test("below the cap the same rows still wait: nothing is deferred early", () => {
