@@ -438,13 +438,26 @@ describe("score", () => {
     const good = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "proportionate"));
     expect(good).toMatchObject({ status: "scored", failed: false });
     const verbose = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "verbose"));
-    expect(verbose).toMatchObject({ status: "scored", failed: true });
+    expect(verbose).toMatchObject({ status: "scored", failed: false });
+    const terse = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "terse"));
+    expect(terse).toMatchObject({ status: "scored", failed: false });
     const unseen = parseScore(
       session,
       labels("mostly_efficient", "insufficient_evidence", "mostly_compliant", "proportionate"),
     );
     expect(unseen.failed).toBe(false);
     expect(unseen.results.code_quality?.score).toBeNull();
+  });
+
+  test("a summary with zero executed (scored) sessions has no score, grade or failures", () => {
+    const empty = aggregate([], 1);
+    expect(empty.sessions_scored).toBe(0);
+    expect(empty.scores).toBeNull();
+    expect(empty.grade).toBeNull();
+    expect(empty.failed).toEqual([]);
+    const noneScored = aggregate([parseScore(session, null)], 1);
+    expect(noneScored.scores).toBeNull();
+    expect(noneScored.failed).toEqual([]);
   });
 
   test("a missing, invalid or declined reply is unavailable, never a zero", () => {
