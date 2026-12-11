@@ -62799,6 +62799,7 @@ function refuseUntrustedBase(repo, claimed, pin, covered, kind2) {
 }
 function reviewedHeads(events) {
   const covered = [];
+  const synced = [];
   let first = null;
   let open = null;
   for (const event of events) {
@@ -62811,15 +62812,18 @@ function reviewedHeads(events) {
       covered.push(open.head);
       first ??= open.head;
       open = null;
-    } else if (event.kind === "carry" || event.kind === "trunk-sync") {
+    } else if (event.kind === "carry") {
       covered.push(event.head);
+    } else if (event.kind === "trunk-sync") {
+      covered.push(event.head);
+      synced.push(event.base);
     }
   }
-  return { first, covered };
+  return { first, covered, synced };
 }
 function refuseUnprovenPin(repo, pin, events, kind2) {
-  const { first, covered } = reviewedHeads(events);
-  const lineage = first !== null && pin !== first && isAncestor2(repo, pin, first);
+  const { first, covered, synced } = reviewedHeads(events);
+  const lineage = first !== null && (pin !== first && isAncestor2(repo, pin, first) || synced.includes(pin));
   const already = covered.some((head) => isAncestor2(repo, head, pin));
   if (!lineage || already) {
     throw new Error(`a ${kind2} line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers`);
@@ -63132,7 +63136,7 @@ function scopeCommand(flags, io) {
   const triggers = facts === null ? null : scopeTriggers(facts, DEFAULT_POLICY);
   let outcome = scopeOutcome(position, triggers, facts?.delta ?? null, DEFAULT_POLICY);
   let trunk = null;
-  if (reviewed !== null && reading !== null && facts !== null && triggers !== null && outcome !== "full" && outcome !== "hold" && trunkSyncMaySkip(triggers, facts)) {
+  if (reviewed !== null && reading !== null && facts !== null && triggers !== null && outcome !== "full" && position.scope <= DEFAULT_POLICY.max_scopes && trunkSyncMaySkip(triggers, facts)) {
     const last = resolveCommit(repo, reviewed, "the last reviewed head");
     trunk = proveTrunkSync(repo, base2, last, head, base2, reading.delta);
     if (trunk !== null)
