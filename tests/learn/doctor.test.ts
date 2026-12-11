@@ -441,6 +441,12 @@ describe("score", () => {
     expect(verbose).toMatchObject({ status: "scored", failed: false });
     const terse = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "terse"));
     expect(terse).toMatchObject({ status: "scored", failed: false });
+    const slow = parseScore(session, labels("highly_inefficient", "approve", "fully_compliant", "proportionate"));
+    expect(slow).toMatchObject({ status: "scored", failed: true });
+    const blocked = parseScore(session, labels("highly_efficient", "block", "fully_compliant", "proportionate"));
+    expect(blocked).toMatchObject({ status: "scored", failed: true });
+    const noncompliant = parseScore(session, labels("highly_efficient", "approve", "noncompliant", "verbose"));
+    expect(noncompliant).toMatchObject({ status: "scored", failed: true });
     const unseen = parseScore(
       session,
       labels("mostly_efficient", "insufficient_evidence", "mostly_compliant", "proportionate"),
