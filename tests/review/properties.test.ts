@@ -17,7 +17,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { array, boolean, check as fcCheck, defaultReportMessage, integer, nat, property, record } from "fast-check";
 
-import { blocks, decide, fold, isUnresolved } from "../../src/review/converge.ts";
+import { blocks, decide, fold, isUnresolved, roundCap } from "../../src/review/converge.ts";
 import { DEFAULT_POLICY, type LedgerEvent } from "../../src/review/types.ts";
 import { Picker, contextAt, drive, mustBlock, wildLines, type Run } from "./driver.ts";
 import { head } from "./script.ts";
@@ -158,7 +158,9 @@ describe("convergence properties", () => {
       const open = state.rows.filter((row) => isUnresolved(row) && (row.always_block || row.red.length > 0));
       if (open.length > 0) return `approved at line ${k} with ${open.map((row) => row.id).join(", ")} open`;
       if (state.rows.some(blocks)) return `approved at line ${k} with a blocking row`;
-      if (state.rows.some((row) => row.status === "deferred" && row.followup === null))
+      // Below the cap a deferred row still needs its follow-up reference. At
+      // the cap the auto-proceed verdict files it instead (item 94 Phase 1).
+      if (state.round < roundCap(state) && state.rows.some((row) => row.status === "deferred" && row.followup === null))
         return `approved at line ${k} with a deferred row that has no follow-up`;
     }
     return null;

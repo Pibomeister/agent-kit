@@ -745,8 +745,10 @@ function blockedAction(state: LedgerState, blocking: readonly Row[], cap: number
  * current scope sat the required seats, the review carries to the exact head,
  * at least one seat's latest verdict in the scope approves, every deferred
  * row has a follow-up reference and no required evidence is missing.
- * `incomplete` otherwise, and always once the round count reaches the cap:
- * the change then parks for a human. The action names the one next step.
+ * `incomplete` otherwise. At the round cap the same approval holds when no
+ * row blocks: the review auto-proceeds and any deferred row still without a
+ * follow-up reference is named for filing instead of parking the change.
+ * The action names the one next step.
  */
 export function decide(events: readonly LedgerEvent[], policy: ConvergencePolicy, context: DecideContext): Decision {
   const state = fold(events, policy);
@@ -803,15 +805,19 @@ export function decide(events: readonly LedgerEvent[], policy: ConvergencePolicy
     return result("incomplete", state.round < cap ? "closure-round" : "owner-hold", [
       `no seat's latest verdict in scope ${state.scope} approves`,
     ]);
+  if (context.evidence_missing.length > 0)
+    return result("incomplete", "supply-evidence", [`missing at the head: ${context.evidence_missing.join(", ")}`]);
+  // No row blocks here: blocking rows returned `blocked` above. At the cap
+  // the review auto-proceeds; what remains is filed, not parked on.
+  if (state.round >= cap)
+    return result("approved", unfiled.length > 0 ? "file-follow-ups" : "none", [
+      unfiled.length > 0
+        ? `round ${state.round} reached the ${cap}-round cap with no blocking row: ${unfiled.map((row) => row.id).join(", ")} are filed as follow-ups`
+        : `round ${state.round} reached the ${cap}-round cap with no blocking row and nothing remaining`,
+    ]);
   if (unfiled.length > 0)
     return result("incomplete", "file-follow-ups", [
       `${unfiled.map((row) => row.id).join(", ")} are deferred with no follow-up reference`,
-    ]);
-  if (context.evidence_missing.length > 0)
-    return result("incomplete", "supply-evidence", [`missing at the head: ${context.evidence_missing.join(", ")}`]);
-  if (state.round >= state.max_rounds)
-    return result("incomplete", "captain-hold", [
-      `round ${state.round} reached the ${state.max_rounds}-round cap: the change parks and is reported, never approved on its own`,
     ]);
   return result("approved", "none", []);
 }

@@ -359,14 +359,14 @@ const TABLE: Mutant[] = [
     to: `  if (true) {\n    const unanswered`,
   },
   {
-    rule: "nothing at the cap approves on its own",
-    from: `  if (state.round >= state.max_rounds)\n    return result("incomplete", "captain-hold", [`,
-    to: `  if (false)\n    return result("incomplete", "captain-hold", [`,
+    rule: "at the cap with no blocking row the review auto-proceeds",
+    from: `  if (state.round >= cap)\n    return result("approved", unfiled.length > 0 ? "file-follow-ups" : "none", [`,
+    to: `  if (false)\n    return result("approved", unfiled.length > 0 ? "file-follow-ups" : "none", [`,
   },
   {
-    rule: "an extension does not raise the cap decide parks at",
-    from: `  if (state.round >= state.max_rounds)\n    return result("incomplete", "captain-hold", [`,
-    to: `  if (state.round >= cap)\n    return result("incomplete", "captain-hold", [`,
+    rule: "an extension raises the auto-proceed threshold",
+    from: `  if (state.round >= cap)\n    return result("approved", unfiled.length > 0 ? "file-follow-ups" : "none", [`,
+    to: `  if (state.round >= state.max_rounds)\n    return result("approved", unfiled.length > 0 ? "file-follow-ups" : "none", [`,
   },
   {
     rule: "a ruling of fix gives the bounded round",

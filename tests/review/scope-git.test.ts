@@ -267,8 +267,8 @@ function parkedTinyFix(f: ReturnType<typeof fixture>, ...flags: string[]): strin
   f.round(at);
   f.round(at);
   expect(parseJson(f.decide(at).out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope: 1,
     round: 3,
   });
@@ -280,10 +280,10 @@ function parkedTinyFix(f: ReturnType<typeof fixture>, ...flags: string[]): strin
 function stillParked(f: ReturnType<typeof fixture>): void {
   const at = f.reviewed().at;
   const decided = f.decide(at);
-  expect(decided.code).not.toBe(0);
+  expect(decided.code).toBe(0);
   expect(parseJson(decided.out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope: 1,
     round: 3,
   });
@@ -340,10 +340,10 @@ function forgePin(f: ReturnType<typeof fixture>, scoped: JsonValue, previousE: s
 
 function stillCapped(f: ReturnType<typeof fixture>, at: string, scope = 1): void {
   const decided = f.decide(at);
-  expect(decided.code).not.toBe(0);
+  expect(decided.code).toBe(0);
   expect(parseJson(decided.out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope,
     round: 3,
   });
@@ -381,8 +381,8 @@ function parkAtCap(f: ReturnType<typeof fixture>, at: string, ...flags: string[]
   f.round(at);
   f.round(at);
   expect(parseJson(f.decide(at).out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope: 1,
     round: 3,
   });
@@ -2313,14 +2313,14 @@ describe("ak review scope: the scope count", () => {
     expect(f.record(small)).toMatchObject({ scope: 2, outcome: "closure", triggers: [] });
   });
 
-  test("ak review scope opens the one new scope, and that scope parks at its own cap", () => {
+  test("ak review scope opens the one new scope, and that scope auto-proceeds at its own cap", () => {
     const f = fixture();
     f.round(f.head);
     f.round(f.head);
     f.round(f.head);
     expect(parseJson(f.decide(f.head).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 1,
       round: 3,
     });
@@ -2338,10 +2338,10 @@ describe("ak review scope: the scope count", () => {
     f.round(grown);
     f.round(grown);
     const parked = f.decide(grown);
-    expect(parked.code).not.toBe(0);
+    expect(parked.code).toBe(0);
     expect(parseJson(parked.out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 2,
       round: 3,
     });
@@ -2840,8 +2840,8 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     f.round(mid);
     f.round(mid);
     expect(parseJson(f.decide(mid).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 1,
       round: 3,
     });
@@ -2870,8 +2870,8 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     const added = ledgerAdd(f, scoped, ["--base", "main"]);
     expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
     expect(parseJson(f.decide(rebased).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 1,
       round: 3,
       covered_head: rebased,
@@ -2895,7 +2895,7 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     stillParked(f);
   });
 
-  test("scope 2 parks at its own cap, and a further trigger holds", () => {
+  test("scope 2 auto-proceeds at its own cap, and a further trigger holds", () => {
     const f = fixture();
     const reviewed = retargetPr(f, "release");
     parkAtCap(f, reviewed, "--base", "release");
@@ -2907,8 +2907,8 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     f.round(grown);
     f.round(grown);
     expect(parseJson(f.decide(grown).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 2,
       round: 3,
     });
