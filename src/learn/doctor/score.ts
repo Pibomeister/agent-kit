@@ -26,7 +26,7 @@ export const LABEL_SCORES: Readonly<Record<Scorer, Readonly<Record<string, numbe
   verbosity: { proportionate: 1, verbose: 0.2, terse: 0.1 },
 };
 
-/** A session fails when any applicable raw score is below this. */
+/** A session fails when any applicable `FAILURE_SCORERS` raw score is below this. */
 export const FAIL_BELOW = 0.5;
 /** Rubrics that can fail a session. Writing style (`verbosity`) is scored and reported but never fails a session on its own (Issue #253). */
 export const FAILURE_SCORERS: readonly Scorer[] = ["efficiency", "code_quality", "procedure_compliance"];
