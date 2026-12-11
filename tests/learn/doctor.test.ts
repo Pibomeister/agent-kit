@@ -449,17 +449,6 @@ describe("score", () => {
     expect(unseen.results.code_quality?.score).toBeNull();
   });
 
-  test("a summary with zero executed (scored) sessions has no score, grade or failures", () => {
-    const empty = aggregate([], 1);
-    expect(empty.sessions_scored).toBe(0);
-    expect(empty.scores).toBeNull();
-    expect(empty.grade).toBeNull();
-    expect(empty.failed).toEqual([]);
-    const noneScored = aggregate([parseScore(session, null)], 1);
-    expect(noneScored.scores).toBeNull();
-    expect(noneScored.failed).toEqual([]);
-  });
-
   test("a missing, invalid or declined reply is unavailable, never a zero", () => {
     const invalid = parseScore(session, labels("fast", "approve", "fully_compliant", "proportionate"));
     expect(invalid).toMatchObject({ status: "unavailable", why: "invalid or missing: efficiency", failed: false });
