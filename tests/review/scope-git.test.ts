@@ -3000,4 +3000,35 @@ describe("ak review scope: trunk sync", () => {
       triggers: ["requirement-change"],
     });
   });
+
+  test("a second trunk sync, and a scope-open after it, are admitted in the same scope", () => {
+    const f = fixture();
+    f.round(f.head);
+    const syncOnce = (version: string, name: string, previous: string) => {
+      f.git("checkout", "main");
+      f.commit({ "package.json": `${JSON.stringify({ version })}\n` }, `trunk ${version}`);
+      f.git("checkout", "pr");
+      f.git("merge", "--no-edit", "main");
+      const at = f.git("rev-parse", "HEAD");
+      const path = f.keep(name, at);
+      const scoped = parseJson(readFileSync(path, "utf8"));
+      expect(scoped).toMatchObject({ outcome: "trunk-sync" });
+      const added = ledgerAdd(f, scoped, [], previous);
+      expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
+      return { at, path };
+    };
+    const first = syncOnce("2.0.0", "sync-1.json", f.reviewed().path);
+    const second = syncOnce("3.0.0", "sync-2.json", first.path);
+    expect(parseJson(f.decide(second.at).out[0] ?? "")).toMatchObject({
+      verdict: "approved",
+      scope: 1,
+      round: 1,
+      covered_head: second.at,
+    });
+    const grown = f.commit({ "src/a.ts": lines("a", 10) + lines("first", 30) + lines("grown", 200) }, "grown");
+    const opened = f.record(grown);
+    expect(opened).toMatchObject({ outcome: "new-scope", event: { kind: "scope-open", head: grown } });
+    const added = ledgerAdd(f, opened, [], second.path);
+    expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
+  });
 });

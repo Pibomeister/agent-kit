@@ -286,9 +286,11 @@ function refuseUntrustedBase(
  * Covered heads and the first reviewed head of the current scope, read from
  * ledger lines. Round-close has no head: it takes the open round's. Import
  * rounds are not a review. A later scope-open starts a new current scope.
+ * `synced` holds the trunk commits admitted trunk-sync lines merged in.
  */
 function reviewedHeads(events: readonly LedgerEvent[]) {
   const covered: string[] = [];
+  const synced: string[] = [];
   let first: string | null = null;
   let open: { head: string; imported: boolean } | null = null;
   for (const event of events) {
@@ -301,18 +303,22 @@ function reviewedHeads(events: readonly LedgerEvent[]) {
       covered.push(open.head);
       first ??= open.head;
       open = null;
-    } else if (event.kind === "carry" || event.kind === "trunk-sync") {
+    } else if (event.kind === "carry") {
       covered.push(event.head);
+    } else if (event.kind === "trunk-sync") {
+      covered.push(event.head);
+      synced.push(event.base);
     }
   }
-  return { first, covered };
+  return { first, covered, synced };
 }
 
 /**
  * The pin `--base` or the trunk fallback computed. It is the PR base only
  * when it is a strict ancestor of the first reviewed head of the current
- * scope and is not a commit the ledger already covers. `--previous.base`
- * matching the pin is not that proof.
+ * scope, or is the trunk commit an admitted trunk-sync merged in, and is not
+ * a commit the ledger already covers. `--previous.base` matching the pin is
+ * not that proof.
  */
 function refuseUnprovenPin(
   repo: string,
@@ -320,8 +326,8 @@ function refuseUnprovenPin(
   events: readonly LedgerEvent[],
   kind: "scope-open" | "carry" | "trunk-sync",
 ): void {
-  const { first, covered } = reviewedHeads(events);
-  const lineage = first !== null && pin !== first && isAncestor(repo, pin, first);
+  const { first, covered, synced } = reviewedHeads(events);
+  const lineage = first !== null && ((pin !== first && isAncestor(repo, pin, first)) || synced.includes(pin));
   const already = covered.some((head) => isAncestor(repo, head, pin));
   if (!lineage || already) {
     throw new Error(
