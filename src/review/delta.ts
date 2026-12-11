@@ -229,6 +229,29 @@ export function comparisonTrunk(repo: string, head: string, prBase?: string): st
   throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
 }
 
+/**
+ * The tip a trunk sync must come from: the remote-tracking branch the
+ * caller names, or the repository's own trunk. A caller-chosen commit or
+ * local side branch is never the trunk, however it is passed.
+ */
+export function trunkTip(repo: string, prBase?: string): string {
+  if (prBase !== undefined) {
+    try {
+      return resolveCommit(repo, `refs/remotes/origin/${prBase}`, "the trunk branch");
+    } catch {
+      // Not a remote branch: fall through to the repository's trunk.
+    }
+  }
+  for (const rev of TRUNK) {
+    try {
+      return resolveCommit(repo, rev, "the comparison trunk");
+    } catch {
+      continue;
+    }
+  }
+  throw new Error("the repository has no origin/HEAD, main or master trunk to sync from");
+}
+
 /** Merge-base of `head` with its comparison trunk. */
 export function comparisonPin(repo: string, head: string, prBase?: string): string {
   return mergeBase(repo, comparisonTrunk(repo, head, prBase), head);

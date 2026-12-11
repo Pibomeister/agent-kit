@@ -33,7 +33,7 @@ import { decide, fold } from "./converge.ts";
 import {
   commitParents,
   comparisonPin,
-  comparisonTrunk,
+  trunkTip,
   diffPaths,
   isAncestor,
   mergeBase,
@@ -331,7 +331,7 @@ function refuseUnprovenPin(
   const already = covered.some((head) => isAncestor(repo, head, pin));
   if (!lineage || already) {
     throw new Error(
-      `a ${kind} line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers`,
+      `a ${kind} line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, or a previously admitted trunk-sync base, not a commit the ledger already covers`,
     );
   }
 }
@@ -365,6 +365,11 @@ interface TrunkSyncScope {
   base: string;
   previous: { head: string };
   event: { kind: "trunk-sync"; head: string; base: string };
+  /** The scope record's own trigger inputs, which admission re-evaluates. */
+  class?: keyof typeof CLASS_RANK | null;
+  intent?: string | null;
+  criteria?: string | null;
+  review_surface_changed?: boolean | null;
 }
 
 let trunkSyncValidator: ValidateFunction<TrunkSyncScope> | null = null;
@@ -384,6 +389,10 @@ function validateTrunkSyncScope(): ValidateFunction<TrunkSyncScope> {
         required: ["kind", "head", "base"],
         properties: { kind: { const: "trunk-sync" }, head: COMMIT, base: COMMIT },
       },
+      class: { enum: [...Object.keys(CLASS_RANK), null] },
+      intent: DIGEST,
+      criteria: DIGEST,
+      review_surface_changed: { type: ["boolean", "null"] },
     },
   });
   return trunkSyncValidator;
@@ -393,7 +402,8 @@ function validateTrunkSyncScope(): ValidateFunction<TrunkSyncScope> {
  * The trunk base `head` merged in, proven from git, or null when the move
  * from `previous` to `head` is not a merge-only allowlisted trunk sync:
  * `head` is a two-parent merge whose second parent is the new base and is on
- * the base branch at `tip`, the last reviewed head is an ancestor of the merge, every changed path is
+ * the trusted trunk at `tip`, the last reviewed head is an ancestor of the merge, the delta is
+ * empty (no novel commit rides along), every changed path is
  * allowlisted with no conflict or path-identity change, and the pull
  * request's own patch against the new base is the reviewed patch.
  */
@@ -403,7 +413,7 @@ function proveTrunkSync(
   previous: string,
   head: string,
   tip: string,
-  delta: { conflict_paths: readonly string[]; path_identity: readonly string[] },
+  delta: { empty: boolean; conflict_paths: readonly string[]; path_identity: readonly string[] },
 ): string | null {
   const parents = commitParents(repo, head);
   if (parents.length !== 2) return null;
@@ -413,7 +423,7 @@ function proveTrunkSync(
   // A clean trunk merge reads as an empty delta, so the allowlist reads the
   // tree diff itself, not the delta's changed paths.
   if (!trunkSyncOnly(diffPaths(repo, previous, head))) return null;
-  if (delta.conflict_paths.length > 0 || delta.path_identity.length > 0) return null;
+  if (!delta.empty || delta.conflict_paths.length > 0 || delta.path_identity.length > 0) return null;
   return readHead(repo, base, previous).patch_id === readHead(repo, trunk, head).patch_id ? trunk : null;
 }
 
@@ -434,10 +444,31 @@ function trunkSyncFromScope(
   refuseUntrustedBase(repo, baseline.base, pin, covered, "trunk-sync");
   refuseUntrustedBase(repo, record.base, pin, covered, "trunk-sync");
   const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
-  const tip = comparisonTrunk(repo, covered, prBase);
+  const tip = trunkTip(repo, prBase);
   const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, tip, reading.delta);
   if (trunk === null || record.event.base !== trunk)
     throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
+  // Admission applies the same trigger check as `ak review scope`: a sync
+  // may skip only the size triggers, never a requirement or surface change.
+  if (
+    (baseline.intent !== null && record.intent === undefined) ||
+    (baseline.criteria !== null && record.criteria === undefined) ||
+    (baseline.class !== null && record.class === undefined)
+  )
+    throw new Error("a trunk-sync line needs a scope record with the last reviewed round's trigger inputs");
+  const facts: ScopeFacts = {
+    delta: reading.delta,
+    class_rose:
+      baseline.class === null || record.class === null || record.class === undefined
+        ? null
+        : CLASS_RANK[record.class] > CLASS_RANK[baseline.class],
+    surface_changed: record.review_surface_changed ?? null,
+    intent: { before: baseline.intent, now: record.intent ?? null },
+    criteria: { before: baseline.criteria, now: record.criteria ?? null },
+  };
+  const triggers = scopeTriggers(facts, DEFAULT_POLICY);
+  if (!trunkSyncMaySkip(triggers, facts))
+    throw new Error("a trunk-sync line needs a scope record whose triggers the sync may skip");
   const item = { kind: "trunk-sync", head: record.event.head, base: trunk };
   return item;
 }
@@ -754,7 +785,7 @@ function scopeCommand(flags: Flags, io: ReviewIo): number {
     trunkSyncMaySkip(triggers, facts)
   ) {
     const last = resolveCommit(repo, reviewed, "the last reviewed head");
-    trunk = proveTrunkSync(repo, base, last, head, base, reading.delta);
+    trunk = proveTrunkSync(repo, base, last, head, trunkTip(repo, revisions.base), reading.delta);
     if (trunk !== null) outcome = "trunk-sync";
   }
   const trigger = triggers?.fired[0];

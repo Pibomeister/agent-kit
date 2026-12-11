@@ -62295,6 +62295,21 @@ function comparisonTrunk(repo, head, prBase) {
   }
   throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
 }
+function trunkTip(repo, prBase) {
+  if (prBase !== undefined) {
+    try {
+      return resolveCommit(repo, `refs/remotes/origin/${prBase}`, "the trunk branch");
+    } catch {}
+  }
+  for (const rev of TRUNK) {
+    try {
+      return resolveCommit(repo, rev, "the comparison trunk");
+    } catch {
+      continue;
+    }
+  }
+  throw new Error("the repository has no origin/HEAD, main or master trunk to sync from");
+}
 function comparisonPin(repo, head, prBase) {
   return mergeBase(repo, comparisonTrunk(repo, head, prBase), head);
 }
@@ -62821,7 +62836,7 @@ function refuseUnprovenPin(repo, pin, events, kind2) {
   const lineage = first !== null && (pin !== first && isAncestor2(repo, pin, first) || synced.includes(pin));
   const already = covered.some((head) => isAncestor2(repo, head, pin));
   if (!lineage || already) {
-    throw new Error(`a ${kind2} line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, not a commit the ledger already covers`);
+    throw new Error(`a ${kind2} line needs a comparison pin that is a strict ancestor of the first reviewed head of the current scope, or a previously admitted trunk-sync base, not a commit the ledger already covers`);
   }
 }
 function carryFromScope(record, covered, baseline, repo, events, prBase) {
@@ -62854,7 +62869,11 @@ function validateTrunkSyncScope() {
         type: "object",
         required: ["kind", "head", "base"],
         properties: { kind: { const: "trunk-sync" }, head: COMMIT, base: COMMIT }
-      }
+      },
+      class: { enum: [...Object.keys(CLASS_RANK), null] },
+      intent: DIGEST,
+      criteria: DIGEST,
+      review_surface_changed: { type: ["boolean", "null"] }
     }
   });
   return trunkSyncValidator;
@@ -62870,7 +62889,7 @@ function proveTrunkSync(repo, base2, previous, head, tip, delta) {
     return null;
   if (!trunkSyncOnly(diffPaths(repo, previous, head)))
     return null;
-  if (delta.conflict_paths.length > 0 || delta.path_identity.length > 0)
+  if (!delta.empty || delta.conflict_paths.length > 0 || delta.path_identity.length > 0)
     return null;
   return readHead(repo, base2, previous).patch_id === readHead(repo, trunk, head).patch_id ? trunk : null;
 }
@@ -62884,10 +62903,22 @@ function trunkSyncFromScope(record, covered, baseline, repo, events, prBase) {
   refuseUntrustedBase(repo, baseline.base, pin, covered, "trunk-sync");
   refuseUntrustedBase(repo, record.base, pin, covered, "trunk-sync");
   const reading = readDelta(repo, record.base, record.previous.head, record.event.head);
-  const tip = comparisonTrunk(repo, covered, prBase);
+  const tip = trunkTip(repo, prBase);
   const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, tip, reading.delta);
   if (trunk === null || record.event.base !== trunk)
     throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
+  if (baseline.intent !== null && record.intent === undefined || baseline.criteria !== null && record.criteria === undefined || baseline.class !== null && record.class === undefined)
+    throw new Error("a trunk-sync line needs a scope record with the last reviewed round's trigger inputs");
+  const facts = {
+    delta: reading.delta,
+    class_rose: baseline.class === null || record.class === null || record.class === undefined ? null : CLASS_RANK[record.class] > CLASS_RANK[baseline.class],
+    surface_changed: record.review_surface_changed ?? null,
+    intent: { before: baseline.intent, now: record.intent ?? null },
+    criteria: { before: baseline.criteria, now: record.criteria ?? null }
+  };
+  const triggers = scopeTriggers(facts, DEFAULT_POLICY);
+  if (!trunkSyncMaySkip(triggers, facts))
+    throw new Error("a trunk-sync line needs a scope record whose triggers the sync may skip");
   const item = { kind: "trunk-sync", head: record.event.head, base: trunk };
   return item;
 }
@@ -63133,7 +63164,7 @@ function scopeCommand(flags, io) {
   let trunk = null;
   if (reviewed !== null && reading !== null && facts !== null && triggers !== null && outcome !== "full" && position.scope <= DEFAULT_POLICY.max_scopes && trunkSyncMaySkip(triggers, facts)) {
     const last = resolveCommit(repo, reviewed, "the last reviewed head");
-    trunk = proveTrunkSync(repo, base2, last, head, base2, reading.delta);
+    trunk = proveTrunkSync(repo, base2, last, head, trunkTip(repo, revisions.base), reading.delta);
     if (trunk !== null)
       outcome = "trunk-sync";
   }

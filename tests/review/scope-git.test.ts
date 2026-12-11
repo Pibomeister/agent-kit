@@ -3032,6 +3032,65 @@ describe("ak review scope: trunk sync", () => {
     expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
   });
 
+  test("a side branch named as --base does not make its merge a trunk sync", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fork = f.git("merge-base", "main", "pr");
+    f.git("checkout", "-b", "side", fork);
+    const side = f.commit({ "package.json": `${JSON.stringify({ version: "9.9.9" })}\n` }, "side bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "side");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = jsonObject(f.record(merged, "--base", "side"));
+    expect(scoped).not.toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...scoped,
+      base: side,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: side },
+    };
+    const added = ledgerAdd(f, forged, ["--base", "side"]);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
+  test("an intervening non-allowlisted commit and its revert do not ride on a trunk sync", () => {
+    const f = fixture();
+    f.round(f.head);
+    const original = readFileSync(join(f.root, "src/a.ts"), "utf8");
+    f.commit({ "src/a.ts": `${original}export const novel = 1;\n` }, "novel work");
+    f.commit({ "src/a.ts": original }, "revert novel work");
+    f.git("checkout", "main");
+    f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged)).not.toMatchObject({ outcome: "trunk-sync" });
+  });
+
+  test("ledger add refuses a forged trunk-sync record whose criteria changed", () => {
+    const f = fixture();
+    const criteria = f.file("criteria.json", JSON.stringify(["AC1: both exports exist"]));
+    const kept = f.keep("round-1.json", f.head, "--criteria", criteria);
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
+    const scoped = jsonObject(f.record(merged, "--previous", kept, "--criteria", changed));
+    expect(scoped).toMatchObject({ outcome: "new-scope", triggers: ["requirement-change"] });
+    const forged = {
+      ...scoped,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    };
+    const added = ledgerAdd(f, forged, [], kept);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
   test("a large allowlisted trunk merge in the last scope syncs instead of holding", () => {
     const f = fixture();
     f.round(f.head);
