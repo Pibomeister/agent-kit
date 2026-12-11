@@ -13,8 +13,8 @@ The loop has three rules.
    that names the asset at risk and the action that harms it. No single seat vetoes: a seat's
    `block` word is recorded and blocks nothing. Only ledger rows block.
 3. **The cap is three rounds per scope:** one full and two closure. At the cap every open row gets
-   its outcome by rule, the change parks, and the caller reports it. Nothing at the cap approves on
-   its own.
+   its outcome by rule. With no row blocking and each deferred row filed, it approves; a
+   blocking row parks.
 
 ## Contents
 
@@ -108,7 +108,7 @@ synthesis step does not overrule it.
 
 | `decide` action | The review's verdict | Do this |
 |---|---|---|
-| `none` (`approved`, exit 0) | `approved` | Before the cap only: record the review gate |
+| `none` (`approved`, exit 0) | `approved` | Record the review gate |
 | `fix` | `changes-requested` | Hand the blocking rows to apply-findings, then run the next round |
 | `closure-round` | `changes-requested` while a row blocks | Run a closure round over the delta |
 | `file-follow-ups` | `changes-requested` | File each listed row and append its `followup` line |
@@ -125,12 +125,16 @@ outcome by rule. A row with a red reproduction escalates, and so does an always-
 whose theme reopened in two consecutive rounds escalates as a design decision. Every other open
 row is deferred, and it needs a follow-up reference.
 
-`decide` never returns `approved` at the cap. With no row blocking and every deferred row filed,
-it returns `captain-hold` and exits 1.
+At the cap, the review auto-proceeds when no row blocks. While a deferred row has no follow-up
+reference, `decide` returns `incomplete` with `file-follow-ups` and exits 1, as it does before the
+cap. File each listed row and append its `followup` line. With every deferred row filed and the
+other approval checks met — the head covered, the required seats sat, a seat's latest verdict
+approving, and no required evidence missing — `decide` returns `approved` and exits 0: only then
+record the review gate. While a row blocks, the hold stays: park
+the pull request and report the decision record.
 
-Park the pull request and report the decision record. Do not approve it, do not open a new full
-review, and do not open a fourth round. A human may add one more closure round, once per scope,
-with an `extension` line that names the order. That round is still a delta.
+Do not open a new full review, and do not open a fourth round. A human may add one more closure
+round, once per scope, with an `extension` line that names the order. That round is still a delta.
 
 The gate tool's `review-full` and `review-delta` records follow the same verdict: record approval
 only when `ak review decide` exits 0 at the head being recorded.

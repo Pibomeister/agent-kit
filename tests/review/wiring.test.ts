@@ -149,7 +149,7 @@ describe("the loop through ak review, round by round", () => {
     expect(add([{ kind: "round-open", head: head(4) }]).code).toBe(2);
   });
 
-  test("a round 3 with nothing blocking and every deferred row filed parks instead of approving", () => {
+  test("a round 3 with nothing blocking and every deferred row filed auto-proceeds instead of parking", () => {
     const { add, decide } = ledger();
     add([{ kind: "round-open", head: head(1) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
     add([{ kind: "round-open", head: head(2) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
@@ -160,24 +160,32 @@ describe("the loop through ak review, round by round", () => {
       ...verdicts("approve", "approve"),
       { kind: "round-close" },
     ]);
+    const unfiled = decide(3);
+    expect(unfiled).toMatchObject({
+      code: 1,
+      verdict: "incomplete",
+      action: "file-follow-ups",
+      record: { followups_needed: ["F1"] },
+    });
+    expect(unfiled.code).not.toBe(0);
     expect(add([{ kind: "followup", id: "F1", ref: "https://example.invalid/issue/2" }]).code).toBe(0);
     const capped = decide(3);
-    expect(capped).toMatchObject({ verdict: "incomplete", action: "captain-hold", record: { blocking: [] } });
-    expect(capped.code).not.toBe(0);
+    expect(capped).toMatchObject({ verdict: "approved", action: "none", record: { blocking: [] } });
+    expect(capped.code).toBe(0);
   });
 
-  test("an extension line alone does not lift a parked round 3", () => {
+  test("an extension line alone does not change an auto-proceed round 3", () => {
     const { add, decide } = ledger();
     add([{ kind: "round-open", head: head(1) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
     add([{ kind: "round-open", head: head(2) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
     add([{ kind: "round-open", head: head(3) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
     const parked = decide(3);
-    expect(parked).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
-    expect(parked.code).not.toBe(0);
+    expect(parked).toMatchObject({ verdict: "approved", action: "none" });
+    expect(parked.code).toBe(0);
     expect(add([{ kind: "extension", order: "order-2" }]).code).toBe(0);
     const held = decide(3);
-    expect(held).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
-    expect(held.code).not.toBe(0);
+    expect(held).toMatchObject({ verdict: "approved", action: "none" });
+    expect(held.code).toBe(0);
   });
 
   test("a raw scope-open after the cap does not approve a later clean round", () => {
@@ -185,7 +193,7 @@ describe("the loop through ak review, round by round", () => {
     add([{ kind: "round-open", head: head(1) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
     add([{ kind: "round-open", head: head(2) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
     add([{ kind: "round-open", head: head(3) }, ...verdicts("approve", "approve"), { kind: "round-close" }]);
-    expect(decide(3)).toMatchObject({ verdict: "incomplete", action: "captain-hold" });
+    expect(decide(3)).toMatchObject({ verdict: "approved", action: "none" });
     const opened = add([{ kind: "scope-open", trigger: "scope-growth", head: head(4) }]);
     expect(opened.code).toBe(2);
     expect(opened.err.join("\n")).toContain("ak review scope");
