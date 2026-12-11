@@ -625,17 +625,32 @@ test("shadow mode on macOS records darwin-unisolated where every other case refu
   }
 });
 
-test.skipIf(process.platform !== "darwin")(
-  "macOS shadow Runner start and its bound child open record darwin-unisolated",
-  () => {
-    const dir = join(processScratch("ak-darwin-shadow-"), "example-project");
-    cpSync(REPO_TEMPLATE, dir, { recursive: true });
-    behaviorTicket(dir, "darwin-shadow", "implementation", {
-      structured_command: { argv: [process.execPath, "-e", "console.log('fixture')"], required_results: ["smoke"] },
-    });
-    const bound = attachKb(dir, "shadow");
-    git(dir, "add", ".");
-    git(dir, "commit", "-m", "accept shadow structured fixture");
+/** Runs `body` as if the host were macOS, so every CI platform exercises the macOS path. */
+function onDarwinHost<T>(body: () => T): T {
+  const host = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  try {
+    return body();
+  } finally {
+    if (host !== undefined) Object.defineProperty(process, "platform", host);
+  }
+}
+
+function darwinStructuredProject(mode: "shadow" | "on") {
+  const dir = join(processScratch("ak-darwin-shadow-"), "example-project");
+  cpSync(REPO_TEMPLATE, dir, { recursive: true });
+  behaviorTicket(dir, "darwin-shadow", "implementation", {
+    structured_command: { argv: [process.execPath, "-e", "console.log('fixture')"], required_results: ["smoke"] },
+  });
+  const bound = attachKb(dir, mode);
+  git(dir, "add", ".");
+  git(dir, "commit", "-m", "accept structured fixture");
+  return { dir, bound };
+}
+
+test("macOS shadow Runner start and its bound child open record darwin-unisolated", () => {
+  onDarwinHost(() => {
+    const { dir, bound } = darwinStructuredProject("shadow");
     const started = startMandatory(dir, ticketPath(dir, "darwin-shadow"), bound);
     expect(started.freeze.mode).toBe("shadow");
     const observation = {
@@ -657,8 +672,17 @@ test.skipIf(process.platform !== "darwin")(
     if (!child.ok) throw new Error(child.reason);
     expect(child.run.isolation_observation).toEqual(observation);
     expect(readRunRecord(started.evidence, child.run.run_id)?.isolation_observation).toEqual(observation);
-  },
-);
+  });
+});
+
+test("macOS mode on Runner start still refuses a structured check without isolation", () => {
+  onDarwinHost(() => {
+    const { dir, bound } = darwinStructuredProject("on");
+    expect(() => startMandatory(dir, ticketPath(dir, "darwin-shadow"), bound)).toThrow(
+      "protected evidence unavailable",
+    );
+  });
+});
 
 function exerciseRunnerDelivery(state: string, worker: string, runId: string, eligible: boolean) {
   const runner = new Runner(state, worker, ROOT);
