@@ -10,10 +10,13 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  isTrunkSyncPath,
   linesNotIn,
   readPatch,
   scopeOutcome,
   scopeTriggers,
+  trunkSyncMaySkip,
+  trunkSyncOnly,
   type DeltaFacts,
   type ScopeFacts,
 } from "../../src/review/scope.ts";
@@ -163,6 +166,53 @@ describe("scopeOutcome", () => {
     ["a pull request past its last scope is held", { scope: 3, reviewed: false }, null, null, "hold"],
   ] as const)("%s", (_name, position, triggers, given, expected) => {
     expect(scopeOutcome(position, triggers, given, DEFAULT_POLICY)).toBe(expected);
+  });
+
+  test("an allowlisted delta takes its ordinary outcome: only the git merge proof sets trunk-sync", () => {
+    const allowlisted = facts({ changed_paths: [".cursor/bin/ak-gate.mjs", "package.json"] }).delta;
+    expect(scopeOutcome({ scope: 1, reviewed: true }, loud, allowlisted, DEFAULT_POLICY)).toBe("new-scope");
+    expect(scopeOutcome({ scope: 1, reviewed: true }, quiet, allowlisted, DEFAULT_POLICY)).toBe("closure");
+  });
+});
+
+describe("trunkSyncMaySkip", () => {
+  test("a sync stands in for the size triggers alone", () => {
+    const grown = facts({ added_lines: 500 });
+    expect(trunkSyncMaySkip(scopeTriggers(grown, DEFAULT_POLICY), grown)).toBe(true);
+    const rewritten = facts({ rewritten_lines: 500 });
+    expect(trunkSyncMaySkip(scopeTriggers(rewritten, DEFAULT_POLICY), rewritten)).toBe(true);
+  });
+
+  test.each([
+    ["a changed intent file", { intent: { before: A, now: B } }],
+    ["changed acceptance criteria", { criteria: { before: A, now: B } }],
+    ["a risen class", { class_rose: true }],
+    ["a changed review surface", { surface_changed: true }],
+  ] as const)("a sync never stands in for %s", (_name, extra) => {
+    const given = facts({}, extra);
+    expect(trunkSyncMaySkip(scopeTriggers(given, DEFAULT_POLICY), given)).toBe(false);
+  });
+});
+
+describe("trunkSyncOnly", () => {
+  test.each([
+    [".cursor/bin/ak-gate.mjs", true],
+    [".cursor/environment.json", true],
+    ["docs/scripts.md", true],
+    ["package.json", true],
+    ["catalog.yaml", true],
+    ["src/review/scope.ts", false],
+    ["docs/other.md", false],
+    ["package.json.bak", false],
+    [".cursor", false],
+  ])("%s allowlisted=%s", (path, expected) => {
+    expect(isTrunkSyncPath(path)).toBe(expected);
+  });
+
+  test("every changed path must be allowlisted, and an empty delta is not a sync", () => {
+    expect(trunkSyncOnly([".cursor/a", "package.json"])).toBe(true);
+    expect(trunkSyncOnly([".cursor/a", "src/a.ts"])).toBe(false);
+    expect(trunkSyncOnly([])).toBe(false);
   });
 });
 

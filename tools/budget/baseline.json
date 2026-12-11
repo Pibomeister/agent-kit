@@ -133,8 +133,8 @@
     },
     "bundle/claude-code:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15100,
+      "tokens": 3772
     },
     "bundle/claude-code:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -498,8 +498,8 @@
     },
     "bundle/claude-code:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 22393,
-      "tokens": 5599
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/claude-code:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -823,8 +823,8 @@
     },
     "bundle/claude-code:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8919,
+      "tokens": 2230
     },
     "bundle/claude-code:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
@@ -1068,8 +1068,8 @@
     },
     "bundle/codex:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15100,
+      "tokens": 3772
     },
     "bundle/codex:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -1433,8 +1433,8 @@
     },
     "bundle/codex:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 22393,
-      "tokens": 5599
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/codex:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -1758,8 +1758,8 @@
     },
     "bundle/codex:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8919,
+      "tokens": 2230
     },
     "bundle/codex:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
@@ -2003,8 +2003,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15100,
+      "tokens": 3772
     },
     "bundle/cursor:.cursor/references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -2368,8 +2368,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 22393,
-      "tokens": 5599
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/cursor:.cursor/references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -2688,8 +2688,8 @@
     },
     "bundle/cursor:.cursor/skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8919,
+      "tokens": 2230
     },
     "bundle/cursor:.cursor/skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
@@ -2938,8 +2938,8 @@
     },
     "bundle/droid:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15100,
+      "tokens": 3772
     },
     "bundle/droid:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -3303,8 +3303,8 @@
     },
     "bundle/droid:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 22393,
-      "tokens": 5599
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/droid:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -3628,8 +3628,8 @@
     },
     "bundle/droid:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8919,
+      "tokens": 2230
     },
     "bundle/droid:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
@@ -3873,8 +3873,8 @@
     },
     "bundle/grok:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15100,
+      "tokens": 3772
     },
     "bundle/grok:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -4238,8 +4238,8 @@
     },
     "bundle/grok:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 22393,
-      "tokens": 5599
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/grok:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -4563,8 +4563,8 @@
     },
     "bundle/grok:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8919,
+      "tokens": 2230
     },
     "bundle/grok:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
@@ -4808,8 +4808,8 @@
     },
     "bundle/kimi:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15100,
+      "tokens": 3772
     },
     "bundle/kimi:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -5173,8 +5173,8 @@
     },
     "bundle/kimi:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 22393,
-      "tokens": 5599
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/kimi:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
@@ -5498,8 +5498,8 @@
     },
     "bundle/kimi:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8919,
+      "tokens": 2230
     },
     "bundle/kimi:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",

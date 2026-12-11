@@ -827,6 +827,19 @@ describe("rows and seats", () => {
     ]);
   });
 
+  test("a trunk-sync needs a closed round of the scope to advance", () => {
+    const script = new Script().trunkSync(2, 90);
+    expect(script.state().problems).toEqual([
+      "line 1 (trunk-sync): no round of this scope has closed: there is no review to carry",
+    ]);
+  });
+
+  test("a trunk-sync advances the covered head without a round, a scope or an extension", () => {
+    const script = new Script().pass(1).trunkSync(2, 90);
+    expect(script.state()).toMatchObject({ covered_head: head(2), scope: 1, round: 1, extensions: 0 });
+    expect(script.decide(2).verdict).toBe("approved");
+  });
+
   test.each(["finding", "verdict", "closure", "evidence", "repeat"] as const)(
     "a %s line outside an open round is refused",
     (kind) => {

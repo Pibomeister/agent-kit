@@ -194,6 +194,16 @@ export function mergeBase(repo: string, base: string, head: string): string {
   return id;
 }
 
+/** The parents of `commit`, in order. A merge has two or more; its second parent is what it brought in. */
+export function commitParents(repo: string, commit: string): string[] {
+  const run = git(repo, ["rev-list", "--parents", "-n", "1", commit]);
+  return run.out
+    .trim()
+    .split(" ")
+    .slice(1)
+    .filter((id) => id !== "");
+}
+
 /** Whether `older` is an ancestor of `newer`, including when they are the same commit. */
 export function isAncestor(repo: string, older: string, newer: string): boolean {
   return git(repo, ["merge-base", "--is-ancestor", older, newer], [0, 1]).status === 0;
@@ -202,19 +212,51 @@ export function isAncestor(repo: string, older: string, newer: string): boolean 
 const TRUNK = ["refs/remotes/origin/HEAD", "main", "master"] as const;
 
 /**
- * Merge-base of `head` with `prBase` when supplied, else origin/HEAD, else
- * main, else master. The revision is resolved in `repo`.
+ * The base branch tip `head` is compared against: `prBase` when supplied, else
+ * origin/HEAD, else main, else master, the first that shares history with `head`.
  */
-export function comparisonPin(repo: string, head: string, prBase?: string): string {
-  if (prBase !== undefined) return mergeBase(repo, resolveCommit(repo, prBase, "--base"), head);
+export function comparisonTrunk(repo: string, head: string, prBase?: string): string {
+  if (prBase !== undefined) return resolveCommit(repo, prBase, "--base");
   for (const rev of TRUNK) {
     try {
-      return mergeBase(repo, resolveCommit(repo, rev, "the comparison trunk"), head);
+      const tip = resolveCommit(repo, rev, "the comparison trunk");
+      mergeBase(repo, tip, head);
+      return tip;
     } catch {
       continue;
     }
   }
   throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
+}
+
+/** The commit a branch ref names, or null. Tags and every other revision name never resolve here. */
+function branchTip(repo: string, refs: readonly string[]): string | null {
+  for (const ref of refs) {
+    const run = git(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], [0, 1]);
+    const id = run.out.trim();
+    if (run.status === 0 && id !== "") return id;
+  }
+  return null;
+}
+
+/**
+ * The tip a trunk sync must come from: the repository's default branch
+ * only (`origin/HEAD`, else the `main` branch, else `master`), resolved
+ * as branches — never a tag or any other revision name, and never
+ * anything the caller supplies. Null when no such branch exists: then
+ * no trunk sync can be proven and scope takes its ordinary outcome.
+ */
+export function trunkTip(repo: string): string | null {
+  return (
+    branchTip(repo, ["refs/remotes/origin/HEAD"]) ??
+    branchTip(repo, ["refs/heads/main", "refs/remotes/origin/main"]) ??
+    branchTip(repo, ["refs/heads/master", "refs/remotes/origin/master"])
+  );
+}
+
+/** Merge-base of `head` with its comparison trunk. */
+export function comparisonPin(repo: string, head: string, prBase?: string): string {
+  return mergeBase(repo, comparisonTrunk(repo, head, prBase), head);
 }
 
 /** The pull request at one head: what its commits change against the merge base with the base branch. */
@@ -285,7 +327,7 @@ function novelNonMerge(
     if (patch.lines === 0) continue;
     if (!known.has(patch.id)) {
       novel = true;
-      for (const path of changedPaths(repo, `${commit}^`, commit)) paths.add(path);
+      for (const path of diffPaths(repo, `${commit}^`, commit)) paths.add(path);
       lines += patch.lines;
     }
   }
@@ -657,7 +699,7 @@ function inspectMerges(repo: string, base: string, previous: string, head: strin
 }
 
 /** Paths `git diff --name-only` names between two commits, sorted. */
-function changedPaths(repo: string, previous: string, head: string): string[] {
+export function diffPaths(repo: string, previous: string, head: string): string[] {
   return git(repo, [
     "diff",
     "--name-only",
@@ -702,7 +744,7 @@ export function readDelta(repo: string, base: string, previous: string, head: st
   const nonMerges = novelNonMerge(repo, base, previous, head, before.reading.merge_base, before.patch.id);
   const empty = identical && !merges.novel_merge && !nonMerges.novel;
   const novelPaths = [...new Set([...merges.novel_paths, ...nonMerges.paths])].toSorted();
-  const visiblePaths = identical ? [] : changedPaths(repo, previous, head);
+  const visiblePaths = identical ? [] : diffPaths(repo, previous, head);
   const nowBlobs = new Set([...nowTree.values()].map((entry) => blobKey(entry.mode, entry.sha)));
   const countedBlobs = new Set<string>();
   let hiddenMergeLines = 0;

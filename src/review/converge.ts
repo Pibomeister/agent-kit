@@ -307,6 +307,7 @@ export function refusal(state: LedgerState, event: LedgerEvent): string | null {
     case "round-open":
       return roundOpenRefusal(state, event);
     case "carry":
+    case "trunk-sync":
       if (state.open !== null) return "a round is open";
       return state.covered_head === null ? "no round of this scope has closed: there is no review to carry" : null;
     case "response": {
@@ -623,6 +624,7 @@ function applyBetweenRounds(state: LedgerState, event: LedgerEvent, policy: Conv
       for (const row of state.rows) row.votes = [];
       return;
     case "carry":
+    case "trunk-sync":
       state.covered_head = event.head;
       return;
     case "response": {
