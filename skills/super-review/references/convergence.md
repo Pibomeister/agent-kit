@@ -127,8 +127,10 @@ row is deferred, and it needs a follow-up reference.
 
 At the cap, the review auto-proceeds when no row blocks. While a deferred row has no follow-up
 reference, `decide` returns `incomplete` with `file-follow-ups` and exits 1, as it does before the
-cap. File each listed row and append its `followup` line. With every deferred row filed, `decide`
-returns `approved` and exits 0: record the review gate. While a row blocks, the hold stays: park
+cap. File each listed row and append its `followup` line. With every deferred row filed and the
+other approval checks met — the head covered, the required seats sat, a seat's latest verdict
+approving, and no required evidence missing — `decide` returns `approved` and exits 0: only then
+record the review gate. While a row blocks, the hold stays: park
 the pull request and report the decision record.
 
 Do not open a new full review, and do not open a fourth round. A human may add one more closure

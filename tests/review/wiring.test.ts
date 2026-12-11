@@ -160,6 +160,14 @@ describe("the loop through ak review, round by round", () => {
       ...verdicts("approve", "approve"),
       { kind: "round-close" },
     ]);
+    const unfiled = decide(3);
+    expect(unfiled).toMatchObject({
+      code: 1,
+      verdict: "incomplete",
+      action: "file-follow-ups",
+      record: { followups_needed: ["F1"] },
+    });
+    expect(unfiled.code).not.toBe(0);
     expect(add([{ kind: "followup", id: "F1", ref: "https://example.invalid/issue/2" }]).code).toBe(0);
     const capped = decide(3);
     expect(capped).toMatchObject({ verdict: "approved", action: "none", record: { blocking: [] } });
