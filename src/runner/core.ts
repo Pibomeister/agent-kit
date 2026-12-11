@@ -9,7 +9,7 @@ import { artifactHash, canonicalJson, sha256Hex } from "../util/hash.ts";
 import { unknownSelector } from "../util/suggest.ts";
 import { isDesignReport } from "../lifecycle/design-report.ts";
 import { structuredShipEvidenceRefusal, type Snapshot } from "../lifecycle/gate.ts";
-import { protectedActivationProblem } from "../lifecycle/protected-command.ts";
+import { protectedActivation } from "../lifecycle/protected-command.ts";
 import { persistFrozenRun } from "../lifecycle/persist-run.ts";
 import { findKbProjectRoot, loadKbBinding, registryPath, resolveKnowledgebase } from "../kb/binding.ts";
 import type { GitFn } from "../kb/git.ts";
@@ -307,6 +307,11 @@ export class Runner {
           properties: { by: { type: "string" }, rationale: { type: "string" }, at: { type: "string" } },
         },
         behavior: { type: "object" },
+        isolation_observation: {
+          type: "object",
+          required: ["kind", "reason"],
+          properties: { kind: { const: "darwin-unisolated" }, reason: { type: "string" } },
+        },
         audit_adapter_failure: {
           type: "object",
           required: ["started_at", "real_started_at"],
@@ -689,6 +694,7 @@ export class Runner {
       bindingRevision === null
         ? { lookup: "unbound" as const }
         : this.projectLookup(charter.project.id, bindingRevision, gitFn, !ticketCharter);
+    const behavior = this.bindBehavior(id, charter, hash, createdAt, work, looked);
     const run: Run = {
       id,
       charter_path: source,
@@ -711,8 +717,9 @@ export class Runner {
       delegates: {},
       procedure: this.governingProcedure(),
       open_escalation: null,
-      behavior: this.bindBehavior(id, charter, hash, createdAt, work, looked),
+      behavior: behavior.binding,
     };
+    if (behavior.observation !== undefined) run.isolation_observation = behavior.observation;
     this.save(run);
     this.persistBehaviorEvidence(run, work);
     return run;
@@ -1010,11 +1017,10 @@ export class Runner {
       defaultStructured: true,
     });
     if (!bound.ok) throw new Error(bound.reason);
-    if (bound.binding.required_checks.some((check) => check.structured_command !== undefined)) {
-      const unavailable = protectedActivationProblem(this.stateDir, this.workerRoot);
-      if (unavailable !== undefined) throw new Error(unavailable);
-    }
-    return bound.binding;
+    const structured = bound.binding.required_checks.some((check) => check.structured_command !== undefined);
+    const activation = structured ? protectedActivation(this.stateDir, this.workerRoot, bound.binding.mode) : undefined;
+    if (activation?.ok === false) throw new Error(activation.reason);
+    return { binding: bound.binding, observation: activation?.ok === true ? activation.observation : undefined };
   }
 
   status(id: string): Run {

@@ -65,7 +65,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
 import { exportProtectedRevision } from "./protected-export.ts";
-import { protectedActivationProblem, protectedCommand, protectedStateProblem } from "./protected-command.ts";
+import {
+  protectedActivation,
+  protectedCommand,
+  protectedStateProblem,
+  type IsolationObservation,
+} from "./protected-command.ts";
 import { structuredOutcome } from "../runner/structured-result.ts";
 import { writeReviewerEvidence, type ReviewerContext, type ReviewerEvidenceInput } from "./reviewer-evidence.ts";
 import { readLedger } from "../review/ledger.ts";
@@ -743,6 +748,8 @@ export interface RunRecord {
   schema_version?: typeof RUN_SCHEMA_VERSION;
   /** Frozen behavior policy. Absent only on pre-feature runs. */
   behavior?: BehaviorBinding;
+  /** Present when the run opened without protected isolation (shadow mode on macOS). */
+  isolation_observation?: IsolationObservation;
 }
 
 /** The supervisor declaration a run was stamped with at `open --ticket`. */
@@ -1419,8 +1426,9 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
         "lifecycle open cannot start enabled mandatory behavior checks; only the protected runner can freeze them",
     };
   if (protectedChild && monitored) {
-    const unavailable = protectedActivationProblem(dirname(a.dir), a.project);
-    if (unavailable !== undefined) return { ok: false, reason: unavailable };
+    const activation = protectedActivation(dirname(a.dir), a.project, boundPolicy.binding.mode);
+    if (!activation.ok) return { ok: false, reason: activation.reason };
+    if (activation.observation !== undefined) run.isolation_observation = activation.observation;
   }
   run.behavior = parent === undefined ? boundPolicy.binding : rebindSnapshot(parent, runId);
   atomicJson(runRecordPath(a.dir, runId), run);

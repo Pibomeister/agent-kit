@@ -1,6 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import type { BehaviorMode } from "./behavior-policy.ts";
+
+const LINUX_REQUIRED = "protected evidence unavailable: Linux account isolation is required";
 
 const inside = (parent: string, path: string): boolean => {
   const rel = relative(parent, path);
@@ -9,7 +12,7 @@ const inside = (parent: string, path: string): boolean => {
 
 /** Check the Linux DAC boundary for the account owning the worker checkout. */
 export function protectedStateProblem(stateDir: string, workerRoot: string): string | undefined {
-  if (process.platform !== "linux") return "protected evidence unavailable: Linux account isolation is required";
+  if (process.platform !== "linux") return LINUX_REQUIRED;
   try {
     const state = realpathSync(stateDir);
     const worker = realpathSync(workerRoot);
@@ -72,6 +75,31 @@ export function protectedActivationProblem(stateDir: string, workerRoot: string)
     return cause instanceof Error ? cause.message : String(cause);
   }
   return undefined;
+}
+
+/** Recorded on a run that opened without protected isolation, with the reason the check gave. */
+export interface IsolationObservation {
+  kind: "darwin-unisolated";
+  reason: string;
+}
+
+export type ProtectedActivation = { ok: true; observation?: IsolationObservation } | { ok: false; reason: string };
+
+/**
+ * Whether a run that freezes structured checks may open. Shadow evidence is never gate evidence, so
+ * shadow mode on macOS opens and records `darwin-unisolated` instead of refusing. Mode on, and any
+ * other host without isolation, still refuses.
+ */
+export function protectedActivation(
+  stateDir: string,
+  workerRoot: string,
+  mode: BehaviorMode,
+  platform: string = process.platform,
+): ProtectedActivation {
+  if (mode === "shadow" && platform === "darwin")
+    return { ok: true, observation: { kind: "darwin-unisolated", reason: LINUX_REQUIRED } };
+  const problem = protectedActivationProblem(stateDir, workerRoot);
+  return problem === undefined ? { ok: true } : { ok: false, reason: problem };
 }
 
 function sandboxProbeFailed(probe: { error?: Error; status: number | null; stderr: string }): boolean {

@@ -41,12 +41,13 @@ import {
   PRE_SHIP_GATES,
   UNATTENDED_PRE_SHIP_GATES,
   readRecords,
+  readRunRecord,
   recordGate,
   takeSnapshot,
   structuredShipEvidenceRefusal,
   type Snapshot,
 } from "../../src/lifecycle/gate.ts";
-import { protectedStateProblem } from "../../src/lifecycle/protected-command.ts";
+import { protectedActivation, protectedStateProblem } from "../../src/lifecycle/protected-command.ts";
 import { persistFrozenRun } from "../../src/lifecycle/persist-run.ts";
 import { GATE_FILE, planBundle } from "../../src/packaging/plan.ts";
 import { Runner } from "../../src/runner/core.ts";
@@ -603,6 +604,61 @@ test("implicit protected enforcement refuses Runner start without an isolated ac
     "protected evidence unavailable",
   );
 });
+
+test("shadow mode on macOS records darwin-unisolated where every other case refuses", () => {
+  const state = processScratch("ak-activation-state-");
+  const worker = repo();
+  expect(protectedActivation(state, worker, "shadow", "darwin")).toEqual({
+    ok: true,
+    observation: {
+      kind: "darwin-unisolated",
+      reason: "protected evidence unavailable: Linux account isolation is required",
+    },
+  });
+  const on = protectedActivation(state, worker, "on", "darwin");
+  expect(on.ok).toBe(false);
+  expect(on.ok ? "" : on.reason).toContain("protected evidence unavailable");
+  if (process.platform !== "darwin") {
+    const unisolated = protectedActivation(state, worker, "shadow");
+    expect(unisolated.ok).toBe(false);
+    expect(unisolated.ok ? "" : unisolated.reason).toContain("protected evidence unavailable");
+  }
+});
+
+test.skipIf(process.platform !== "darwin")(
+  "macOS shadow Runner start and its bound child open record darwin-unisolated",
+  () => {
+    const dir = join(processScratch("ak-darwin-shadow-"), "example-project");
+    cpSync(REPO_TEMPLATE, dir, { recursive: true });
+    behaviorTicket(dir, "darwin-shadow", "implementation", {
+      structured_command: { argv: [process.execPath, "-e", "console.log('fixture')"], required_results: ["smoke"] },
+    });
+    const bound = attachKb(dir, "shadow");
+    git(dir, "add", ".");
+    git(dir, "commit", "-m", "accept shadow structured fixture");
+    const started = startMandatory(dir, ticketPath(dir, "darwin-shadow"), bound);
+    expect(started.freeze.mode).toBe("shadow");
+    const observation = {
+      kind: "darwin-unisolated",
+      reason: "protected evidence unavailable: Linux account isolation is required",
+    } as const;
+    const parent = parseObject(readFileSync(join(started.privateDir, `${started.runId}.json`), "utf8"));
+    expect(parent.isolation_observation).toEqual(observation);
+    expect(new Runner(started.privateDir, dir, ROOT).status(started.runId).isolation_observation).toEqual(observation);
+    const child = openRun({
+      dir: started.evidence,
+      project: dir,
+      ticket: ticketPath(dir, "darwin-shadow"),
+      registry: bound.registry,
+      binding: started.bindingPath,
+      ledger: started.ledger,
+    });
+    expect(child.ok, child.ok ? "" : child.reason).toBe(true);
+    if (!child.ok) throw new Error(child.reason);
+    expect(child.run.isolation_observation).toEqual(observation);
+    expect(readRunRecord(started.evidence, child.run.run_id)?.isolation_observation).toEqual(observation);
+  },
+);
 
 function exerciseRunnerDelivery(state: string, worker: string, runId: string, eligible: boolean) {
   const runner = new Runner(state, worker, ROOT);
