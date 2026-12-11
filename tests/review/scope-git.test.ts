@@ -3146,6 +3146,66 @@ describe("ak review scope: trunk sync", () => {
     expect(f.record(f.head, "--base", base)).toMatchObject({ outcome: "carry" });
   });
 
+  test("a tag named main at a side tip is not a trunk", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fork = f.git("merge-base", "main", "pr");
+    f.git("checkout", "-b", "side", fork);
+    const side = f.commit({ "package.json": `${JSON.stringify({ version: "9.9.9" })}\n` }, "side bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "side");
+    const merged = f.git("rev-parse", "HEAD");
+    f.git("branch", "-D", "main");
+    f.git("tag", "main", side);
+    const scoped = jsonObject(f.record(merged, "--base", "side"));
+    expect(scoped).not.toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...scoped,
+      base: side,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: side },
+    };
+    expect(ledgerAdd(f, forged, ["--base", "side"]).code).not.toBe(0);
+  });
+
+  test("ledger add recomputes the criteria digest and refuses a forged repeat of the saved one", () => {
+    const f = fixture();
+    const criteria = f.file("criteria.json", JSON.stringify(["AC1: both exports exist"]));
+    const kept = f.keep("round-1.json", f.head, "--criteria", criteria);
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
+    const scoped = jsonObject(f.record(merged, "--previous", kept, "--criteria", criteria));
+    expect(scoped).toMatchObject({ outcome: "trunk-sync" });
+    const forged = { ...scoped, criteria: scoped.criteria, outcome: "trunk-sync" };
+    forged.event = { kind: "trunk-sync", head: merged, base: trunkHead };
+    // The forged record repeats the saved (unchanged) digest; admission must
+    // recompute from the actual changed criteria file and refuse.
+    const added = ledgerAdd(f, forged, ["--criteria", changed], kept);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+    // With the true unchanged file, admission recomputes the same digest and admits.
+    const admitted = ledgerAdd(f, scoped, ["--criteria", criteria], kept);
+    expect({ code: admitted.code, err: admitted.err }).toEqual({ code: 0, err: [] });
+  });
+
+  test("a PR aimed at a non-default branch keeps the ordinary carry outcome", () => {
+    const f = fixture("release");
+    f.git("update-ref", "refs/remotes/origin/main", f.git("rev-parse", "release"));
+    f.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    f.round(f.head);
+    f.git("checkout", "release");
+    f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "release bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "release");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged, "--base", "release")).toMatchObject({ outcome: "carry" });
+  });
+
   test("a large allowlisted trunk merge in the last scope syncs instead of holding", () => {
     const f = fixture();
     f.round(f.head);

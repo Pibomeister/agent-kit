@@ -55,7 +55,7 @@ exist, so that each trigger is evaluated. The outcome says what to do:
 | `full` | Open round 1 and review the whole change |
 | `closure` | Open the next round over the delta since the last reviewed head |
 | `carry` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json> [--base <rev>]`: it appends the `carry` line. Call no seat: the earlier verdict covers the head |
-| `trunk-sync` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json> [--base <rev>]`: it appends the `trunk-sync` line when git proves an allowlisted merge from the base branch. Call no seat: the earlier verdict covers the head |
+| `trunk-sync` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json> [--base <rev>]`: it appends the `trunk-sync` line when git proves an allowlisted merge from the repository default branch (`origin/HEAD`, `main` or `master`). A pull request aimed at another branch keeps the ordinary `carry` or new-scope path. Call no seat: the earlier verdict covers the head |
 | `new-scope` | Run `ledger add --event <scope.json> --previous <last reviewed scope.json> [--base <rev>]`: it appends `scope-open` when git proves the trigger against the git comparison base (`--base` from the controller, else origin/HEAD, else main, else master, never a field on the record). Surface, intent, class and criteria hold for Firstmate. Then open round 1 of the new scope |
 | `hold` | Park the change and report it. The lane's captain splits or replans |
 

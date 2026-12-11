@@ -229,22 +229,29 @@ export function comparisonTrunk(repo: string, head: string, prBase?: string): st
   throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
 }
 
-/**
- * The tip a trunk sync must come from: the repository's own trunk
- * (`origin/HEAD`, else `main`, else `master`). Nothing the caller supplies
- * names it, so a side branch is never the trunk authority, local or
- * remote-tracking. Null when the repository has no such ref: then no
- * trunk sync can be proven and scope takes its ordinary outcome.
- */
-export function trunkTip(repo: string): string | null {
-  for (const rev of TRUNK) {
-    try {
-      return resolveCommit(repo, rev, "the comparison trunk");
-    } catch {
-      continue;
-    }
+/** The commit a branch ref names, or null. Tags and every other revision name never resolve here. */
+function branchTip(repo: string, refs: readonly string[]): string | null {
+  for (const ref of refs) {
+    const run = git(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], [0, 1]);
+    const id = run.out.trim();
+    if (run.status === 0 && id !== "") return id;
   }
   return null;
+}
+
+/**
+ * The tip a trunk sync must come from: the repository's default branch
+ * only (`origin/HEAD`, else the `main` branch, else `master`), resolved
+ * as branches — never a tag or any other revision name, and never
+ * anything the caller supplies. Null when no such branch exists: then
+ * no trunk sync can be proven and scope takes its ordinary outcome.
+ */
+export function trunkTip(repo: string): string | null {
+  return (
+    branchTip(repo, ["refs/remotes/origin/HEAD"]) ??
+    branchTip(repo, ["refs/heads/main", "refs/remotes/origin/main"]) ??
+    branchTip(repo, ["refs/heads/master", "refs/remotes/origin/master"])
+  );
 }
 
 /** Merge-base of `head` with its comparison trunk. */

@@ -81,7 +81,7 @@ const NOTE = "This record grants no authority. It approves no checkpoint, ticket
 const REPEATED = new Set(["--missing-evidence", "--integrity-failure"]);
 
 const FLAGS = {
-  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--out"],
+  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--criteria", "--out"],
   show: ["--ledger", "--out"],
   scope: [
     "--ledger",
@@ -436,6 +436,7 @@ function trunkSyncFromScope(
   repo: string,
   events: readonly LedgerEvent[],
   prBase?: string,
+  criteriaDigest?: string,
 ): InputItem {
   if (record.event.head !== record.head) throw new Error("a trunk-sync line needs a scope record of the synced head");
   if (record.previous.head !== covered)
@@ -453,7 +454,7 @@ function trunkSyncFromScope(
   // may skip only the size triggers, never a requirement or surface change.
   if (
     (baseline.intent !== null && record.intent == null) ||
-    (baseline.criteria !== null && record.criteria == null) ||
+    (baseline.criteria !== null && criteriaDigest === undefined) ||
     (baseline.class !== null && record.class == null) ||
     (baseline.review_surface_changed !== null && record.review_surface_changed == null)
   )
@@ -466,7 +467,12 @@ function trunkSyncFromScope(
         : CLASS_RANK[record.class] > CLASS_RANK[baseline.class],
     surface_changed: record.review_surface_changed ?? null,
     intent: { before: baseline.intent, now: record.intent ?? null },
-    criteria: { before: baseline.criteria, now: record.criteria ?? null },
+    // The current criteria digest is recomputed from the file the caller
+    // gives admission, never read from the submitted record.
+    criteria: {
+      before: baseline.criteria,
+      now: baseline.criteria === null ? (record.criteria ?? null) : (criteriaDigest ?? null),
+    },
   };
   const triggers = scopeTriggers(facts, DEFAULT_POLICY);
   if (!trunkSyncMaySkip(triggers, facts))
@@ -538,7 +544,17 @@ function add(flags: Flags, io: ReviewIo): number {
     } else if (asTrunkSync(parsed)) {
       if (previousPath === undefined || covered === null)
         throw new UsageError("--previous is required: a trunk-sync line needs the last reviewed scope record");
-      items = [trunkSyncFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase)];
+      items = [
+        trunkSyncFromScope(
+          parsed,
+          covered,
+          readBaseline(previousPath, covered),
+          repo,
+          before.events,
+          prBase,
+          fileDigest(flags, "--criteria") ?? undefined,
+        ),
+      ];
     } else if (asOpened(parsed)) {
       if (previousPath === undefined || covered === null)
         throw new UsageError("--previous is required: a scope-open line needs the last reviewed scope record");

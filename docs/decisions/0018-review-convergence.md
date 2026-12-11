@@ -204,7 +204,7 @@ The scope command makes these readings, held by `tests/review/scope.test.ts` and
   raw scope-open, and does not open a second scope from a surface, intent, class or criteria trigger
   (those hold for Firstmate).
 - **A merge-only trunk sync calls no seat and spends no round.** The outcome is `trunk-sync` only
-  when git proves it: the head is a two-parent merge whose second parent is on the base branch,
+  when git proves it: the head is a two-parent merge whose second parent is on the repository default branch,
   the last reviewed head is an ancestor of the merge, every path that changed since that head is
   allowlisted (`isTrunkSyncPath` in `src/review/scope.ts`), no conflict or path-identity change
   appears, and the pull request's patch against the new base equals the reviewed patch. A trunk sync

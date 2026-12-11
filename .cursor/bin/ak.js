@@ -62295,15 +62295,17 @@ function comparisonTrunk(repo, head, prBase) {
   }
   throw new Error("the repository has no origin/HEAD, main or master to compare against; pass --base <rev>");
 }
-function trunkTip(repo) {
-  for (const rev of TRUNK) {
-    try {
-      return resolveCommit(repo, rev, "the comparison trunk");
-    } catch {
-      continue;
-    }
+function branchTip(repo, refs) {
+  for (const ref of refs) {
+    const run4 = git7(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], [0, 1]);
+    const id = run4.out.trim();
+    if (run4.status === 0 && id !== "")
+      return id;
   }
   return null;
+}
+function trunkTip(repo) {
+  return branchTip(repo, ["refs/remotes/origin/HEAD"]) ?? branchTip(repo, ["refs/heads/main", "refs/remotes/origin/main"]) ?? branchTip(repo, ["refs/heads/master", "refs/remotes/origin/master"]);
 }
 function comparisonPin(repo, head, prBase) {
   return mergeBase(repo, comparisonTrunk(repo, head, prBase), head);
@@ -62652,7 +62654,7 @@ var USAGE6 = [
 var NOTE = "This record grants no authority. It approves no checkpoint, ticket, merge or deploy.";
 var REPEATED = new Set(["--missing-evidence", "--integrity-failure"]);
 var FLAGS2 = {
-  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--out"],
+  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--criteria", "--out"],
   show: ["--ledger", "--out"],
   scope: [
     "--ledger",
@@ -62890,7 +62892,7 @@ function proveTrunkSync(repo, base2, previous, head, tip, delta) {
     return null;
   return readHead(repo, base2, previous).patch_id === readHead(repo, trunk, head).patch_id ? trunk : null;
 }
-function trunkSyncFromScope(record, covered, baseline, repo, events, prBase) {
+function trunkSyncFromScope(record, covered, baseline, repo, events, prBase, criteriaDigest) {
   if (record.event.head !== record.head)
     throw new Error("a trunk-sync line needs a scope record of the synced head");
   if (record.previous.head !== covered)
@@ -62904,14 +62906,17 @@ function trunkSyncFromScope(record, covered, baseline, repo, events, prBase) {
   const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, tip, reading.delta);
   if (trunk === null || record.event.base !== trunk)
     throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
-  if (baseline.intent !== null && record.intent == null || baseline.criteria !== null && record.criteria == null || baseline.class !== null && record.class == null || baseline.review_surface_changed !== null && record.review_surface_changed == null)
+  if (baseline.intent !== null && record.intent == null || baseline.criteria !== null && criteriaDigest === undefined || baseline.class !== null && record.class == null || baseline.review_surface_changed !== null && record.review_surface_changed == null)
     throw new Error("a trunk-sync line needs a scope record with the last reviewed round's trigger inputs");
   const facts = {
     delta: reading.delta,
     class_rose: baseline.class === null || record.class === null || record.class === undefined ? null : CLASS_RANK[record.class] > CLASS_RANK[baseline.class],
     surface_changed: record.review_surface_changed ?? null,
     intent: { before: baseline.intent, now: record.intent ?? null },
-    criteria: { before: baseline.criteria, now: record.criteria ?? null }
+    criteria: {
+      before: baseline.criteria,
+      now: baseline.criteria === null ? record.criteria ?? null : criteriaDigest ?? null
+    }
   };
   const triggers = scopeTriggers(facts, DEFAULT_POLICY);
   if (!trunkSyncMaySkip(triggers, facts))
@@ -62975,7 +62980,9 @@ function add(flags, io) {
     } else if (asTrunkSync(parsed)) {
       if (previousPath === undefined || covered === null)
         throw new UsageError("--previous is required: a trunk-sync line needs the last reviewed scope record");
-      items2 = [trunkSyncFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase)];
+      items2 = [
+        trunkSyncFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase, fileDigest(flags, "--criteria") ?? undefined)
+      ];
     } else if (asOpened(parsed)) {
       if (previousPath === undefined || covered === null)
         throw new UsageError("--previous is required: a scope-open line needs the last reviewed scope record");
