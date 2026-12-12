@@ -15,7 +15,7 @@ import {
 } from "../../src/learn/core/judge.ts";
 import { acquireLock, Ledger } from "../../src/learn/core/ledger.ts";
 import { parsePage, patchBody, renderPage } from "../../src/learn/core/pages.ts";
-import { loopDir, projectFolderName, reflectFolderName, rootOf } from "../../src/learn/core/paths.ts";
+import { hostPath, loopDir, projectFolderName, reflectFolderName, rootOf } from "../../src/learn/core/paths.ts";
 import { buildPrompt } from "../../src/learn/core/roles.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { ClaudeMemSource, jsonList } from "../../src/learn/sources/claude-mem.ts";
@@ -45,6 +45,19 @@ describe("paths", () => {
     mkdirSync(linked, { recursive: true });
     writeFileSync(join(linked, ".git"), "gitdir: elsewhere\n");
     expect(rootOf(linked)).toBeNull();
+  });
+
+  test("hostPath spells a Windows or WSL UNC path the way the Linux side of WSL sees it", () => {
+    expect(hostPath("C:\\Users\\bob\\repo", "linux", "/mnt")).toBe("/mnt/c/Users/bob/repo");
+    expect(hostPath("C:/Users/bob/repo/.git/worktrees/x", "linux", "/mnt")).toBe(
+      "/mnt/c/Users/bob/repo/.git/worktrees/x",
+    );
+    expect(hostPath("D:\\", "linux", "/mnt/")).toBe("/mnt/d");
+    expect(hostPath("\\\\wsl.localhost\\Ubuntu\\home\\bob\\repo", "linux")).toBe("/home/bob/repo");
+    expect(hostPath("\\\\wsl$\\Ubuntu", "linux")).toBe("/");
+    expect(hostPath("/home/bob/repo", "linux")).toBe("/home/bob/repo");
+    expect(hostPath("relative\\dir", "linux")).toBe("relative\\dir");
+    expect(hostPath("C:\\Users\\bob", "win32")).toBe("C:\\Users\\bob");
   });
 });
 
