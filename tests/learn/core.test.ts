@@ -1,6 +1,16 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_JUDGE, loadConfig, splitCommand } from "../../src/learn/core/config.ts";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
@@ -15,7 +25,14 @@ import {
 } from "../../src/learn/core/judge.ts";
 import { acquireLock, Ledger } from "../../src/learn/core/ledger.ts";
 import { parsePage, patchBody, renderPage } from "../../src/learn/core/pages.ts";
-import { hostPath, loopDir, projectFolderName, reflectFolderName, rootOf } from "../../src/learn/core/paths.ts";
+import {
+  hostPath,
+  loopDir,
+  mainRepoRoot,
+  projectFolderName,
+  reflectFolderName,
+  rootOf,
+} from "../../src/learn/core/paths.ts";
 import { buildPrompt } from "../../src/learn/core/roles.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { ClaudeMemSource, jsonList } from "../../src/learn/sources/claude-mem.ts";
@@ -45,6 +62,29 @@ describe("paths", () => {
     mkdirSync(linked, { recursive: true });
     writeFileSync(join(linked, ".git"), "gitdir: elsewhere\n");
     expect(rootOf(linked)).toBeNull();
+  });
+
+  test("mainRepoRoot finds the main root of a linked worktree whose gitdir git cannot follow", () => {
+    if (process.platform === "win32") return;
+    const base = scratch();
+    const main = gitRepo(join(base, "main"));
+    const admin = join(main, ".git", "worktrees", "wt");
+    mkdirSync(admin, { recursive: true });
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    const mount = scratch("ak-wsl-mount-");
+    symlinkSync(base, join(mount, "c"));
+    const linked = join(base, "wt");
+    mkdirSync(join(linked, "src"), { recursive: true });
+    writeFileSync(join(linked, ".git"), "gitdir: C:/main/.git/worktrees/wt\n");
+    const previous = process.env.AK_LEARN_WSL_MOUNT;
+    process.env.AK_LEARN_WSL_MOUNT = mount;
+    try {
+      expect(mainRepoRoot(join(linked, "src"))).toBe(join(mount, "c", "main"));
+      expect(mainRepoRoot(main)).toBe(main);
+    } finally {
+      if (previous === undefined) delete process.env.AK_LEARN_WSL_MOUNT;
+      else process.env.AK_LEARN_WSL_MOUNT = previous;
+    }
   });
 
   test("hostPath spells a Windows or WSL UNC path the way the Linux side of WSL sees it", () => {

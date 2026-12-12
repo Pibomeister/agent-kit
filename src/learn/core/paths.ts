@@ -31,9 +31,10 @@ export function reflectFolderName(path: string): string {
  */
 export function mainRepoRoot(cwd: string): string | null {
   const result = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs: 10_000 });
-  if (result.code !== 0) return null;
-  const common = result.stdout.trim();
-  if (common === "") return null;
+  const common = result.code === 0 ? result.stdout.trim() : "";
+  // A linked worktree made by Windows git names its gitdir `C:/...`, which git under WSL cannot follow;
+  // the pointer read with `hostPath` still finds the main root.
+  if (common === "") return linkedWorktree(cwd)?.root ?? null;
   return common.endsWith("/.git") || common.endsWith("\\.git") ? dirname(common) : common;
 }
 
