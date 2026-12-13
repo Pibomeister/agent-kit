@@ -88,16 +88,29 @@ function shownIds(block: string): ShownIds {
   };
 }
 
+/** The memory ledger's id for a block built from `root`; null outside a repository. */
+function blockLedger(ctx: LearnContext, root: string | null): string | null {
+  return root === null ? null : ledgerId(memoryDir(ctx.config, root));
+}
+
 /**
- * What the session was shown, read back from the printed block. The span also
- * carries the session's key when the host named the session, which is what
- * the episode builder joins on (`memory/exposure.ts`).
+ * What the session was shown, read back from the printed block. Lesson ids are
+ * qualified by the memory ledger they came from (`<ledger_id>:ls-N`), so the
+ * same `ls-001` in two repositories stays two ids. The span also carries the
+ * session's key when the host named the session, which is what the episode
+ * builder joins on (`memory/exposure.ts`).
  */
-function recordExposure(ctx: LearnContext, block: string, hostSessionId: string | undefined): void {
+function recordExposure(
+  ctx: LearnContext,
+  block: string,
+  hostSessionId: string | undefined,
+  ledger: string | null,
+): void {
   const session = sessionKey(ctx.config, hostSessionId ?? "");
   if (session !== null) ctx.span?.attr("session", session);
   const { guardrails, lessons } = shownIds(block);
-  ctx.span?.attr("shown", [...guardrails, ...lessons]);
+  const qualified = ledger === null ? lessons : lessons.map((lesson) => `${ledger}:${lesson}`);
+  ctx.span?.attr("shown", [...guardrails, ...qualified]);
   ctx.span?.attr("guardrails", guardrails.length);
   ctx.span?.attr("lessons", lessons.length);
   ctx.span?.attr("block_tokens", tokens(block));
@@ -212,7 +225,7 @@ function carrierHook(ctx: LearnContext, host: CarrierHost, payload: SessionPaylo
     const block = built.block.trimEnd();
     const printed = claim(traced.config, host, sessionId) ? block : "";
     if (printed !== "") traced.io.out(carrier.render(printed));
-    recordExposure(traced, printed, sessionId);
+    recordExposure(traced, printed, sessionId, blockLedger(traced, built.root));
     if (printed !== "") recordArm(traced, host, assignment, { ...built, block: printed });
   });
 }
@@ -240,7 +253,7 @@ function sessionStartHook(args: LearnArgs, ctx: LearnContext): void {
       arm: assignment.arm,
     });
     if (built.block.trim() !== "") traced.io.out(built.block.trimEnd());
-    recordExposure(traced, built.block, hostSessionId);
+    recordExposure(traced, built.block, hostSessionId, blockLedger(traced, built.root));
     recordArm(traced, source ?? "claude-code", assignment, built);
   });
 }

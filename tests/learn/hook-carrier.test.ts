@@ -15,6 +15,7 @@ import { sessionKey, spanRows } from "../../src/learn/core/trace.ts";
 import { GROK_CONTEXT_CHARS, hookArea } from "../../src/learn/hooks.ts";
 import { claim, MARK_MAX_AGE_MS, markPath } from "../../src/learn/memory/delivery.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
+import { ledgerId } from "../../src/learn/memory/outcomes.ts";
 import { readRegistry } from "../../src/learn/memory/registry.ts";
 import { sessionStartBlock, sessionStartWithin } from "../../src/learn/memory/session-context.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
@@ -55,6 +56,11 @@ function seeded(bullets = 3, env: Record<string, string> = {}) {
     "# Guardrails\n\n- [rp-001] check the diff against the PR body\n",
   );
   return { ctx, root };
+}
+
+/** A lesson id as the start span records it: qualified by the ledger that holds the lesson. */
+function lessonId(ctx: TestContext, root: string, id: string): string {
+  return `${ledgerId(memoryDir(ctx.config, root))}:${id}`;
 }
 
 interface GrokOutput {
@@ -290,7 +296,7 @@ describe("session-start --host grok", () => {
       sessionKey(ctx.config, "grok-one") ?? "",
       sessionKey(ctx.config, "kimi-one") ?? "",
     ]);
-    for (const row of starts) expect(row.attrs.shown).toEqual(["rp-001", "ls-001"]);
+    for (const row of starts) expect(row.attrs.shown).toEqual(["rp-001", lessonId(ctx, root, "ls-001")]);
     expect(JSON.stringify(starts)).not.toContain("-one");
   });
 
@@ -328,7 +334,7 @@ describe("session-start for every host", () => {
       hook(ctx, ["--host", host], payload(stdin, root));
       hook(ctx, ["--host", host], payload(stdin, root));
       expect(rows().map((row) => row.status)).toEqual(["ok"]);
-      expect(rows().map((row) => row.attrs.shown)).toEqual([["rp-001", "ls-001"]]);
+      expect(rows().map((row) => row.attrs.shown)).toEqual([["rp-001", lessonId(ctx, root, "ls-001")]]);
       hook(ctx, ["--host", host, "--arm"], payload(stdin, root));
       expect(rows()).toHaveLength(1);
       hook(ctx, ["--host", host], payload(stdin, root));

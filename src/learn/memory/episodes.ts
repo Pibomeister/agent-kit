@@ -36,8 +36,9 @@ export interface Episode {
   priority: number;
   /**
    * The guardrail and lesson ids the session-start block showed this session,
-   * joined from its start spans. Empty when a start was recorded and showed
-   * none; absent when no start was recorded for the session.
+   * joined from its start spans; lesson ids are this ledger's own (`exposure.ts`).
+   * Empty when a start was recorded and showed none; absent when no start was
+   * recorded for the session.
    */
   shown?: string[];
   /** Written by ledgers from before `raw/consolidated.jsonl`; read, never written. */
