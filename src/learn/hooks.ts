@@ -13,6 +13,7 @@ import { flag, type LearnArea, type LearnArgs, type LearnContext } from "./core/
 import { mainRepoRoot } from "./core/paths.ts";
 import { tokens } from "./core/store.ts";
 import { sessionKey, span } from "./core/trace.ts";
+import { codexBudget } from "./memory/capped-block.ts";
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
 import { sessionRoot, sessionStartBlock, sessionStartBlockWithin } from "./memory/session-context.ts";
 import { payloadCwd, promptHook, stopHook } from "./review/hooks.ts";
@@ -174,7 +175,11 @@ function sessionStartHook(args: LearnArgs, ctx: LearnContext): void {
   }
   span(session, "hook.session-start", "hook", (traced) => {
     const source = flag(args, "source");
-    const block = sessionStartBlock(traced, source === "codex" || source === "droid" ? source : undefined);
+    // Codex clips the developer message it builds from this output, so its block is fitted whole.
+    const budgetChars = source === "codex" ? codexBudget(traced.env) : 0;
+    const block = sessionStartBlock(traced, source === "codex" || source === "droid" ? source : undefined, {
+      budgetChars,
+    });
     if (block.trim() !== "") traced.io.out(block.trimEnd());
     recordExposure(traced, block, payload.session_id ?? payload.sessionId);
   });
@@ -185,7 +190,7 @@ export const hookArea: LearnArea = {
   verbs: {
     "session-start": {
       usage:
-        "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form, --host: once per session, --arm: allow it again",
+        "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form (codex: fitted to AK_LEARN_CODEX_CHARS, default 9000, 0 uncapped), --host: once per session, --arm: allow it again",
       run: (args, ctx) => reported("session-start", ctx, () => sessionStartHook(args, ctx)),
     },
     stop: {

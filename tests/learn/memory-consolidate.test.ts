@@ -266,7 +266,7 @@ describe("consolidate apply", () => {
     expect([...lessons.keys()]).toEqual(["ls-001"]);
     const meta = lessons.get("ls-001")!.meta;
     expect([meta.id, meta.status, meta.sessions, meta.tags]).toEqual(["ls-001", "hypothesis", 1, ["blocker"]]);
-    expect(lessonsBlock(ledger)).toEqual({ text: "", confirmed: 0, total: 1 });
+    expect(lessonsBlock(ledger)).toEqual({ text: "", shown: [], confirmed: 0, total: 1 });
   });
 
   test("statements are one line, confidence is clamped, and a page's id comes from its file name", () => {

@@ -17,6 +17,7 @@ import {
   SECTIONS,
   writeLesson,
 } from "../../src/learn/memory/ledger.ts";
+import { CODEX_PAYLOAD_CHARS, serializedChars } from "../../src/learn/memory/capped-block.ts";
 import { applyReflection } from "../../src/learn/memory/reflect.ts";
 import { sessionStartBlock } from "../../src/learn/memory/session-context.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
@@ -116,14 +117,30 @@ describe("ak learn hook session-start as a subprocess", () => {
   );
 
   test(
-    "with --source codex the roster names human-only commands in the Codex form",
+    "with --source codex and the cap off, the uncapped block names human-only commands in the Codex form",
     () => {
-      const { ctx, root } = seeded();
+      const { ctx, root } = seeded({ AK_LEARN_CODEX_CHARS: "0" });
       const codex = hook(ctx, root, JSON.stringify({ cwd: root }), ["--source", "codex"]);
       expect(codex.stdout).toBe(`${sessionStartBlock(ctx, "codex").trimEnd()}\n`);
       expect(codex.stdout).toContain("$ak:super-align");
       expect(codex.stdout).not.toContain("/ak:super-align");
       expect(sessionStartBlock(ctx)).toContain("/ak:super-align");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with --source codex a block within the default budget is printed whole, lesson ids first",
+    () => {
+      const { ctx, root } = seeded();
+      const codex = hook(ctx, root, JSON.stringify({ cwd: root }), ["--source", "codex"]);
+      const fitted = sessionStartBlock(ctx, "codex", { budgetChars: CODEX_PAYLOAD_CHARS });
+      expect(codex.stdout).toBe(`${fitted.trimEnd()}\n`);
+      expect(serializedChars(codex.stdout)).toBeLessThanOrEqual(CODEX_PAYLOAD_CHARS);
+      expect(codex.stdout.indexOf("[ls-001]")).toBeLessThan(6_000);
+      expect(codex.stdout).toContain("- [rp-001] check the diff against the PR body");
+      expect(codex.stdout).toContain("$ak:super-align");
+      expect(codex.stdout).not.toContain("(omitted to fit");
     },
     TIMEOUT_MS,
   );

@@ -183,7 +183,6 @@
     "typescript(no-non-null-assertion)": 1
   },
   "src/learn/memory/session-context.ts": {
-    "anti-slop(no-known-value-widening)": 2,
     "typescript(no-non-null-assertion)": 1
   },
   "src/learn/memory/tick.ts": {
