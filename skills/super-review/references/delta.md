@@ -78,7 +78,7 @@ The decision takes one of four values in `fix_cycles.exhausted_action`:
 
 | Open at the cap | Decision |
 |---|---|
-| Only filed rows: P2, P3, pre-existing, uncited convention or unreproduced findings | `merge-with-follow-ups`: recommend merge, each listed in `fix_cycles.follow_ups` with its follow-up reference; `decide` still parks it with `captain-hold` and a human decides the merge |
+| Only filed rows: P2, P3, pre-existing, uncited convention or unreproduced findings | `merge-with-follow-ups`: recommend merge, each listed in `fix_cycles.follow_ups` with its follow-up reference; `decide` approves once every listed row has its follow-up reference |
 | A finding theme the last two cycles both reopened | `design-decision`: name the theme and the design question behind it; no further patch is proposed |
 | Anything else | `blocked` or `replan` |
 
@@ -88,8 +88,8 @@ recorded in `fix_cycles.extensions` with `authorized_by: human` and when; the op
 human authorization, and the record does not prove it. The cycle is reviewed here, as a delta
 over the commits since the last reviewed head. It never opens a new full scope over the whole
 change, and a cycle past the cap with no extension entry is refused. At the cap, including after
-that extension round, `ak review decide` parks with `captain-hold` for a human. It never approves
-on its own.
+that extension round, `ak review decide` approves only when no row blocks and every deferred row
+has its follow-up reference. An unfiled row keeps it `incomplete`; a blocking row keeps the hold.
 
 ## Baseline reset
 
