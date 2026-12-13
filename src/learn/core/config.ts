@@ -23,6 +23,11 @@ export interface LearnConfig {
   judgeFallbackCommands: string[][];
   judgeTimeoutMs: number;
   /**
+   * `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6): a role and prompt whose last call failed is not sent
+   * again for this many hours (`breaker.ts`). Zero or less turns the breaker off.
+   */
+  judgeBreakerHours: number;
+  /**
    * The tool-call distiller per worker host, as argv: `AK_LEARN_DISTILL_<HOST>`, the host's name in
    * capitals. The prompt goes to stdin; JSON comes back on stdout. A host with no entry keeps excerpts.
    * The scheduled tick sees a binding only once `ak learn setup schedule` writes the unit again.
@@ -261,6 +266,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     judgeCommand: judge,
     judgeFallbackCommands: judgeFallbacks(env.AK_LEARN_JUDGE_FALLBACKS),
     judgeTimeoutMs: int(env, "AK_LEARN_JUDGE_TIMEOUT_S", 300) * 1000,
+    judgeBreakerHours: int(env, "AK_LEARN_JUDGE_BREAKER_HOURS", 6),
     distillCommands: distillCommands(env),
     distillTimeoutMs: int(env, "AK_LEARN_DISTILL_TIMEOUT_S", 120) * 1000,
     distillMaxRequests: Math.max(0, int(env, "AK_LEARN_DISTILL_MAX_REQUESTS", 20)),

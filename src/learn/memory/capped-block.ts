@@ -14,7 +14,7 @@
 /** The default whole-payload budget for Codex, below the clip point with room for the host's own wrapper. */
 export const CODEX_PAYLOAD_CHARS = 9_000;
 /** A lesson statement longer than this is clipped, so one lesson cannot crowd out the rest. */
-export const LESSON_STATEMENT_CHARS = 240;
+const LESSON_STATEMENT_CHARS = 240;
 const LESSONS_HEADER = "Confirmed lessons for this repo (from past sessions; id in brackets):";
 export const MEMORY_HEADER =
   "Working memory for this repo (derived from past sessions; every bullet cites its evidence ids):";

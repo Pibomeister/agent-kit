@@ -1,0 +1,212 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  BREAKER_FILE,
+  breakerKey,
+  breakerRows,
+  openFailure,
+  recordBreaker,
+  suppressedSince,
+} from "../../src/learn/core/breaker.ts";
+import { loadConfig } from "../../src/learn/core/config.ts";
+import { commandJudge, type JudgeTraceRow } from "../../src/learn/core/judge.ts";
+import { readJsonl } from "../../src/learn/core/store.ts";
+import { scratch } from "./helpers.ts";
+
+const CONTEXT = { loop: "memory", role: "reflector", project: "shop", runId: null } as const;
+const cat = (...parts: string[]) => parts.join("");
+
+/** A judge script that counts its runs in `runs` and then executes `body`. */
+function firstRow(rows: JudgeTraceRow[]): JudgeTraceRow {
+  const row = rows[0];
+  if (row === undefined) throw new Error("no judge trace row");
+  return row;
+}
+
+function fixture(body: string, env: Record<string, string> = {}) {
+  const dir = scratch();
+  const script = join(dir, "judge.sh");
+  writeFileSync(script, `cat > /dev/null\necho x >> '${dir}/runs'\n${body}\n`);
+  const config = loadConfig({ CLAUDE_CONFIG_DIR: join(dir, "config"), AK_LEARN_JUDGE: `sh ${script}`, ...env });
+  return {
+    config,
+    judge: () => commandJudge(config),
+    runs: () => (existsSync(join(dir, "runs")) ? readFileSync(join(dir, "runs"), "utf8").split("\n").length - 1 : 0),
+    rows: () => readJsonl<JudgeTraceRow>(join(config.runtimeDir, "judge-calls.jsonl")),
+  };
+}
+
+const IS_ERROR = `echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Credit balance is too low"}'; exit 1`;
+
+describe("judge failure reasons", () => {
+  test("an is_error envelope with an empty stderr records the envelope's reason and subtype", () => {
+    const f = fixture(IS_ERROR);
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    const row = firstRow(f.rows());
+    expect(row.stderr_tail).toBe("");
+    expect(row.outcome).toBe("error");
+    expect(row.error_class).toBe("reported");
+    expect(row.error_reason).toBe("Credit balance is too low");
+    expect(row.error_subtype).toBe("error_during_execution");
+  });
+
+  test("an exit 0 envelope that says is_error is a failure, not a success", () => {
+    const f = fixture(`echo '{"is_error":true,"result":"{\\"memory\\":\\"m\\"}"}'`);
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => [row.outcome, row.error_class])).toEqual([
+      ["error", "reported"],
+      ["error", "reported"],
+    ]);
+  });
+
+  test("a failure with no diagnostics is class unknown", () => {
+    const f = fixture("exit 1");
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    expect(f.rows()[0]).toMatchObject({ outcome: "error", error_class: "unknown", error_reason: null });
+  });
+
+  test("a successful attempt carries no error fields", () => {
+    const f = fixture(`echo '{"memory":"m"}'`);
+    expect(f.judge()("prompt", CONTEXT)).toEqual({ memory: "m" });
+    expect(f.rows()[0]).toMatchObject({ outcome: "ok", error_class: null, error_reason: null, error_subtype: null });
+  });
+
+  test("the reason is clipped to 300 characters and a credential in it is redacted", () => {
+    const key = cat("sk-", "ant-", "api03-", "inventedKey_".repeat(4));
+    const f = fixture(`echo '{"is_error":true,"result":"${"x".repeat(200)} ${key} ${"y".repeat(400)}"}'; exit 1`);
+    f.judge()("prompt", CONTEXT);
+    const row = firstRow(f.rows());
+    expect(row.error_reason?.length).toBe(300);
+    expect(row.error_reason).toContain("[redacted:anthropic-key]");
+    expect(readFileSync(join(f.config.runtimeDir, "judge-calls.jsonl"), "utf8")).not.toContain("inventedKey_");
+    expect(readFileSync(join(f.config.runtimeDir, BREAKER_FILE), "utf8")).not.toContain("inventedKey_");
+  });
+});
+
+describe("judge circuit breaker", () => {
+  test("three identical failing prompts run the judge for the first only and record two suppressions", () => {
+    const f = fixture(IS_ERROR);
+    for (let call = 0; call < 3; call += 1) expect(f.judge()("same prompt", CONTEXT)).toBeNull();
+    // The first call keeps its one retry; the second and third start no process.
+    expect(f.runs()).toBe(2);
+    const events = breakerRows(f.config).map((row) => row.event);
+    expect(events).toEqual(["failed", "suppressed", "suppressed"]);
+    expect(breakerRows(f.config)[1]?.reason).toContain("Credit balance is too low");
+    expect(suppressedSince(f.config)).toBe(2);
+  });
+
+  test("a different prompt or a different role is sent at once", () => {
+    const f = fixture(IS_ERROR);
+    f.judge()("prompt", CONTEXT);
+    f.judge()("prompt, changed", CONTEXT);
+    f.judge()("prompt", { ...CONTEXT, role: "pattern-maintainer" });
+    expect(f.runs()).toBe(6);
+  });
+
+  test("the breaker state survives a new process: a fresh judge from a fresh config still suppresses", () => {
+    const f = fixture(IS_ERROR);
+    f.judge()("prompt", CONTEXT);
+    const again = commandJudge(
+      loadConfig({ CLAUDE_CONFIG_DIR: resolve(f.config.configDir), AK_LEARN_JUDGE: f.config.judgeCommand.join(" ") }),
+    );
+    expect(again("prompt", CONTEXT)).toBeNull();
+    expect(f.runs()).toBe(2);
+  });
+
+  test("a suppression expires after the window", () => {
+    const f = fixture(IS_ERROR);
+    f.judge()("prompt", CONTEXT);
+    const key = breakerKey("reflector", "prompt");
+    const hour = 3_600_000;
+    expect(openFailure(f.config, key)).not.toBeNull();
+    expect(openFailure(f.config, key, Date.now() + 6 * hour - 60_000)).not.toBeNull();
+    expect(openFailure(f.config, key, Date.now() + 6 * hour + 60_000)).toBeNull();
+    // Age the recorded failure past the window: the next call runs the judge again.
+    const path = join(f.config.runtimeDir, BREAKER_FILE);
+    const aged = new Date(Date.now() - 7 * hour).toISOString();
+    writeFileSync(path, readFileSync(path, "utf8").replace(/"at":"[^"]+"/g, `"at":"${aged}"`));
+    f.judge()("prompt", CONTEXT);
+    expect(f.runs()).toBe(4);
+  });
+
+  test("a successful call clears the key", () => {
+    const f = fixture(`echo '{"memory":"m"}'`);
+    const key = breakerKey("reflector", "prompt");
+    recordBreaker(f.config, key, "reflector", "failed", "unknown: no diagnostics", Date.now() - 1_000);
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    expect(f.runs()).toBe(0);
+    recordBreaker(f.config, key, "reflector", "ok", null);
+    expect(f.judge()("prompt", CONTEXT)).toEqual({ memory: "m" });
+    expect(breakerRows(f.config).at(-1)).toMatchObject({ key, event: "ok" });
+  });
+
+  test("a declared unavailable reply neither trips nor clears the breaker", () => {
+    const f = fixture(`echo '{"unavailable":"observation ids missing"}'`);
+    f.judge()("prompt", CONTEXT);
+    f.judge()("prompt", CONTEXT);
+    expect(f.runs()).toBe(2);
+    expect(breakerRows(f.config)).toEqual([]);
+  });
+
+  test("AK_LEARN_JUDGE_BREAKER_HOURS=0 turns the breaker off and writes no state", () => {
+    const f = fixture(IS_ERROR, { AK_LEARN_JUDGE_BREAKER_HOURS: "0" });
+    for (let call = 0; call < 3; call += 1) f.judge()("same prompt", CONTEXT);
+    expect(f.runs()).toBe(6);
+    expect(existsSync(join(f.config.runtimeDir, BREAKER_FILE))).toBe(false);
+  });
+
+  test("the breaker never changes which judge command runs", () => {
+    const f = fixture(IS_ERROR);
+    f.judge()("prompt", CONTEXT);
+    f.judge()("prompt", CONTEXT);
+    expect(new Set(f.rows().map((row) => row.judge_command_sha256)).size).toBe(1);
+    expect(f.rows().every((row) => row.judge_index === 0)).toBe(true);
+  });
+
+  test("concurrent writers past the compaction size leave only whole, parseable lines", async () => {
+    const dir = scratch();
+    const configDir = join(dir, "config");
+    const breaker = resolve(import.meta.dir, "../../src/learn/core/breaker.ts");
+    const config = resolve(import.meta.dir, "../../src/learn/core/config.ts");
+    const writer = join(dir, "writer.ts");
+    writeFileSync(
+      writer,
+      [
+        `import { recordBreaker } from ${JSON.stringify(breaker)};`,
+        `import { loadConfig } from ${JSON.stringify(config)};`,
+        `const config = loadConfig({ CLAUDE_CONFIG_DIR: ${JSON.stringify(configDir)} });`,
+        `const id = process.argv[2];`,
+        `for (let i = 0; i < 400; i += 1) recordBreaker(config, id + "-" + i, "reflector", i % 2 === 0 ? "failed" : "suppressed", "reported: " + "r".repeat(120));`,
+      ].join("\n"),
+    );
+    const writers = Array.from({ length: 6 }, (_, index) =>
+      Bun.spawn(["bun", writer, `w${index}`], { stdout: "ignore", stderr: "pipe" }),
+    );
+    const codes = await Promise.all(writers.map((process) => process.exited));
+    expect(codes).toEqual([0, 0, 0, 0, 0, 0]);
+    const loaded = loadConfig({ CLAUDE_CONFIG_DIR: configDir });
+    const files = ["judge-breaker.1.jsonl", "judge-breaker.compacting.jsonl", BREAKER_FILE].flatMap((name) => {
+      const path = join(loaded.runtimeDir, name);
+      return existsSync(path) ? [path] : [];
+    });
+    // 6 x 400 rows of ~300 bytes cross the 256 KiB bound, so at least one writer compacted.
+    expect(files).toContain(join(loaded.runtimeDir, "judge-breaker.1.jsonl"));
+    let lines = 0;
+    for (const path of files) {
+      const text = readFileSync(path, "utf8");
+      if (text !== "") expect(text.endsWith("\n")).toBe(true);
+      for (const row of text.split("\n")) {
+        if (row === "") continue;
+        expect(() => {
+          JSON.parse(row);
+        }).not.toThrow();
+        lines += 1;
+      }
+    }
+    expect(breakerRows(loaded).length).toBe(lines);
+    // Every key's failure survives compaction: no row a writer appended was lost.
+    for (let index = 0; index < 6; index += 1)
+      for (let row = 0; row < 400; row += 2) expect(openFailure(loaded, `w${index}-${row}`)).not.toBeNull();
+  }, 60_000);
+});

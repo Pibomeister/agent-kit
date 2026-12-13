@@ -1,6 +1,7 @@
 /**
- * `ak learn doctor` — score recent local sessions against four rubrics, propose
- * gated skill edits from the failed ones, and render one HTML report.
+ * `ak learn doctor` — report the runtime's health (`health.ts`, the default verb), score
+ * recent local sessions against four rubrics, propose gated skill edits from the failed
+ * ones, and render one HTML report.
  *
  * Transcripts never leave the machine through this command: they are read from
  * the hosts' own stores, condensed into a directory the caller names, which may
@@ -37,6 +38,7 @@ import {
   type DoctorHost,
   renderTranscript,
 } from "./collect.ts";
+import { HEALTH_USAGE, healthCommand } from "./health.ts";
 import { renderReport, repoArgument } from "./render.ts";
 import { LOOP_USAGE, runLoop, scheduleLoop, SCHEDULE_USAGE } from "./loop.ts";
 import { aggregate, scoreSessions, type Aggregate, type SessionScore } from "./score.ts";
@@ -513,8 +515,10 @@ function checkedVerb(usage: string, command: LearnCommand): LearnArea["verbs"][s
 }
 
 export const doctorArea: LearnArea = {
-  summary: "score recent sessions, propose gated skill edits, render a local report",
+  summary: "report runtime health, score recent sessions, propose gated skill edits, render a local report",
+  default: "health",
   verbs: {
+    health: checkedVerb(HEALTH_USAGE, healthCommand),
     run: checkedVerb(`ak learn doctor run ${COLLECT_FLAGS} [--report FILE] [--title T] [--record]`, runCommand),
     collect: checkedVerb(`ak learn doctor collect ${COLLECT_FLAGS}`, collectCommand),
     render: checkedVerb("ak learn doctor render --out DIR [--report FILE]", renderCommand),
