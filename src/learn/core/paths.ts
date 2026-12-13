@@ -4,8 +4,12 @@
  * Ledgers are written under `<configDir>/projects/<folder>/agent-kit/<loop>/`
  * and never inside a repository: no candidate directory, no `.git/info/exclude`
  * edit, nothing a `git status` in the project would show.
+ *
+ * The memory loop is the exception to `<configDir>`: its ledgers live beside the
+ * learn runtime store the scheduled tick writes (`memoryHome`), so a host started
+ * with another `CLAUDE_CONFIG_DIR` that shares that store reads the same lessons.
  */
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import type { LearnConfig } from "./config.ts";
 import { run } from "./proc.ts";
@@ -154,9 +158,46 @@ export function projectLedgerRoot(config: LearnConfig, repoRoot: string): string
   return join(config.configDir, "projects", projectFolderName(repoRoot), "agent-kit");
 }
 
+/** `path` resolved through every symlink, or null when it does not exist or cannot be resolved. */
+function real(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The config directory whose `projects/` holds memory ledgers: the one that owns the learn runtime
+ * store (`<home>/agent-kit/learn`). A second config directory whose `agent-kit` links to the first's
+ * shares its store, and so its memory ledgers, while its own `projects/` keeps host-specific files.
+ * Found by resolving symlinks, which reads no file. `configDir` itself, spelled as configured, when
+ * the store resolves back to it or does not exist yet, so a single-config install is unchanged.
+ */
+export function memoryHome(config: LearnConfig): string {
+  const learn = real(config.runtimeDir);
+  const agentKit = learn === null ? real(dirname(config.runtimeDir)) : dirname(learn);
+  if (agentKit === null) return config.configDir;
+  const home = dirname(agentKit);
+  return home === real(config.configDir) ? config.configDir : home;
+}
+
+/**
+ * The memory ledger for a project root, under `memoryHome`. A ledger that only exists at the
+ * per-config-dir location an older version wrote is read where it is: nothing is moved.
+ */
+export function memoryLedgerDir(config: LearnConfig, repoRoot: string): string {
+  const home = memoryHome(config);
+  const tail = join("projects", projectFolderName(repoRoot), "agent-kit", "memory");
+  const canonical = join(home, tail);
+  if (home === config.configDir) return canonical;
+  const legacy = join(config.configDir, tail);
+  return !existsSync(canonical) && existsSync(legacy) ? legacy : canonical;
+}
+
 /** One git repository per loop, so each loop commits and reverts on its own history. */
 export function loopDir(config: LearnConfig, repoRoot: string, loop: Loop): string {
-  return join(projectLedgerRoot(config, repoRoot), loop);
+  return loop === "memory" ? memoryLedgerDir(config, repoRoot) : join(projectLedgerRoot(config, repoRoot), loop);
 }
 
 /** The runtime-wide project registry: folder -> { root, mem_project, last_seen }. */

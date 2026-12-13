@@ -13,7 +13,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import Ajv from "ajv";
 
 export interface LearnConfig {
-  /** `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Ledgers live under `<configDir>/projects/`. */
+  /** `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Review and skills ledgers live under `<configDir>/projects/`; memory ledgers under `memoryHome` (`paths.ts`). */
   configDir: string;
   /** Runtime-wide state outside any project: the project registry, the tick log and the judge-call trace. */
   runtimeDir: string;

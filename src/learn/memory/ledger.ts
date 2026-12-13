@@ -1,5 +1,6 @@
 /**
- * The memory ledger: `<configDir>/projects/<folder>/agent-kit/memory/`.
+ * The memory ledger: `<memoryHome>/projects/<folder>/agent-kit/memory/`, where `memoryHome`
+ * (`core/paths.ts`) is the config directory that owns the learn runtime store.
  *
  * | File | What |
  * |---|---|
@@ -101,7 +102,7 @@ export interface MemoryState {
   muted?: boolean;
 }
 
-/** The ledger directory for a project root. Pure path arithmetic; never touches the repository. */
+/** The ledger directory for a project root. Stats the ledger home only; never touches the repository. */
 export function memoryDir(config: LearnConfig, root: string): string {
   return loopDir(config, root, "memory");
 }
