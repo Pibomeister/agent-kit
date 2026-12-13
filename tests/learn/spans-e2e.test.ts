@@ -90,6 +90,7 @@ function project(extraEnv: Record<string, string> = {}, seed?: (mem: MemFixture,
     AK_LEARN_ROLES_DIR: stubRoles(join(base, "roles")),
     AK_LEARN_JUDGE: `sh ${judge}`,
     AK_LEARN_JUDGE_TIMEOUT_S: "30",
+    AK_LEARN_HOLDOUT_PERCENT: "0",
     ...extraEnv,
   };
   const memory = memoryFixture(memoryDir(loadConfig(env), root));

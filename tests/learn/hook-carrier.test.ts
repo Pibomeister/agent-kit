@@ -16,7 +16,7 @@ import { GROK_CONTEXT_CHARS, hookArea } from "../../src/learn/hooks.ts";
 import { claim, MARK_MAX_AGE_MS, markPath } from "../../src/learn/memory/delivery.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { readRegistry } from "../../src/learn/memory/registry.ts";
-import { sessionStartBlock, sessionStartBlockWithin } from "../../src/learn/memory/session-context.ts";
+import { sessionStartBlock, sessionStartWithin } from "../../src/learn/memory/session-context.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
 import { rosterSection } from "../../src/learn/skills/roster.ts";
 import { gitRepo, scratch, type TestContext, testContext } from "./helpers.ts";
@@ -239,13 +239,13 @@ describe("session-start --host grok", () => {
       reviewLedger(ctx.config, root).path("guardrails.md"),
       `# Guardrails\n\n${Array.from({ length: 30 }, (_, i) => `- [rp-${i}] ${"x".repeat(60)}`).join("\n")}\n`,
     );
-    const small = sessionStartBlockWithin(ctx, 600);
+    const small = sessionStartWithin(ctx, 600).block;
     expect(small.length).toBeLessThanOrEqual(600);
     expect(small).toContain("- [rp-0] ");
     expect(small).toEndWith(
       "(truncated at the memory token cap)\n\n(skill roster shortened to fit this host's context limit)\n",
     );
-    expect(sessionStartBlockWithin(ctx, 1_000_000)).toBe(sessionStartBlock(ctx));
+    expect(sessionStartWithin(ctx, 1_000_000).block).toBe(sessionStartBlock(ctx));
   });
 
   test("a roster longer than Grok's clip is the part cut: guardrails, memory and lessons arrive whole", () => {

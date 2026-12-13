@@ -6,6 +6,10 @@
  *
  * With a repo scope set, a session whose root is out of it is a strict no-op:
  * the check runs before the hook's span opens, so it leaves no row either.
+ *
+ * A session start draws the session's holdout arm first (`memory/holdout.ts`): a control session
+ * is shown guardrails and the roster only. The arm goes on the span, and one row per start goes to
+ * the ledger's `raw/outcomes.jsonl` (`memory/outcomes.ts`).
  */
 import Ajv from "ajv";
 import { repoAllowed } from "./core/config.ts";
@@ -15,7 +19,10 @@ import { tokens } from "./core/store.ts";
 import { sessionKey, span } from "./core/trace.ts";
 import { codexBudget } from "./memory/capped-block.ts";
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
-import { sessionRoot, sessionStartBlock, sessionStartBlockWithin } from "./memory/session-context.ts";
+import { type Arm, type ArmAssignment, assignArm, fallbackKey } from "./memory/holdout.ts";
+import { memoryDir } from "./memory/ledger.ts";
+import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
+import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
 import { payloadCwd, promptHook, stopHook } from "./review/hooks.ts";
 
 export interface HookPayload {
@@ -68,22 +75,68 @@ function guarded(label: HookLabel, ctx: LearnContext, body: (ctx: LearnContext) 
   return reported(label, ctx, () => span(ctx, `hook.${label}`, "hook", body));
 }
 
+interface ShownIds {
+  guardrails: string[];
+  lessons: string[];
+}
+
+/** The guardrail and lesson ids a printed block carries: guardrail bullets open with `- [rp-N]`, lesson rows end with `[ls-N]`. */
+function shownIds(block: string): ShownIds {
+  return {
+    guardrails: [...block.matchAll(/^- \[(rp-\d{1,6})\]/gm)].map((match) => match[1] ?? ""),
+    lessons: [...block.matchAll(/\[(ls-\d{1,6})\]$/gm)].map((match) => match[1] ?? ""),
+  };
+}
+
 /**
- * What the session was shown, read back from the printed block: guardrail
- * bullets open with `- [rp-N]`, lesson rows end with `[ls-N]`. The span also
+ * What the session was shown, read back from the printed block. The span also
  * carries the session's key when the host named the session, which is what
  * the episode builder joins on (`memory/exposure.ts`).
  */
 function recordExposure(ctx: LearnContext, block: string, hostSessionId: string | undefined): void {
   const session = sessionKey(ctx.config, hostSessionId ?? "");
   if (session !== null) ctx.span?.attr("session", session);
-  const guardrails = [...block.matchAll(/^- \[(rp-\d{1,6})\]/gm)].map((match) => match[1] ?? "");
-  const lessons = [...block.matchAll(/\[(ls-\d{1,6})\]$/gm)].map((match) => match[1] ?? "");
+  const { guardrails, lessons } = shownIds(block);
   ctx.span?.attr("shown", [...guardrails, ...lessons]);
   ctx.span?.attr("guardrails", guardrails.length);
   ctx.span?.attr("lessons", lessons.length);
   ctx.span?.attr("block_tokens", tokens(block));
   if (block.trim() === "") ctx.span?.status("nothing");
+}
+
+/** The session's holdout arm, drawn before the block is built (`memory/holdout.ts`). */
+function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefined): ArmAssignment {
+  return assignArm(ctx.config, ctx.env, hostSessionId, fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd));
+}
+
+/** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
+function recordArm(
+  ctx: LearnContext,
+  host: string,
+  assignment: ArmAssignment,
+  built: { block: string; root: string | null; found: string | null },
+): void {
+  ctx.span?.attr("arm", assignment.arm);
+  ctx.span?.attr("arm_basis", assignment.basis);
+  if (built.root === null) return;
+  const ledger = memoryDir(ctx.config, built.root);
+  const id = ledgerId(ledger);
+  const { guardrails, lessons } = shownIds(built.block);
+  recordOutcome(ledger, {
+    sid: sessionKey(ctx.config, assignment.key),
+    host,
+    sid_basis: assignment.basis,
+    config_dir_id: pathId(ctx.config.configDir),
+    root_key: pathId(built.found ?? built.root),
+    ledger_id: id,
+    arm: assignment.arm,
+    shown: lessons.map((lesson) => `${id}:${lesson}`),
+    block_chars: built.block.length,
+    block_tokens_est: tokens(built.block),
+    lessons_shown: lessons.length,
+    guardrails_shown: guardrails.length,
+    ts: new Date().toISOString(),
+  });
 }
 
 /** What a session-start call reads from the host's payload. Grok names the session in camel case, the others in snake case. */
@@ -120,19 +173,19 @@ const CARRIERS: Record<
   CarrierHost,
   {
     sessionId: (payload: SessionPayload) => string | undefined;
-    block: (ctx: LearnContext) => string;
+    block: (ctx: LearnContext, arm: Arm) => { block: string; root: string | null; found: string | null };
     render: (block: string) => string;
   }
 > = {
   grok: {
     sessionId: (payload) => payload.sessionId,
-    block: (ctx) => sessionStartBlockWithin(ctx, GROK_CONTEXT_CHARS),
+    block: (ctx, arm) => sessionStartWithin(ctx, GROK_CONTEXT_CHARS, arm),
     render: (block) =>
       JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: block } }),
   },
   kimi: {
     sessionId: (payload) => payload.session_id,
-    block: sessionStartBlock,
+    block: (ctx, arm) => sessionStart(ctx, undefined, { arm }),
     render: (block) => block,
   },
 };
@@ -154,10 +207,13 @@ function carrierHook(ctx: LearnContext, host: CarrierHost, payload: SessionPaylo
   }
   if (delivered(ctx.config, host, sessionId)) return;
   span(ctx, "hook.session-start", "hook", (traced) => {
-    const block = carrier.block(traced).trimEnd();
+    const assignment = drawArm(traced, host, sessionId);
+    const built = carrier.block(traced, assignment.arm);
+    const block = built.block.trimEnd();
     const printed = claim(traced.config, host, sessionId) ? block : "";
     if (printed !== "") traced.io.out(carrier.render(printed));
     recordExposure(traced, printed, sessionId);
+    if (printed !== "") recordArm(traced, host, assignment, { ...built, block: printed });
   });
 }
 
@@ -177,11 +233,15 @@ function sessionStartHook(args: LearnArgs, ctx: LearnContext): void {
     const source = flag(args, "source");
     // Codex clips the developer message it builds from this output, so its block is fitted whole.
     const budgetChars = source === "codex" ? codexBudget(traced.env) : 0;
-    const block = sessionStartBlock(traced, source === "codex" || source === "droid" ? source : undefined, {
+    const hostSessionId = payload.session_id ?? payload.sessionId;
+    const assignment = drawArm(traced, source ?? "claude-code", hostSessionId);
+    const built = sessionStart(traced, source === "codex" || source === "droid" ? source : undefined, {
       budgetChars,
+      arm: assignment.arm,
     });
-    if (block.trim() !== "") traced.io.out(block.trimEnd());
-    recordExposure(traced, block, payload.session_id ?? payload.sessionId);
+    if (built.block.trim() !== "") traced.io.out(built.block.trimEnd());
+    recordExposure(traced, built.block, hostSessionId);
+    recordArm(traced, source ?? "claude-code", assignment, built);
   });
 }
 
@@ -190,7 +250,7 @@ export const hookArea: LearnArea = {
   verbs: {
     "session-start": {
       usage:
-        "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form (codex: fitted to AK_LEARN_CODEX_CHARS, default 9000, 0 uncapped), --host: once per session, --arm: allow it again",
+        "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form (codex: fitted to AK_LEARN_CODEX_CHARS, default 9000, 0 uncapped), --host: once per session, --arm: allow it again; AK_LEARN_HOLDOUT_PERCENT (default 20) of sessions get guardrails and roster only",
       run: (args, ctx) => reported("session-start", ctx, () => sessionStartHook(args, ctx)),
     },
     stop: {

@@ -109,6 +109,12 @@ call failed is not sent again for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6; 0 t
 call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` records the
 suppression. The breaker never switches to another judge command.
 
+A session start draws a holdout arm from the install salt and the host's session id. A share of
+sessions, `AK_LEARN_HOLDOUT_PERCENT` (default 20; 0 shows everyone the memory), is the control arm:
+it gets the guardrails and the skill roster, with no working memory and no lessons. A resume or a
+compaction keeps the session's arm. Each start appends one row of ids and counts to the memory
+ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
+
 `ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
 the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly runs per
 ledger, and alerts. The alert fires on consecutive failed ticks, on a judge ok rate under 90% over

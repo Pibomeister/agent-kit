@@ -115,6 +115,8 @@
         "lessons": { "$ref": "#/$defs/count" },
         "shown": { "type": "array", "items": { "type": "string", "pattern": "^(rp|ls)-[0-9]{1,6}$" } },
         "session": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "arm": { "enum": ["control", "treated"] },
+        "arm_basis": { "enum": ["host", "fallback", "unsalted", "disabled"] },
         "spawned": { "type": "boolean" },
         "detection": { "enum": ["explicit", "guardrail", "positive", "auto", "none"] },
         "captured": { "type": "boolean" }

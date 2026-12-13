@@ -92,7 +92,7 @@ const ATTRS: Readonly<Record<SpanName, readonly string[]>> = {
   "skills.run": ["pending"],
   "skills.discover": ["sessions", "proposed", "kept"],
   "skills.uses": ["changed", "pending"],
-  "hook.session-start": ["block_tokens", "guardrails", "lessons", "shown", "session"],
+  "hook.session-start": ["block_tokens", "guardrails", "lessons", "shown", "session", "arm", "arm_basis"],
   "hook.stop": ["spawned"],
   "hook.prompt": ["detection", "captured"],
 };
@@ -278,6 +278,16 @@ export function sessionKey(config: LearnConfig, hostSessionId: string): string |
   const salt = installSalt(config);
   if (salt === null) return null;
   return createHmac("sha256", salt).update(`session:${hostSessionId}`).digest("hex").slice(0, 16);
+}
+
+/**
+ * A uniform draw in [0, 1) fixed by the install salt and `value`: the same value gives the same draw
+ * in every process on this install, and nothing outside it can predict the draw. Null without a salt.
+ */
+export function saltedDraw(config: LearnConfig, label: string, value: string): number | null {
+  const salt = installSalt(config);
+  if (salt === null) return null;
+  return createHmac("sha256", salt).update(`${label}:${value}`).digest().readUInt32BE(0) / 2 ** 32;
 }
 
 /** `spans.jsonl` -> `spans.1.jsonl`, `.pipeline.log` -> `.pipeline.1.log`. */

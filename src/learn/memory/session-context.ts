@@ -27,6 +27,7 @@ import { readText, todayLocal, tokens } from "../core/store.ts";
 import { guardrailsSection } from "../review/guardrails.ts";
 import { rosterSection } from "../skills/roster.ts";
 import { type BlockPieces, fitBlock, MEMORY_HEADER } from "./capped-block.ts";
+import type { Arm } from "./holdout.ts";
 import { ageWords, loadLessons, memoryDir, readState, splitLines, str } from "./ledger.ts";
 import { logRegistryWarnings, recordWorktree, registerSession } from "./registry.ts";
 
@@ -214,11 +215,11 @@ function guardrailsOf(ctx: LearnContext, root: string): string {
  * `cap`. Guardrails answer to the configured cap alone, so a lowered `cap`
  * takes from memory and never from them.
  */
-function blockBody(ctx: LearnContext, root: string, cap: number): string[] {
+function blockBody(ctx: LearnContext, root: string, cap: number, arm: Arm): string[] {
   const guardrails = guardrailsOf(ctx, root);
   const parts: string[] = [];
   if (guardrails !== "") parts.push(guardrails);
-  const pieces = memoryPieces(ctx, root);
+  const pieces = arm === "control" ? null : memoryPieces(ctx, root);
   if (pieces !== null) {
     const { memory, lessons, status } = pieces;
     // The cap covers what the model reads: guardrails, the header and the memory itself.
@@ -234,22 +235,29 @@ interface Built {
   block: string;
   /** The root whose ledgers the block was built from, or null outside a repository. */
   root: string | null;
+  /** The checkout the session started in; differs from `root` for a second clone or a linked worktree. */
+  found: string | null;
 }
 
 interface BlockOptions {
   /** Fit the whole payload to this many serialized characters (`capped-block.ts`); absent or 0, uncapped. */
   budgetChars?: number;
+  /** `control` leaves out the memory page, the lessons and the memory status line (`holdout.ts`). */
+  arm?: Arm;
 }
 
-function build(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): Built {
+/** The session-start block with the roots it was built for. */
+export function sessionStart(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): Built {
   const found = sessionRoot(ctx.cwd);
   const roster = rosterSection(ctx, found, host === undefined ? {} : { host });
   const budget = options.budgetChars ?? 0;
+  const arm = options.arm ?? "treated";
   if (found === null)
     return {
       block:
         budget > 0 ? fitBlock({ guardrails: "", lessons: [], memory: "", status: "", roster }, budget, trim) : roster,
       root: null,
+      found,
     };
   // A second checkout of a registered repository reads that repository's ledgers.
   const place = registerSession(ctx.config, found);
@@ -259,7 +267,7 @@ function build(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): Bu
   logRegistryWarnings(ctx.config, place.warnings);
   recordWorktree(ctx.config, ctx.cwd, root);
   if (budget > 0) {
-    const memory = memoryPieces(ctx, root);
+    const memory = arm === "control" ? null : memoryPieces(ctx, root);
     const pieces: BlockPieces = {
       guardrails: guardrailsOf(ctx, root),
       lessons: memory?.lessons.shown ?? [],
@@ -267,15 +275,15 @@ function build(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): Bu
       status: memory?.status ?? "",
       roster,
     };
-    return { block: fitBlock(pieces, budget, trim), root };
+    return { block: fitBlock(pieces, budget, trim), root, found };
   }
-  const parts = blockBody(ctx, root, ctx.config.memoryTokens);
+  const parts = blockBody(ctx, root, ctx.config.memoryTokens, arm);
   if (roster.trim() !== "") parts.push(roster.trim());
-  return { block: joined(parts), root };
+  return { block: joined(parts), root, found };
 }
 
 export function sessionStartBlock(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): string {
-  return build(ctx, host, options).block;
+  return sessionStart(ctx, host, options).block;
 }
 
 /**
@@ -285,25 +293,26 @@ export function sessionStartBlock(ctx: LearnContext, host?: HostId, options: Blo
  * is the memory cap lowered by that overshoot, so memory gives way by the
  * usual trim; text no cap can shrink is cut on a line.
  */
-export function sessionStartBlockWithin(ctx: LearnContext, maxChars: number): string {
-  const { block: whole, root } = build(ctx);
-  if (whole.length <= maxChars) return whole;
+export function sessionStartWithin(ctx: LearnContext, maxChars: number, arm: Arm = "treated"): Built {
+  const built = sessionStart(ctx, undefined, { arm });
+  const { block: whole, root } = built;
+  if (whole.length <= maxChars) return built;
   const roster = rosterSection(ctx, sessionRoot(ctx.cwd)).trim();
   const room = roster === "" ? maxChars : maxChars - ROSTER_SHORTENED.length - 1;
   let cap = ctx.config.memoryTokens;
   let body = "";
   if (root !== null) {
-    body = joined(blockBody(ctx, root, cap));
+    body = joined(blockBody(ctx, root, cap, arm));
     while (body.length > room && cap > 0) {
       cap = Math.max(0, cap - Math.ceil((body.length - room) / 4) - 1);
-      body = joined(blockBody(ctx, root, cap));
+      body = joined(blockBody(ctx, root, cap, arm));
     }
   }
   body = hardCut(body, Math.floor(room / 4) - 1);
-  if (roster === "") return body;
+  if (roster === "") return { ...built, block: body };
   const section = `${roster}\n`;
   const head = section.slice(0, Math.max(0, room - body.length));
   const lines = head.slice(0, head.lastIndexOf("\n") + 1);
   const kept = lines === section || lines.includes("\n- ") ? lines : "";
-  return `${body}${body === "" ? "" : "\n"}${kept}${kept === section ? "" : ROSTER_SHORTENED}`;
+  return { ...built, block: `${body}${body === "" ? "" : "\n"}${kept}${kept === section ? "" : ROSTER_SHORTENED}` };
 }

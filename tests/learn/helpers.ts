@@ -180,6 +180,8 @@ export function testContext(
     AK_LEARN_GROK_HOMES: join(base, "no-grok"),
     AK_LEARN_KIMI_HOMES: join(base, "no-kimi"),
     AK_LEARN_ROLES_DIR: rolesDir,
+    // Every session is treated unless a test sets the holdout share: an arm drawn from a random salt would vary per run.
+    AK_LEARN_HOLDOUT_PERCENT: "0",
     ...options.env,
   };
   const out: string[] = [];
