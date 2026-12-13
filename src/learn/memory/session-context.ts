@@ -14,7 +14,9 @@
  *
  * Session start is also where a repository registers itself, because it runs
  * in the user's own context: a linked worktree, whose `.git` is a file the
- * scheduled tick cannot follow, is resolved here with git.
+ * scheduled tick cannot follow, is resolved here with git, and a second
+ * checkout of a registered repository is matched to it by identity
+ * (`registry.ts` `registerSession`) and shown that repository's ledgers.
  */
 import { existsSync } from "node:fs";
 import type { HostId } from "../../packaging/hosts.ts";
@@ -25,7 +27,7 @@ import { readText, todayLocal, tokens } from "../core/store.ts";
 import { guardrailsSection } from "../review/guardrails.ts";
 import { rosterSection } from "../skills/roster.ts";
 import { ageWords, loadLessons, memoryDir, readState, splitLines, str } from "./ledger.ts";
-import { logRegistryWarnings, recordWorktree, registerRoot } from "./registry.ts";
+import { logRegistryWarnings, recordWorktree, registerSession } from "./registry.ts";
 
 export const MAX_LESSONS = 8;
 
@@ -209,17 +211,30 @@ function blockBody(ctx: LearnContext, root: string, cap: number): string[] {
   return parts;
 }
 
-export function sessionStartBlock(ctx: LearnContext, host?: HostId): string {
-  const root = sessionRoot(ctx.cwd);
-  const roster = rosterSection(ctx, root, host === undefined ? {} : { host });
-  if (root === null) return roster;
+interface Built {
+  block: string;
+  /** The root whose ledgers the block was built from, or null outside a repository. */
+  root: string | null;
+}
+
+function build(ctx: LearnContext, host?: HostId): Built {
+  const found = sessionRoot(ctx.cwd);
+  const roster = rosterSection(ctx, found, host === undefined ? {} : { host });
+  if (found === null) return { block: roster, root: null };
+  // A second checkout of a registered repository reads that repository's ledgers.
+  const place = registerSession(ctx.config, found);
+  const root = place.ledgerRoot;
   // The hook's span keys the root this block was built for, linked worktrees included.
   ctx.span?.project(root);
-  logRegistryWarnings(ctx.config, registerRoot(ctx.config, root).warnings);
+  logRegistryWarnings(ctx.config, place.warnings);
   recordWorktree(ctx.config, ctx.cwd, root);
   const parts = blockBody(ctx, root, ctx.config.memoryTokens);
   if (roster.trim() !== "") parts.push(roster.trim());
-  return joined(parts);
+  return { block: joined(parts), root };
+}
+
+export function sessionStartBlock(ctx: LearnContext, host?: HostId): string {
+  return build(ctx, host).block;
 }
 
 /**
@@ -230,10 +245,9 @@ export function sessionStartBlock(ctx: LearnContext, host?: HostId): string {
  * usual trim; text no cap can shrink is cut on a line.
  */
 export function sessionStartBlockWithin(ctx: LearnContext, maxChars: number): string {
-  const whole = sessionStartBlock(ctx);
+  const { block: whole, root } = build(ctx);
   if (whole.length <= maxChars) return whole;
-  const root = sessionRoot(ctx.cwd);
-  const roster = rosterSection(ctx, root).trim();
+  const roster = rosterSection(ctx, sessionRoot(ctx.cwd)).trim();
   const room = roster === "" ? maxChars : maxChars - ROSTER_SHORTENED.length - 1;
   let cap = ctx.config.memoryTokens;
   let body = "";
