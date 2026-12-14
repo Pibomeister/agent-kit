@@ -67,7 +67,8 @@ export function policyConfig(env: NodeJS.ProcessEnv, breakerHours: number): Poli
   };
 }
 
-const AUTH = /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in|please run \/login)\b/i;
+const AUTH =
+  /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in|please run \/login)\b/i;
 const QUOTA =
   /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|daily cap|429)\b/i;
 const TRANSIENT =
@@ -104,8 +105,9 @@ export function retryAfterMs(text: string, now: number): number | null {
   const seconds = /retry[- ]after[:\s]+(\d{1,6})\s*(?:s|sec|seconds)?\b/i.exec(text);
   if (seconds !== null) return now + Number(seconds[1]) * 1000;
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
-  if (iso !== null) {
-    const at = Date.parse(iso[1]!);
+  const stamp = iso?.[1];
+  if (stamp !== undefined) {
+    const at = Date.parse(stamp);
     if (Number.isFinite(at) && at > now) return at;
   }
   return null;
@@ -131,7 +133,8 @@ export function nextRetryAt(
   requestHoldHours: number,
 ): number {
   const rule = POLICY_DEFAULTS[cause];
-  const cap = rule.scope === "request" && requestHoldHours > 0 ? Math.min(rule.capMs, requestHoldHours * HOUR) : rule.capMs;
+  const cap =
+    rule.scope === "request" && requestHoldHours > 0 ? Math.min(rule.capMs, requestHoldHours * HOUR) : rule.capMs;
   if (cause === "quota") {
     const reset = retryAfterMs(text, now) ?? (/daily cap/i.test(text) ? nextLocalMidnight(now) : null);
     if (reset !== null) return Math.min(reset, now + cap);

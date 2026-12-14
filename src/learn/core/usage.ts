@@ -12,9 +12,14 @@
  * when an adapter lists them (`provider_requests` in the envelope); a process is never assumed to
  * be one request.
  */
-import type { Amount, AttemptUsage, ModelUsage } from "./work.ts";
+import Ajv from "ajv";
+import type { Amount, AttemptUsage, JsonObject, JsonValue, ModelUsage } from "./work.ts";
 
-type Envelope = Record<string, unknown>;
+const ajv = new Ajv({ strict: false });
+const isObject = ajv.compile<JsonObject>({ type: "object" });
+const isCount = ajv.compile<number>({ type: "number", minimum: 0 });
+const isString = ajv.compile<string>({ type: "string" });
+const isArray = ajv.compile<JsonValue[]>({ type: "array" });
 
 export const UNKNOWN: Amount = { state: "unknown", value: null, method: null };
 
@@ -22,17 +27,16 @@ export function known(value: number): Amount {
   return { state: "known", value, method: null };
 }
 
-function object(value: unknown): Envelope | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Envelope) : null;
+function object(value: JsonValue | undefined): JsonObject | null {
+  return value !== undefined && isObject(value) ? value : null;
 }
 
 /** A non-negative finite count, or unknown. */
-function count(value: unknown): Amount {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? known(value) : UNKNOWN;
+function count(value: JsonValue | undefined): Amount {
+  return value !== undefined && isCount(value) && Number.isFinite(value) ? known(value) : UNKNOWN;
 }
 
-
-function fromSnake(model: string, usage: Envelope, cost: unknown): ModelUsage {
+function fromSnake(model: string, usage: JsonObject, cost: JsonValue | undefined): ModelUsage {
   const details = object(usage.output_tokens_details) ?? object(usage.completion_tokens_details);
   return {
     model,
@@ -45,7 +49,7 @@ function fromSnake(model: string, usage: Envelope, cost: unknown): ModelUsage {
   };
 }
 
-function fromCamel(model: string, usage: Envelope): ModelUsage {
+function fromCamel(model: string, usage: JsonObject): ModelUsage {
   return {
     model,
     input_uncached: count(usage.inputTokens),
@@ -58,8 +62,9 @@ function fromCamel(model: string, usage: Envelope): ModelUsage {
 }
 
 /** Normalised usage of one attempt's envelope. An envelope with no usage at all yields no models. */
-export function normalizeUsage(envelope: Envelope): AttemptUsage {
-  const requests = Array.isArray(envelope.provider_requests) ? envelope.provider_requests.length : null;
+export function normalizeUsage(envelope: JsonObject): AttemptUsage {
+  const listed = envelope.provider_requests;
+  const requests = listed !== undefined && isArray(listed) ? listed.length : null;
   const byModel = object(envelope.modelUsage);
   if (byModel !== null && Object.keys(byModel).length > 0) {
     const models = Object.entries(byModel).flatMap(([model, usage]) => {
@@ -67,14 +72,20 @@ export function normalizeUsage(envelope: Envelope): AttemptUsage {
       return fields === null ? [] : [fromCamel(model, fields)];
     });
     // A single-model envelope whose per-model cost is missing takes the process total.
-    if (models.length === 1 && models[0]!.reported_cost_usd.state === "unknown")
-      models[0] = { ...models[0]!, reported_cost_usd: count(envelope.total_cost_usd) };
+    const [only] = models;
+    if (models.length === 1 && only !== undefined && only.reported_cost_usd.state === "unknown")
+      models[0] = { ...only, reported_cost_usd: count(envelope.total_cost_usd) };
     return { scope: "process_aggregate", provider_requests: requests, models };
   }
   const usage = object(envelope.usage);
   if (usage === null) return { scope: "process_aggregate", provider_requests: requests, models: [] };
-  const model = typeof envelope.model === "string" ? envelope.model : "unreported";
-  return { scope: "process_aggregate", provider_requests: requests, models: [fromSnake(model, usage, envelope.total_cost_usd)] };
+  const named = envelope.model;
+  const model = named !== undefined && isString(named) ? named : "unreported";
+  return {
+    scope: "process_aggregate",
+    provider_requests: requests,
+    models: [fromSnake(model, usage, envelope.total_cost_usd)],
+  };
 }
 
 export type Bucket = "input_uncached" | "cache_read" | "cache_write" | "output";
@@ -89,16 +100,23 @@ export interface UsageTotal {
   unknown_attempts: number;
 }
 
+function emptyTotal(): UsageTotal {
+  return { known: 0, known_attempts: 0, unknown_attempts: 0 };
+}
+
 /**
  * Totals per bucket over attempts. Each attempt is one process aggregate, counted once; an attempt
  * with any unknown model bucket counts as unknown for that bucket rather than as a partial sum.
  */
 export function usageTotals(attempts: readonly AttemptUsage[]): Record<Bucket | "reported_cost_usd", UsageTotal> {
   const keys = [...BUCKETS, "reported_cost_usd"] as const;
-  const out = Object.fromEntries(keys.map((key) => [key, { known: 0, known_attempts: 0, unknown_attempts: 0 }])) as Record<
-    Bucket | "reported_cost_usd",
-    UsageTotal
-  >;
+  const out: Record<Bucket | "reported_cost_usd", UsageTotal> = {
+    input_uncached: emptyTotal(),
+    cache_read: emptyTotal(),
+    cache_write: emptyTotal(),
+    output: emptyTotal(),
+    reported_cost_usd: emptyTotal(),
+  };
   for (const attempt of attempts) {
     for (const key of keys) {
       const amounts = attempt.models.map((model) => model[key]);
@@ -112,4 +130,3 @@ export function usageTotals(attempts: readonly AttemptUsage[]): Record<Bucket | 
   }
   return out;
 }
-

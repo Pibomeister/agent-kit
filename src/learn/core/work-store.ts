@@ -145,7 +145,7 @@ export function ownerGone(owner: { pid: number; pid_start: string | null; host: 
   try {
     process.kill(owner.pid, 0);
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH";
+    return error instanceof Error && "code" in error && error.code === "ESRCH";
   }
   if (owner.pid_start === null) return false;
   const now = pidStartToken(owner.pid);
@@ -304,6 +304,12 @@ export class WorkStore {
       .get(fingerprint);
   }
 
+  private mustRequest(id: string): RequestRow {
+    const row = this.request(id);
+    if (row === null) throw new Error(`request ${id} vanished inside its own transaction`);
+    return row;
+  }
+
   request(id: string): RequestRow | null {
     return this.db.query<RequestRow, [string]>("SELECT * FROM requests WHERE logical_request_id = ?1").get(id);
   }
@@ -317,11 +323,9 @@ export class WorkStore {
       const open = this.openRequest(input.fingerprint);
       if (open !== null) {
         this.db
-          .query(
-            "UPDATE requests SET triggers = triggers + 1, last_triggered_at = ?2 WHERE logical_request_id = ?1",
-          )
+          .query("UPDATE requests SET triggers = triggers + 1, last_triggered_at = ?2 WHERE logical_request_id = ?1")
           .run(open.logical_request_id, now);
-        return { request: this.request(open.logical_request_id)!, created: false };
+        return { request: this.mustRequest(open.logical_request_id), created: false };
       }
       const id = newId();
       const earlier = this.db
@@ -350,7 +354,7 @@ export class WorkStore {
           now,
           earlier.at(-1)?.logical_request_id ?? null,
         );
-      return { request: this.request(id)!, created: true };
+      return { request: this.mustRequest(id), created: true };
     });
   }
 
@@ -625,7 +629,9 @@ export class WorkStore {
              dependency = ?7, config_revision = ?8, probe_owner = NULL, probe_deadline = NULL`,
         )
         .run(scopeKey, scope, cause, failure, now, nextRetryAt, dependency, configRevision);
-      return this.hold(scopeKey)!;
+      const row = this.hold(scopeKey);
+      if (row === null) throw new Error(`hold ${scopeKey} vanished inside its own transaction`);
+      return row;
     });
   }
 

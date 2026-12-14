@@ -97,11 +97,14 @@ export class Ledger {
     ]);
     // `git add` exits 1 when a path it was named is gitignored, after staging everything else; only
     // that report is benign. Whether anything is staged is then decided by the diff below.
-    const ignoredOnly = staged.code === 1 && /^The following paths are ignored/.test(staged.stderr.trim());
+    const ignoredOnly = staged.code === 1 && staged.stderr.trim().startsWith("The following paths are ignored");
     if (staged.code !== 0 && !ignoredOnly) return { kind: "failed", stage: "stage", reason: firstLine(staged) };
     const before = this.head();
     // An unborn branch has no HEAD to compare against: anything staged is a change.
-    const diff = before === null ? { code: 1, stdout: "", stderr: "", timedOut: false } : this.git(["diff", "--cached", "--quiet"]);
+    const diff =
+      before === null
+        ? { code: 1, stdout: "", stderr: "", timedOut: false }
+        : this.git(["diff", "--cached", "--quiet"]);
     if (diff.code === 0) return { kind: "no_change", head: before, verified_by: "index-clean" };
     if (diff.code !== 1) return { kind: "failed", stage: "diff", reason: firstLine(diff) };
     const body = applyId === null ? message : `${message}\n\n${APPLY_TRAILER}: ${applyId}`;

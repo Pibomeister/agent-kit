@@ -16,6 +16,7 @@
  * allowlist. In `legacy` and `shadow` a store error only loses telemetry. In `enforce` a store that
  * cannot be opened defers the request: ownership cannot be proven, so nothing is dispatched or written.
  */
+import Ajv from "ajv";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -31,6 +32,8 @@ import {
   type CommitReceipt,
   type DecisionKind,
   type FailureCause,
+  type JsonObject,
+  type JsonValue,
   type JudgeExecution,
   legacyReply,
   newId,
@@ -61,9 +64,9 @@ export interface WorkMeta {
 export interface Judgment {
   execution: JudgeExecution;
   /** The legacy view: an object for a candidate or reused reply, else null (or a policy `unavailable`). */
-  reply: Record<string, unknown> | null;
+  reply: JsonObject | null;
   /** The role's gates accepted the reply. Returns the result id, or null when the fence moved (stale). */
-  accept(decision: Exclude<DecisionKind, "unavailable">, canonical?: unknown): string | null;
+  accept(decision: Exclude<DecisionKind, "unavailable">, canonical?: JsonObject): string | null;
   /** The role's schema or gates rejected the reply: nothing is cached and the evidence stays pending. */
   reject(reason: string, cause: "invalid-output" | "gate-rejected"): void;
   /**
@@ -89,6 +92,13 @@ export type LegacyDispatch = (
   link: AttemptLink | undefined,
 ) => { suppressed: string } | { sent: SentJudge };
 
+interface Eligibility {
+  eligible: Set<number>;
+  earliest: number | null;
+  cause: FailureCause | null;
+  failure: string | null;
+}
+
 export interface RuntimeDeps {
   now?: () => number;
   random?: () => number;
@@ -99,14 +109,50 @@ function iso(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString();
 }
 
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value !== null && typeof value === "object")
+const ajv = new Ajv({ strict: false });
+const isJsonValue = ajv.compile<JsonValue>({
+  $defs: {
+    value: {
+      anyOf: [
+        { type: "string" },
+        { type: "number" },
+        { type: "boolean" },
+        { type: "null" },
+        { type: "array", items: { $ref: "#/$defs/value" } },
+        { type: "object", additionalProperties: { $ref: "#/$defs/value" } },
+      ],
+    },
+  },
+  $ref: "#/$defs/value",
+});
+const isJsonObject = ajv.compile<JsonObject>({ type: "object" });
+const isJsonArray = ajv.compile<JsonValue[]>({ type: "array" });
+
+/** A reply as a JSON object, checked; null for anything that is not one. */
+function jsonObject(reply: ReturnType<JudgeFn>): JsonObject | null {
+  return reply !== null && isJsonValue(reply) && isJsonObject(reply) ? reply : null;
+}
+
+/** A stored canonical reply; one that no longer parses as an object reads as empty, never as a judgment. */
+function storedReply(text: string): JsonObject {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  return isJsonValue(parsed) && isJsonObject(parsed) ? parsed : {};
+}
+
+/** JSON with object keys sorted at every level, so equal decisions hash equally. */
+function canonicalJson(value: JsonValue): string {
+  if (isJsonArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && isJsonObject(value))
     return `{${Object.keys(value)
       .toSorted()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key] ?? null)}`)
       .join(",")}}`;
-  return JSON.stringify(value) ?? "null";
+  return JSON.stringify(value);
 }
 
 export function applyId(resultId: string, ledgerScope: string): string {
@@ -128,7 +174,7 @@ export function workRuntime(
   let opened: WorkStore | null | undefined;
   let storeError: string | null = null;
 
-  function store(): WorkStore | null {
+  function openStore(): WorkStore | null {
     if (opened !== undefined) return opened;
     try {
       opened = WorkStore.open(config.runtimeDir);
@@ -160,7 +206,7 @@ export function workRuntime(
 
   /** Run a store step; in `enforce` an error propagates, elsewhere it is telemetry lost. */
   function guarded<T>(step: (db: WorkStore) => T, fallback: T): T {
-    const db = store();
+    const db = openStore();
     if (db === null) return fallback;
     try {
       return step(db);
@@ -191,7 +237,13 @@ export function workRuntime(
     if (sent.reply !== null && sent.declared === null) db.clearHold(requestKey);
   }
 
-  function openRequestHold(db: WorkStore, key: string, cause: FailureCause, failure: string, at: number): number | null {
+  function openRequestHold(
+    db: WorkStore,
+    key: string,
+    cause: FailureCause,
+    failure: string,
+    at: number,
+  ): number | null {
     if (policy.requestHoldHours <= 0) return null;
     const failures = (db.hold(key)?.failures ?? 0) + 1;
     return db.openHold(
@@ -207,7 +259,7 @@ export function workRuntime(
   }
 
   /** Bindings that may be dispatched now, clearing holds whose configuration changed and taking due probes. */
-  function eligibleBindings(db: WorkStore, at: number): { eligible: Set<number>; earliest: number | null; cause: FailureCause | null; failure: string | null } {
+  function eligibleBindings(db: WorkStore, at: number): Eligibility {
     const eligible = new Set<number>();
     let earliest: number | null = null;
     let cause: FailureCause | null = null;
@@ -231,7 +283,8 @@ export function workRuntime(
       db.noteSuppressed(key, at);
       cause ??= hold.cause;
       failure ??= hold.original_failure;
-      const next = hold.probe_deadline !== null && (hold.next_retry_at ?? 0) <= at ? hold.probe_deadline : hold.next_retry_at;
+      const next =
+        hold.probe_deadline !== null && (hold.next_retry_at ?? 0) <= at ? hold.probe_deadline : hold.next_retry_at;
       if (next !== null && (earliest === null || next < earliest)) earliest = next;
     }
     return { eligible, earliest, cause, failure };
@@ -310,7 +363,16 @@ export function workRuntime(
             guarded(
               (db) =>
                 db.recordApplication(
-                  { apply_id: id, result_id: recorded, ledger_scope: meta.ledgerScope, pre_head: meta.preHead ?? null, state: "prepared", sha: null, stage: null, reason: null },
+                  {
+                    apply_id: id,
+                    result_id: recorded,
+                    ledger_scope: meta.ledgerScope,
+                    pre_head: meta.preHead ?? null,
+                    state: "prepared",
+                    sha: null,
+                    stage: null,
+                    reason: null,
+                  },
                   now(),
                 ),
               undefined,
@@ -318,7 +380,8 @@ export function workRuntime(
           const already = ledger.appliedCommit(id);
           const receipt: CommitReceipt =
             already !== null ? { kind: "committed", sha: already, apply_id: id } : ledger.commitReceipt(message, id);
-          const state = receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
+          const state =
+            receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
           if (recorded !== null)
             guarded((db) => {
               db.recordApplication(
@@ -346,7 +409,8 @@ export function workRuntime(
             application: state,
             commit: receipt,
           });
-          if (receipt.kind !== "failed") emit({ ...base, event: "fulfilled", logical_request_id: requestId, result_id: resultId });
+          if (receipt.kind !== "failed")
+            emit({ ...base, event: "fulfilled", logical_request_id: requestId, result_id: resultId });
           return receipt;
         },
       };
@@ -354,7 +418,7 @@ export function workRuntime(
     };
 
     // 1. Resolve the logical request.
-    const db = store();
+    const db = openStore();
     if (db === null && policy.mode === "enforce") {
       emit({ ...base, event: "held", logical_request_id: "", cause: "unknown", scope: "claim" });
       return finish({
@@ -369,45 +433,111 @@ export function workRuntime(
       });
     }
     const enqueued = guarded(
-      (store) => store.enqueue({ fingerprint, role: context.role, project: context.project, ledgerScope: meta.ledgerScope, lineage: meta.lineage ?? `${context.role}\0${meta.ledgerScope}` }, at),
+      (w) =>
+        w.enqueue(
+          {
+            fingerprint,
+            role: context.role,
+            project: context.project,
+            ledgerScope: meta.ledgerScope,
+            lineage: meta.lineage ?? `${context.role}\0${meta.ledgerScope}`,
+          },
+          at,
+        ),
       null,
     );
     requestId = enqueued?.request.logical_request_id ?? newId();
     const firstEnqueued = new Date(enqueued?.request.first_enqueued_at ?? at).toISOString();
-    emit({ ...base, event: enqueued?.created === false ? "triggered" : "enqueued", logical_request_id: requestId, first_enqueued_at: firstEnqueued });
+    emit({
+      ...base,
+      event: enqueued?.created === false ? "triggered" : "enqueued",
+      logical_request_id: requestId,
+      first_enqueued_at: firstEnqueued,
+    });
     const link: AttemptLink = { logicalRequestId: requestId, invocationId };
 
-    const deferred = (cause: FailureCause | "coalesced", scope: "binding" | "request" | "claim", next: number | null, failure: string | null, dependency: string | null = null): Judgment => {
+    const deferred = (
+      cause: FailureCause | "coalesced",
+      scope: "binding" | "request" | "claim",
+      next: number | null,
+      failure: string | null,
+      dependency: string | null = null,
+    ): Judgment => {
       if (cause !== "coalesced")
-        guarded((store) => store.defer(requestId, "deferred", cause, failure, next, dependency, now()), undefined);
-      emit({ ...base, event: cause === "coalesced" ? "coalesced" : "held", logical_request_id: requestId, cause, scope, next_retry_at: iso(next), first_enqueued_at: firstEnqueued });
-      return finish({ kind: "deferred", logical_request_id: requestId, cause, scope, next_retry_at: iso(next), dependency, original_failure: failure, first_enqueued_at: firstEnqueued });
+        guarded((w) => w.defer(requestId, "deferred", cause, failure, next, dependency, now()), undefined);
+      emit({
+        ...base,
+        event: cause === "coalesced" ? "coalesced" : "held",
+        logical_request_id: requestId,
+        cause,
+        scope,
+        next_retry_at: iso(next),
+        first_enqueued_at: firstEnqueued,
+      });
+      return finish({
+        kind: "deferred",
+        logical_request_id: requestId,
+        cause,
+        scope,
+        next_retry_at: iso(next),
+        dependency,
+        original_failure: failure,
+        first_enqueued_at: firstEnqueued,
+      });
     };
 
     const fromSent = (sent: SentJudge): Judgment => {
       const callIds = sent.attempts.map((attempt) => attempt.call_id);
-      for (const attempt of sent.attempts)
-        emit({ ...base, event: "attempt", logical_request_id: requestId, call_id: attempt.call_id, binding: attempt.binding, ...(attempt.cause === null ? {} : { cause: attempt.cause }) });
-      if (sent.declared !== null) {
-        if (sent.declared.source === "role")
-          guarded((store) => {
-            const next = openRequestHold(store, requestKey, "missing-evidence", sent.declared!.why, now());
-            store.defer(requestId, "deferred", "missing-evidence", sent.declared!.why, next, "evidence-change", now());
+      for (const attempt of sent.attempts) {
+        const row: Omit<WorkEvent, "v" | "at"> = {
+          ...base,
+          event: "attempt",
+          logical_request_id: requestId,
+          call_id: attempt.call_id,
+          binding: attempt.binding,
+        };
+        if (attempt.cause !== null) row.cause = attempt.cause;
+        emit(row);
+      }
+      const declared = sent.declared;
+      if (declared !== null) {
+        if (declared.source === "role")
+          guarded((w) => {
+            const next = openRequestHold(w, requestKey, "missing-evidence", declared.why, now());
+            w.defer(requestId, "deferred", "missing-evidence", declared.why, next, "evidence-change", now());
           }, undefined);
         emit({ ...base, event: "unavailable", logical_request_id: requestId });
-        return finish({ kind: "unavailable", logical_request_id: requestId, why: sent.declared.why, source: sent.declared.source, call_ids: callIds });
+        return finish({
+          kind: "unavailable",
+          logical_request_id: requestId,
+          why: declared.why,
+          source: declared.source,
+          call_ids: callIds,
+        });
       }
-      if (sent.reply !== null) {
-        if (!migrated) guarded((store) => store.markReturned(requestId), undefined);
-        return finish({ kind: "candidate", logical_request_id: requestId, call_ids: callIds, reply: sent.reply });
+      const reply = jsonObject(sent.reply);
+      if (reply !== null) {
+        if (!migrated) guarded((w) => w.markReturned(requestId), undefined);
+        return finish({ kind: "candidate", logical_request_id: requestId, call_ids: callIds, reply });
       }
       const cause = sent.cause ?? "unknown";
       const failure = sent.failure ?? "no eligible binding";
-      const next = guarded((store) => (bindingCause(cause) ? null : openRequestHold(store, requestKey, cause, failure, now())), null);
-      guarded((store) => store.defer(requestId, "deferred", cause, failure, next, null, now()), undefined);
-      if (fence !== null) guarded((store) => store.release(fingerprint, fence!), false);
+      const next = guarded(
+        (w) => (bindingCause(cause) ? null : openRequestHold(w, requestKey, cause, failure, now())),
+        null,
+      );
+      guarded((w) => w.defer(requestId, "deferred", cause, failure, next, null, now()), undefined);
+      const held = fence;
+      if (held !== null) guarded((w) => w.release(fingerprint, held), false);
       emit({ ...base, event: "failed", logical_request_id: requestId, cause, next_retry_at: iso(next) });
-      return finish({ kind: "failed", logical_request_id: requestId, cause, failure, call_ids: callIds, ambiguous: cause === "timeout" });
+      return finish({
+        kind: "failed",
+        logical_request_id: requestId,
+        cause,
+        failure,
+        call_ids: callIds,
+        ambiguous: cause === "timeout",
+      });
     };
 
     // 2. Legacy and shadow: the #330 path dispatches.
@@ -415,43 +545,96 @@ export function workRuntime(
       if (policy.mode === "shadow" && db !== null) emitShadow(db, base, requestId, requestKey, at);
       const outcome = legacy(prompt, context, link);
       if ("suppressed" in outcome) {
-        guarded((store) => store.defer(requestId, "deferred", "unknown", outcome.suppressed, null, "legacy-breaker", now()), undefined);
-        emit({ ...base, event: "held", logical_request_id: requestId, cause: "unknown", scope: "request", first_enqueued_at: firstEnqueued });
-        return finish({ kind: "deferred", logical_request_id: requestId, cause: "unknown", scope: "request", next_retry_at: null, dependency: "legacy-breaker", original_failure: outcome.suppressed, first_enqueued_at: firstEnqueued });
+        guarded(
+          (w) => w.defer(requestId, "deferred", "unknown", outcome.suppressed, null, "legacy-breaker", now()),
+          undefined,
+        );
+        emit({
+          ...base,
+          event: "held",
+          logical_request_id: requestId,
+          cause: "unknown",
+          scope: "request",
+          first_enqueued_at: firstEnqueued,
+        });
+        return finish({
+          kind: "deferred",
+          logical_request_id: requestId,
+          cause: "unknown",
+          scope: "request",
+          next_retry_at: null,
+          dependency: "legacy-breaker",
+          original_failure: outcome.suppressed,
+          first_enqueued_at: firstEnqueued,
+        });
       }
-      guarded((store) => recordHolds(store, outcome.sent, requestKey, now()), undefined);
+      guarded((w) => recordHolds(w, outcome.sent, requestKey, now()), undefined);
       return fromSent(outcome.sent);
     }
 
     // 3. Enforce. The store is open: ownership-critical steps below throw rather than fall through.
-    const work = db!;
-    const request = enqueued!.request;
+    if (db === null || enqueued === null) throw new Error("work store unavailable in enforce");
+    const work = db;
+    const request = enqueued.request;
     // An accepted result whose application has not been confirmed is applied again, not re-judged.
     if (migrated && request.result_id !== null) {
       const prior = work.result(request.result_id);
       if (prior !== null && prior.revoked === 0 && prior.rollback_generation === work.generation(meta.ledgerScope)) {
         emit({ ...base, event: "reused", logical_request_id: requestId, result_id: prior.result_id });
         resultId = prior.result_id;
-        return finish({ kind: "reused", logical_request_id: requestId, source_result_id: prior.result_id, reply: JSON.parse(prior.reply) as Record<string, unknown> });
+        return finish({
+          kind: "reused",
+          logical_request_id: requestId,
+          source_result_id: prior.result_id,
+          reply: storedReply(prior.reply),
+        });
       }
     }
     if (migrated && policy.reuseRoles.has(context.role)) {
       const cached = work.reusable(fingerprint, meta.gateVersion, meta.ledgerScope, independence);
       if (cached !== null) {
         emit({ ...base, event: "reused", logical_request_id: requestId, result_id: cached.result_id });
-        return finish({ kind: "reused", logical_request_id: requestId, source_result_id: cached.result_id, reply: JSON.parse(cached.reply) as Record<string, unknown> });
+        return finish({
+          kind: "reused",
+          logical_request_id: requestId,
+          source_result_id: cached.result_id,
+          reply: storedReply(cached.reply),
+        });
       }
     }
     // Request hold, including one imported from the #330 breaker for the same role and prompt.
     let hold = work.hold(requestKey);
     if (hold === null && policy.requestHoldHours > 0) {
-      const legacyOpen = openFailure({ ...config, judgeBreakerHours: policy.requestHoldHours }, breakerKey(context.role, prompt), at);
+      const legacyOpen = openFailure(
+        { ...config, judgeBreakerHours: policy.requestHoldHours },
+        breakerKey(context.role, prompt),
+        at,
+      );
       if (legacyOpen !== null)
-        hold = work.openHold(requestKey, "request", "unknown", `${legacyOpen.reason ?? "unknown"} (imported from judge-breaker at ${legacyOpen.at})`, Date.parse(legacyOpen.at) + policy.requestHoldHours * 3_600_000, null, null, at);
+        hold = work.openHold(
+          requestKey,
+          "request",
+          "unknown",
+          `${legacyOpen.reason ?? "unknown"} (imported from judge-breaker at ${legacyOpen.at})`,
+          Date.parse(legacyOpen.at) + policy.requestHoldHours * 3_600_000,
+          null,
+          null,
+          at,
+        );
     }
-    if (hold !== null && policy.requestHoldHours > 0 && work.takeProbe(requestKey, owner.id, at + chainMs, at) === null) {
+    if (
+      hold !== null &&
+      policy.requestHoldHours > 0 &&
+      work.takeProbe(requestKey, owner.id, at + chainMs, at) === null
+    ) {
       work.noteSuppressed(requestKey, at);
-      return deferred(hold.cause, "request", hold.next_retry_at ?? hold.probe_deadline, hold.original_failure, hold.dependency);
+      return deferred(
+        hold.cause,
+        "request",
+        hold.next_retry_at ?? hold.probe_deadline,
+        hold.original_failure,
+        hold.dependency,
+      );
     }
     const { eligible, earliest, cause, failure } = eligibleBindings(work, at);
     if (eligible.size === 0) return deferred(cause ?? "unknown", "binding", earliest, failure);
@@ -460,7 +643,14 @@ export function workRuntime(
       if (claimed.kind === "held") return deferred("coalesced", "claim", claimed.claim.deadline, null);
       fence = claimed.fence;
       if (claimed.recovered !== null && claimed.recovered.dispatched === 1)
-        emit({ ...base, event: "held", logical_request_id: requestId, cause: "timeout", scope: "claim", first_enqueued_at: firstEnqueued });
+        emit({
+          ...base,
+          event: "held",
+          logical_request_id: requestId,
+          cause: "timeout",
+          scope: "claim",
+          first_enqueued_at: firstEnqueued,
+        });
       work.markDispatched(fingerprint, fence, requestId, at);
     } else {
       work.markDispatchedUnclaimed(requestId, at);
@@ -472,7 +662,13 @@ export function workRuntime(
   }
 
   /** Shadow: what `enforce` would do, computed without probes, claims or suppression counts. */
-  function emitShadow(db: WorkStore, base: Pick<WorkEvent, "invocation_id" | "fingerprint" | "role" | "project">, requestId: string, requestKey: string, at: number): void {
+  function emitShadow(
+    db: WorkStore,
+    base: Pick<WorkEvent, "invocation_id" | "fingerprint" | "role" | "project">,
+    requestId: string,
+    requestKey: string,
+    at: number,
+  ): void {
     try {
       let would: "dispatch" | "deferred" | "reused" = "dispatch";
       let cause: string | undefined;
@@ -483,14 +679,21 @@ export function workRuntime(
       } else {
         const held = bindings.filter((binding) => {
           const row = db.hold(bindingKey(binding));
-          return row !== null && (row.next_retry_at ?? Number.POSITIVE_INFINITY) > at && row.config_revision === configRevision(binding);
+          return (
+            row !== null &&
+            (row.next_retry_at ?? Number.POSITIVE_INFINITY) > at &&
+            row.config_revision === configRevision(binding)
+          );
         });
         if (held.length === bindings.length) {
           would = "deferred";
-          cause = `binding:${db.hold(bindingKey(held[0]!))?.cause ?? "unknown"}`;
+          const [first] = held;
+          cause = `binding:${(first === undefined ? null : db.hold(bindingKey(first)))?.cause ?? "unknown"}`;
         }
       }
-      emit({ ...base, event: "shadow", logical_request_id: requestId, shadow: { would, ...(cause === undefined ? {} : { cause }) } });
+      const shadow: NonNullable<WorkEvent["shadow"]> = { would };
+      if (cause !== undefined) shadow.cause = cause;
+      emit({ ...base, event: "shadow", logical_request_id: requestId, shadow });
     } catch {
       return;
     }
@@ -503,7 +706,7 @@ export function workRuntime(
     revoke(ledgerScope) {
       guarded((db) => db.bumpGeneration(ledgerScope), 0);
     },
-    store,
+    store: openStore,
   };
 }
 

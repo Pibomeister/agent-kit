@@ -693,12 +693,17 @@ export function sendJudge(
   for (const [key, value] of Object.entries(parent)) {
     if (!NESTED_SESSION_VARS.includes(key) && !TRACE_CONTEXT_VARS.includes(key)) env[key] = value;
   }
-  const traceId = context.traceId ?? randomBytes(16).toString("hex");
+
+  const traceId = context.traceId ?? randomBytes(16).toString("hex");
   const attempts: AttemptRecord[] = [];
   let attempt = 0;
   let lastFailure = "unknown: no attempt ran";
   let lastCause: FailureCause | null = null;
-  const done = (reply: ReturnType<JudgeFn>, failure: string | null, declared: SentJudge["declared"] = null): SentJudge => ({
+  const done = (
+    reply: ReturnType<JudgeFn>,
+    failure: string | null,
+    declared: SentJudge["declared"] = null,
+  ): SentJudge => ({
     reply,
     failure,
     cause: failure === null ? null : lastCause,
@@ -763,7 +768,15 @@ export function sendJudge(
         sendOptions.link,
         cause,
       );
-      attempts.push({ call_id: callId, index, binding: descriptor, outcome, cause, text: text.trim(), timed_out: result.timedOut });
+      attempts.push({
+        call_id: callId,
+        index,
+        binding: descriptor,
+        outcome,
+        cause,
+        text: text.trim(),
+        timed_out: result.timedOut,
+      });
       if (outcome === "unavailable")
         return done(null, null, { why: declaredUnavailable(parsed) ?? "unavailable", source: "role" });
       if (outcome === "ok") return done(parsed, null);

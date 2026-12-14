@@ -11,6 +11,7 @@
  * adds a binding, never selects one and never changes which command runs.
  */
 import { createHash } from "node:crypto";
+import Ajv from "ajv";
 import type { LearnConfig } from "./config.ts";
 import type { BillingRoute, BindingDescriptor } from "./work.ts";
 
@@ -30,31 +31,51 @@ const NONE: BindingDeclaration = {
   capability_version: null,
 };
 
-function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" && value.length <= 200 ? value.trim() : null;
+interface DeclaredEntry {
+  binding_id?: string;
+  account_scope?: string;
+  route?: "subscription" | "metered";
+  config_revision?: string;
+  capability_version?: string;
 }
 
-function declaration(value: unknown): BindingDeclaration {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return NONE;
-  const entry = value as Record<string, unknown>;
-  const route = entry.route === "subscription" || entry.route === "metered" ? entry.route : "unknown";
+const field = { type: "string", minLength: 1, maxLength: 200 } as const;
+const entrySchema = {
+  type: "object",
+  properties: {
+    binding_id: field,
+    account_scope: field,
+    route: { enum: ["subscription", "metered"] },
+    config_revision: field,
+    capability_version: field,
+  },
+} as const;
+const ajv = new Ajv({ strict: false });
+const isEntry = ajv.compile<DeclaredEntry>(entrySchema);
+const isList = ajv.compile<unknown[]>({ type: "array" });
+
+/** One schema-checked entry. */
+function declaration(value: DeclaredEntry): BindingDeclaration {
   return {
-    binding_id: text(entry.binding_id),
-    account_scope: text(entry.account_scope),
-    declared_route: route,
-    config_revision: text(entry.config_revision),
-    capability_version: text(entry.capability_version),
+    binding_id: value.binding_id ?? null,
+    account_scope: value.account_scope ?? null,
+    declared_route: value.route ?? "unknown",
+    config_revision: value.config_revision ?? null,
+    capability_version: value.capability_version ?? null,
   };
 }
 
 export function bindingDeclarations(raw: string | undefined): BindingDeclaration[] {
   if (raw === undefined || raw.trim() === "") return [];
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(declaration) : [declaration(parsed)];
+    parsed = JSON.parse(raw);
   } catch {
     return [];
   }
+  // An entry that does not match the schema declares nothing.
+  const entries = isList(parsed) ? parsed : [parsed];
+  return entries.map((entry) => (isEntry(entry) ? declaration(entry) : NONE));
 }
 
 export function commandSha(command: readonly string[]): string {

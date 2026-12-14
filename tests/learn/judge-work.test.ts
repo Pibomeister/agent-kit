@@ -5,6 +5,7 @@
  * behavior is absent.
  */
 import { describe, expect, test } from "bun:test";
+import Ajv from "ajv";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { applyId, WORK_EVENTS_FILE, workRuntime, type RuntimeDeps } from "../../
 import type { AttemptRecord, JudgeCallContext, SendFn, SentJudge } from "../../src/learn/core/judge.ts";
 import { Ledger } from "../../src/learn/core/ledger.ts";
 import { WorkStore, type Owner } from "../../src/learn/core/work-store.ts";
-import { type FailureCause, type WorkEvent, workFingerprint } from "../../src/learn/core/work.ts";
+import { type FailureCause, type JsonObject, type WorkEvent, workFingerprint } from "../../src/learn/core/work.ts";
 import { scratch } from "./helpers.ts";
 
 const CONTEXT: JudgeCallContext = { loop: "memory", role: "reflector", project: "shop", runId: null };
@@ -27,20 +28,18 @@ function config(env: Record<string, string> = {}): LearnConfig {
 }
 
 /** A scripted judge: each call pops the next scripted outcome (the last one repeats) and counts itself. */
-function scripted(cfg: LearnConfig, outcomes: Array<Record<string, unknown> | FailureCause | "role-unavailable">) {
+function scripted(cfg: LearnConfig, outcomes: Array<JsonObject | FailureCause | "role-unavailable">) {
   const calls: Array<{ prompt: string; eligible: number[] }> = [];
   let n = 0;
   const send: SendFn = (prompt, _context, options) => {
     const eligible = [0, 1, 2].filter((index) =>
-      options?.eligible === undefined
-        ? index === 0
-        : options.eligible(index, bindingDescriptor(["x"], index, [])),
+      options?.eligible === undefined ? index === 0 : options.eligible(index, bindingDescriptor(["x"], index, [])),
     );
     calls.push({ prompt, eligible });
-    const outcome = outcomes[Math.min(n, outcomes.length - 1)]!;
+    const outcome = item(outcomes, Math.min(n, outcomes.length - 1));
     n += 1;
     const index = eligible[0] ?? 0;
-    const command = [cfg.judgeCommand, ...cfg.judgeFallbackCommands][index]!;
+    const command = item([cfg.judgeCommand, ...cfg.judgeFallbackCommands], index);
     const binding = bindingDescriptor(command, index, cfg.judgeBindings);
     const attempt = (cause: FailureCause | null): AttemptRecord => ({
       call_id: `call-${n}`,
@@ -51,7 +50,7 @@ function scripted(cfg: LearnConfig, outcomes: Array<Record<string, unknown> | Fa
       text: cause ?? "",
       timed_out: cause === "timeout",
     });
-    if (typeof outcome === "object")
+    if (isReply(outcome))
       return { reply: outcome, failure: null, cause: null, attempts: [attempt(null)], declared: null };
     if (outcome === "role-unavailable")
       return {
@@ -61,7 +60,13 @@ function scripted(cfg: LearnConfig, outcomes: Array<Record<string, unknown> | Fa
         attempts: [{ ...attempt(null), outcome: "unavailable" }],
         declared: { why: "no observation shown", source: "role" },
       };
-    return { reply: null, failure: `${outcome}: scripted`, cause: outcome, attempts: [attempt(outcome)], declared: null } satisfies SentJudge;
+    return {
+      reply: null,
+      failure: `${outcome}: scripted`,
+      cause: outcome,
+      attempts: [attempt(outcome)],
+      declared: null,
+    } satisfies SentJudge;
   };
   return { send, calls };
 }
@@ -72,7 +77,9 @@ function clock(start = T0) {
 }
 
 function deps(time: ReturnType<typeof clock>, owner?: Owner): RuntimeDeps {
-  return { now: time.now, random: () => 0.5, ...(owner === undefined ? {} : { owner }) };
+  const out: RuntimeDeps = { now: time.now, random: () => 0.5 };
+  if (owner !== undefined) out.owner = owner;
+  return out;
 }
 
 function events(cfg: LearnConfig): WorkEvent[] {
@@ -81,7 +88,27 @@ function events(cfg: LearnConfig): WorkEvent[] {
   return readFileSync(path, "utf8")
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as WorkEvent);
+    .flatMap((line) => {
+      const parsed: unknown = JSON.parse(line);
+      return isEvent(parsed) ? [parsed] : [];
+    });
+}
+
+const ajv = new Ajv({ strict: false });
+const isReply = ajv.compile<JsonObject>({ type: "object" });
+const isEvent = ajv.compile<WorkEvent>({ type: "object", required: ["v", "event"] });
+
+/** The element at `index`, or a thrown error naming the missing index. */
+function item<T>(list: readonly T[], index = 0): T {
+  const found = list[index];
+  if (found === undefined) throw new Error(`no element at ${index}`);
+  return found;
+}
+
+function storeOf(runtime: { store(): WorkStore | null }): WorkStore {
+  const store = runtime.store();
+  if (store === null) throw new Error("no work store");
+  return store;
 }
 
 function ledger(): Ledger {
@@ -105,12 +132,12 @@ describe("logical work identity", () => {
     expect(ids.size).toBe(1);
     // One dispatch; the request hold suppresses the other 99 until its retry time (30 min base, then one probe).
     expect(calls.length).toBeLessThan(10);
-    const store = runtime.store()!;
-    const [request] = store.pending();
-    expect(request!.first_enqueued_at).toBe(T0);
-    expect(request!.triggers).toBe(100);
-    expect(request!.attempts).toBe(calls.length);
-    expect(request!.original_failure).toBe("unknown: scripted");
+    const store = storeOf(runtime);
+    const request = item(store.pending());
+    expect(request.first_enqueued_at).toBe(T0);
+    expect(request.triggers).toBe(100);
+    expect(request.attempts).toBe(calls.length);
+    expect(request.original_failure).toBe("unknown: scripted");
   });
 
   test("control: in legacy policy without the #330 breaker every trigger dispatches", () => {
@@ -133,12 +160,12 @@ describe("logical work identity", () => {
     time.advance(60_000);
     const second = runtime.begin("evidence v2", CONTEXT, META("scope-a"));
     expect(calls.length).toBe(2);
-    const store = runtime.store()!;
+    const store = storeOf(runtime);
     const open = store.pending();
     expect(open).toHaveLength(1);
-    expect(open[0]!.logical_request_id).toBe(second.execution.logical_request_id);
-    expect(open[0]!.first_enqueued_at).toBe(T0);
-    expect(open[0]!.predecessor_id).not.toBeNull();
+    expect(item(open).logical_request_id).toBe(second.execution.logical_request_id);
+    expect(item(open).first_enqueued_at).toBe(T0);
+    expect(item(open).predecessor_id).not.toBeNull();
   });
 });
 
@@ -151,9 +178,9 @@ describe("acceptance and application", () => {
     const judgment = runtime.begin("prompt", CONTEXT, META("scope-a"));
     expect(judgment.execution.kind).toBe("candidate");
     judgment.reject("memory missing", "invalid-output");
-    const store = runtime.store()!;
+    const store = storeOf(runtime);
     expect(store.db.query("SELECT COUNT(*) AS n FROM results").get()).toEqual({ n: 0 });
-    expect(store.pending()[0]!.cause).toBe("invalid-output");
+    expect(item(store.pending()).cause).toBe("invalid-output");
     // The rejection holds this request only: no binding hold opens.
     expect(store.holds().map((hold) => hold.scope)).toEqual(["request"]);
     time.advance(60_000);
@@ -170,7 +197,7 @@ describe("acceptance and application", () => {
     expect(judgment.reply).toBeNull();
     expect(judgment.accept("noop")).toBeNull();
     expect(judgment.apply(ledger(), "x").kind).toBe("failed");
-    expect(runtime.store()!.pending()[0]!.cause).toBe("missing-evidence");
+    expect(item(storeOf(runtime).pending()).cause).toBe("missing-evidence");
   });
 
   test("a valid no-op with screening bookkeeping commits a receipt and fulfils the request", () => {
@@ -183,7 +210,7 @@ describe("acceptance and application", () => {
     writeFileSync(book.path("state.json"), '{"screened":[1,2]}\n');
     const receipt = judgment.apply(book, "backfill: screened 2");
     expect(receipt.kind).toBe("committed");
-    expect(runtime.store()!.pending()).toHaveLength(0);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
   });
 
   test("a no-op with nothing to write is a verified no_change, and still fulfils", () => {
@@ -194,7 +221,7 @@ describe("acceptance and application", () => {
     const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
     judgment.accept("noop");
     expect(judgment.apply(book, "nothing").kind).toBe("no_change");
-    expect(runtime.store()!.pending()).toHaveLength(0);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
   });
 
   test("a staging failure is never no-op, and the accepted result is applied later without a new judgment", () => {
@@ -208,14 +235,14 @@ describe("acceptance and application", () => {
     writeFileSync(join(book.dir, ".git", "index.lock"), "");
     const failed = judgment.apply(book, "reflect");
     expect(failed.kind).toBe("failed");
-    expect(runtime.store()!.pending()).toHaveLength(1);
+    expect(storeOf(runtime).pending()).toHaveLength(1);
 
     rmIndexLock(book);
     const retry = runtime.begin("prompt", CONTEXT, META(book.dir));
     expect(retry.execution.kind).toBe("reused");
     expect(calls.length).toBe(1);
     expect(retry.apply(book, "reflect").kind).toBe("committed");
-    expect(runtime.store()!.pending()).toHaveLength(0);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
   });
 
   test("a crash after the commit and before the receipt reconciles from the trailer, with no second commit", () => {
@@ -224,7 +251,8 @@ describe("acceptance and application", () => {
     const runtime = workRuntime(cfg, send, undefined, deps(clock()));
     const book = ledger();
     const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
-    const resultId = judgment.accept("change")!;
+    const resultId = judgment.accept("change");
+    if (resultId === null) throw new Error("not accepted");
     writeFileSync(book.path("memory.md"), "new\n");
     // The commit lands, then the process dies before recording the receipt.
     const landed = book.commitReceipt("reflect", applyId(resultId, book.dir));
@@ -246,7 +274,7 @@ describe("failure policy", () => {
     time.advance(60_000);
     const other = runtime.begin("prompt two", CONTEXT, META("a2"));
     expect(other.execution.kind).toBe("candidate");
-    expect(calls[1]!.eligible).toEqual([1]);
+    expect(item(calls, 1).eligible).toEqual([1]);
   });
 
   test("control: without a fallback the held binding defers a different prompt instead of dispatching", () => {
@@ -266,7 +294,18 @@ describe("failure policy", () => {
     const time = clock();
     const { send } = scripted(first, ["auth"]);
     workRuntime(first, send, undefined, deps(time)).begin("prompt", CONTEXT, META("a"));
-    const changed = { ...first, judgeBindings: [{ binding_id: "seat", account_scope: null, declared_route: "subscription" as const, config_revision: "r2", capability_version: null }] };
+    const changed = {
+      ...first,
+      judgeBindings: [
+        {
+          binding_id: "seat",
+          account_scope: null,
+          declared_route: "subscription" as const,
+          config_revision: "r2",
+          capability_version: null,
+        },
+      ],
+    };
     // A new declared revision on the same command keys a fresh binding scope or clears the old one.
     const recovered = scripted(changed, [{ memory: "ok" }]);
     time.advance(60_000);
@@ -281,9 +320,9 @@ describe("failure policy", () => {
     workRuntime(cfg, send, undefined, deps(time)).begin("prompt", CONTEXT, META("a"));
     time.advance(2 * 3_600_000);
     const store = WorkStore.open(cfg.runtimeDir);
-    const [hold] = store.holds();
-    const a = store.takeProbe(hold!.scope_key, "owner-a", time.now() + 600_000, time.now());
-    const b = store.takeProbe(hold!.scope_key, "owner-b", time.now() + 600_000, time.now());
+    const hold = item(store.holds());
+    const a = store.takeProbe(hold.scope_key, "owner-a", time.now() + 600_000, time.now());
+    const b = store.takeProbe(hold.scope_key, "owner-b", time.now() + 600_000, time.now());
     expect(a).not.toBeNull();
     expect(b).toBeNull();
   });
@@ -294,15 +333,15 @@ describe("failure policy", () => {
     const { send } = scripted(cfg, ["quota"]);
     const runtime = workRuntime(cfg, send, undefined, deps(time));
     runtime.begin("prompt", CONTEXT, META("a"));
-    const [before] = runtime.store()!.holds();
+    const before = item(storeOf(runtime).holds());
     for (let i = 0; i < 5; i += 1) {
       time.advance(60_000);
       runtime.begin(`prompt ${i}`, CONTEXT, META(`s${i}`));
     }
-    const [after] = runtime.store()!.holds();
-    expect(after!.failed_at).toBe(before!.failed_at);
-    expect(after!.next_retry_at).toBe(before!.next_retry_at);
-    expect(after!.suppressed).toBe(5);
+    const after = item(storeOf(runtime).holds());
+    expect(after.failed_at).toBe(before.failed_at);
+    expect(after.next_retry_at).toBe(before.next_retry_at);
+    expect(after.suppressed).toBe(5);
   });
 
   test("a schema rejection never opens a binding (provider outage) hold", () => {
@@ -310,7 +349,11 @@ describe("failure policy", () => {
     const { send } = scripted(cfg, [{ wrong: 1 }]);
     const runtime = workRuntime(cfg, send, undefined, deps(clock()));
     runtime.begin("prompt", CONTEXT, META("a")).reject("schema", "invalid-output");
-    expect(runtime.store()!.holds().every((hold) => hold.scope === "request")).toBe(true);
+    expect(
+      storeOf(runtime)
+        .holds()
+        .every((hold) => hold.scope === "request"),
+    ).toBe(true);
   });
 
   test("enforce imports an open #330 breaker failure for the same role and prompt", () => {
@@ -342,10 +385,16 @@ describe("coalescing and fencing", () => {
     const time = clock();
     const { send, calls } = scripted(cfg, [{ memory: "ok" }]);
     const runtime = workRuntime(cfg, send, undefined, deps(time));
-    const store = runtime.store()!;
+    const store = storeOf(runtime);
     const first = runtime.begin("prompt", CONTEXT, META("a"));
     // Another owner holds the claim for this fingerprint (taken while the first had not finished).
-    const fp = workFingerprint({ ledgerScope: "a", role: "reflector", prompt: "prompt", gateVersion: "reflector@1", independence: "shared" });
+    const fp = workFingerprint({
+      ledgerScope: "a",
+      role: "reflector",
+      prompt: "prompt",
+      gateVersion: "reflector@1",
+      independence: "shared",
+    });
     store.claim(fp, first.execution.logical_request_id, live, time.now() + 3_600_000, time.now() + 3_600_000 * 2);
     const follower = runtime.begin("prompt", CONTEXT, META("a"));
     expect(follower.execution).toMatchObject({ kind: "deferred", cause: "coalesced", scope: "claim" });
@@ -373,7 +422,18 @@ describe("coalescing and fencing", () => {
     expect(second).toMatchObject({ kind: "owner", fence: 2 });
     expect(second.kind === "owner" && second.recovered?.dispatched).toBe(1);
     const late = store.accept(
-      { logical_request_id: "req", fingerprint: "fp", role: "reflector", ledger_scope: "a", gate_version: "g", independence: "shared", decision: "change", reply: "{}", fence: 1, call_ids: "[]" },
+      {
+        logical_request_id: "req",
+        fingerprint: "fp",
+        role: "reflector",
+        ledger_scope: "a",
+        gate_version: "g",
+        independence: "shared",
+        decision: "change",
+        reply: "{}",
+        fence: 1,
+        call_ids: "[]",
+      },
       T0 + 2_000,
     );
     expect(late).toBeNull();
@@ -381,19 +441,19 @@ describe("coalescing and fencing", () => {
   });
 });
 
-describe("accepted-result reuse", () => {
-  function fulfilled(env: Record<string, string> = { AK_LEARN_JUDGE_REUSE: "reflector" }) {
-    const cfg = config(env);
-    const time = clock();
-    const { send, calls } = scripted(cfg, [{ memory: "ok" }]);
-    const runtime = workRuntime(cfg, send, undefined, deps(time));
-    const book = ledger();
-    const first = runtime.begin("prompt", CONTEXT, META(book.dir));
-    first.accept("noop");
-    first.apply(book, "noop");
-    return { runtime, calls, book, time };
-  }
+function fulfilled(env: Record<string, string> = { AK_LEARN_JUDGE_REUSE: "reflector" }) {
+  const cfg = config(env);
+  const time = clock();
+  const { send, calls } = scripted(cfg, [{ memory: "ok" }]);
+  const runtime = workRuntime(cfg, send, undefined, deps(time));
+  const book = ledger();
+  const first = runtime.begin("prompt", CONTEXT, META(book.dir));
+  first.accept("noop");
+  first.apply(book, "noop");
+  return { runtime, calls, book, time };
+}
 
+describe("accepted-result reuse", () => {
   test("exact eligible inputs reuse the accepted result without a process and without usage", () => {
     const { runtime, calls, book } = fulfilled();
     const again = runtime.begin("prompt", CONTEXT, META(book.dir));
@@ -410,7 +470,9 @@ describe("accepted-result reuse", () => {
   test("changed evidence, gate version or ledger scope misses", () => {
     const { runtime, book } = fulfilled();
     expect(runtime.begin("prompt changed", CONTEXT, META(book.dir)).execution.kind).toBe("candidate");
-    expect(runtime.begin("prompt", CONTEXT, { ledgerScope: book.dir, gateVersion: "reflector@2" }).execution.kind).toBe("candidate");
+    expect(runtime.begin("prompt", CONTEXT, { ledgerScope: book.dir, gateVersion: "reflector@2" }).execution.kind).toBe(
+      "candidate",
+    );
     expect(runtime.begin("prompt", CONTEXT, META("elsewhere")).execution.kind).toBe("candidate");
   });
 
@@ -440,7 +502,7 @@ describe("accepted-result reuse", () => {
     expect(runtime.judgeFn("prompt", CONTEXT)).toEqual({ memory: "ok" });
     expect(runtime.judgeFn("prompt", CONTEXT)).toEqual({ memory: "ok" });
     expect(calls).toHaveLength(2);
-    expect(runtime.store()!.pending()).toHaveLength(0);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
   });
 });
 

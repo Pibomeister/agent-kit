@@ -23,6 +23,12 @@ import { createHash, randomUUID } from "node:crypto";
 
 export const WORK_CONTRACT_VERSION = 1;
 
+/** A JSON value as a judge reply or host envelope carries it, after parsing. */
+export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
+export interface JsonObject {
+  [key: string]: JsonValue;
+}
+
 /** Version of the fingerprint recipe; a change makes every old fingerprint a different key. */
 export const FINGERPRINT_VERSION = 1;
 
@@ -170,14 +176,14 @@ export type JudgeExecution =
       logical_request_id: string;
       /** The process attempts this execution dispatched, oldest first. */
       call_ids: string[];
-      reply: Record<string, unknown>;
+      reply: JsonObject;
     }
   | {
       kind: "reused";
       logical_request_id: string;
       /** The accepted result being reused, with its original provenance. */
       source_result_id: string;
-      reply: Record<string, unknown>;
+      reply: JsonObject;
     }
   | {
       kind: "deferred";
@@ -210,7 +216,7 @@ export type JudgeExecution =
     };
 
 /** The compatibility view of an execution: what a legacy `JudgeFn` returns for it. */
-export function legacyReply(execution: JudgeExecution): Record<string, unknown> | null {
+export function legacyReply(execution: JudgeExecution): JsonObject | null {
   if (execution.kind === "candidate" || execution.kind === "reused") return execution.reply;
   if (execution.kind === "unavailable" && execution.source === "policy") return { unavailable: execution.why };
   return null;
