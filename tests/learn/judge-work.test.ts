@@ -606,3 +606,32 @@ describe("compatibility and shadow", () => {
 function rmIndexLock(book: Ledger): void {
   rmSync(join(book.dir, ".git", "index.lock"), { force: true });
 }
+
+describe("canary rollback (AK-EFF-10)", () => {
+  test("enforce, legacy, enforce on one runtime: legacy ignores enforce holds and re-enabling resumes from the store", () => {
+    const dir = join(scratch("ak-work-"), "config");
+    const at = (policy: string) =>
+      loadConfig({ CLAUDE_CONFIG_DIR: dir, AK_LEARN_JUDGE_POLICY: policy, AK_LEARN_JUDGE_BREAKER_HOURS: "0" });
+    const time = clock();
+    const enforce = at("enforce");
+    const legacy = at("legacy");
+    const failing = scripted(enforce, ["auth"]);
+    workRuntime(enforce, failing.send, undefined, deps(time)).begin("p1", CONTEXT, META("a"));
+    time.advance(60_000);
+    // Re-enabling before any healthy call: the binding hold opened earlier is read back and still holds.
+    const idle = scripted(enforce, [{ memory: "ok" }]);
+    const held = workRuntime(enforce, idle.send, undefined, deps(time)).begin("p2", CONTEXT, META("b"));
+    expect(held.execution).toMatchObject({ kind: "deferred", cause: "auth", scope: "binding" });
+    expect(idle.calls).toHaveLength(0);
+    // Rollback: the operator unsets the policy. Legacy dispatches although the enforce hold is open.
+    const healthy = scripted(legacy, [{ memory: "ok" }]);
+    const rolled = workRuntime(legacy, healthy.send, undefined, deps(time)).begin("p2", CONTEXT, META("b"));
+    expect(rolled.execution.kind).toBe("candidate");
+    expect(healthy.calls).toHaveLength(1);
+    // Re-enabling after that healthy call on the same binding: the success it recorded closed the hold.
+    const resumed = scripted(enforce, [{ memory: "ok" }]);
+    const after = workRuntime(enforce, resumed.send, undefined, deps(time)).begin("p3", CONTEXT, META("c"));
+    expect(after.execution.kind).toBe("candidate");
+    expect(resumed.calls).toHaveLength(1);
+  });
+});

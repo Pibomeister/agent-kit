@@ -114,3 +114,19 @@ the role did with the reply and which commit carries it. The executor adds one S
 before and after each dispatch. A store that cannot be opened in `enforce` mode defers managed
 dispatch rather than writing through the legacy path. In `legacy` and `shadow` mode a store error
 only loses telemetry.
+
+## Amendments during implementation (same mission, 2026-12-13)
+
+- **Reconcile before judging.** Each migrated role calls `reconcile(ledger)` before it builds a
+  prompt. An accepted result whose application is unsettled is committed from the stored result,
+  with no judge call: the trailer lookup above, run on the role's next turn.
+- **One commit, several results.** A role that accepts several results in one run (the pattern
+  maintainer's batches) applies them in one commit carrying one `Ak-Apply-Id:` trailer per result,
+  and each result settles from that receipt.
+- **Rollback retires unapplied work.** A rollback generation bump revokes cached results and also
+  supersedes open requests whose application was prepared or failed; those applications become
+  `rolled_back`, so no decision made against the old ledger state is applied after the revert.
+- **Holdout units.** The holdout arm is recorded per unit and experiment
+  (`<runtimeDir>/holdout-assignments.jsonl`), and the runner's task id is the unit when it is set.
+  This keeps the arm out of the fingerprint as decided above, and makes a share change move new
+  units only.
