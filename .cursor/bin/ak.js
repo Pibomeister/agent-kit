@@ -25305,8 +25305,9 @@ ${ids.map((id) => `${APPLY_TRAILER}: ${id}`).join(`
     return `unknown revision ${rev}; ${recent.length === 0 ? "the ledger has no commits" : `latest: ${recent.join("; ")}`}`;
   }
   revert(sha) {
+    const before = this.head();
     const result = this.git(["revert", "--no-edit", "--no-gpg-sign", sha]);
-    if (result.code === 0)
+    if (result.code === 0 && this.head() !== before)
       return true;
     this.git(["revert", "--abort"]);
     return false;
@@ -26132,6 +26133,8 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
     const book = new Ledger(meta.ledgerScope);
     let acceptedHead = null;
     let preTree = null;
+    let crossRequest = false;
+    const applyIdFor = (recorded) => applyId(crossRequest ? `${recorded}\x00${requestId}` : recorded, meta.ledgerScope);
     const reuseState = () => ({
       head: meta.preHead ?? null,
       tree: book.initialized ? book.snapshot() : null,
@@ -26154,7 +26157,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       return ledger.head() === acceptedHead ? "effects rolled back" : "effects rolled back over the moved HEAD";
     };
     const record = (db2, recorded, state, receipt) => db2.recordApplication({
-      apply_id: applyId(recorded, meta.ledgerScope),
+      apply_id: applyIdFor(recorded),
       result_id: recorded,
       ledger_scope: meta.ledgerScope,
       pre_head: acceptedHead,
@@ -26184,6 +26187,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
               const reason = db2.unapplicable(source2, requestId, fence, owner.id, now());
               if (reason === null) {
                 acceptedHead = head2;
+                crossRequest = row.logical_request_id !== requestId;
                 record(db2, source2, "prepared", null);
               }
               return reason;
@@ -26239,7 +26243,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
           emit({ ...base, event: "rejected", logical_request_id: requestId, cause: cause2 });
         },
         applyIdOf() {
-          return resultId === null ? null : applyId(resultId, meta.ledgerScope);
+          return resultId === null ? null : applyIdFor(resultId);
         },
         refusal(ledger, landed = null) {
           if (resultId === null)
@@ -26262,7 +26266,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         settle(receipt) {
           if (resultId === null)
             return;
-          const id = applyId(resultId, meta.ledgerScope);
+          const id = applyIdFor(resultId);
           const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
           const state = receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
           if (recorded !== null)
@@ -26290,7 +26294,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         apply(ledger, message, also = []) {
           if (resultId === null)
             return { kind: "failed", stage: "verify", reason: "no accepted result to apply" };
-          const id = applyId(resultId, meta.ledgerScope);
+          const id = applyIdFor(resultId);
           const group = [judgment, ...also.filter((other) => other !== judgment)];
           const settled = (receipt2) => {
             for (const member of group)
@@ -26366,6 +26370,17 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         dependency,
         original_failure: failure2,
         first_enqueued_at: firstEnqueued
+      });
+    };
+    const closedBeforeDispatch = () => {
+      const state = guarded((w) => w.request(requestId)?.state ?? "missing", "unknown");
+      emit({ ...base, event: "unavailable", logical_request_id: requestId });
+      return finish2({
+        kind: "unavailable",
+        logical_request_id: requestId,
+        why: `request ${state} before dispatch`,
+        source: "policy",
+        call_ids: []
       });
     };
     const fromSent = (sent2) => {
@@ -26505,9 +26520,9 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
           first_enqueued_at: firstEnqueued
         });
       if (!work.markDispatched(fingerprint, fence, requestId, at))
-        return deferred("coalesced", "claim", null, null);
+        return closedBeforeDispatch();
     } else if (!work.markDispatchedUnclaimed(requestId, at))
-      return deferred("coalesced", "request", null, null);
+      return closedBeforeDispatch();
     emit({ ...base, event: "dispatched", logical_request_id: requestId });
     const sent = send(prompt, context, { eligible: (index) => eligible.has(index), link });
     recordHolds(work, sent, requestKey, now());
@@ -30557,9 +30572,15 @@ function rollback(ledger, to) {
     return `restoring ${to} failed on ${failure}; nothing was changed`;
   }
   const listed = subjects.map((subject) => `'${subject}'`).join(", ");
-  ledger.commit(`rollback: restore ${sha.slice(0, 12)}
+  const receipt = ledger.commitReceipt(`rollback: restore ${sha.slice(0, 12)}
 
 Reverted ${listed}`);
+  if (receipt.kind !== "committed") {
+    ledger.git(["reset", "-q", "--", ...changed]);
+    restorePaths(ledger, "HEAD", changed);
+    const why = receipt.kind === "failed" ? `${receipt.stage}: ${receipt.reason}` : "nothing was staged";
+    return `rollback to ${to} failed: commit ${why}; nothing was changed`;
+  }
   return `reverted ${listed}`;
 }
 function restorePaths(ledger, rev, paths) {

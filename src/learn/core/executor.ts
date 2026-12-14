@@ -348,6 +348,14 @@ export function workRuntime(
     const book = new Ledger(meta.ledgerScope);
     let acceptedHead: string | null = null;
     let preTree: string | null = null;
+    /** True when this judgment reuses a result another request accepted: its application is its own. */
+    let crossRequest = false;
+    /**
+     * The id of this judgment's application of `recorded`. A result reused by another request gets an
+     * application of its own, so the source request's settlement record is never overwritten.
+     */
+    const applyIdFor = (recorded: string): string =>
+      applyId(crossRequest ? `${recorded}\0${requestId}` : recorded, meta.ledgerScope);
     /** The ledger state a reused result must match: the prompt's HEAD, the working tree, the bindings. */
     const reuseState = (): ReuseState => ({
       head: meta.preHead ?? null,
@@ -375,7 +383,7 @@ export function workRuntime(
     const record = (db: WorkStore, recorded: string, state: string, receipt: CommitReceipt | null): void =>
       db.recordApplication(
         {
-          apply_id: applyId(recorded, meta.ledgerScope),
+          apply_id: applyIdFor(recorded),
           result_id: recorded,
           ledger_scope: meta.ledgerScope,
           pre_head: acceptedHead,
@@ -407,6 +415,7 @@ export function workRuntime(
               const reason = db.unapplicable(source, requestId, fence, owner.id, now());
               if (reason === null) {
                 acceptedHead = head;
+                crossRequest = row.logical_request_id !== requestId;
                 record(db, source, "prepared", null);
               }
               return reason;
@@ -467,7 +476,7 @@ export function workRuntime(
           emit({ ...base, event: "rejected", logical_request_id: requestId, cause });
         },
         applyIdOf() {
-          return resultId === null ? null : applyId(resultId, meta.ledgerScope);
+          return resultId === null ? null : applyIdFor(resultId);
         },
         refusal(ledger, landed = null) {
           if (resultId === null) return "no accepted result";
@@ -489,7 +498,7 @@ export function workRuntime(
         },
         settle(receipt) {
           if (resultId === null) return;
-          const id = applyId(resultId, meta.ledgerScope);
+          const id = applyIdFor(resultId);
           const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
           const state =
             receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
@@ -515,7 +524,7 @@ export function workRuntime(
         },
         apply(ledger, message, also = []) {
           if (resultId === null) return { kind: "failed", stage: "verify", reason: "no accepted result to apply" };
-          const id = applyId(resultId, meta.ledgerScope);
+          const id = applyIdFor(resultId);
           const group = [judgment, ...also.filter((other) => other !== judgment)];
           const settled = (receipt: CommitReceipt): CommitReceipt => {
             for (const member of group) member.settle(receipt);
@@ -611,6 +620,23 @@ export function workRuntime(
         dependency,
         original_failure: failure,
         first_enqueued_at: firstEnqueued,
+      });
+    };
+
+    /**
+     * The request closed (superseded, fulfilled or returned) between its enqueue and its dispatch.
+     * Nothing was sent and nobody else holds it, so this is neither a coalescing nor a hold: the
+     * judgment is unavailable to this invocation by policy.
+     */
+    const closedBeforeDispatch = (): Judgment => {
+      const state = guarded((w) => w.request(requestId)?.state ?? "missing", "unknown");
+      emit({ ...base, event: "unavailable", logical_request_id: requestId });
+      return finish({
+        kind: "unavailable",
+        logical_request_id: requestId,
+        why: `request ${state} before dispatch`,
+        source: "policy",
+        call_ids: [],
       });
     };
 
@@ -787,8 +813,8 @@ export function workRuntime(
           scope: "claim",
           first_enqueued_at: firstEnqueued,
         });
-      if (!work.markDispatched(fingerprint, fence, requestId, at)) return deferred("coalesced", "claim", null, null);
-    } else if (!work.markDispatchedUnclaimed(requestId, at)) return deferred("coalesced", "request", null, null);
+      if (!work.markDispatched(fingerprint, fence, requestId, at)) return closedBeforeDispatch();
+    } else if (!work.markDispatchedUnclaimed(requestId, at)) return closedBeforeDispatch();
     emit({ ...base, event: "dispatched", logical_request_id: requestId });
     const sent = send(prompt, context, { eligible: (index) => eligible.has(index), link });
     recordHolds(work, sent, requestKey, now());

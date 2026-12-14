@@ -308,7 +308,9 @@ export const ROLLBACK_PATHS: readonly string[] = [
  * `--to` is all or nothing: every rollback path is restored to its content at
  * `to` and committed once, rather than reverting commit by commit, where a
  * conflict halfway would leave the ledger half rolled back. The raw events file
- * is never touched.
+ * is never touched. Either way the rollback commit is verified: a commit git
+ * refuses puts the paths back to HEAD and reports a failure that does not start
+ * with `reverted`, so nothing is revoked over an unchanged HEAD.
  */
 export function rollback(ledger: Ledger, to?: string): string {
   if (to === undefined) {
@@ -346,7 +348,13 @@ export function rollback(ledger: Ledger, to?: string): string {
     return `restoring ${to} failed on ${failure}; nothing was changed`;
   }
   const listed = subjects.map((subject) => `'${subject}'`).join(", ");
-  ledger.commit(`rollback: restore ${sha.slice(0, 12)}\n\nReverted ${listed}`);
+  const receipt = ledger.commitReceipt(`rollback: restore ${sha.slice(0, 12)}\n\nReverted ${listed}`);
+  if (receipt.kind !== "committed") {
+    ledger.git(["reset", "-q", "--", ...changed]);
+    restorePaths(ledger, "HEAD", changed);
+    const why = receipt.kind === "failed" ? `${receipt.stage}: ${receipt.reason}` : "nothing was staged";
+    return `rollback to ${to} failed: commit ${why}; nothing was changed`;
+  }
   return `reverted ${listed}`;
 }
 

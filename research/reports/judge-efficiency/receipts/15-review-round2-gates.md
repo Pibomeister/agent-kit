@@ -2,6 +2,11 @@
 
 **Verified code revision:** `5db7564fe51b5c8ecf4e5a73024727f3cb516fba` on `ak-eff/integration`.
 
+**Superseded as the current receipt.** This receipt covers `5db7564f` only. The gate's commits after
+it (`659bb9c7`, `81e952fa`, `94fdac25`, `31c5b95d`, `af5feb21`, `4e2d9540`) change `src/` and tests,
+and no figure here describes them. The third review measured `4e2d9540` outside this repository.
+`receipts/16-review-round3-gates.md` is the receipt for round 3, which contains all of them.
+
 The commit that adds this receipt adds this file only. It touches no code, test or probe. The same
 gates and mutations were run again at that commit, and the worker's report gives those figures,
 because a file cannot name the commit that contains it.

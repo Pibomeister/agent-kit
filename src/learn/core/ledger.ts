@@ -248,10 +248,14 @@ export class Ledger {
     return `unknown revision ${rev}; ${recent.length === 0 ? "the ledger has no commits" : `latest: ${recent.join("; ")}`}`;
   }
 
-  /** `git revert --no-edit <sha>`. Returns false on conflict, after aborting the revert. */
+  /**
+   * `git revert --no-edit <sha>`. True only when git exits 0 and HEAD moved; false otherwise,
+   * after aborting the revert.
+   */
   revert(sha: string): boolean {
+    const before = this.head();
     const result = this.git(["revert", "--no-edit", "--no-gpg-sign", sha]);
-    if (result.code === 0) return true;
+    if (result.code === 0 && this.head() !== before) return true;
     this.git(["revert", "--abort"]);
     return false;
   }

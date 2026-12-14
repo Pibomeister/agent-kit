@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
 import { reflectFolderName } from "../../src/learn/core/paths.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
+import { WorkStore } from "../../src/learn/core/work-store.ts";
 import { git as kbGit } from "../../src/kb/git.ts";
 import { publishRunArtifact } from "../../src/kb/local-git.ts";
 import findingExample from "../../templates/finding.example.json" with { type: "json" };
@@ -256,5 +258,81 @@ describe("ak learn review", () => {
     expect(ctx.err).toEqual([
       `ak learn review: not inside a git repository: unknown repository '${repo}-old'; did you mean ${repo}?`,
     ]);
+  });
+});
+
+interface RollbackFixture {
+  ctx: ReturnType<typeof testContext>;
+  ledger: Ledger;
+  store: WorkStore;
+  seed: string;
+  head: string;
+}
+
+/** A promoted review ledger over `seed`, with one accepted judgment pending on it. */
+function promotedWithPending(): RollbackFixture {
+  const repo = gitRepo(join(scratch(), "app"));
+  const ctx = testContext({ cwd: repo });
+  const ledger = reviewLedger(ctx.config, repo);
+  writePage(ledger, "rp-001", 1, "2026-09-10");
+  ledger.commit("seed");
+  const seed = ledger.head() ?? "";
+  expect(run("promote", ["--id", "rp-001"], ctx)).toBe(0);
+  const head = ledger.head() ?? "";
+  expect(head).not.toBe(seed);
+  const store = WorkStore.open(ctx.config.runtimeDir);
+  const runtime = workRuntime(
+    ctx.config,
+    judgeFnSend(() => ({ event_matches: [] })),
+  );
+  const pending = runtime.begin(
+    "pending",
+    { loop: "review", role: "pattern-maintainer", project: "app", runId: null },
+    { ledgerScope: ledger.dir, gateVersion: "pattern-maintainer@1", preHead: head },
+  );
+  expect(pending.accept("change")).not.toBeNull();
+  // Settled as an interrupted application: the request stays pending for a later run.
+  runtime.reconcile(ledger);
+  expect(store.pending()).toHaveLength(1);
+  return { ctx, ledger, store, seed, head };
+}
+
+describe("review rollback verifies its commit before revoking (re-review round 3)", () => {
+  test("rollback --to whose commit git rejects exits 1, leaves HEAD and the tree, and revokes nothing", () => {
+    const { ctx, ledger, store, seed, head } = promotedWithPending();
+    const guardrails = readFileSync(ledger.path("guardrails.md"), "utf8");
+    writeFileSync(join(ledger.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    expect(run("rollback", ["--to", seed], ctx)).toBe(1);
+    expect(ctx.out.at(-1)).toStartWith(`rollback to ${seed} failed: commit`);
+    expect(ledger.head()).toBe(head);
+    expect(readFileSync(ledger.path("guardrails.md"), "utf8")).toBe(guardrails);
+    expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+    expect(store.generation(ledger.dir)).toBe(0);
+    expect(store.pending()).toHaveLength(1);
+    store.close();
+  });
+
+  test("control: the same rollback --to with an accepting hook commits, revokes and supersedes the pending work", () => {
+    const { ctx, ledger, store, seed, head } = promotedWithPending();
+    writeFileSync(join(ledger.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect(run("rollback", ["--to", seed], ctx)).toBe(0);
+    expect(ctx.out.at(-1)).toStartWith("reverted ");
+    expect(ledger.head()).not.toBe(head);
+    expect(store.generation(ledger.dir)).toBe(1);
+    expect(store.pending()).toHaveLength(0);
+    store.close();
+  });
+
+  test("rollback of HEAD whose revert git refuses exits 1 and revokes nothing", () => {
+    const { ctx, ledger, store, head } = promotedWithPending();
+    // An uncommitted edit to a file the revert must change makes git refuse it.
+    writeFileSync(ledger.path("guardrails.md"), "edited by hand\n");
+    expect(run("rollback", [], ctx)).toBe(1);
+    expect(ctx.out.at(-1)).toEndWith("failed; nothing was changed");
+    expect(ledger.head()).toBe(head);
+    expect(readFileSync(ledger.path("guardrails.md"), "utf8")).toBe("edited by hand\n");
+    expect(store.generation(ledger.dir)).toBe(0);
+    expect(store.pending()).toHaveLength(1);
+    store.close();
   });
 });

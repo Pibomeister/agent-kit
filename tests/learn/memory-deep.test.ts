@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
 import { Ledger } from "../../src/learn/core/ledger.ts";
 import { readJson, readJsonl } from "../../src/learn/core/store.ts";
 import { applyConsolidation } from "../../src/learn/memory/consolidate.ts";
@@ -107,6 +108,29 @@ describe("evidence compaction", () => {
   test("a page without an Evidence section is unchanged", () => {
     const page = "---\nid: x\n---\n## Problem\n- obs:1 (u 2020-01-01)\n";
     expect(compactEvidence(page, "2026-09-18")).toBe(page);
+  });
+
+  test("compaction settles a review judgment left prepared before its commit stages the ledger", () => {
+    const ctx = testContext();
+    const review = reviewLedger(ctx.config, gitRepo(join(scratch(), "repo")));
+    mkdirSync(review.path("patterns"), { recursive: true });
+    writeFileSync(review.path("patterns", "rp-003.md"), PAGE);
+    review.commit("seed");
+    const runtime = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ event_matches: [] })),
+    );
+    const crashed = runtime.begin(
+      "crashed pass",
+      { loop: "review", role: "pattern-maintainer", project: "repo", runId: null },
+      { ledgerScope: review.dir, gateVersion: "pattern-maintainer@1", preHead: review.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(review.path("patterns", "rp-999.md"), "effect of a pass that died\n");
+    expect(compactReviewLedger(review, runtime, "2026-09-18")).toBe(1);
+    expect(readFileSync(review.path("patterns", "rp-003.md"), "utf8")).toBe(EXPECTED);
+    expect(review.git(["log", "--all", "--format=%H", "--", "patterns/rp-999.md"]).stdout.trim()).toBe("");
+    expect(existsSync(review.path("patterns", "rp-999.md"))).toBe(false);
   });
 
   test("the review ledger's pattern pages are compacted under its lock and committed", () => {

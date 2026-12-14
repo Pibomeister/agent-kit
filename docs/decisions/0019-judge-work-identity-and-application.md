@@ -208,3 +208,22 @@ replace the parts they name.
   existing assignment log, is withheld (control) and outside the cohort, so an enrolled control is
   never exposed to treatment. With no holdout running and no log at all it is treated. A new
   assignment that cannot be written is still treated and outside the cohort: the read proved no record exists.
+
+## Amendments after the third independent review (2026-12-14)
+
+A third review of PR #333, at `4e2d9540`, found the review ledger's rollback unverified and two
+records misreported. These replace the parts they name.
+
+- **Both rollback commands are verified.** `review rollback --to` checks its commit receipt as
+  `memory rollback` does: a commit git rejects puts the restored paths back to HEAD, exits
+  non-zero and revokes nothing. `review rollback` of HEAD counts a revert only when git exits 0 and
+  HEAD moved. Revocation, the generation bump and the supersession of pending work follow only a
+  verified commit, on either ledger.
+- **A reuse by another request applies under its own id.** The apply id of a result reused by a
+  request other than the one that accepted it is derived from the result and the reusing request,
+  so the source request's application record keeps its state and request. A request applying its
+  own accepted result again keeps the result's apply id.
+- **A request closed before dispatch is unavailable, not coalesced.** When the request was
+  superseded, fulfilled or returned between its enqueue and its dispatch, nothing is sent and the
+  execution is `unavailable` from `policy`, naming the request's state. No `coalesced` event is
+  written, because no other owner holds it.

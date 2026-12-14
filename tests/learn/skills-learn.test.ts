@@ -361,6 +361,39 @@ describe("uses and promotion", () => {
     expect(loadRegistry(ledger).candidates["sk-001"]!.uses).toBe(2);
   });
 
+  test("the uses pass settles a pass left prepared before its commit stages the ledger", () => {
+    const { ctx, root, packageRoot } = fixture([{ candidates: [CAND] }]);
+    discover(ctx, root, { packageRoot });
+    const ledger = skillsLedger(ctx, root);
+    const memDb = join(scratch(), "mem.db");
+    const mem = new MemFixture(memDb);
+    const at = Date.now();
+    mem.observation({
+      sid: "s1",
+      project: "repo",
+      type: "discovery",
+      filesRead: [ledger.path("candidates", "sk-001.md")],
+      at,
+    });
+    mem.close();
+    const withMem: TestContext = { ...ctx, config: { ...ctx.config, memDb } };
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed pass",
+      { loop: "skills", role: "skill-scout", project: "repo", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "skill-scout@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(ledger.path("candidates", "sk-999.md"), "effect of a pass that died\n");
+    // Discovery is debounced, so the uses pass is the only step that takes the lock and commits.
+    expect(runSkillLearn(withMem, root)).toBe("1 candidates pending (bot-re-review=1)");
+    expect(ledger.git(["log", "-1", "--format=%s"]).stdout).toStartWith("uses: 1 candidates measured");
+    expect(ledger.git(["log", "--all", "--format=%H", "--", "candidates/sk-999.md"]).stdout.trim()).toBe("");
+    expect(existsSync(ledger.path("candidates", "sk-999.md"))).toBe(false);
+  });
+
   test("skills run discovers at most once a day, so fresh sessions on the next stop make no judge call", () => {
     const { ctx, root } = fixture([{ candidates: [CAND] }, { candidates: [] }]);
     expect(skillsArea.verbs.run!.run(parseLearnArgs(["--repo", root]), ctx)).toBe(0);

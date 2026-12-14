@@ -1247,3 +1247,76 @@ describe("application and reuse boundaries (re-review round 2)", () => {
     expect(storeOf(restart).request(current)?.state).toBe("fulfilled");
   });
 });
+
+describe("reuse records and dispatch guards (re-review round 3)", () => {
+  test("a reuse by another request keeps the source request's application record intact", () => {
+    const cfg = config({ AK_LEARN_JUDGE_REUSE: "reflector" });
+    const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "x" }]).send, undefined, deps(clock()));
+    const book = ledger();
+    const meta = HEAD(book);
+    const first = runtime.begin("same", CONTEXT, meta);
+    expect(first.accept("noop")).not.toBeNull();
+    expect(first.apply(book, "noop").kind).toBe("no_change");
+    const sourceApply = first.applyIdOf();
+    if (sourceApply === null) throw new Error("no source apply id");
+    const store = storeOf(runtime);
+    const source = first.execution.logical_request_id;
+    expect(store.application(sourceApply)).toMatchObject({ state: "no_effect_required", request_id: source });
+    const reused = runtime.begin("same", CONTEXT, meta);
+    expect(reused.execution.kind).toBe("reused");
+    expect(reused.accept("noop")).not.toBeNull();
+    // The reusing request's application is a row of its own, prepared under its own request.
+    const own = reused.applyIdOf();
+    expect(own).not.toBe(sourceApply);
+    expect(store.application(own ?? "")).toMatchObject({
+      state: "prepared",
+      request_id: reused.execution.logical_request_id,
+    });
+    expect(store.application(sourceApply)).toMatchObject({ state: "no_effect_required", request_id: source });
+    expect(reused.apply(book, "noop again").kind).toBe("no_change");
+    expect(store.application(own ?? "")?.state).toBe("no_effect_required");
+    expect(store.application(sourceApply)).toMatchObject({ state: "no_effect_required", request_id: source });
+  });
+
+  test("control: the request's own accepted result keeps one application record across its retries", () => {
+    const cfg = config({ AK_LEARN_JUDGE_REUSE: "reflector" });
+    const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "x" }]).send, undefined, deps(clock()));
+    const book = ledger();
+    const first = runtime.begin("same", CONTEXT, HEAD(book));
+    const resultId = first.accept("change");
+    if (resultId === null) throw new Error("not accepted");
+    expect(first.applyIdOf()).toBe(applyId(resultId, book.dir));
+  });
+
+  for (const coalesce of ["1", "0"])
+    test(`a request superseded between its enqueue and its dispatch is reported unavailable, not coalesced (coalesce=${coalesce})`, () => {
+      const cfg = config({ AK_LEARN_JUDGE_COALESCE: coalesce });
+      const { send, calls } = scripted(cfg, [{ memory: "never sent" }]);
+      const spy = WorkStore.open(cfg.runtimeDir);
+      let superseded = "";
+      // The clock is read once the request is enqueued and before it is dispatched: a newer prompt
+      // for the same lineage lands there, as a concurrent trigger would.
+      const now = (): number => {
+        const open = spy.pending();
+        if (superseded === "" && open.length === 1) {
+          superseded = item(open).logical_request_id;
+          spy.enqueue(
+            { fingerprint: "newer", role: "reflector", project: "shop", ledgerScope: "a", lineage: "reflector\0a" },
+            T0 + 1,
+          );
+        }
+        return T0;
+      };
+      const runtime = workRuntime(cfg, send, undefined, { now, random: () => 0.5 });
+      const judgment = runtime.begin("prompt", CONTEXT, META("a"));
+      expect(superseded).toBe(judgment.execution.logical_request_id);
+      expect(spy.request(superseded)?.state).toBe("superseded");
+      expect(calls).toHaveLength(0);
+      expect(judgment.execution).toMatchObject({ kind: "unavailable", source: "policy", call_ids: [] });
+      expect(judgment.reply).toEqual({ unavailable: "request superseded before dispatch" });
+      const kinds = events(cfg).map((event) => event.event);
+      expect(kinds).not.toContain("coalesced");
+      expect(kinds).not.toContain("dispatched");
+      expect(kinds).toContain("unavailable");
+    });
+});

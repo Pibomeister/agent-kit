@@ -90,3 +90,14 @@ run M56-reuse-ignores-bindings src/learn/core/work-store.ts 's/AND binding_revis
 run M57-reconcile-source-request src/learn/core/executor.ts 's/const requestId = row\.app_request_id \?\? row\.logical_request_id;/const requestId = row.logical_request_id;/' $W
 run M58-review-commit-unchecked src/learn/memory/consolidate.ts 's/if \(receipt\.kind === "failed"\) \{\n      appendJsonl\(pendingPath, events, memory\.dir\);/if (receipt.kind === "never") {\n      appendJsonl(pendingPath, events, memory.dir);/' $K
 run M59-cli-commits-unsettled src/learn/memory/cli.ts 's/if \(!ctx\.config\.dryRun\) workOf\(ctx\)\.reconcile\(ledger\);\n    return body\(\);/return body();/' $L
+# Re-review round 3: one mutation per fix, and one per gate-added reconcile placement that had none.
+V=tests/learn/review-guardrails.test.ts
+S=tests/learn/skills-learn.test.ts
+D=tests/learn/doctor-loop.test.ts
+E=tests/learn/memory-deep.test.ts
+run M60-review-rollback-commit-unverified src/learn/review/propose.ts 's/if \(receipt\.kind !== "committed"\) \{/if (receipt.kind === "never") {/' $V
+run M61-reuse-shares-source-apply-id src/learn/core/executor.ts 's/applyId\(crossRequest \? `\$\{recorded\}\\0\$\{requestId\}` : recorded, meta\.ledgerScope\)/applyId(recorded, meta.ledgerScope)/' $W
+run M62-closed-reported-coalesced src/learn/core/executor.ts 's/return closedBeforeDispatch\(\);/return deferred("coalesced", "claim", null, null);/g' $W
+run M63-skills-uses-no-reconcile src/learn/skills/learn.ts 's/      workOf\(inner\)\.reconcile\(ledger\);\n//' $S
+run M64-doctor-rewrites-no-reconcile src/learn/doctor/loop.ts 's/    work\.reconcile\(ledger\);\n//' $D
+run M65-compact-no-review-reconcile src/learn/memory/deep.ts 's/    work\.reconcile\(review\);\n//' $E
