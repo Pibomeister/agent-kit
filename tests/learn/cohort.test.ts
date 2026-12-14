@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import { cohortReport, TASK_OUTCOMES_FILE } from "../../src/learn/cohort.ts";
@@ -104,17 +104,44 @@ describe("persistent holdout assignment (AK-EFF-07)", () => {
     expect(ids.map((id) => assignUnit(ctx.config, everyone, id, "f", undefined).arm)).not.toEqual(before);
   });
 
-  test("a holdout of 0 is the kill switch: it treats a recorded control unit, and a share restores the arm", () => {
+  test("a recorded arm survives a holdout of 0; a new version with 0 is what treats every unit", () => {
     const { ctx } = seeded();
     const everyone = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "100" };
-    expect(assignUnit(ctx.config, everyone, "killed", "f", undefined).arm).toBe("control");
-    expect(assignUnit(ctx.config, { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "0" }, "killed", "f", undefined).arm).toBe(
-      "treated",
+    const first = assignUnit(ctx.config, everyone, "kept", "f", undefined);
+    expect(first.arm).toBe("control");
+    expect(assignUnit(ctx.config, { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "0" }, "kept", "f", undefined)).toMatchObject(
+      {
+        arm: "control",
+        unit: first.unit,
+      },
     );
-    expect(assignUnit(ctx.config, { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "1" }, "killed", "f", undefined).arm).toBe(
-      "control",
-    );
+    const fresh = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "0", AK_LEARN_HOLDOUT_VERSION: "2" };
+    expect(assignUnit(ctx.config, fresh, "kept", "f", undefined)).toMatchObject({ arm: "treated", unit: null });
     expect(readAssignments(ctx.config)).toHaveLength(1);
+  });
+
+  test("an assignment that cannot be written is treated and outside the cohort", () => {
+    const { ctx } = seeded();
+    const everyone = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "100" };
+    mkdirSync(join(ctx.config.runtimeDir, ASSIGNMENTS_FILE), { recursive: true });
+    expect(assignUnit(ctx.config, everyone, "unwritable", "f", undefined)).toMatchObject({
+      arm: "treated",
+      unit: null,
+    });
+    // Control: with the file writable the same start is recorded as control.
+    rmSync(join(ctx.config.runtimeDir, ASSIGNMENTS_FILE), { recursive: true });
+    expect(assignUnit(ctx.config, everyone, "unwritable", "f", undefined).arm).toBe("control");
+  });
+
+  test("a held assignment lock fails closed instead of drawing an unrecorded arm", () => {
+    const { ctx } = seeded();
+    const everyone = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "100" };
+    mkdirSync(ctx.config.runtimeDir, { recursive: true });
+    writeFileSync(join(ctx.config.runtimeDir, `${ASSIGNMENTS_FILE}.lock`), String(process.pid));
+    expect(assignUnit(ctx.config, everyone, "locked", "f", undefined)).toMatchObject({ arm: "treated", unit: null });
+    expect(readAssignments(ctx.config)).toHaveLength(0);
+    rmSync(join(ctx.config.runtimeDir, `${ASSIGNMENTS_FILE}.lock`));
+    expect(assignUnit(ctx.config, everyone, "locked", "f", undefined).arm).toBe("control");
   });
 
   test("a runner task is the unit: its sessions share one arm and one assignment row", () => {

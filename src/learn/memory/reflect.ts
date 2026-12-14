@@ -445,8 +445,10 @@ export function applyReflection(
   }
   const receipt = judgment.apply(ledger, message);
   if (receipt.kind === "failed") {
-    // The watermark and memory are written but not committed: the next commit carries them, and the
-    // accepted result stays applicable without a new judgment.
+    // The apply rolled the memory, the watermark and the ok row back: nothing uncommitted counts as
+    // reflected. The failure is recorded, and the next run reflects the same observations again.
+    markAttempt(ledger);
+    appendRun(ledger, { job: "reflect", status: "failed", reason: `commit failed at ${receipt.stage}`, ...meta });
     logLine(ledger, `reflect: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return { ok: false, reason: `commit failed at ${receipt.stage}`, dropped, redacted };
   }
@@ -460,6 +462,8 @@ export function reflect(
   memProject: string,
   trigger = "tick",
 ): string {
+  // An application interrupted mid-commit is settled before the watermark is read.
+  if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
   const state = readState(ledger);
   const watermark = state.last_obs_id_reflected ?? 0;
   const workerWatermark = state.last_worker_obs_id_reflected ?? 0;
@@ -522,6 +526,8 @@ export function backfill(
   deferred: readonly number[],
   trigger = "tick",
 ): string {
+  // An interrupted screening is settled before what is unscreened is decided.
+  if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
   const pending = unscreenedIds(source, ledger, deferred);
   if (pending.length === 0) return "backfill: nothing unscreened";
   const observations = fit(
@@ -575,6 +581,8 @@ export function backfill(
   // Screening writes nothing to memory: an accepted no-op whose screened ids still need a durable receipt.
   const receipt = judgment.apply(ledger, `backfill: screened ${observations.length} observation(s)`);
   if (receipt.kind === "failed") {
+    // The apply rolled the ok row back, so these ids stay unscreened until a commit lands.
+    appendRun(ledger, { job: "backfill", status: "failed", reason: `commit failed at ${receipt.stage}`, trigger });
     logLine(ledger, `backfill: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `backfill: commit failed at ${receipt.stage}`;
   }

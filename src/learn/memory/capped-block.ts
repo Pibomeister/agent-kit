@@ -30,6 +30,8 @@ const OMISSION_RESERVE = 240;
 
 export interface BlockPieces {
   guardrails: string;
+  /** Guardrail bullets the memory cap already cut from `guardrails`: dropped before this fit, and reported with it. */
+  guardrailsCapped?: number;
   lessons: ReadonlyArray<{ id: string; statement: string }>;
   memory: string;
   status: string;
@@ -138,8 +140,9 @@ export function fitBlockReport(
 
   const guardrailLines = pieces.guardrails.trim() === "" ? [] : pieces.guardrails.trim().split("\n");
   const guardKept = headLines(guardrailLines, room);
-  const guardDropped = guardrailLines.slice(guardKept.length).filter((line) => line.startsWith("- [")).length;
-  if (guardKept.length < guardrailLines.length)
+  const capped = pieces.guardrailsCapped ?? 0;
+  const guardDropped = guardrailLines.slice(guardKept.length).filter((line) => line.startsWith("- [")).length + capped;
+  if (guardKept.length < guardrailLines.length || capped > 0)
     omitted.push(guardDropped > 0 ? `${guardDropped} guardrails` : "guardrail summary");
   const guardrails = spend(guardKept.length > 1 ? guardKept.join("\n") : "");
 

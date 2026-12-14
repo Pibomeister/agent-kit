@@ -85,11 +85,11 @@ from HEAD, commits with an `Ak-Apply-Id:` trailer, and verifies that HEAD moved.
 `committed`, `no_change` (only after a verified clean index) or `failed` with the stage.
 `Ledger.commit()` keeps its old return for unmigrated callers.
 
-`apply_id` is sha256 over the result id, the ledger scope and the pre-state HEAD. Before applying,
-the runtime looks for a commit carrying that trailer; if one exists the application is already
-durable and only the receipt is written. That one lookup reconciles both crash orderings: a crash
-after the git commit and before the receipt finds the trailer; a crash before the commit finds no
-trailer and applies again from the accepted result, without a new judgment.
+`apply_id` is sha256 over the result id and the ledger scope; the pre-state HEAD is recorded with
+the result instead (see the review amendments). Before applying, the runtime looks for a commit
+carrying that trailer; if one exists the application is already durable and only the receipt is
+written. A crash after the git commit and before the receipt is found that way. A crash before the
+commit finds no trailer, and its effects are rolled back rather than committed (review amendments).
 
 ### Reuse
 
@@ -119,7 +119,7 @@ only loses telemetry.
 
 ## Amendments during implementation (same mission, 2026-12-13)
 
-- **Reconcile before judging.** Each migrated role calls `reconcile(ledger)` before it builds a
+- **Reconcile before judging** (superseded by the review amendments below). Each migrated role calls `reconcile(ledger)` before it builds a
   prompt. An accepted result whose application is unsettled is committed from the stored result,
   with no judge call: the trailer lookup above, run on the role's next turn.
 - **One commit, several results.** A role that accepts several results in one run (the pattern
@@ -132,3 +132,41 @@ only loses telemetry.
   (`<runtimeDir>/holdout-assignments.jsonl`), and the runner's task id is the unit when it is set.
   This keeps the arm out of the fingerprint as decided above, and makes a share change move new
   units only.
+
+## Amendments after independent review (2026-12-14)
+
+An independent review of PR #333 reproduced cases where the rules above certified work that had not
+landed. These amendments replace the parts they name.
+
+- **Effects are rolled back, never certified.** At acceptance the runtime records the ledger HEAD
+  and a snapshot of the working tree as a commit would stage it (`Ledger.snapshot`, a git tree
+  object written through a private index). A commit that fails, or an apply that is refused, puts
+  every staged path back to that snapshot (`Ledger.restore`), so an uncommitted write never counts as
+  done and never rides in a later commit. A role records the failure after the rollback. Rollback
+  runs only while HEAD is still the accepted one; over a moved HEAD the snapshot would revert another
+  writer's commit, so the effects are left as found and the receipt says so.
+- **Reconcile settles only interrupted commits.** `reconcile` no longer commits the working tree.
+  For an application recorded as `prepared` it looks for the trailer: found, the result is
+  committed and the request fulfilled; not found, the effects are rolled back to the earliest
+  acceptance's snapshot (when HEAD has not moved) and the request stays open. A `failed` application
+  has already rolled back and waits for its role. The memory tick, reflect and backfill reconcile
+  before they read what is due, like the other migrated roles.
+- **Fencing covers the whole interval.** Acceptance is refused when the request is no longer open
+  (superseded by changed evidence, fulfilled or returned), when the fence moved, when the ledger
+  moved since the prompt's HEAD, and, with no fence, when another owner holds a live claim. An
+  apply is refused, at stage `fence`, when any result in the commit was revoked, its rollback
+  generation changed, its request closed, its claim was taken over, or the ledger moved since
+  acceptance. A sibling batch prepares every result before its one commit, so an interrupted batch
+  is reconciled per result from its trailers.
+- **Reuse is keyed to the ledger HEAD.** A result is reused only for the role allowlist and a
+  `shared` seat, checked first, and only at the HEAD it was accepted at. That covers the cache and
+  a request's own failed result alike; outside the allowlist a failed application is judged again.
+  Under coalescing a reuse takes the claim like a dispatch.
+- **Policy transitions.** `legacy` and `shadow` defer, without dispatching or touching the request,
+  while an `enforce` owner holds a live claim on the same fingerprint. `shadow` predicts `reused`
+  and `coalesced` as well as holds. A request deferred by a binding hold records that hold's retry
+  time and the dependency `binding-hold`.
+- **Holdout assignments are durable.** A recorded unit keeps its arm at any share, 0 included; the
+  lookup and append run under a lock file, and a start whose assignment cannot be locked or written
+  is treated and outside the cohort. Treating every unit at once is a new experiment version with a
+  holdout of 0.

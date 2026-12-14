@@ -61,15 +61,29 @@ function fromCamel(model: string, usage: JsonObject): ModelUsage {
   };
 }
 
+function unreadable(model: string): ModelUsage {
+  return {
+    reported_as: model,
+    input_uncached: UNKNOWN,
+    cache_read: UNKNOWN,
+    cache_write: UNKNOWN,
+    output: UNKNOWN,
+    reasoning_subset_of_output: UNKNOWN,
+    reported_cost_usd: UNKNOWN,
+  };
+}
+
 /** Normalised usage of one attempt's envelope. An envelope with no usage at all yields no models. */
 export function normalizeUsage(envelope: JsonObject): AttemptUsage {
   const listed = envelope.provider_requests;
   const requests = listed !== undefined && isArray(listed) ? listed.length : null;
   const byModel = object(envelope.modelUsage);
   if (byModel !== null && Object.keys(byModel).length > 0) {
-    const models = Object.entries(byModel).flatMap(([model, usage]) => {
+    // A per-model entry that is not an object stays in the list with every bucket unknown, so the
+    // attempt's totals read as partial rather than as the sum of the models that did parse.
+    const models = Object.entries(byModel).map(([model, usage]) => {
       const fields = object(usage);
-      return fields === null ? [] : [fromCamel(model, fields)];
+      return fields === null ? unreadable(model) : fromCamel(model, fields);
     });
     // A single-model envelope whose per-model cost is missing takes the process total.
     const [only] = models;

@@ -24936,8 +24936,13 @@ function run(cmd, options = {}) {
 var init_proc = () => {};
 
 // src/learn/core/ledger.ts
+import { randomBytes } from "crypto";
 import { existsSync as existsSync10, linkSync, mkdirSync as mkdirSync4, readFileSync as readFileSync9, renameSync, rmSync as rmSync5, statSync as statSync7, writeFileSync as writeFileSync6 } from "fs";
+import { tmpdir as tmpdir3 } from "os";
 import { join as join14 } from "path";
+function staged(result) {
+  return result.code === 0 || result.code === 1 && result.stderr.trim().startsWith("The following paths are ignored");
+}
 function firstLine(result) {
   const text = `${result.stderr}
 ${result.stdout}`.trim();
@@ -24955,6 +24960,55 @@ class Ledger {
   }
   git(args, timeoutMs = 60000) {
     return run(["git", ...args], { cwd: this.dir, timeoutMs, env: { ...process.env, ...GIT_ENV } });
+  }
+  gitIndexed(index, args) {
+    return run(["git", ...args], {
+      cwd: this.dir,
+      timeoutMs: 60000,
+      env: { ...process.env, ...GIT_ENV, GIT_INDEX_FILE: index }
+    });
+  }
+  snapshot() {
+    const index = join14(tmpdir3(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+      if (this.head() !== null && this.gitIndexed(index, ["read-tree", "HEAD"]).code !== 0)
+        return null;
+      if (!staged(this.gitIndexed(index, ["add", "-A", "--", ...STAGED])))
+        return null;
+      const tree = this.gitIndexed(index, ["write-tree"]);
+      return tree.code === 0 ? tree.stdout.trim() : null;
+    } finally {
+      rmSync5(index, { force: true });
+    }
+  }
+  restore(tree) {
+    const current = this.snapshot();
+    if (current === null)
+      return false;
+    if (current === tree)
+      return true;
+    const diff = this.git(["diff", "--name-status", "--no-renames", "-z", tree, current]);
+    if (diff.code !== 0)
+      return false;
+    const fields = diff.stdout.split("\x00").filter((field2) => field2 !== "");
+    const back = [];
+    for (let i = 0;i + 1 < fields.length; i += 2) {
+      const path = fields[i + 1] ?? "";
+      if (fields[i] === "A")
+        rmSync5(join14(this.dir, path), { force: true });
+      else
+        back.push(path);
+    }
+    const index = join14(tmpdir3(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+      if (this.gitIndexed(index, ["read-tree", tree]).code !== 0)
+        return false;
+      if (back.length > 0 && this.gitIndexed(index, ["checkout-index", "-f", "--", ...back]).code !== 0)
+        return false;
+    } finally {
+      rmSync5(index, { force: true });
+    }
+    return this.snapshot() === tree;
   }
   get initialized() {
     return existsSync10(join14(this.dir, ".git"));
@@ -24980,18 +25034,9 @@ class Ledger {
     return receipt.kind === "committed" ? receipt.sha : null;
   }
   commitReceipt(message, applyId = null, also = []) {
-    const staged = this.git([
-      "add",
-      "-A",
-      "--",
-      ".",
-      ":(exclude).lock*",
-      ":(exclude)raw/.pipeline.1.log",
-      `:(exclude)${RAW_STORE_FILE}*`
-    ]);
-    const ignoredOnly = staged.code === 1 && staged.stderr.trim().startsWith("The following paths are ignored");
-    if (staged.code !== 0 && !ignoredOnly)
-      return { kind: "failed", stage: "stage", reason: firstLine(staged) };
+    const added = this.git(["add", "-A", "--", ...STAGED]);
+    if (!staged(added))
+      return { kind: "failed", stage: "stage", reason: firstLine(added) };
     const before = this.head();
     const diff = before === null ? { code: 1, stdout: "", stderr: "", timedOut: false } : this.git(["diff", "--cached", "--quiet"]);
     if (diff.code === 0)
@@ -25107,9 +25152,10 @@ function acquireLock(path) {
   }
   return null;
 }
-var RAW_STORE_FILE = "raw/learn.sqlite", APPLY_TRAILER = "Ak-Apply-Id", GIT_ENV, UNPARSEABLE_GRACE_MS = 30000;
+var RAW_STORE_FILE = "raw/learn.sqlite", APPLY_TRAILER = "Ak-Apply-Id", STAGED, GIT_ENV, UNPARSEABLE_GRACE_MS = 30000;
 var init_ledger = __esm(() => {
   init_proc();
+  STAGED = [".", ":(exclude).lock*", ":(exclude)raw/.pipeline.1.log", `:(exclude)${RAW_STORE_FILE}*`];
   GIT_ENV = {
     GIT_AUTHOR_NAME: "ak learn",
     GIT_AUTHOR_EMAIL: "ak-learn@local",
@@ -25462,7 +25508,7 @@ var init_work = () => {};
 
 // src/learn/core/work-store.ts
 import { Database } from "bun:sqlite";
-import { createHash as createHash7, randomBytes } from "crypto";
+import { createHash as createHash7, randomBytes as randomBytes2 } from "crypto";
 import { mkdirSync as mkdirSync7, readFileSync as readFileSync12 } from "fs";
 import { hostname } from "os";
 import { join as join17 } from "path";
@@ -25477,7 +25523,7 @@ function pidStartToken(pid) {
 }
 function currentOwner() {
   return {
-    id: `${hostname()}:${process.pid}:${randomBytes(6).toString("hex")}`,
+    id: `${hostname()}:${process.pid}:${randomBytes2(6).toString("hex")}`,
     pid: process.pid,
     pidStart: pidStartToken(process.pid),
     host: hostname()
@@ -25510,10 +25556,14 @@ class WorkStore {
       db.exec("PRAGMA journal_mode = WAL");
       db.exec(SCHEMA);
       const row = db.query("SELECT value FROM meta WHERE key = 'version'").get();
-      if (row === null)
-        db.query("INSERT INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
-      else if (Number(row.value) > STORE_VERSION)
+      if (row !== null && Number(row.value) > STORE_VERSION)
         throw new Error(`work store version ${row.value} is newer than ${STORE_VERSION}`);
+      const columns = db.query("PRAGMA table_info(results)").all();
+      if (!columns.some((column) => column.name === "pre_head")) {
+        db.exec("ALTER TABLE results ADD COLUMN pre_head TEXT");
+        db.exec("ALTER TABLE results ADD COLUMN pre_tree TEXT");
+      }
+      db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
     } catch (error2) {
       db.close();
       throw error2;
@@ -25577,6 +25627,12 @@ class WorkStore {
     const row = this.db.query("SELECT fence, state FROM claims WHERE fingerprint = ?1").get(fingerprint);
     return row !== null && row.fence === fence && row.state === "active";
   }
+  claimHeld(fingerprint, owner, now) {
+    const current = this.db.query("SELECT * FROM claims WHERE fingerprint = ?1").get(fingerprint);
+    if (current === null || current.state !== "active" || current.owner === owner)
+      return null;
+    return current.deadline > now && !ownerGone(current) ? current : null;
+  }
   markDispatched(fingerprint, fence, requestId, now) {
     return this.tx(() => {
       const changed = this.db.query("UPDATE claims SET dispatched = 1 WHERE fingerprint = ?1 AND fence = ?2 AND state = 'active'").run(fingerprint, fence).changes;
@@ -25599,10 +25655,16 @@ class WorkStore {
            next_retry_at = ?5, dependency = ?6
          WHERE logical_request_id = ?1 AND state NOT IN ('fulfilled', 'superseded', 'returned')`).run(requestId, state, cause, failure, nextRetryAt2, dependency, now);
   }
-  accept(row, now) {
+  accept(row, owner, now) {
     return this.tx(() => {
+      if (this.closed(row.logical_request_id))
+        return null;
       if (row.fence !== null && !this.fenceCurrent(row.fingerprint, row.fence))
         return null;
+      if (row.fence === null && this.claimHeld(row.fingerprint, owner, now) !== null)
+        return null;
+      this.db.query(`UPDATE applications SET state = 'abandoned' WHERE state = 'failed'
+             AND result_id IN (SELECT result_id FROM results WHERE logical_request_id = ?1)`).run(row.logical_request_id);
       const result = {
         ...row,
         result_id: newId(),
@@ -25612,8 +25674,8 @@ class WorkStore {
         rollback_generation: this.generation(row.ledger_scope)
       };
       this.db.query(`INSERT INTO results (result_id, logical_request_id, fingerprint, role, ledger_scope, gate_version, independence,
-             rollback_generation, decision, reply, result_hash, fence, accepted_at, call_ids, revoked)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0)`).run(result.result_id, result.logical_request_id, result.fingerprint, result.role, result.ledger_scope, result.gate_version, result.independence, result.rollback_generation, result.decision, result.reply, result.result_hash, result.fence, result.accepted_at, result.call_ids);
+             rollback_generation, decision, reply, result_hash, fence, accepted_at, call_ids, revoked, pre_head, pre_tree)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0, ?15, ?16)`).run(result.result_id, result.logical_request_id, result.fingerprint, result.role, result.ledger_scope, result.gate_version, result.independence, result.rollback_generation, result.decision, result.reply, result.result_hash, result.fence, result.accepted_at, result.call_ids, result.pre_head, result.pre_tree);
       this.db.query("UPDATE requests SET result_id = ?2, cause = NULL WHERE logical_request_id = ?1").run(row.logical_request_id, result.result_id);
       return result;
     });
@@ -25621,12 +25683,30 @@ class WorkStore {
   result(id) {
     return this.db.query("SELECT * FROM results WHERE result_id = ?1").get(id);
   }
-  reusable(fingerprint, gateVersion, ledgerScope, independence) {
+  closed(requestId) {
+    const request = this.request(requestId);
+    return request === null || ["fulfilled", "superseded", "returned"].includes(request.state);
+  }
+  unapplicable(resultId, requestId, fence) {
+    const result = this.result(resultId);
+    if (result === null)
+      return "result no longer recorded";
+    if (result.revoked !== 0 || result.rollback_generation !== this.generation(result.ledger_scope))
+      return "result revoked by a rollback";
+    if (this.closed(requestId))
+      return "request closed or superseded";
+    if (fence !== null && !this.fenceCurrent(result.fingerprint, fence))
+      return "a newer claim owns this request";
+    return null;
+  }
+  reusable(fingerprint, gateVersion, ledgerScope, independence, head) {
     if (independence !== "shared")
       return null;
+    if (head === null)
+      return null;
     return this.db.query(`SELECT * FROM results WHERE fingerprint = ?1 AND gate_version = ?2 AND ledger_scope = ?3
-           AND independence = 'shared' AND revoked = 0 AND rollback_generation = ?4
-         ORDER BY accepted_at DESC LIMIT 1`).get(fingerprint, gateVersion, ledgerScope, this.generation(ledgerScope));
+           AND independence = 'shared' AND revoked = 0 AND rollback_generation = ?4 AND pre_head = ?5
+         ORDER BY accepted_at DESC LIMIT 1`).get(fingerprint, gateVersion, ledgerScope, this.generation(ledgerScope), head);
   }
   markReturned(requestId) {
     this.db.query(`UPDATE requests SET state = 'returned', cause = NULL, next_retry_at = NULL WHERE logical_request_id = ?1 AND state NOT IN ${CLOSED}`).run(requestId);
@@ -25742,7 +25822,7 @@ class WorkStore {
     });
   }
 }
-var WORK_STORE_FILE = "work.sqlite", STORE_VERSION = 1, BUSY_MS = 5000, RETENTION_DAYS = 30, DAY_MS = 86400000, SCHEMA = `
+var WORK_STORE_FILE = "work.sqlite", STORE_VERSION = 2, BUSY_MS = 5000, RETENTION_DAYS = 30, DAY_MS = 86400000, SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS requests (
   logical_request_id TEXT PRIMARY KEY,
@@ -25795,7 +25875,9 @@ CREATE TABLE IF NOT EXISTS results (
   fence INTEGER,
   accepted_at INTEGER NOT NULL,
   call_ids TEXT NOT NULL,
-  revoked INTEGER NOT NULL DEFAULT 0
+  revoked INTEGER NOT NULL DEFAULT 0,
+  pre_head TEXT,
+  pre_tree TEXT
 );
 CREATE INDEX IF NOT EXISTS results_fp ON results(fingerprint);
 CREATE TABLE IF NOT EXISTS applications (
@@ -25979,17 +26061,50 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
     let fence = null;
     let resultId = null;
     let requestId = "";
+    const book = new Ledger(meta.ledgerScope);
+    let acceptedHead = null;
+    let preTree = null;
+    const stale = () => {
+      emit({ ...base, event: "rejected", logical_request_id: requestId, cause: "unknown", application: "stale" });
+      return null;
+    };
+    const rollBack = (ledger) => {
+      if (preTree === null)
+        return "no snapshot to roll effects back to";
+      if (ledger.head() !== acceptedHead)
+        return "effects left as found over the moved HEAD";
+      return ledger.restore(preTree) ? "effects rolled back" : "effects could not be rolled back";
+    };
     const finish2 = (execution) => {
       const judgment = {
         execution,
         reply: legacyReply(execution),
         accept(decision, canonical) {
           if (execution.kind === "reused") {
-            resultId = execution.source_result_id;
+            const source2 = execution.source_result_id;
+            const head2 = book.head();
+            const refused2 = guarded((db2) => {
+              const row = db2.result(source2);
+              if (row === null || row.pre_head === null || row.pre_head !== head2)
+                return "ledger moved";
+              return db2.unapplicable(source2, requestId, fence);
+            }, "work store unavailable");
+            const tree2 = refused2 === null ? book.snapshot() : null;
+            if (refused2 !== null || tree2 === null)
+              return stale();
+            resultId = source2;
+            acceptedHead = head2;
+            preTree = tree2;
             return resultId;
           }
           if (execution.kind !== "candidate")
             return null;
+          const head = book.head();
+          if (meta.preHead !== undefined && meta.preHead !== head)
+            return stale();
+          const tree = book.initialized ? book.snapshot() : null;
+          if (book.initialized && tree === null && policy.mode === "enforce")
+            return stale();
           const stored = guarded((db2) => db2.accept({
             logical_request_id: requestId,
             fingerprint,
@@ -26000,13 +26115,15 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
             decision,
             reply: canonicalJson2(canonical ?? execution.reply),
             fence,
-            call_ids: JSON.stringify(execution.call_ids)
-          }, now()), undefined);
-          if (stored === null) {
-            emit({ ...base, event: "rejected", logical_request_id: requestId, cause: "unknown", application: "stale" });
-            return null;
-          }
+            call_ids: JSON.stringify(execution.call_ids),
+            pre_head: head,
+            pre_tree: tree
+          }, owner.id, now()), undefined);
+          if (stored === null)
+            return stale();
           resultId = stored?.result_id ?? `unrecorded-${newId()}`;
+          acceptedHead = head;
+          preTree = tree;
           guarded((db2) => db2.clearHold(requestKey), undefined);
           emit({ ...base, event: "accepted", logical_request_id: requestId, result_id: resultId, decision });
           return resultId;
@@ -26024,6 +26141,31 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         applyIdOf() {
           return resultId === null ? null : applyId(resultId, meta.ledgerScope);
         },
+        refusal(ledger) {
+          if (resultId === null)
+            return "no accepted result";
+          if (ledger.head() !== acceptedHead)
+            return "ledger moved since acceptance";
+          const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
+          if (recorded === null)
+            return null;
+          return guarded((db2) => db2.unapplicable(recorded, requestId, fence), policy.mode === "enforce" ? "work store unavailable" : null);
+        },
+        prepare() {
+          if (resultId === null || resultId.startsWith("unrecorded-"))
+            return;
+          const recorded = resultId;
+          guarded((db2) => db2.recordApplication({
+            apply_id: applyId(recorded, meta.ledgerScope),
+            result_id: recorded,
+            ledger_scope: meta.ledgerScope,
+            pre_head: acceptedHead,
+            state: "prepared",
+            sha: null,
+            stage: null,
+            reason: null
+          }, now()), undefined);
+        },
         settle(receipt) {
           if (resultId === null)
             return;
@@ -26036,7 +26178,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
                 apply_id: id,
                 result_id: recorded,
                 ledger_scope: meta.ledgerScope,
-                pre_head: meta.preHead ?? null,
+                pre_head: acceptedHead,
                 state,
                 sha: receipt.kind === "committed" ? receipt.sha : null,
                 stage: receipt.kind === "failed" ? receipt.stage : null,
@@ -26046,6 +26188,8 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
                 db2.fulfill(requestId, recorded, now());
               else
                 db2.defer(requestId, "deferred", null, null, null, "application-retry", now());
+              if (fence !== null)
+                db2.release(fingerprint, fence);
             }, undefined);
           emit({
             ...base,
@@ -26063,29 +26207,26 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
           if (resultId === null)
             return { kind: "failed", stage: "verify", reason: "no accepted result to apply" };
           const id = applyId(resultId, meta.ledgerScope);
-          const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
-          if (recorded !== null)
-            guarded((db2) => db2.recordApplication({
-              apply_id: id,
-              result_id: recorded,
-              ledger_scope: meta.ledgerScope,
-              pre_head: meta.preHead ?? null,
-              state: "prepared",
-              sha: null,
-              stage: null,
-              reason: null
-            }, now()), undefined);
-          const siblings = also.flatMap((other) => {
+          const group = [judgment, ...also.filter((other) => other !== judgment)];
+          const settled = (receipt2) => {
+            for (const member of group)
+              member.settle(receipt2);
+            return receipt2;
+          };
+          const already = ledger.appliedCommit(id);
+          if (already !== null)
+            return settled({ kind: "committed", sha: already, apply_id: id });
+          const refused2 = group.map((member) => member.refusal(ledger)).find((reason) => reason !== null);
+          if (refused2 !== undefined && refused2 !== null)
+            return settled({ kind: "failed", stage: "fence", reason: `${refused2}; ${rollBack(ledger)}` });
+          for (const member of group)
+            member.prepare();
+          const siblings = group.slice(1).flatMap((other) => {
             const otherId = other.applyIdOf();
             return otherId === null || otherId === id ? [] : [otherId];
           });
-          const already = ledger.appliedCommit(id);
-          const receipt = already !== null ? { kind: "committed", sha: already, apply_id: id } : ledger.commitReceipt(message, id, siblings);
-          judgment.settle(receipt);
-          for (const other of also)
-            if (other !== judgment)
-              other.settle(receipt);
-          return receipt;
+          const receipt = ledger.commitReceipt(message, id, siblings);
+          return settled(receipt.kind === "failed" ? { ...receipt, reason: `${receipt.reason}; ${rollBack(ledger)}` } : receipt);
         }
       };
       return judgment;
@@ -26182,8 +26323,9 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       const malformed = sent2.reply !== null;
       const cause2 = sent2.cause ?? (malformed ? "invalid-output" : "unknown");
       const failure2 = sent2.failure ?? (malformed ? "reply is not a JSON object" : "no eligible binding");
-      const next = guarded((w) => bindingCause(cause2) ? null : openRequestHold(w, requestKey, cause2, failure2, now()), null);
-      guarded((w) => w.defer(requestId, "deferred", cause2, failure2, next, null, now()), undefined);
+      const next = guarded((w) => bindingCause(cause2) ? bindingRetry(w, sent2) : openRequestHold(w, requestKey, cause2, failure2, now()), null);
+      const dependency = bindingCause(cause2) ? BINDING_DEPENDENCY : null;
+      guarded((w) => w.defer(requestId, "deferred", cause2, failure2, next, dependency, now()), undefined);
       const held = fence;
       if (held !== null)
         guarded((w) => w.release(fingerprint, held), false);
@@ -26198,8 +26340,14 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       });
     };
     if (policy.mode !== "enforce") {
-      if (policy.mode === "shadow" && db !== null)
-        emitShadow(db, base, requestId, requestKey, at);
+      if (policy.mode === "shadow" && db !== null) {
+        const reuse = migrated && enqueued !== null && policy.reuseRoles.has(context.role) ? guarded((w) => reusableFor(w, enqueued.request, meta, independence) !== null, false) : false;
+        const claimed = policy.coalesce && guarded((w) => w.claimHeld(fingerprint, owner.id, at) !== null, false);
+        emitShadow(db, base, requestId, requestKey, at, { reuse, claimed });
+      }
+      const owned = guarded((w) => w.claimHeld(fingerprint, owner.id, at), null);
+      if (owned !== null)
+        return deferred("coalesced", "claim", owned.deadline, null);
       const outcome = legacy(prompt, context, link);
       if ("suppressed" in outcome) {
         guarded((w) => w.defer(requestId, "deferred", "unknown", outcome.suppressed, null, "legacy-breaker", now()), undefined);
@@ -26229,30 +26377,21 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       throw new Error("work store unavailable in enforce");
     const work = db;
     const request = enqueued.request;
-    if (migrated && request.result_id !== null) {
-      const prior = work.result(request.result_id);
-      if (prior !== null && prior.revoked === 0 && prior.rollback_generation === work.generation(meta.ledgerScope)) {
-        emit({ ...base, event: "reused", logical_request_id: requestId, result_id: prior.result_id });
-        resultId = prior.result_id;
-        return finish2({
-          kind: "reused",
-          logical_request_id: requestId,
-          source_result_id: prior.result_id,
-          reply: storedReply(prior.reply)
-        });
+    const source = migrated && policy.reuseRoles.has(context.role) ? reusableFor(work, request, meta, independence) : null;
+    if (source !== null) {
+      if (policy.coalesce) {
+        const claimed = work.claim(fingerprint, requestId, owner, at + chainMs, at);
+        if (claimed.kind === "held")
+          return deferred("coalesced", "claim", claimed.claim.deadline, null);
+        fence = claimed.fence;
       }
-    }
-    if (migrated && policy.reuseRoles.has(context.role)) {
-      const cached = work.reusable(fingerprint, meta.gateVersion, meta.ledgerScope, independence);
-      if (cached !== null) {
-        emit({ ...base, event: "reused", logical_request_id: requestId, result_id: cached.result_id });
-        return finish2({
-          kind: "reused",
-          logical_request_id: requestId,
-          source_result_id: cached.result_id,
-          reply: storedReply(cached.reply)
-        });
-      }
+      emit({ ...base, event: "reused", logical_request_id: requestId, result_id: source.result_id });
+      return finish2({
+        kind: "reused",
+        logical_request_id: requestId,
+        source_result_id: source.result_id,
+        reply: storedReply(source.reply)
+      });
     }
     let hold2 = work.hold(requestKey);
     if (hold2 === null && policy.requestHoldHours > 0) {
@@ -26266,7 +26405,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
     }
     const { eligible, earliest, cause, failure } = eligibleBindings(work, at);
     if (eligible.size === 0)
-      return deferred(cause ?? "unknown", "binding", earliest, failure);
+      return deferred(cause ?? "unknown", "binding", earliest, failure, BINDING_DEPENDENCY);
     if (policy.coalesce) {
       const claimed = work.claim(fingerprint, requestId, owner, at + chainMs, at);
       if (claimed.kind === "held")
@@ -26290,24 +26429,30 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
     recordHolds(work, sent, requestKey, now());
     return fromSent(sent);
   }
-  function emitShadow(db, base, requestId, requestKey, at) {
+  function emitShadow(db, base, requestId, requestKey, at, ahead) {
     try {
       let would = "dispatch";
       let cause;
       const hold2 = db.hold(requestKey);
-      if (hold2 !== null && policy.requestHoldHours > 0 && (hold2.next_retry_at ?? 0) > at) {
+      const held = bindings.filter((binding) => {
+        const row = db.hold(bindingKey(binding));
+        return row !== null && (row.next_retry_at ?? Number.POSITIVE_INFINITY) > at && row.config_revision === configRevision(binding);
+      });
+      if (ahead.reuse && ahead.claimed) {
+        would = "deferred";
+        cause = "coalesced";
+      } else if (ahead.reuse) {
+        would = "reused";
+      } else if (hold2 !== null && policy.requestHoldHours > 0 && (hold2.next_retry_at ?? 0) > at) {
         would = "deferred";
         cause = `request:${hold2.cause}`;
-      } else {
-        const held = bindings.filter((binding) => {
-          const row = db.hold(bindingKey(binding));
-          return row !== null && (row.next_retry_at ?? Number.POSITIVE_INFINITY) > at && row.config_revision === configRevision(binding);
-        });
-        if (held.length === bindings.length) {
-          would = "deferred";
-          const [first] = held;
-          cause = `binding:${(first === undefined ? null : db.hold(bindingKey(first)))?.cause ?? "unknown"}`;
-        }
+      } else if (held.length === bindings.length) {
+        would = "deferred";
+        const [first] = held;
+        cause = `binding:${(first === undefined ? null : db.hold(bindingKey(first)))?.cause ?? "unknown"}`;
+      } else if (ahead.claimed) {
+        would = "deferred";
+        cause = "coalesced";
       }
       const shadow = { would };
       if (cause !== undefined)
@@ -26327,24 +26472,30 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       if (config.dryRun)
         return [];
       const pending = guarded((db) => db.unapplied(ledger.dir), []);
-      return pending.map((row) => {
-        const already = ledger.appliedCommit(row.apply_id);
-        const receipt = already !== null ? { kind: "committed", sha: already, apply_id: row.apply_id } : ledger.commitReceipt(`learn: apply accepted ${row.role} result ${row.result_id.slice(0, 8)}`, row.apply_id);
-        const state = receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
+      const interrupted = pending.filter((row) => row.app_state === "prepared");
+      const landed = new Map(interrupted.map((row) => [row.apply_id, ledger.appliedCommit(row.apply_id)]));
+      const lost = interrupted.filter((row) => (landed.get(row.apply_id) ?? null) === null).toSorted((a, b) => a.accepted_at - b.accepted_at);
+      const [earliest] = lost;
+      const head = ledger.head();
+      const outcome = earliest === undefined ? "" : earliest.pre_tree !== null && earliest.pre_head === head && ledger.restore(earliest.pre_tree) ? "effects rolled back" : "ledger moved since acceptance; effects left as found";
+      return interrupted.map((row) => {
+        const sha = landed.get(row.apply_id) ?? null;
+        const receipt = sha !== null ? { kind: "committed", sha, apply_id: row.apply_id } : { kind: "failed", stage: "reconcile", reason: `interrupted before its commit; ${outcome}` };
         guarded((db) => {
-          const app = db.application(row.apply_id);
           db.recordApplication({
             apply_id: row.apply_id,
             result_id: row.result_id,
             ledger_scope: row.ledger_scope,
-            pre_head: app?.pre_head ?? null,
-            state,
+            pre_head: row.pre_head,
+            state: receipt.kind === "committed" ? "committed" : "failed",
             sha: receipt.kind === "committed" ? receipt.sha : null,
             stage: receipt.kind === "failed" ? receipt.stage : null,
             reason: receipt.kind === "failed" ? receipt.reason : null
           }, now());
-          if (receipt.kind !== "failed")
+          if (receipt.kind === "committed")
             db.fulfill(row.logical_request_id, row.result_id, now());
+          else
+            db.defer(row.logical_request_id, "deferred", null, null, null, "application-retry", now());
         }, undefined);
         const base = {
           invocation_id: newId(),
@@ -26358,16 +26509,34 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         emit({
           ...base,
           event: receipt.kind === "failed" ? "apply-failed" : "applied",
-          application: state,
+          application: receipt.kind === "committed" ? "committed" : "failed",
           commit: receipt
         });
-        if (receipt.kind !== "failed")
+        if (receipt.kind === "committed")
           emit({ ...base, event: "fulfilled" });
         return receipt;
       });
     },
     store: openStore
   };
+}
+function bindingRetry(db, sent) {
+  const times = sent.attempts.flatMap((attempt) => {
+    if (attempt.cause === null || !bindingCause(attempt.cause))
+      return [];
+    const at = db.hold(bindingKey(attempt.binding))?.next_retry_at ?? null;
+    return at === null ? [] : [at];
+  });
+  return times.length === 0 ? null : Math.min(...times);
+}
+function reusableFor(db, request, meta, independence) {
+  const head = meta.preHead ?? null;
+  if (independence !== "shared" || head === null)
+    return null;
+  const prior = request.result_id === null ? null : db.result(request.result_id);
+  if (prior !== null && prior.revoked === 0 && prior.rollback_generation === db.generation(meta.ledgerScope) && prior.pre_head === head)
+    return prior;
+  return db.reusable(request.fingerprint, meta.gateVersion, meta.ledgerScope, independence, head);
 }
 function judgeFnSend(judge) {
   return (prompt, context) => {
@@ -26384,10 +26553,11 @@ function judgeFnSend(judge) {
 function workOf(ctx) {
   return ctx.work ?? workRuntime(ctx.config, judgeFnSend(ctx.judge));
 }
-var import_ajv4, WORK_EVENTS_FILE = "work-events.jsonl", EVENTS_MAX_BYTES, CLAIM_MARGIN_MS = 60000, ajv5, isJsonValue, isJsonObject, isJsonArray;
+var import_ajv4, WORK_EVENTS_FILE = "work-events.jsonl", EVENTS_MAX_BYTES, CLAIM_MARGIN_MS = 60000, ajv5, isJsonValue, isJsonObject, isJsonArray, BINDING_DEPENDENCY = "binding-hold";
 var init_executor = __esm(() => {
   init_binding2();
   init_breaker();
+  init_ledger();
   init_policy();
   init_store();
   init_work_store();
@@ -26564,7 +26734,7 @@ var init_learn_span_schema = __esm(() => {
 });
 
 // src/learn/core/trace.ts
-import { createHmac, randomBytes as randomBytes2 } from "crypto";
+import { createHmac, randomBytes as randomBytes3 } from "crypto";
 import {
   appendFileSync as appendFileSync5,
   existsSync as existsSync14,
@@ -26583,7 +26753,7 @@ function spanValidator() {
   return rowValidator;
 }
 function hex(bytes) {
-  return randomBytes2(bytes).toString("hex");
+  return randomBytes3(bytes).toString("hex");
 }
 function emptyTotals() {
   return { calls: 0, failures: 0, cost_usd: 0, cost_known: true, input_tokens: 0, output_tokens: 0 };
@@ -26635,7 +26805,7 @@ function installSalt(config) {
     try {
       mkdirSync9(config.runtimeDir, { recursive: true });
       const temp = `${path}.${process.pid}.${hex(4)}`;
-      writeFileSync9(temp, randomBytes2(SALT_BYTES), { mode: 384 });
+      writeFileSync9(temp, randomBytes3(SALT_BYTES), { mode: 384 });
       try {
         linkSync2(temp, path);
       } catch {} finally {
@@ -26872,14 +27042,25 @@ function fromCamel(model, usage3) {
     reported_cost_usd: count(usage3.costUSD)
   };
 }
+function unreadable2(model) {
+  return {
+    reported_as: model,
+    input_uncached: UNKNOWN,
+    cache_read: UNKNOWN,
+    cache_write: UNKNOWN,
+    output: UNKNOWN,
+    reasoning_subset_of_output: UNKNOWN,
+    reported_cost_usd: UNKNOWN
+  };
+}
 function normalizeUsage(envelope) {
   const listed = envelope.provider_requests;
   const requests = listed !== undefined && isArray(listed) ? listed.length : null;
   const byModel = object(envelope.modelUsage);
   if (byModel !== null && Object.keys(byModel).length > 0) {
-    const models = Object.entries(byModel).flatMap(([model2, usage4]) => {
+    const models = Object.entries(byModel).map(([model2, usage4]) => {
       const fields = object(usage4);
-      return fields === null ? [] : [fromCamel(model2, fields)];
+      return fields === null ? unreadable2(model2) : fromCamel(model2, fields);
     });
     const [only] = models;
     if (models.length === 1 && only !== undefined && only.reported_cost_usd.state === "unknown")
@@ -26934,7 +27115,7 @@ var init_usage = __esm(() => {
 
 // src/learn/core/judge.ts
 import { Database as Database2 } from "bun:sqlite";
-import { createHash as createHash9, randomBytes as randomBytes3, randomUUID as randomUUID2 } from "crypto";
+import { createHash as createHash9, randomBytes as randomBytes4, randomUUID as randomUUID2 } from "crypto";
 import { appendFileSync as appendFileSync6, existsSync as existsSync15, mkdirSync as mkdirSync10, readFileSync as readFileSync14, renameSync as renameSync5, rmSync as rmSync8, statSync as statSync11 } from "fs";
 import { basename as basename7, join as join20, resolve as resolve7 } from "path";
 function subscriptionEnv(env) {
@@ -27258,7 +27439,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
     if (!NESTED_SESSION_VARS.includes(key) && !TRACE_CONTEXT_VARS.includes(key))
       env[key] = value;
   }
-  const traceId = context.traceId ?? randomBytes3(16).toString("hex");
+  const traceId = context.traceId ?? randomBytes4(16).toString("hex");
   const attempts = [];
   let attempt = 0;
   let lastFailure = "unknown: no attempt ran";
@@ -27281,7 +27462,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
     }
     let advance = false;
     for (let retry = 0;retry < 2; retry += 1) {
-      const carrier = { traceId, spanId: randomBytes3(8).toString("hex") };
+      const carrier = { traceId, spanId: randomBytes4(8).toString("hex") };
       const startedAt = Date.now();
       const result = run(command, {
         cwd: config.runtimeDir,
@@ -31380,8 +31561,9 @@ function fitBlockReport(pieces, budget, trim) {
   const guardrailLines = pieces.guardrails.trim() === "" ? [] : pieces.guardrails.trim().split(`
 `);
   const guardKept = headLines(guardrailLines, room);
-  const guardDropped = guardrailLines.slice(guardKept.length).filter((line) => line.startsWith("- [")).length;
-  if (guardKept.length < guardrailLines.length)
+  const capped = pieces.guardrailsCapped ?? 0;
+  const guardDropped = guardrailLines.slice(guardKept.length).filter((line) => line.startsWith("- [")).length + capped;
+  if (guardKept.length < guardrailLines.length || capped > 0)
     omitted.push(guardDropped > 0 ? `${guardDropped} guardrails` : "guardrail summary");
   const guardrails = spend(guardKept.length > 1 ? guardKept.join(`
 `) : "");
@@ -31584,8 +31766,13 @@ function memoryPieces(ctx, root) {
   const status = `memory: reflected ${reflected} \xB7 ${lessons.total} lessons (${lessons.confirmed} confirmed) \xB7 ` + `next nightly ${nextNightly(state.last_nightly)} \xB7 \`ak learn memory show\``;
   return { memory: readText(memoryPath).trim(), lessons, status };
 }
+function guardrailsCut(ctx, root) {
+  const whole = guardrailsSection(ctx, root).trim();
+  const text3 = hardCut(whole, ctx.config.memoryTokens);
+  return { text: text3, dropped: guardrailBullets(whole) - guardrailBullets(text3) };
+}
 function guardrailsOf(ctx, root) {
-  return hardCut(guardrailsSection(ctx, root).trim(), ctx.config.memoryTokens);
+  return guardrailsCut(ctx, root).text;
 }
 function blockBody(ctx, root, cap, arm) {
   const guardrails = guardrailsOf(ctx, root);
@@ -31611,29 +31798,31 @@ function sessionStart(ctx, host, options = {}) {
   const arm = options.arm ?? "treated";
   if (found === null) {
     const fit = budget > 0 ? fitBlockReport({ guardrails: "", lessons: [], memory: "", status: "", roster }, budget, trim) : null;
-    return { block: fit === null ? roster : fit.block, root: null, found, fit };
+    return { block: fit === null ? roster : fit.block, root: null, found, fit, guardrailsCapped: 0 };
   }
   const place = registerSession(ctx.config, found);
   const root = place.ledgerRoot;
   ctx.span?.project(root);
   logRegistryWarnings(ctx.config, place.warnings);
   recordWorktree(ctx.config, ctx.cwd, root);
+  const capped = guardrailsCut(ctx, root);
   if (budget > 0) {
     const memory = arm === "control" ? null : memoryPieces(ctx, root);
     const pieces = {
-      guardrails: guardrailsOf(ctx, root),
+      guardrails: capped.text,
+      guardrailsCapped: capped.dropped,
       lessons: memory?.lessons.shown ?? [],
       memory: memory?.memory ?? "",
       status: memory?.status ?? "",
       roster
     };
     const fit = fitBlockReport(pieces, budget, trim);
-    return { block: fit.block, root, found, fit };
+    return { block: fit.block, root, found, fit, guardrailsCapped: capped.dropped };
   }
   const parts = blockBody(ctx, root, ctx.config.memoryTokens, arm);
   if (roster.trim() !== "")
     parts.push(roster.trim());
-  return { block: joined(parts), root, found, fit: null };
+  return { block: joined(parts), root, found, fit: null, guardrailsCapped: capped.dropped };
 }
 function sessionStartWithin(ctx, maxChars, arm = "treated") {
   const built = sessionStart(ctx, undefined, { arm });
@@ -31670,7 +31859,7 @@ var MAX_LESSONS = 8, LESSONS_SHARE = 0.25, TRIM_ORDER, TRUNCATED = `
 `, joined = (parts) => parts.length > 0 ? `${parts.join(`
 
 `)}
-` : "";
+` : "", guardrailBullets = (text3) => splitLines(text3).filter((line) => line.startsWith("- [")).length;
 var init_session_context = __esm(() => {
   init_ledger();
   init_paths();
@@ -34925,12 +35114,16 @@ function applyReflection(ledger, reply, valid, inputTokens, maxObsId, cap, meta 
   }
   const receipt = judgment.apply(ledger, message);
   if (receipt.kind === "failed") {
+    markAttempt(ledger);
+    appendRun(ledger, { job: "reflect", status: "failed", reason: `commit failed at ${receipt.stage}`, ...meta });
     logLine(ledger, `reflect: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return { ok: false, reason: `commit failed at ${receipt.stage}`, dropped, redacted };
   }
   return { ok: true, reason: null, dropped, redacted };
 }
 function reflect(ctx, source, ledger, memProject2, trigger = "tick") {
+  if (!ctx.config.dryRun)
+    workOf(ctx).reconcile(ledger);
   const state = readState(ledger);
   const watermark = state.last_obs_id_reflected ?? 0;
   const workerWatermark = state.last_worker_obs_id_reflected ?? 0;
@@ -34970,6 +35163,8 @@ function reflect(ctx, source, ledger, memProject2, trigger = "tick") {
   return `reflect: ${result.ok ? "ok" : `rejected: ${result.reason}`} (${observations.length} obs, ${result.dropped} dropped${redacted})`;
 }
 function backfill(ctx, source, ledger, memProject2, deferred, trigger = "tick") {
+  if (!ctx.config.dryRun)
+    workOf(ctx).reconcile(ledger);
   const pending = unscreenedIds(source, ledger, deferred);
   if (pending.length === 0)
     return "backfill: nothing unscreened";
@@ -35018,6 +35213,7 @@ function backfill(ctx, source, ledger, memProject2, deferred, trigger = "tick") 
   logLine(ledger, `backfill ok: screened ${observations.length} observation(s), ${outcome.quarantined.length} quarantined`);
   const receipt = judgment.apply(ledger, `backfill: screened ${observations.length} observation(s)`);
   if (receipt.kind === "failed") {
+    appendRun(ledger, { job: "backfill", status: "failed", reason: `commit failed at ${receipt.stage}`, trigger });
     logLine(ledger, `backfill: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `backfill: commit failed at ${receipt.stage}`;
   }
@@ -35202,6 +35398,8 @@ function runProject(ctx, claude, root, memProject2, options = {}) {
       if (!dryRun)
         logLine(ledger, `episodes failed: ${error2.message}`);
     }
+    if (!dryRun)
+      workOf(ctx).reconcile(ledger);
     const state = readState(ledger);
     const lastActivity = source.lastActivityMs(memProject2);
     if (!lastActivity)
@@ -35396,6 +35594,7 @@ var import_ajv15, JOBS, ACTIVE_DAYS = 7, REFLECT_MAX_GAP_MS, NIGHTLY_BACKLOG = 2
 var init_tick = __esm(() => {
   init_config();
   init_distill();
+  init_executor();
   init_ledger();
   init_paths();
   init_store();
@@ -37003,12 +37202,12 @@ function openHookFile(file) {
   if (!isJsonObject2(found))
     return { refuse: `${file.path}: "hooks" is not an object; nothing written` };
   const events = {};
-  const unreadable2 = [];
+  const unreadable3 = [];
   for (const [key, value] of Object.entries(found)) {
     if (isEventList(value))
       events[key] = value;
     else if (!Array.isArray(value) || value.length > 0)
-      unreadable2.push(key);
+      unreadable3.push(key);
   }
   const original = new Set(Object.keys(events));
   const doc = { hooks: events };
@@ -37024,7 +37223,7 @@ function openHookFile(file) {
     }
     return { ...out, ...now };
   };
-  return { doc, unreadable: unreadable2, contents: () => file.bare ? merged() : { ...raw, hooks: merged() } };
+  return { doc, unreadable: unreadable3, contents: () => file.bare ? merged() : { ...raw, hooks: merged() } };
 }
 function hookFilePlan(ctx, file, specs) {
   const opened = openHookFile(file);
@@ -37509,33 +37708,72 @@ function assignUnit(config, env, hostSessionId, fallback, taskId, now = new Date
   const own = assignArm(config, env, hostSessionId, fallback);
   const drawn = basis === "task" ? assignArm(config, env, `task:${task}`, fallback) : own;
   const outside = { ...own, experiment, unit: null, unit_basis: null };
-  if (basis === null || drawn.basis === "disabled" || drawn.basis === "unsalted")
+  if (basis === null)
     return outside;
   const unit = sessionKey(config, basis === "task" ? `task:${task}` : session2);
   if (unit === null)
     return outside;
-  const recorded = readAssignments(config).find((row) => row.experiment === experiment && row.unit === unit);
-  const arm = recorded?.arm ?? drawn.arm;
-  if (recorded === undefined) {
+  const assigned = (arm) => ({
+    arm,
+    basis: basis === "task" ? "task" : "host",
+    key: own.key,
+    experiment,
+    unit,
+    unit_basis: basis
+  });
+  const unrecorded = { ...outside, arm: "treated" };
+  const release = lockAssignments(config);
+  if (release === null)
+    return unrecorded;
+  try {
+    const recorded = readAssignments(config).find((row2) => row2.experiment === experiment && row2.unit === unit);
+    if (recorded !== undefined)
+      return assigned(recorded.arm);
+    if (drawn.basis === "disabled" || drawn.basis === "unsalted")
+      return outside;
     const row = {
       v: 1,
       experiment,
       unit,
       unit_basis: basis,
-      arm,
+      arm: drawn.arm,
       percent: controlPercent(env),
       assigned_at: now.toISOString()
     };
     try {
-      mkdirSync23(config.runtimeDir, { recursive: true });
       appendFileSync8(join41(config.runtimeDir, ASSIGNMENTS_FILE), `${JSON.stringify(row)}
 `);
-    } catch {}
+    } catch {
+      return unrecorded;
+    }
+    return assigned(drawn.arm);
+  } finally {
+    release();
   }
-  return { arm, basis: basis === "task" ? "task" : "host", key: own.key, experiment, unit, unit_basis: basis };
 }
-var import_ajv18, DEFAULT_CONTROL_PERCENT = 20, ASSIGNMENTS_FILE = "holdout-assignments.jsonl", isAssignment;
+function lockAssignments(config) {
+  try {
+    mkdirSync23(config.runtimeDir, { recursive: true });
+  } catch {
+    return null;
+  }
+  const path = join41(config.runtimeDir, `${ASSIGNMENTS_FILE}.lock`);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let waited = 0;waited <= LOCK_WAIT_MS2; waited += LOCK_POLL_MS) {
+    try {
+      const release = acquireLock(path);
+      if (release !== null)
+        return release;
+    } catch {
+      return null;
+    }
+    Atomics.wait(pause, 0, 0, LOCK_POLL_MS);
+  }
+  return null;
+}
+var import_ajv18, DEFAULT_CONTROL_PERCENT = 20, ASSIGNMENTS_FILE = "holdout-assignments.jsonl", isAssignment, LOCK_WAIT_MS2 = 2000, LOCK_POLL_MS = 20;
 var init_holdout = __esm(() => {
+  init_ledger();
   init_trace();
   import_ajv18 = __toESM(require_ajv(), 1);
   isAssignment = new import_ajv18.default({ strict: false }).compile({
@@ -37741,7 +37979,7 @@ var init_cohort = __esm(() => {
 // src/learn/work-report.ts
 import { createHash as createHash15 } from "crypto";
 import { existsSync as existsSync38, mkdtempSync as mkdtempSync3, readFileSync as readFileSync29, rmSync as rmSync15 } from "fs";
-import { tmpdir as tmpdir3 } from "os";
+import { tmpdir as tmpdir4 } from "os";
 import { join as join43 } from "path";
 function readRows(dir, files, check2) {
   const rows2 = [];
@@ -37996,7 +38234,7 @@ function providerRequests(attempts) {
 function replayUnder(input, policyEnv) {
   const chains = chainsOf(input);
   const bindings = Math.max(1, ...input.attempts.map((attempt) => attempt.judge_index + 1));
-  const scratch = mkdtempSync3(join43(tmpdir3(), "ak-replay-"));
+  const scratch = mkdtempSync3(join43(tmpdir4(), "ak-replay-"));
   try {
     const fallbacks = Array.from({ length: bindings - 1 }, (_, index) => `replay-binding-${index + 1}`);
     const config = loadConfig({
@@ -39627,7 +39865,7 @@ function shownIds2(block) {
 function blockLedger(ctx, root) {
   return root === null ? null : ledgerId(memoryDir(ctx.config, root));
 }
-function recordExposure(ctx, block, hostSessionId, ledger, fit2 = null) {
+function recordExposure(ctx, block, hostSessionId, ledger, fit2 = null, capped = 0) {
   const session2 = sessionKey(ctx.config, hostSessionId ?? "");
   if (session2 !== null)
     ctx.span?.attr("session", session2);
@@ -39637,23 +39875,28 @@ function recordExposure(ctx, block, hostSessionId, ledger, fit2 = null) {
   ctx.span?.attr("guardrails", guardrails.length);
   ctx.span?.attr("lessons", lessons.length);
   ctx.span?.attr("block_tokens", tokens(block));
-  recordDelivery(ctx, block, ledger, fit2);
+  recordDelivery(ctx, block, ledger, fit2, capped);
   if (block.trim() === "")
     ctx.span?.status("nothing");
 }
-function recordDelivery(ctx, block, ledger, fit2) {
+function recordDelivery(ctx, block, ledger, fit2, capped) {
   ctx.span?.attr("payload_chars", serializedChars(block));
   ctx.span?.attr("rendered", sha(block, 16));
   const revisions = [...block.matchAll(/^- .*\[(ls-\d{1,6})\]$/gm)].map((match) => `${ledger === null ? "" : `${ledger}:`}${match[1] ?? ""}@${sha(match[0], 8)}`);
   ctx.span?.attr("shown_rev", revisions);
-  if (fit2 === null)
+  if (fit2 === null) {
+    if (capped === 0)
+      return;
+    ctx.span?.attr("required_dropped", capped);
+    ctx.io.err(`ak learn session-start: ${capped} guardrail(s) did not fit the memory cap; raise AK_LEARN_MEMORY_TOKENS or retire guardrails`);
     return;
+  }
   ctx.span?.attr("budget_chars", fit2.budget);
   ctx.span?.attr("cut", fit2.cut.length);
   ctx.span?.attr("omitted", fit2.omitted.length);
   ctx.span?.attr("required_dropped", fit2.guardrailsDropped);
   if (fit2.guardrailsDropped > 0)
-    ctx.io.err(`ak learn session-start: ${fit2.guardrailsDropped} guardrail(s) did not fit the ${fit2.budget}-character host limit; raise AK_LEARN_CODEX_CHARS or retire guardrails`);
+    ctx.io.err(capped > 0 ? `ak learn session-start: ${fit2.guardrailsDropped} guardrail(s) did not fit (${capped} cut by the memory cap); raise AK_LEARN_MEMORY_TOKENS or AK_LEARN_CODEX_CHARS, or retire guardrails` : `ak learn session-start: ${fit2.guardrailsDropped} guardrail(s) did not fit the ${fit2.budget}-character host limit; raise AK_LEARN_CODEX_CHARS or retire guardrails`);
 }
 function drawArm(ctx, host, hostSessionId) {
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
@@ -39713,7 +39956,7 @@ function carrierHook(ctx, host, payload, arm) {
     const printed = claim2(traced.config, host, sessionId) ? block : "";
     if (printed !== "")
       traced.io.out(carrier.render(printed));
-    recordExposure(traced, printed, sessionId, blockLedger(traced, built.root));
+    recordExposure(traced, printed, sessionId, blockLedger(traced, built.root), null, printed === "" ? 0 : built.guardrailsCapped);
     if (printed !== "")
       recordArm(traced, host, assignment, { ...built, block: printed });
   });
@@ -39741,7 +39984,7 @@ function sessionStartHook(args, ctx) {
     });
     if (built.block.trim() !== "")
       traced.io.out(built.block.trimEnd());
-    recordExposure(traced, built.block, hostSessionId, blockLedger(traced, built.root), built.fit);
+    recordExposure(traced, built.block, hostSessionId, blockLedger(traced, built.root), built.fit, built.guardrailsCapped);
     recordArm(traced, source ?? "claude-code", assignment, built);
   });
 }
@@ -40816,7 +41059,7 @@ var init_render = __esm(() => {
 
 // src/learn/doctor/publish.ts
 import { mkdtempSync as mkdtempSync4, rmSync as rmSync18 } from "fs";
-import { tmpdir as tmpdir4 } from "os";
+import { tmpdir as tmpdir5 } from "os";
 import { join as join50 } from "path";
 function git5(repo, env, args, input) {
   return run(["git", "-C", repo, ...args], { env: { ...env, ...GIT_ENV }, input, timeoutMs: 120000 });
@@ -40854,7 +41097,7 @@ function branchOnOrigin(repo, env, branch) {
   return found.code !== 0 || found.stdout.trim() !== "";
 }
 function buildCommit(target, env, change) {
-  const dir = mkdtempSync4(join50(tmpdir4(), "ak-doctor-index-"));
+  const dir = mkdtempSync4(join50(tmpdir5(), "ak-doctor-index-"));
   const indexed = { ...env, GIT_INDEX_FILE: join50(dir, "index") };
   const step = (args, input) => {
     const result2 = git5(target.repo, indexed, args, input);
@@ -41819,7 +42062,7 @@ __export(exports_cli5, {
   collectOptions: () => collectOptions,
   RUN_FILE: () => RUN_FILE
 });
-import { randomBytes as randomBytes4 } from "crypto";
+import { randomBytes as randomBytes5 } from "crypto";
 import { chmodSync as chmodSync3, existsSync as existsSync47, mkdirSync as mkdirSync27, readlinkSync as readlinkSync4, realpathSync as realpathSync14, writeFileSync as writeFileSync17 } from "fs";
 import { basename as basename22, delimiter as delimiter5, dirname as dirname21, join as join53, resolve as resolve17 } from "path";
 function enclosingWorkTree(path) {
@@ -42057,7 +42300,7 @@ function runCommand(args, ctx) {
   const scores = scoreSessions(ctx, collection.sampled, collection.skills, project);
   const summary = aggregate(scores, collection.skills.length);
   ctx.io.out(`scored: ${summary.sessions_scored}, unavailable: ${summary.sessions_unavailable}, failed: ${summary.failed.length}`);
-  const runId = new Date(options.now).toISOString().replaceAll(/[-:]/g, "").replace(/\.\d+Z$/, "Z").concat("-", randomBytes4(3).toString("hex"));
+  const runId = new Date(options.now).toISOString().replaceAll(/[-:]/g, "").replace(/\.\d+Z$/, "Z").concat("-", randomBytes5(3).toString("hex"));
   const mem = ClaudeMemSource.open(ctx.config.memDb);
   let advice;
   try {
@@ -47347,7 +47590,7 @@ function isDesignReport(value) {
 // src/lifecycle/gate.ts
 init_hash();
 import { spawnSync as spawnSync12 } from "child_process";
-import { createHash as createHash25, randomBytes as randomBytes6 } from "crypto";
+import { createHash as createHash25, randomBytes as randomBytes7 } from "crypto";
 import {
   closeSync as closeSync5,
   copyFileSync as copyFileSync2,
@@ -47366,7 +47609,7 @@ import {
   utimesSync as utimesSync2,
   writeFileSync as writeFileSync21
 } from "fs";
-import { hostname as hostname3, tmpdir as tmpdir5, userInfo as userInfo3 } from "os";
+import { hostname as hostname3, tmpdir as tmpdir6, userInfo as userInfo3 } from "os";
 import { basename as basename24, dirname as dirname26, isAbsolute as isAbsolute19, join as join62, relative as relative14, resolve as resolve19, sep as sep12 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
@@ -49869,7 +50112,7 @@ function bodyCarriesDisclosure(body, supervisor) {
 
 // src/lifecycle/gate-lanes.ts
 import { spawnSync as spawnSync11 } from "child_process";
-import { createHash as createHash23, randomBytes as randomBytes5 } from "crypto";
+import { createHash as createHash23, randomBytes as randomBytes6 } from "crypto";
 import {
   chmodSync as chmodSync4,
   existsSync as existsSync50,
@@ -50167,7 +50410,7 @@ function acquireLane(dir, identity3, options = {}) {
         pid,
         host,
         acquired_at: new Date(at).toISOString(),
-        nonce: randomBytes5(16).toString("hex")
+        nonce: randomBytes6(16).toString("hex")
       };
       if (options.label !== undefined)
         record.label = options.label;
@@ -56136,7 +56379,7 @@ function gitignoresExcludedByCommittedRules(list3, extras) {
   const committed2 = nulPaths(tracked.stdout).filter((path) => basename24(path) === ".gitignore");
   if (committed2.length === 0)
     return dropped;
-  const scratch = mkdtempSync6(join62(tmpdir5(), "ak-cgi-"));
+  const scratch = mkdtempSync6(join62(tmpdir6(), "ak-cgi-"));
   try {
     if (git6(scratch, ["init", "-q", "-b", "main"]).code !== 0)
       return dropped;
@@ -56216,7 +56459,7 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
   if (indexPath.code !== 0 || indexPath.text === "")
     return indexPath.stderr === "" ? `cannot locate the index of ${project}` : `cannot locate the index of ${project}: ${indexPath.stderr}`;
   const index = isAbsolute19(indexPath.text) ? indexPath.text : join62(workTree, indexPath.text);
-  const scratch = mkdtempSync6(join62(tmpdir5(), "ak-index-"));
+  const scratch = mkdtempSync6(join62(tmpdir6(), "ak-index-"));
   const temp = join62(scratch, "index");
   try {
     if (existsSync51(index)) {
@@ -56278,10 +56521,10 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
     }
     let digest3 = createHash25("sha256").update(diff.stdout).digest("hex");
     if (diff.stdout.length === 0) {
-      const staged = raw(["ls-files", "-s", "-z"]);
-      if (staged.code !== 0)
-        return `cannot list tracked files in ${project}: ${staged.stderr}`;
-      const hidden = unfilteredTrackedDirt(workTree, staged.stdout, nestedGitWalker());
+      const staged2 = raw(["ls-files", "-s", "-z"]);
+      if (staged2.code !== 0)
+        return `cannot list tracked files in ${project}: ${staged2.stderr}`;
+      const hidden = unfilteredTrackedDirt(workTree, staged2.stdout, nestedGitWalker());
       if (hidden !== undefined)
         digest3 = hidden.digest;
     } else if (settled.size > 0) {
@@ -56318,10 +56561,10 @@ function settleByteIdenticalPaths(project, workTree, raw, revision) {
   const tree = raw(["ls-tree", "-r", "-z", revision]);
   if (tree.code !== 0)
     return `cannot list the files of ${revision} in ${project}: ${tree.stderr}`;
-  const staged = raw(["ls-files", "-s", "-z"]);
-  if (staged.code !== 0)
-    return `cannot list tracked files in ${project}: ${staged.stderr}`;
-  const settled = rawIdenticalToHead(workTree, staged.stdout, lsTreeToStageZ(tree.stdout), paths2);
+  const staged2 = raw(["ls-files", "-s", "-z"]);
+  if (staged2.code !== 0)
+    return `cannot list tracked files in ${project}: ${staged2.stderr}`;
+  const settled = rawIdenticalToHead(workTree, staged2.stdout, lsTreeToStageZ(tree.stdout), paths2);
   const marked = [...settled.keys()];
   for (let i = 0;i < marked.length; i += 200) {
     const chunk = marked.slice(i, i + 200);
@@ -56353,9 +56596,9 @@ function shipDirtReason(project) {
     const firstUntracked = listed.ok ? listed.paths.map(shipDirtPath).find((path) => path !== undefined) : undefined;
     const named = git6(workTree, isolate(["diff", "--name-only", "-z", "--ignore-submodules=none", "--submodule=short", "HEAD"]), env);
     const tree = git6(workTree, isolate(["ls-tree", "-r", "-z", "HEAD"]), env);
-    const staged = git6(workTree, isolate(["ls-files", "-s", "-z"]), env);
+    const staged2 = git6(workTree, isolate(["ls-files", "-s", "-z"]), env);
     const namedPaths = named.code === 0 ? nulPaths(named.stdout) : [];
-    const identical = tree.code === 0 && staged.code === 0 ? rawIdenticalToHead(workTree, staged.stdout, lsTreeToStageZ(tree.stdout), new Set(namedPaths)) : new Map;
+    const identical = tree.code === 0 && staged2.code === 0 ? rawIdenticalToHead(workTree, staged2.stdout, lsTreeToStageZ(tree.stdout), new Set(namedPaths)) : new Map;
     const firstDiff = namedPaths.filter((path) => !identical.has(path)).map(shipDirtPath).find((path) => path !== undefined);
     const vsHead = tree.code === 0 ? unfilteredTrackedDirt(workTree, lsTreeToStageZ(tree.stdout), nestedGitWalker()) : undefined;
     const at = firstUntracked ?? firstDiff ?? shipDirtPath(vsHead?.path) ?? "the working tree";
@@ -56885,7 +57128,7 @@ function openRun(a) {
   const openedAt = new Date().toISOString();
   const canonical = new TextEncoder().encode(canonicalJson3(Object.fromEntries(Object.entries(ticketDoc).filter(([key]) => key !== "approvals"))));
   const ticketHash = sha256Digest(canonical);
-  const nonce = randomBytes6(16).toString("hex");
+  const nonce = randomBytes7(16).toString("hex");
   const suffix = createHash25("sha256").update(JSON.stringify([id, ticketHash, head.text, openedAt, nonce])).digest("hex").slice(0, 12);
   const branchId = safeRunId2(branch.text).replace(/^[^A-Za-z0-9]+/, "").slice(0, 128 - suffix.length - 1);
   const runId = branchId === "" ? suffix : `${branchId}-${suffix}`;
@@ -63412,7 +63655,7 @@ async function runRunner(argv, io) {
 var import__202014 = __toESM(require_2020(), 1);
 import { createHash as createHash28 } from "crypto";
 import { mkdtempSync as mkdtempSync8, readFileSync as readFileSync52, rmSync as rmSync23, writeFileSync as writeFileSync25 } from "fs";
-import { tmpdir as tmpdir6 } from "os";
+import { tmpdir as tmpdir7 } from "os";
 import { basename as basename28, join as join67 } from "path";
 var USAGE5 = "usage: ak council run --card <card.json> --council-config <private roster> [--context <file>]... [--out <record.json>]";
 var isCouncilCard = new import__202014.default({ strict: false }).compile({
@@ -63524,7 +63767,7 @@ ${entry.text}` }))
   const seats = [];
   let decided = null;
   if (refusals.length === 0) {
-    const scratch = mkdtempSync8(join67(tmpdir6(), "ak-council-"));
+    const scratch = mkdtempSync8(join67(tmpdir7(), "ak-council-"));
     const live = new Set;
     const stopOn = (code) => () => {
       for (const pid of live)
@@ -63977,7 +64220,7 @@ function evidenceFromEnv(env) {
 // src/firstmate/checks.ts
 init_dist();
 import { accessSync as accessSync2, constants as constants2, existsSync as existsSync58, mkdirSync as mkdirSync38, mkdtempSync as mkdtempSync9, rmSync as rmSync25, statSync as statSync29 } from "fs";
-import { tmpdir as tmpdir7 } from "os";
+import { tmpdir as tmpdir8 } from "os";
 import { join as join73 } from "path";
 var pass = (id, detail2) => ({ id, ok: true, detail: detail2 });
 var fail3 = (id, detail2) => ({ id, ok: false, detail: detail2 });
@@ -63999,7 +64242,7 @@ function checkPatchApplied(fmHome, upstream) {
   const missingFile = upstream.stack.find((p) => !existsSync58(p.file));
   if (missingFile !== undefined)
     return fail3(id, `patch file ${missingFile.file} is missing from agent-kit`);
-  const scratch = mkdtempSync9(join73(tmpdir7(), "ak-fm-index-"));
+  const scratch = mkdtempSync9(join73(tmpdir8(), "ak-fm-index-"));
   const env = { GIT_INDEX_FILE: join73(scratch, "index") };
   try {
     for (const args of [
@@ -65232,7 +65475,7 @@ import { existsSync as existsSync64, readFileSync as readFileSync61, writeFileSy
 // src/review/delta.ts
 import { spawnSync as spawnSync13 } from "child_process";
 import { mkdtempSync as mkdtempSync10, rmSync as rmSync27 } from "fs";
-import { tmpdir as tmpdir8 } from "os";
+import { tmpdir as tmpdir9 } from "os";
 import { join as join80 } from "path";
 
 // src/review/scope.ts
@@ -65756,7 +65999,7 @@ function inspectMerges(repo, base2, previous, head) {
     pairs.push({ merge, ours: ours2, theirs });
   }
   if (pairs.length > 0) {
-    const home = mkdtempSync10(join80(tmpdir8(), "ak-review-"));
+    const home = mkdtempSync10(join80(tmpdir9(), "ak-review-"));
     try {
       const context = { ...resolveRunnerGit(repo), home };
       for (const { merge, ours: ours2, theirs } of pairs) {
@@ -66390,7 +66633,7 @@ var semantic_lint_default = {
 
 // tools/hooks/semantic-lint.ts
 var import_ajv27 = __toESM(require_ajv(), 1);
-import { randomBytes as randomBytes8 } from "crypto";
+import { randomBytes as randomBytes9 } from "crypto";
 import { homedir as homedir7 } from "os";
 import { join as join84, resolve as resolve30 } from "path";
 
@@ -66567,7 +66810,7 @@ async function askBatch(input, options2) {
 // src/semantic-lint/claim.ts
 init_trace();
 var import_ajv26 = __toESM(require_ajv(), 1);
-import { createHash as createHash35, randomBytes as randomBytes7 } from "crypto";
+import { createHash as createHash35, randomBytes as randomBytes8 } from "crypto";
 import { mkdirSync as mkdirSync42, readdirSync as readdirSync20, readFileSync as readFileSync63, renameSync as renameSync14, statSync as statSync32, writeFileSync as writeFileSync32 } from "fs";
 import { join as join82 } from "path";
 var CLAIM_VERSION = 1;
@@ -66642,7 +66885,7 @@ function acquireClaim(receipts, key, trace2, now = Date.now) {
 function settleClaim(claim4, state, trace2, now = Date.now) {
   try {
     const { started_at } = current(claim4.path);
-    const temp = `${claim4.path}.${randomBytes7(8).toString("hex")}.tmp`;
+    const temp = `${claim4.path}.${randomBytes8(8).toString("hex")}.tmp`;
     writeFileSync32(temp, line({ state, trace: trace2, started_at, ended_at: now() }), { flag: "wx", mode: 384 });
     renameSync14(temp, claim4.path);
     return true;
@@ -66753,7 +66996,7 @@ async function runHook(options2) {
   if (input.files.length === 0)
     return { ...base2, status: "skipped", reason: "no-input", findings: [] };
   const parent = parseTraceparent(options2.traceparent);
-  const traceparent = parent === null ? carrierOf({ traceId: randomBytes8(16).toString("hex"), spanId: randomBytes8(8).toString("hex") }) : options2.traceparent ?? carrierOf(parent);
+  const traceparent = parent === null ? carrierOf({ traceId: randomBytes9(16).toString("hex"), spanId: randomBytes9(8).toString("hex") }) : options2.traceparent ?? carrierOf(parent);
   const acquired = acquireClaim(options2.receipts, claimKey(JSON.stringify(requestFor(input).request)), traceparent);
   if (acquired.kind === "error")
     return { ...base2, status: "error", reason: "receipt", findings: [] };

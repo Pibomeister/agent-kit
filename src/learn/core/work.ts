@@ -224,7 +224,7 @@ export function legacyReply(execution: JudgeExecution): JsonObject | null {
 export type CommitReceipt =
   | { kind: "committed"; sha: string; apply_id: string | null }
   | { kind: "no_change"; head: string | null; verified_by: "index-clean" }
-  | { kind: "failed"; stage: "stage" | "diff" | "commit" | "verify"; reason: string };
+  | { kind: "failed"; stage: "stage" | "diff" | "commit" | "verify" | "fence" | "reconcile"; reason: string };
 
 /** One row of the versioned logical-work stream (`work-events.jsonl`). Telemetry, never correctness state. */
 export interface WorkEvent {

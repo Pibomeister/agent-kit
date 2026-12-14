@@ -206,8 +206,23 @@ function memoryPieces(
   return { memory: readText(memoryPath).trim(), lessons, status };
 }
 
+const guardrailBullets = (text: string): number => splitLines(text).filter((line) => line.startsWith("- [")).length;
+
+/** The guardrails section within the configured cap, and how many guardrail bullets that cap cut. */
+interface GuardrailCut {
+  text: string;
+  /** Guardrail bullets the cap cut. */
+  dropped: number;
+}
+
+function guardrailsCut(ctx: LearnContext, root: string): GuardrailCut {
+  const whole = guardrailsSection(ctx, root).trim();
+  const text = hardCut(whole, ctx.config.memoryTokens);
+  return { text, dropped: guardrailBullets(whole) - guardrailBullets(text) };
+}
+
 function guardrailsOf(ctx: LearnContext, root: string): string {
-  return hardCut(guardrailsSection(ctx, root).trim(), ctx.config.memoryTokens);
+  return guardrailsCut(ctx, root).text;
 }
 
 /**
@@ -239,6 +254,8 @@ interface Built {
   found: string | null;
   /** What fitting the block to a host budget cut or dropped; null for an uncapped block. */
   fit: FitReport | null;
+  /** Guardrail bullets the configured memory cap cut before any host budget applied; in `fit` too when fitted. */
+  guardrailsCapped: number;
 }
 
 interface BlockOptions {
@@ -257,7 +274,7 @@ export function sessionStart(ctx: LearnContext, host?: HostId, options: BlockOpt
   if (found === null) {
     const fit =
       budget > 0 ? fitBlockReport({ guardrails: "", lessons: [], memory: "", status: "", roster }, budget, trim) : null;
-    return { block: fit === null ? roster : fit.block, root: null, found, fit };
+    return { block: fit === null ? roster : fit.block, root: null, found, fit, guardrailsCapped: 0 };
   }
   // A second checkout of a registered repository reads that repository's ledgers.
   const place = registerSession(ctx.config, found);
@@ -266,21 +283,23 @@ export function sessionStart(ctx: LearnContext, host?: HostId, options: BlockOpt
   ctx.span?.project(root);
   logRegistryWarnings(ctx.config, place.warnings);
   recordWorktree(ctx.config, ctx.cwd, root);
+  const capped = guardrailsCut(ctx, root);
   if (budget > 0) {
     const memory = arm === "control" ? null : memoryPieces(ctx, root);
     const pieces: BlockPieces = {
-      guardrails: guardrailsOf(ctx, root),
+      guardrails: capped.text,
+      guardrailsCapped: capped.dropped,
       lessons: memory?.lessons.shown ?? [],
       memory: memory?.memory ?? "",
       status: memory?.status ?? "",
       roster,
     };
     const fit = fitBlockReport(pieces, budget, trim);
-    return { block: fit.block, root, found, fit };
+    return { block: fit.block, root, found, fit, guardrailsCapped: capped.dropped };
   }
   const parts = blockBody(ctx, root, ctx.config.memoryTokens, arm);
   if (roster.trim() !== "") parts.push(roster.trim());
-  return { block: joined(parts), root, found, fit: null };
+  return { block: joined(parts), root, found, fit: null, guardrailsCapped: capped.dropped };
 }
 
 export function sessionStartBlock(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): string {

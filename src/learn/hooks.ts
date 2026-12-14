@@ -107,6 +107,7 @@ function recordExposure(
   hostSessionId: string | undefined,
   ledger: string | null,
   fit: FitReport | null = null,
+  capped = 0,
 ): void {
   const session = sessionKey(ctx.config, hostSessionId ?? "");
   if (session !== null) ctx.span?.attr("session", session);
@@ -116,7 +117,7 @@ function recordExposure(
   ctx.span?.attr("guardrails", guardrails.length);
   ctx.span?.attr("lessons", lessons.length);
   ctx.span?.attr("block_tokens", tokens(block));
-  recordDelivery(ctx, block, ledger, fit);
+  recordDelivery(ctx, block, ledger, fit, capped);
   if (block.trim() === "") ctx.span?.status("nothing");
 }
 
@@ -128,21 +129,36 @@ const sha = (text: string, chars: number) => createHash("sha256").update(text).d
  * as, so a later edit of the lesson is a different exposure. A required control that did not fit
  * the host budget is said on stderr as well as recorded. The hook still exits 0.
  */
-function recordDelivery(ctx: LearnContext, block: string, ledger: string | null, fit: FitReport | null): void {
+function recordDelivery(
+  ctx: LearnContext,
+  block: string,
+  ledger: string | null,
+  fit: FitReport | null,
+  capped: number,
+): void {
   ctx.span?.attr("payload_chars", serializedChars(block));
   ctx.span?.attr("rendered", sha(block, 16));
   const revisions = [...block.matchAll(/^- .*\[(ls-\d{1,6})\]$/gm)].map(
     (match) => `${ledger === null ? "" : `${ledger}:`}${match[1] ?? ""}@${sha(match[0], 8)}`,
   );
   ctx.span?.attr("shown_rev", revisions);
-  if (fit === null) return;
+  if (fit === null) {
+    if (capped === 0) return;
+    ctx.span?.attr("required_dropped", capped);
+    ctx.io.err(
+      `ak learn session-start: ${capped} guardrail(s) did not fit the memory cap; raise AK_LEARN_MEMORY_TOKENS or retire guardrails`,
+    );
+    return;
+  }
   ctx.span?.attr("budget_chars", fit.budget);
   ctx.span?.attr("cut", fit.cut.length);
   ctx.span?.attr("omitted", fit.omitted.length);
   ctx.span?.attr("required_dropped", fit.guardrailsDropped);
   if (fit.guardrailsDropped > 0)
     ctx.io.err(
-      `ak learn session-start: ${fit.guardrailsDropped} guardrail(s) did not fit the ${fit.budget}-character host limit; raise AK_LEARN_CODEX_CHARS or retire guardrails`,
+      capped > 0
+        ? `ak learn session-start: ${fit.guardrailsDropped} guardrail(s) did not fit (${capped} cut by the memory cap); raise AK_LEARN_MEMORY_TOKENS or AK_LEARN_CODEX_CHARS, or retire guardrails`
+        : `ak learn session-start: ${fit.guardrailsDropped} guardrail(s) did not fit the ${fit.budget}-character host limit; raise AK_LEARN_CODEX_CHARS or retire guardrails`,
     );
 }
 
@@ -221,7 +237,10 @@ const CARRIERS: Record<
   CarrierHost,
   {
     sessionId: (payload: SessionPayload) => string | undefined;
-    block: (ctx: LearnContext, arm: Arm) => { block: string; root: string | null; found: string | null };
+    block: (
+      ctx: LearnContext,
+      arm: Arm,
+    ) => { block: string; root: string | null; found: string | null; guardrailsCapped: number };
     render: (block: string) => string;
   }
 > = {
@@ -260,7 +279,14 @@ function carrierHook(ctx: LearnContext, host: CarrierHost, payload: SessionPaylo
     const block = built.block.trimEnd();
     const printed = claim(traced.config, host, sessionId) ? block : "";
     if (printed !== "") traced.io.out(carrier.render(printed));
-    recordExposure(traced, printed, sessionId, blockLedger(traced, built.root));
+    recordExposure(
+      traced,
+      printed,
+      sessionId,
+      blockLedger(traced, built.root),
+      null,
+      printed === "" ? 0 : built.guardrailsCapped,
+    );
     if (printed !== "") recordArm(traced, host, assignment, { ...built, block: printed });
   });
 }
@@ -288,7 +314,14 @@ function sessionStartHook(args: LearnArgs, ctx: LearnContext): void {
       arm: assignment.arm,
     });
     if (built.block.trim() !== "") traced.io.out(built.block.trimEnd());
-    recordExposure(traced, built.block, hostSessionId, blockLedger(traced, built.root), built.fit);
+    recordExposure(
+      traced,
+      built.block,
+      hostSessionId,
+      blockLedger(traced, built.root),
+      built.fit,
+      built.guardrailsCapped,
+    );
     recordArm(traced, source ?? "claude-code", assignment, built);
   });
 }

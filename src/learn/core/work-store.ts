@@ -20,7 +20,7 @@ import type { DecisionKind, FailureCause, HoldScope } from "./work.ts";
 import { newId } from "./work.ts";
 
 export const WORK_STORE_FILE = "work.sqlite";
-const STORE_VERSION = 1;
+const STORE_VERSION = 2;
 const BUSY_MS = 5_000;
 const RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -78,7 +78,9 @@ CREATE TABLE IF NOT EXISTS results (
   fence INTEGER,
   accepted_at INTEGER NOT NULL,
   call_ids TEXT NOT NULL,
-  revoked INTEGER NOT NULL DEFAULT 0
+  revoked INTEGER NOT NULL DEFAULT 0,
+  pre_head TEXT,
+  pre_tree TEXT
 );
 CREATE INDEX IF NOT EXISTS results_fp ON results(fingerprint);
 CREATE TABLE IF NOT EXISTS applications (
@@ -205,6 +207,10 @@ interface ResultRow {
   accepted_at: number;
   call_ids: string;
   revoked: number;
+  /** The ledger HEAD when the result was accepted: it is reusable only while HEAD is still this. */
+  pre_head: string | null;
+  /** The ledger's working tree when the result was accepted (`Ledger.snapshot`), for rolling effects back. */
+  pre_tree: string | null;
 }
 
 interface ApplicationRow {
@@ -277,9 +283,16 @@ export class WorkStore {
       db.exec("PRAGMA journal_mode = WAL");
       db.exec(SCHEMA);
       const row = db.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'version'").get();
-      if (row === null) db.query("INSERT INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
-      else if (Number(row.value) > STORE_VERSION)
+      if (row !== null && Number(row.value) > STORE_VERSION)
         throw new Error(`work store version ${row.value} is newer than ${STORE_VERSION}`);
+      // A version 1 store lacks the result's ledger state: the columns are added empty, so no older
+      // result is reusable and none can be rolled back.
+      const columns = db.query<{ name: string }, []>("PRAGMA table_info(results)").all();
+      if (!columns.some((column) => column.name === "pre_head")) {
+        db.exec("ALTER TABLE results ADD COLUMN pre_head TEXT");
+        db.exec("ALTER TABLE results ADD COLUMN pre_tree TEXT");
+      }
+      db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
     } catch (error) {
       db.close();
       throw error;
@@ -395,6 +408,13 @@ export class WorkStore {
     return row !== null && row.fence === fence && row.state === "active";
   }
 
+  /** A live, unexpired claim on the fingerprint by an owner other than `owner`, or null. */
+  claimHeld(fingerprint: string, owner: string, now: number): ClaimRow | null {
+    const current = this.db.query<ClaimRow, [string]>("SELECT * FROM claims WHERE fingerprint = ?1").get(fingerprint);
+    if (current === null || current.state !== "active" || current.owner === owner) return null;
+    return current.deadline > now && !ownerGone(current) ? current : null;
+  }
+
   markDispatched(fingerprint: string, fence: number, requestId: string, now: number): boolean {
     return this.tx(() => {
       const changed = this.db
@@ -452,13 +472,27 @@ export class WorkStore {
       .run(requestId, state, cause, failure, nextRetryAt, dependency, now);
   }
 
-  /** Record an accepted decision. Refused (null) when `fence` is given and is no longer current. */
+  /**
+   * Record an accepted decision. Refused (null) when the request is no longer open (superseded by
+   * changed evidence, fulfilled or returned), when `fence` is given and is no longer current, or, with
+   * no fence, when another owner holds a live claim on the fingerprint (a policy change mid-flight).
+   * An earlier failed application of the same request is abandoned: this result replaces it.
+   */
   accept(
     row: Omit<ResultRow, "result_id" | "result_hash" | "accepted_at" | "revoked" | "rollback_generation">,
+    owner: string,
     now: number,
   ): ResultRow | null {
     return this.tx(() => {
+      if (this.closed(row.logical_request_id)) return null;
       if (row.fence !== null && !this.fenceCurrent(row.fingerprint, row.fence)) return null;
+      if (row.fence === null && this.claimHeld(row.fingerprint, owner, now) !== null) return null;
+      this.db
+        .query(
+          `UPDATE applications SET state = 'abandoned' WHERE state = 'failed'
+             AND result_id IN (SELECT result_id FROM results WHERE logical_request_id = ?1)`,
+        )
+        .run(row.logical_request_id);
       const result: ResultRow = {
         ...row,
         result_id: newId(),
@@ -470,8 +504,8 @@ export class WorkStore {
       this.db
         .query(
           `INSERT INTO results (result_id, logical_request_id, fingerprint, role, ledger_scope, gate_version, independence,
-             rollback_generation, decision, reply, result_hash, fence, accepted_at, call_ids, revoked)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0)`,
+             rollback_generation, decision, reply, result_hash, fence, accepted_at, call_ids, revoked, pre_head, pre_tree)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0, ?15, ?16)`,
         )
         .run(
           result.result_id,
@@ -488,6 +522,8 @@ export class WorkStore {
           result.fence,
           result.accepted_at,
           result.call_ids,
+          result.pre_head,
+          result.pre_tree,
         );
       this.db
         .query("UPDATE requests SET result_id = ?2, cause = NULL WHERE logical_request_id = ?1")
@@ -500,20 +536,49 @@ export class WorkStore {
     return this.db.query<ResultRow, [string]>("SELECT * FROM results WHERE result_id = ?1").get(id);
   }
 
+  /** Whether a request is closed, or gone: nothing may be accepted or applied for it. */
+  private closed(requestId: string): boolean {
+    const request = this.request(requestId);
+    return request === null || ["fulfilled", "superseded", "returned"].includes(request.state);
+  }
+
+  /**
+   * Why an accepted result may not be applied for `requestId` now, or null when it may: the result is
+   * gone or revoked, the ledger was rolled back since it was accepted, the request was closed or
+   * superseded, or `fence` (the applying owner's claim) is no longer the current one.
+   */
+  unapplicable(resultId: string, requestId: string, fence: number | null): string | null {
+    const result = this.result(resultId);
+    if (result === null) return "result no longer recorded";
+    if (result.revoked !== 0 || result.rollback_generation !== this.generation(result.ledger_scope))
+      return "result revoked by a rollback";
+    if (this.closed(requestId)) return "request closed or superseded";
+    if (fence !== null && !this.fenceCurrent(result.fingerprint, fence)) return "a newer claim owns this request";
+    return null;
+  }
+
   /**
    * The newest accepted result that may stand in for a fresh judgment: same fingerprint, gate
    * version, ledger scope and independence scope, not revoked, and accepted under the ledger's
-   * current rollback generation. Only a `shared` independence scope is ever reusable.
+   * current rollback generation, from the ledger HEAD it is asked about (`head`; with none, nothing
+   * is reusable). Only a `shared` independence scope is ever reusable.
    */
-  reusable(fingerprint: string, gateVersion: string, ledgerScope: string, independence: string): ResultRow | null {
+  reusable(
+    fingerprint: string,
+    gateVersion: string,
+    ledgerScope: string,
+    independence: string,
+    head: string | null,
+  ): ResultRow | null {
     if (independence !== "shared") return null;
+    if (head === null) return null;
     return this.db
-      .query<ResultRow, [string, string, string, number]>(
+      .query<ResultRow, [string, string, string, number, string]>(
         `SELECT * FROM results WHERE fingerprint = ?1 AND gate_version = ?2 AND ledger_scope = ?3
-           AND independence = 'shared' AND revoked = 0 AND rollback_generation = ?4
+           AND independence = 'shared' AND revoked = 0 AND rollback_generation = ?4 AND pre_head = ?5
          ORDER BY accepted_at DESC LIMIT 1`,
       )
-      .get(fingerprint, gateVersion, ledgerScope, this.generation(ledgerScope));
+      .get(fingerprint, gateVersion, ledgerScope, this.generation(ledgerScope), head);
   }
 
   /** A legacy caller took the reply: acceptance and application are unknown, and the request stops being pending. */

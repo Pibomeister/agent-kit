@@ -22,6 +22,7 @@ import Ajv from "ajv";
 import { repoAllowed } from "../core/config.ts";
 import type { LearnContext } from "../core/context.ts";
 import { commandDistiller } from "../core/distill.ts";
+import { workOf } from "../core/executor.ts";
 import { acquireLock, Ledger } from "../core/ledger.ts";
 import { tickLogPath } from "../core/paths.ts";
 import { gateText, nowIso, nowMs, readText, todayLocal } from "../core/store.ts";
@@ -354,6 +355,8 @@ export function runProject(
       out.push(`episodes failed: ${(error as Error).message}`);
       if (!dryRun) logLine(ledger, `episodes failed: ${(error as Error).message}`);
     }
+    // Applications interrupted mid-commit are settled before due work is selected from the ledger.
+    if (!dryRun) workOf(ctx).reconcile(ledger);
     const state = readState(ledger);
     const lastActivity = source.lastActivityMs(memProject);
     if (!lastActivity)

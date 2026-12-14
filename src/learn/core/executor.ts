@@ -24,7 +24,7 @@ import { bindingKey, configRevision, configuredBindings } from "./binding.ts";
 import { breakerKey, openFailure } from "./breaker.ts";
 import type { LearnConfig } from "./config.ts";
 import type { AttemptLink, JudgeCallContext, JudgeFn, SendFn, SentJudge } from "./judge.ts";
-import type { Ledger } from "./ledger.ts";
+import { Ledger } from "./ledger.ts";
 import { bindingCause, nextRetryAt } from "./policy.ts";
 import { gateJsonText } from "./store.ts";
 import { currentOwner, type Owner, WorkStore } from "./work-store.ts";
@@ -70,13 +70,22 @@ export interface Judgment {
   /** The role's schema or gates rejected the reply: nothing is cached and the evidence stays pending. */
   reject(reason: string, cause: "invalid-output" | "gate-rejected"): void;
   /**
-   * Commit the accepted result's effects with a receipt. `no_change` only for a verified clean index.
-   * The request is fulfilled on `committed` or `no_change`; on `failed` it stays open with its
-   * accepted result, so a later trigger can apply it again without a new judgment.
+   * Commit the accepted result's effects, and those of `also` (accepted in order after this one), with
+   * a receipt carrying one apply-id trailer per result. `no_change` only for a verified clean index.
+   * Refused, as `failed` at stage `fence`, when any result is no longer applicable (`refusal`).
+   * On `failed` the effects written since this judgment's acceptance are rolled back and the request
+   * stays open; on `committed` or `no_change` it is fulfilled.
    */
   apply(ledger: Ledger, message: string, also?: readonly Judgment[]): CommitReceipt;
   /** The accepted result's apply id for this ledger, or null before acceptance. */
   applyIdOf(): string | null;
+  /**
+   * Why the accepted result may not be applied to `ledger` now, or null: the ledger moved since
+   * acceptance, the result was revoked, its request closed or superseded, or its claim taken over.
+   */
+  refusal(ledger: Ledger): string | null;
+  /** Record that the result's commit is about to be attempted, so an interrupted one is reconciled. */
+  prepare(): void;
   /** Record a commit another judgment made carrying this result's apply id too (`apply`'s `also`). */
   settle(receipt: CommitReceipt): void;
 }
@@ -326,6 +335,21 @@ export function workRuntime(
     let fence: number | null = null;
     let resultId: string | null = null;
     let requestId = "";
+    // The ledger as it stood at acceptance: HEAD, and the working tree as a commit would stage it.
+    const book = new Ledger(meta.ledgerScope);
+    let acceptedHead: string | null = null;
+    let preTree: string | null = null;
+    const stale = (): null => {
+      emit({ ...base, event: "rejected", logical_request_id: requestId, cause: "unknown", application: "stale" });
+      return null;
+    };
+    /** Put the effects written since acceptance back; what happened, for the receipt's reason. */
+    const rollBack = (ledger: Ledger): string => {
+      if (preTree === null) return "no snapshot to roll effects back to";
+      // Over a HEAD that moved, the snapshot would also revert another writer's commit: left as found.
+      if (ledger.head() !== acceptedHead) return "effects left as found over the moved HEAD";
+      return ledger.restore(preTree) ? "effects rolled back" : "effects could not be rolled back";
+    };
 
     const finish = (execution: JudgeExecution): Judgment => {
       const judgment: Judgment = {
@@ -333,10 +357,28 @@ export function workRuntime(
         reply: legacyReply(execution),
         accept(decision, canonical) {
           if (execution.kind === "reused") {
-            resultId = execution.source_result_id;
+            // A reused result is applied again only to the ledger HEAD it was accepted at.
+            const source = execution.source_result_id;
+            const head = book.head();
+            const refused = guarded((db) => {
+              const row = db.result(source);
+              if (row === null || row.pre_head === null || row.pre_head !== head) return "ledger moved";
+              return db.unapplicable(source, requestId, fence);
+            }, "work store unavailable");
+            const tree = refused === null ? book.snapshot() : null;
+            if (refused !== null || tree === null) return stale();
+            resultId = source;
+            acceptedHead = head;
+            preTree = tree;
             return resultId;
           }
           if (execution.kind !== "candidate") return null;
+          const head = book.head();
+          // The prompt was built from `meta.preHead`: a ledger that moved since makes the judgment stale.
+          if (meta.preHead !== undefined && meta.preHead !== head) return stale();
+          const tree = book.initialized ? book.snapshot() : null;
+          // Effects that could not be rolled back are never written under enforce.
+          if (book.initialized && tree === null && policy.mode === "enforce") return stale();
           const stored = guarded(
             (db) =>
               db.accept(
@@ -351,17 +393,19 @@ export function workRuntime(
                   reply: canonicalJson(canonical ?? execution.reply),
                   fence,
                   call_ids: JSON.stringify(execution.call_ids),
+                  pre_head: head,
+                  pre_tree: tree,
                 },
+                owner.id,
                 now(),
               ),
             undefined,
           );
-          if (stored === null) {
-            emit({ ...base, event: "rejected", logical_request_id: requestId, cause: "unknown", application: "stale" });
-            return null;
-          }
+          if (stored === null) return stale();
           // Without a store the decision is still the role's to apply; it just cannot be cached.
           resultId = stored?.result_id ?? `unrecorded-${newId()}`;
+          acceptedHead = head;
+          preTree = tree;
           guarded((db) => db.clearHold(requestKey), undefined);
           emit({ ...base, event: "accepted", logical_request_id: requestId, result_id: resultId, decision });
           return resultId;
@@ -378,6 +422,37 @@ export function workRuntime(
         applyIdOf() {
           return resultId === null ? null : applyId(resultId, meta.ledgerScope);
         },
+        refusal(ledger) {
+          if (resultId === null) return "no accepted result";
+          if (ledger.head() !== acceptedHead) return "ledger moved since acceptance";
+          const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
+          if (recorded === null) return null;
+          return guarded(
+            (db) => db.unapplicable(recorded, requestId, fence),
+            policy.mode === "enforce" ? "work store unavailable" : null,
+          );
+        },
+        prepare() {
+          if (resultId === null || resultId.startsWith("unrecorded-")) return;
+          const recorded = resultId;
+          guarded(
+            (db) =>
+              db.recordApplication(
+                {
+                  apply_id: applyId(recorded, meta.ledgerScope),
+                  result_id: recorded,
+                  ledger_scope: meta.ledgerScope,
+                  pre_head: acceptedHead,
+                  state: "prepared",
+                  sha: null,
+                  stage: null,
+                  reason: null,
+                },
+                now(),
+              ),
+            undefined,
+          );
+        },
         settle(receipt) {
           if (resultId === null) return;
           const id = applyId(resultId, meta.ledgerScope);
@@ -391,7 +466,7 @@ export function workRuntime(
                   apply_id: id,
                   result_id: recorded,
                   ledger_scope: meta.ledgerScope,
-                  pre_head: meta.preHead ?? null,
+                  pre_head: acceptedHead,
                   state,
                   sha: receipt.kind === "committed" ? receipt.sha : null,
                   stage: receipt.kind === "failed" ? receipt.stage : null,
@@ -401,6 +476,8 @@ export function workRuntime(
               );
               if (receipt.kind !== "failed") db.fulfill(requestId, recorded, now());
               else db.defer(requestId, "deferred", null, null, null, "application-retry", now());
+              // A claim taken to reuse a result is this judgment's own; fulfilment releases only the result's.
+              if (fence !== null) db.release(fingerprint, fence);
             }, undefined);
           emit({
             ...base,
@@ -417,37 +494,28 @@ export function workRuntime(
         apply(ledger, message, also = []) {
           if (resultId === null) return { kind: "failed", stage: "verify", reason: "no accepted result to apply" };
           const id = applyId(resultId, meta.ledgerScope);
-          const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
-          if (recorded !== null)
-            guarded(
-              (db) =>
-                db.recordApplication(
-                  {
-                    apply_id: id,
-                    result_id: recorded,
-                    ledger_scope: meta.ledgerScope,
-                    pre_head: meta.preHead ?? null,
-                    state: "prepared",
-                    sha: null,
-                    stage: null,
-                    reason: null,
-                  },
-                  now(),
-                ),
-              undefined,
-            );
-          const siblings = also.flatMap((other) => {
+          const group = [judgment, ...also.filter((other) => other !== judgment)];
+          const settled = (receipt: CommitReceipt): CommitReceipt => {
+            for (const member of group) member.settle(receipt);
+            return receipt;
+          };
+          // Committed already, by a process that died before recording it: nothing is written again.
+          const already = ledger.appliedCommit(id);
+          if (already !== null) return settled({ kind: "committed", sha: already, apply_id: id });
+          // Every result in the commit must still be applicable, or none of the effects land.
+          const refused = group.map((member) => member.refusal(ledger)).find((reason) => reason !== null);
+          if (refused !== undefined && refused !== null)
+            return settled({ kind: "failed", stage: "fence", reason: `${refused}; ${rollBack(ledger)}` });
+          for (const member of group) member.prepare();
+          const siblings = group.slice(1).flatMap((other) => {
             const otherId = other.applyIdOf();
             return otherId === null || otherId === id ? [] : [otherId];
           });
-          const already = ledger.appliedCommit(id);
-          const receipt: CommitReceipt =
-            already !== null
-              ? { kind: "committed", sha: already, apply_id: id }
-              : ledger.commitReceipt(message, id, siblings);
-          judgment.settle(receipt);
-          for (const other of also) if (other !== judgment) other.settle(receipt);
-          return receipt;
+          const receipt = ledger.commitReceipt(message, id, siblings);
+          // A failed commit takes its effects back out, so nothing uncommitted counts as done.
+          return settled(
+            receipt.kind === "failed" ? { ...receipt, reason: `${receipt.reason}; ${rollBack(ledger)}` } : receipt,
+          );
         },
       };
       return judgment;
@@ -559,11 +627,13 @@ export function workRuntime(
       const malformed = sent.reply !== null;
       const cause = sent.cause ?? (malformed ? "invalid-output" : "unknown");
       const failure = sent.failure ?? (malformed ? "reply is not a JSON object" : "no eligible binding");
+      // A binding cause is held on the binding: the request row carries that hold's retry time.
       const next = guarded(
-        (w) => (bindingCause(cause) ? null : openRequestHold(w, requestKey, cause, failure, now())),
+        (w) => (bindingCause(cause) ? bindingRetry(w, sent) : openRequestHold(w, requestKey, cause, failure, now())),
         null,
       );
-      guarded((w) => w.defer(requestId, "deferred", cause, failure, next, null, now()), undefined);
+      const dependency = bindingCause(cause) ? BINDING_DEPENDENCY : null;
+      guarded((w) => w.defer(requestId, "deferred", cause, failure, next, dependency, now()), undefined);
       const held = fence;
       if (held !== null) guarded((w) => w.release(fingerprint, held), false);
       emit({ ...base, event: "failed", logical_request_id: requestId, cause, next_retry_at: iso(next) });
@@ -577,9 +647,19 @@ export function workRuntime(
       });
     };
 
-    // 2. Legacy and shadow: the #330 path dispatches.
+    // 2. Legacy and shadow: the #330 path dispatches, unless an enforce owner holds a live claim on
+    // this request (a policy change mid-flight): that owner's work is never duplicated or overwritten.
     if (policy.mode !== "enforce") {
-      if (policy.mode === "shadow" && db !== null) emitShadow(db, base, requestId, requestKey, at);
+      if (policy.mode === "shadow" && db !== null) {
+        const reuse =
+          migrated && enqueued !== null && policy.reuseRoles.has(context.role)
+            ? guarded((w) => reusableFor(w, enqueued.request, meta, independence) !== null, false)
+            : false;
+        const claimed = policy.coalesce && guarded((w) => w.claimHeld(fingerprint, owner.id, at) !== null, false);
+        emitShadow(db, base, requestId, requestKey, at, { reuse, claimed });
+      }
+      const owned = guarded((w) => w.claimHeld(fingerprint, owner.id, at), null);
+      if (owned !== null) return deferred("coalesced", "claim", owned.deadline, null);
       const outcome = legacy(prompt, context, link);
       if ("suppressed" in outcome) {
         guarded(
@@ -613,31 +693,24 @@ export function workRuntime(
     if (db === null || enqueued === null) throw new Error("work store unavailable in enforce");
     const work = db;
     const request = enqueued.request;
-    // An accepted result whose application has not been confirmed is applied again, not re-judged.
-    if (migrated && request.result_id !== null) {
-      const prior = work.result(request.result_id);
-      if (prior !== null && prior.revoked === 0 && prior.rollback_generation === work.generation(meta.ledgerScope)) {
-        emit({ ...base, event: "reused", logical_request_id: requestId, result_id: prior.result_id });
-        resultId = prior.result_id;
-        return finish({
-          kind: "reused",
-          logical_request_id: requestId,
-          source_result_id: prior.result_id,
-          reply: storedReply(prior.reply),
-        });
+    // Reuse passes the role allowlist and the seat's independence first, then needs the ledger HEAD
+    // the result was accepted at: an accepted result whose application failed is applied again, else
+    // the newest exact result is served. Under coalescing a reuse takes the claim like a dispatch.
+    const source =
+      migrated && policy.reuseRoles.has(context.role) ? reusableFor(work, request, meta, independence) : null;
+    if (source !== null) {
+      if (policy.coalesce) {
+        const claimed = work.claim(fingerprint, requestId, owner, at + chainMs, at);
+        if (claimed.kind === "held") return deferred("coalesced", "claim", claimed.claim.deadline, null);
+        fence = claimed.fence;
       }
-    }
-    if (migrated && policy.reuseRoles.has(context.role)) {
-      const cached = work.reusable(fingerprint, meta.gateVersion, meta.ledgerScope, independence);
-      if (cached !== null) {
-        emit({ ...base, event: "reused", logical_request_id: requestId, result_id: cached.result_id });
-        return finish({
-          kind: "reused",
-          logical_request_id: requestId,
-          source_result_id: cached.result_id,
-          reply: storedReply(cached.reply),
-        });
-      }
+      emit({ ...base, event: "reused", logical_request_id: requestId, result_id: source.result_id });
+      return finish({
+        kind: "reused",
+        logical_request_id: requestId,
+        source_result_id: source.result_id,
+        reply: storedReply(source.reply),
+      });
     }
     // Request hold, including one imported from the #330 breaker for the same role and prompt.
     let hold = work.hold(requestKey);
@@ -674,7 +747,7 @@ export function workRuntime(
       );
     }
     const { eligible, earliest, cause, failure } = eligibleBindings(work, at);
-    if (eligible.size === 0) return deferred(cause ?? "unknown", "binding", earliest, failure);
+    if (eligible.size === 0) return deferred(cause ?? "unknown", "binding", earliest, failure, BINDING_DEPENDENCY);
     if (policy.coalesce) {
       const claimed = work.claim(fingerprint, requestId, owner, at + chainMs, at);
       if (claimed.kind === "held") return deferred("coalesced", "claim", claimed.claim.deadline, null);
@@ -698,35 +771,45 @@ export function workRuntime(
     return fromSent(sent);
   }
 
-  /** Shadow: what `enforce` would do, computed without probes, claims or suppression counts. */
+  /**
+   * Shadow: what `enforce` would do, computed without probes, claims or suppression counts. `ahead`
+   * is what precedes the holds in enforce: a reusable result, and a live claim by another owner.
+   */
   function emitShadow(
     db: WorkStore,
     base: Pick<WorkEvent, "invocation_id" | "fingerprint" | "role" | "project">,
     requestId: string,
     requestKey: string,
     at: number,
+    ahead: { reuse: boolean; claimed: boolean },
   ): void {
     try {
       let would: "dispatch" | "deferred" | "reused" = "dispatch";
       let cause: string | undefined;
       const hold = db.hold(requestKey);
-      if (hold !== null && policy.requestHoldHours > 0 && (hold.next_retry_at ?? 0) > at) {
+      const held = bindings.filter((binding) => {
+        const row = db.hold(bindingKey(binding));
+        return (
+          row !== null &&
+          (row.next_retry_at ?? Number.POSITIVE_INFINITY) > at &&
+          row.config_revision === configRevision(binding)
+        );
+      });
+      if (ahead.reuse && ahead.claimed) {
+        would = "deferred";
+        cause = "coalesced";
+      } else if (ahead.reuse) {
+        would = "reused";
+      } else if (hold !== null && policy.requestHoldHours > 0 && (hold.next_retry_at ?? 0) > at) {
         would = "deferred";
         cause = `request:${hold.cause}`;
-      } else {
-        const held = bindings.filter((binding) => {
-          const row = db.hold(bindingKey(binding));
-          return (
-            row !== null &&
-            (row.next_retry_at ?? Number.POSITIVE_INFINITY) > at &&
-            row.config_revision === configRevision(binding)
-          );
-        });
-        if (held.length === bindings.length) {
-          would = "deferred";
-          const [first] = held;
-          cause = `binding:${(first === undefined ? null : db.hold(bindingKey(first)))?.cause ?? "unknown"}`;
-        }
+      } else if (held.length === bindings.length) {
+        would = "deferred";
+        const [first] = held;
+        cause = `binding:${(first === undefined ? null : db.hold(bindingKey(first)))?.cause ?? "unknown"}`;
+      } else if (ahead.claimed) {
+        would = "deferred";
+        cause = "coalesced";
       }
       const shadow: NonNullable<WorkEvent["shadow"]> = { would };
       if (cause !== undefined) shadow.cause = cause;
@@ -746,33 +829,45 @@ export function workRuntime(
     reconcile(ledger) {
       if (config.dryRun) return [];
       const pending = guarded((db) => db.unapplied(ledger.dir), []);
-      return pending.map((row) => {
-        const already = ledger.appliedCommit(row.apply_id);
+      // Only an application interrupted mid-commit is reconciled. A failed one already rolled its
+      // effects back and waits for its role to apply it again.
+      const interrupted = pending.filter((row) => row.app_state === "prepared");
+      const landed = new Map(interrupted.map((row) => [row.apply_id, ledger.appliedCommit(row.apply_id)]));
+      const lost = interrupted
+        .filter((row) => (landed.get(row.apply_id) ?? null) === null)
+        .toSorted((a, b) => a.accepted_at - b.accepted_at);
+      // Effects no commit carries are never certified: they are rolled back to the earliest
+      // acceptance's tree while HEAD is still where it was then, else left for an operator.
+      const [earliest] = lost;
+      const head = ledger.head();
+      const outcome =
+        earliest === undefined
+          ? ""
+          : earliest.pre_tree !== null && earliest.pre_head === head && ledger.restore(earliest.pre_tree)
+            ? "effects rolled back"
+            : "ledger moved since acceptance; effects left as found";
+      return interrupted.map((row) => {
+        const sha = landed.get(row.apply_id) ?? null;
         const receipt: CommitReceipt =
-          already !== null
-            ? { kind: "committed", sha: already, apply_id: row.apply_id }
-            : ledger.commitReceipt(
-                `learn: apply accepted ${row.role} result ${row.result_id.slice(0, 8)}`,
-                row.apply_id,
-              );
-        const state =
-          receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
+          sha !== null
+            ? { kind: "committed", sha, apply_id: row.apply_id }
+            : { kind: "failed", stage: "reconcile", reason: `interrupted before its commit; ${outcome}` };
         guarded((db) => {
-          const app = db.application(row.apply_id);
           db.recordApplication(
             {
               apply_id: row.apply_id,
               result_id: row.result_id,
               ledger_scope: row.ledger_scope,
-              pre_head: app?.pre_head ?? null,
-              state,
+              pre_head: row.pre_head,
+              state: receipt.kind === "committed" ? "committed" : "failed",
               sha: receipt.kind === "committed" ? receipt.sha : null,
               stage: receipt.kind === "failed" ? receipt.stage : null,
               reason: receipt.kind === "failed" ? receipt.reason : null,
             },
             now(),
           );
-          if (receipt.kind !== "failed") db.fulfill(row.logical_request_id, row.result_id, now());
+          if (receipt.kind === "committed") db.fulfill(row.logical_request_id, row.result_id, now());
+          else db.defer(row.logical_request_id, "deferred", null, null, null, "application-retry", now());
         }, undefined);
         const base = {
           invocation_id: newId(),
@@ -787,15 +882,50 @@ export function workRuntime(
         emit({
           ...base,
           event: receipt.kind === "failed" ? "apply-failed" : "applied",
-          application: state,
+          application: receipt.kind === "committed" ? "committed" : "failed",
           commit: receipt,
         });
-        if (receipt.kind !== "failed") emit({ ...base, event: "fulfilled" });
+        if (receipt.kind === "committed") emit({ ...base, event: "fulfilled" });
         return receipt;
       });
     },
     store: openStore,
   };
+}
+
+/** The request dependency recorded while a binding hold, not the request itself, keeps it waiting. */
+const BINDING_DEPENDENCY = "binding-hold";
+
+type RequestRow = ReturnType<WorkStore["enqueue"]>["request"];
+type ResultRow = NonNullable<ReturnType<WorkStore["result"]>>;
+
+/** The earliest retry time among the binding holds a failed chain opened or extended; null when none is timed. */
+function bindingRetry(db: WorkStore, sent: SentJudge): number | null {
+  const times = sent.attempts.flatMap((attempt) => {
+    if (attempt.cause === null || !bindingCause(attempt.cause)) return [];
+    const at = db.hold(bindingKey(attempt.binding))?.next_retry_at ?? null;
+    return at === null ? [] : [at];
+  });
+  return times.length === 0 ? null : Math.min(...times);
+}
+
+/**
+ * The accepted result that may stand in for a judgment of `request`, or null. Only a `shared` seat
+ * reuses, and only a result accepted at the ledger HEAD the prompt was built from (`meta.preHead`):
+ * the request's own accepted result whose application failed first, else the newest exact one.
+ */
+function reusableFor(db: WorkStore, request: RequestRow, meta: WorkMeta, independence: string): ResultRow | null {
+  const head = meta.preHead ?? null;
+  if (independence !== "shared" || head === null) return null;
+  const prior = request.result_id === null ? null : db.result(request.result_id);
+  if (
+    prior !== null &&
+    prior.revoked === 0 &&
+    prior.rollback_generation === db.generation(meta.ledgerScope) &&
+    prior.pre_head === head
+  )
+    return prior;
+  return db.reusable(request.fingerprint, meta.gateVersion, meta.ledgerScope, independence, head);
 }
 
 /** A scripted `JudgeFn` (tests, evals) as a send: its object is the reply, its null an unexplained failure. */

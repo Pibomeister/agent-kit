@@ -13,14 +13,18 @@
  * the runner's task when it names one (`AK_LEARN_TASK_ID`), so every session of one task shares an
  * arm and counts once; otherwise it is the host session. The first start of a unit records its arm in
  * `<runtimeDir>/holdout-assignments.jsonl`. Every later start reads that arm back, so a change of
- * `AK_LEARN_HOLDOUT_PERCENT` moves only units not yet assigned. `AK_LEARN_HOLDOUT_VERSION` names the
- * experiment; a new version starts fresh assignments. A start with no unit id, no salt or a holdout
- * of 0 is not recorded: it stays operational and outside the randomized cohort.
+ * `AK_LEARN_HOLDOUT_PERCENT`, to 0 included, moves only units not yet assigned. The lookup and the
+ * append run under one lock file, so two first starts of a unit record one arm. A start whose
+ * assignment cannot be locked or written is treated and outside the cohort. `AK_LEARN_HOLDOUT_VERSION`
+ * names the experiment; a new version starts fresh assignments, which is how every unit is treated at
+ * once: a new version with a holdout of 0. A start with no unit id, no salt, or a holdout of 0 and no
+ * recorded arm is not recorded: it stays operational and outside the randomized cohort.
  */
 import Ajv from "ajv";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LearnConfig } from "../core/config.ts";
+import { acquireLock } from "../core/ledger.ts";
 import { saltedDraw, sessionKey } from "../core/trace.ts";
 
 export type Arm = "control" | "treated";
@@ -142,27 +146,66 @@ export function assignUnit(
   const own = assignArm(config, env, hostSessionId, fallback);
   const drawn = basis === "task" ? assignArm(config, env, `task:${task}`, fallback) : own;
   const outside = { ...own, experiment, unit: null, unit_basis: null };
-  if (basis === null || drawn.basis === "disabled" || drawn.basis === "unsalted") return outside;
+  if (basis === null) return outside;
+  // The unit key needs the salt; the share does not, so a recorded unit is read back at any share.
   const unit = sessionKey(config, basis === "task" ? `task:${task}` : session);
   if (unit === null) return outside;
-  const recorded = readAssignments(config).find((row) => row.experiment === experiment && row.unit === unit);
-  const arm = recorded?.arm ?? drawn.arm;
-  if (recorded === undefined) {
+  const assigned = (arm: Arm): UnitAssignment => ({
+    arm,
+    basis: basis === "task" ? "task" : "host",
+    key: own.key,
+    experiment,
+    unit,
+    unit_basis: basis,
+  });
+  // A start that cannot prove its assignment is durable stays outside the cohort, and treated.
+  const unrecorded: UnitAssignment = { ...outside, arm: "treated" };
+  const release = lockAssignments(config);
+  if (release === null) return unrecorded;
+  try {
+    const recorded = readAssignments(config).find((row) => row.experiment === experiment && row.unit === unit);
+    if (recorded !== undefined) return assigned(recorded.arm);
+    if (drawn.basis === "disabled" || drawn.basis === "unsalted") return outside;
     const row: AssignmentRow = {
       v: 1,
       experiment,
       unit,
       unit_basis: basis,
-      arm,
+      arm: drawn.arm,
       percent: controlPercent(env),
       assigned_at: now.toISOString(),
     };
     try {
-      mkdirSync(config.runtimeDir, { recursive: true });
       appendFileSync(join(config.runtimeDir, ASSIGNMENTS_FILE), `${JSON.stringify(row)}\n`);
     } catch {
-      // An assignment that cannot be recorded is still drawn deterministically; it is not lost work.
+      return unrecorded;
     }
+    return assigned(drawn.arm);
+  } finally {
+    release();
   }
-  return { arm, basis: basis === "task" ? "task" : "host", key: own.key, experiment, unit, unit_basis: basis };
+}
+
+const LOCK_WAIT_MS = 2_000;
+const LOCK_POLL_MS = 20;
+
+/** The assignment file's lock, so a lookup and its append are one step; null when it stays held. */
+function lockAssignments(config: LearnConfig): (() => void) | null {
+  try {
+    mkdirSync(config.runtimeDir, { recursive: true });
+  } catch {
+    return null;
+  }
+  const path = join(config.runtimeDir, `${ASSIGNMENTS_FILE}.lock`);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let waited = 0; waited <= LOCK_WAIT_MS; waited += LOCK_POLL_MS) {
+    try {
+      const release = acquireLock(path);
+      if (release !== null) return release;
+    } catch {
+      return null;
+    }
+    Atomics.wait(pause, 0, 0, LOCK_POLL_MS);
+  }
+  return null;
 }

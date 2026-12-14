@@ -9,7 +9,9 @@
  * been tried. A raw layer kept in the SQLite store (`RAW_STORE_FILE`) is never
  * committed at all: it is rewritten in place, and git would only copy it.
  */
+import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, type RunResult } from "./proc.ts";
 import type { CommitReceipt } from "./work.ts";
@@ -19,6 +21,18 @@ export const RAW_STORE_FILE = "raw/learn.sqlite";
 
 /** The commit trailer that names the application a ledger commit carries. */
 const APPLY_TRAILER = "Ak-Apply-Id";
+
+/**
+ * What a ledger commit stages: everything but locks, the rotated pipeline log and the raw store.
+ * Lock files are excluded here as well as in `.gitignore`, because ledgers seeded before `.lock*` was
+ * ignored still list only `.lock`, and a competing process's transient lock file must never be staged.
+ */
+const STAGED = [".", ":(exclude).lock*", ":(exclude)raw/.pipeline.1.log", `:(exclude)${RAW_STORE_FILE}*`];
+
+/** `git add` exits 1 when a path it was named is gitignored, after staging everything else; only that report is benign. */
+function staged(result: RunResult): boolean {
+  return result.code === 0 || (result.code === 1 && result.stderr.trim().startsWith("The following paths are ignored"));
+}
 
 function firstLine(result: RunResult): string {
   const text = `${result.stderr}\n${result.stdout}`.trim();
@@ -41,6 +55,60 @@ export class Ledger {
 
   git(args: readonly string[], timeoutMs = 60_000) {
     return run(["git", ...args], { cwd: this.dir, timeoutMs, env: { ...process.env, ...GIT_ENV } });
+  }
+
+  /** `git` against a private index file, so the ledger's own index is never touched. */
+  private gitIndexed(index: string, args: readonly string[]) {
+    return run(["git", ...args], {
+      cwd: this.dir,
+      timeoutMs: 60_000,
+      env: { ...process.env, ...GIT_ENV, GIT_INDEX_FILE: index },
+    });
+  }
+
+  /**
+   * The working tree as a commit would stage it, written as a git tree object, without touching the
+   * index or HEAD. Null when git cannot say. `restore` puts the tree back to it (ADR-0019).
+   */
+  snapshot(): string | null {
+    const index = join(tmpdir(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+      if (this.head() !== null && this.gitIndexed(index, ["read-tree", "HEAD"]).code !== 0) return null;
+      if (!staged(this.gitIndexed(index, ["add", "-A", "--", ...STAGED]))) return null;
+      const tree = this.gitIndexed(index, ["write-tree"]);
+      return tree.code === 0 ? tree.stdout.trim() : null;
+    } finally {
+      rmSync(index, { force: true });
+    }
+  }
+
+  /**
+   * Put every staged path of the working tree back to `tree` (a `snapshot`): a path added since is
+   * removed, a changed or removed one is written back. The index, HEAD and ignored files are left
+   * alone. True only when a fresh snapshot then equals `tree`.
+   */
+  restore(tree: string): boolean {
+    const current = this.snapshot();
+    if (current === null) return false;
+    if (current === tree) return true;
+    const diff = this.git(["diff", "--name-status", "--no-renames", "-z", tree, current]);
+    if (diff.code !== 0) return false;
+    const fields = diff.stdout.split("\0").filter((field) => field !== "");
+    const back: string[] = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const path = fields[i + 1] ?? "";
+      if (fields[i] === "A") rmSync(join(this.dir, path), { force: true });
+      else back.push(path);
+    }
+    // Written from a private index holding `tree`, so a lock on the ledger's own index cannot stop it.
+    const index = join(tmpdir(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+      if (this.gitIndexed(index, ["read-tree", tree]).code !== 0) return false;
+      if (back.length > 0 && this.gitIndexed(index, ["checkout-index", "-f", "--", ...back]).code !== 0) return false;
+    } finally {
+      rmSync(index, { force: true });
+    }
+    return this.snapshot() === tree;
   }
 
   get initialized(): boolean {
@@ -66,13 +134,9 @@ export class Ledger {
   }
 
   /**
-   * Stage ledger files except locks, the rotated pipeline log and the raw store.
-   * Commit and return the new HEAD sha, or null when there was nothing to commit.
-   * Lock files are excluded here as well as
-   * in `.gitignore`, because ledgers seeded before `.lock*` was ignored still list
-   * only `.lock`, and a competing process's transient lock file must never be staged.
-   * The review pipeline log's rotated generation and the raw store are excluded for
-   * the same reason: ledgers seeded before they existed do not ignore them.
+   * Stage ledger files (`STAGED`), commit and return the new HEAD sha, or null when there was nothing
+   * to commit. The review pipeline log's rotated generation and the raw store are excluded from
+   * staging because ledgers seeded before they existed do not ignore them.
    */
   commit(message: string): string | null {
     const receipt = this.commitReceipt(message);
@@ -86,19 +150,9 @@ export class Ledger {
    * trailer per id, so an application interrupted after its commit is found again by `appliedCommit`.
    */
   commitReceipt(message: string, applyId: string | null = null, also: readonly string[] = []): CommitReceipt {
-    const staged = this.git([
-      "add",
-      "-A",
-      "--",
-      ".",
-      ":(exclude).lock*",
-      ":(exclude)raw/.pipeline.1.log",
-      `:(exclude)${RAW_STORE_FILE}*`,
-    ]);
-    // `git add` exits 1 when a path it was named is gitignored, after staging everything else; only
-    // that report is benign. Whether anything is staged is then decided by the diff below.
-    const ignoredOnly = staged.code === 1 && staged.stderr.trim().startsWith("The following paths are ignored");
-    if (staged.code !== 0 && !ignoredOnly) return { kind: "failed", stage: "stage", reason: firstLine(staged) };
+    // Whether anything is staged is decided by the diff below.
+    const added = this.git(["add", "-A", "--", ...STAGED]);
+    if (!staged(added)) return { kind: "failed", stage: "stage", reason: firstLine(added) };
     const before = this.head();
     // An unborn branch has no HEAD to compare against: anything staged is a change.
     const diff =

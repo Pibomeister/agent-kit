@@ -122,6 +122,8 @@ function ledger(): Ledger {
 }
 
 const META = (scope: string) => ({ ledgerScope: scope, gateVersion: "reflector@1" });
+/** Meta for a prompt built from the ledger as it stands: its HEAD keys reuse (`WorkStore.reusable`). */
+const HEAD = (book: Ledger) => ({ ...META(book.dir), preHead: book.head() });
 
 describe("logical work identity", () => {
   test("100 triggers for one unchanged failing input are one logical request with its first enqueue time kept", () => {
@@ -255,44 +257,123 @@ describe("acceptance and application", () => {
     expect(storeOf(runtime).pending()).toHaveLength(0);
   });
 
-  test("a staging failure is never no-op, and the accepted result is applied later without a new judgment", () => {
+  test("a staging failure is never no-op: its effects are rolled back and the request stays open", () => {
     const cfg = config();
     const { send, calls } = scripted(cfg, [{ memory: "new" }]);
     const runtime = workRuntime(cfg, send, undefined, deps(clock()));
     const book = ledger();
-    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    const judgment = runtime.begin("prompt", CONTEXT, HEAD(book));
     judgment.accept("change");
     writeFileSync(book.path("memory.md"), "new\n");
     writeFileSync(join(book.dir, ".git", "index.lock"), "");
-    const failed = judgment.apply(book, "reflect");
-    expect(failed.kind).toBe("failed");
+    expect(judgment.apply(book, "reflect")).toMatchObject({ kind: "failed", stage: "stage" });
+    expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
     expect(storeOf(runtime).pending()).toHaveLength(1);
-
     rmIndexLock(book);
-    const retry = runtime.begin("prompt", CONTEXT, META(book.dir));
-    expect(retry.execution.kind).toBe("reused");
-    expect(calls.length).toBe(1);
-    expect(retry.apply(book, "reflect").kind).toBe("committed");
-    expect(storeOf(runtime).pending()).toHaveLength(0);
+    // Outside the reuse allowlist the failed result is not served again: the request is judged anew.
+    expect(runtime.begin("prompt", CONTEXT, HEAD(book)).execution.kind).toBe("candidate");
+    expect(calls).toHaveLength(2);
   });
 
-  test("reconcile commits an accepted result whose commit failed, on a new prompt's turn, without a judge", () => {
-    const cfg = config();
+  test("an allowlisted role applies its failed result again at the same HEAD without a new judgment", () => {
+    const cfg = config({ AK_LEARN_JUDGE_REUSE: "reflector" });
     const { send, calls } = scripted(cfg, [{ memory: "new" }]);
     const runtime = workRuntime(cfg, send, undefined, deps(clock()));
     const book = ledger();
-    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    const judgment = runtime.begin("prompt", CONTEXT, HEAD(book));
     judgment.accept("change");
     writeFileSync(book.path("memory.md"), "new\n");
     writeFileSync(join(book.dir, ".git", "index.lock"), "");
     expect(judgment.apply(book, "reflect").kind).toBe("failed");
     rmIndexLock(book);
-    const [receipt] = runtime.reconcile(book);
-    expect(receipt?.kind).toBe("committed");
-    expect(calls.length).toBe(1);
+    const retry = runtime.begin("prompt", CONTEXT, HEAD(book));
+    expect(retry.execution.kind).toBe("reused");
+    expect(retry.accept("change")).not.toBeNull();
+    writeFileSync(book.path("memory.md"), "new\n");
+    expect(retry.apply(book, "reflect").kind).toBe("committed");
+    expect(calls).toHaveLength(1);
     expect(storeOf(runtime).pending()).toHaveLength(0);
-    expect(book.git(["log", "-1", "--format=%B"]).stdout).toContain(`Ak-Apply-Id: ${judgment.applyIdOf() ?? "none"}`);
+  });
+
+  test("reconcile never commits or fulfils an application whose commit failed", () => {
+    const cfg = config();
+    const { send, calls } = scripted(cfg, [{ memory: "new" }]);
+    const runtime = workRuntime(cfg, send, undefined, deps(clock()));
+    const book = ledger();
+    const head = book.head();
+    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    expect(judgment.accept("change")).not.toBeNull();
+    writeFileSync(join(book.dir, ".git", "index.lock"), "");
+    expect(judgment.apply(book, "reflect").kind).toBe("failed");
+    rmIndexLock(book);
+    expect(runtime.reconcile(book).map((receipt) => receipt.kind)).toEqual([]);
+    expect(book.head()).toBe(head);
+    expect(storeOf(runtime).pending()).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("an interrupted commit that did not land is rolled back by reconcile, never certified", () => {
+    const cfg = config();
+    const { send } = scripted(cfg, [{ memory: "new" }]);
+    const runtime = workRuntime(cfg, send, undefined, deps(clock()));
+    const book = ledger();
+    const head = book.head();
+    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    judgment.accept("change");
+    writeFileSync(book.path("memory.md"), "half written\n");
+    writeFileSync(book.path("extra.md"), "partial\n");
+    // The process dies after recording the attempt and before its commit.
+    judgment.prepare();
+    expect(runtime.reconcile(book)).toEqual([
+      { kind: "failed", stage: "reconcile", reason: "interrupted before its commit; effects rolled back" },
+    ]);
+    expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
+    expect(existsSync(book.path("extra.md"))).toBe(false);
+    expect(book.head()).toBe(head);
+    expect(storeOf(runtime).pending()).toHaveLength(1);
+  });
+
+  test("an interrupted batch commit that landed is reconciled for every result from its trailers", () => {
+    const cfg = config();
+    const { send } = scripted(cfg, [{ memory: "a" }, { memory: "b" }]);
+    const runtime = workRuntime(cfg, send, undefined, deps(clock()));
+    const book = ledger();
+    const a = runtime.begin("p1", CONTEXT, { ...META(book.dir), lineage: "a" });
+    const b = runtime.begin("p2", CONTEXT, { ...META(book.dir), lineage: "b" });
+    a.accept("change");
+    b.accept("change");
+    writeFileSync(book.path("memory.md"), "both effects\n");
+    a.prepare();
+    b.prepare();
+    // The batch commit lands with both trailers, then the process dies before recording it.
+    expect(book.commitReceipt("both", a.applyIdOf(), [b.applyIdOf() ?? ""]).kind).toBe("committed");
+    const head = book.head();
+    expect(runtime.reconcile(book).map((receipt) => receipt.kind)).toEqual(["committed", "committed"]);
+    expect(book.head()).toBe(head);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
+  });
+
+  test("a failed batch commit rolls back every result's effects; the retried commit trails each result", () => {
+    const cfg = config();
+    const { send } = scripted(cfg, [{ memory: "a" }, { memory: "b" }]);
+    const runtime = workRuntime(cfg, send, undefined, deps(clock()));
+    const book = ledger();
+    const a = runtime.begin("p1", CONTEXT, { ...META(book.dir), lineage: "a" });
+    const b = runtime.begin("p2", CONTEXT, { ...META(book.dir), lineage: "b" });
+    a.accept("change");
+    b.accept("change");
+    writeFileSync(book.path("memory.md"), "both effects\n");
+    writeFileSync(join(book.dir, ".git", "index.lock"), "");
+    expect(a.apply(book, "both", [a, b]).kind).toBe("failed");
+    expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
+    rmIndexLock(book);
     expect(runtime.reconcile(book)).toEqual([]);
+    writeFileSync(book.path("memory.md"), "both effects\n");
+    expect(a.apply(book, "both", [a, b]).kind).toBe("committed");
+    const body = book.git(["log", "-1", "--format=%B"]).stdout;
+    expect(body).toContain(`Ak-Apply-Id: ${a.applyIdOf() ?? "none"}`);
+    expect(body).toContain(`Ak-Apply-Id: ${b.applyIdOf() ?? "none"}`);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
   });
 
   test("a rollback before reconcile retires the unapplied result: it is never applied afterwards", () => {
@@ -442,6 +523,27 @@ describe("failure policy", () => {
   });
 });
 
+/** Within or past the executor's own claim deadline, another owner begins the same work mid-call. */
+function midCall(elapsed: (chainMs: number) => number) {
+  const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+  const time = clock();
+  const book = ledger();
+  // One configured binding: the executor's deadline is two judge timeouts plus the claim margin.
+  const chainMs = 2 * cfg.judgeTimeoutMs + 60_000;
+  const intruder = scripted(cfg, [{ memory: "intruder" }]);
+  const kinds: string[] = [];
+  const reply = scripted(cfg, [{ memory: "slow" }]);
+  const slow: SendFn = (prompt, context, options) => {
+    time.advance(elapsed(chainMs));
+    kinds.push(
+      workRuntime(cfg, intruder.send, undefined, deps(time)).begin(prompt, CONTEXT, META(book.dir)).execution.kind,
+    );
+    return reply.send(prompt, context, options);
+  };
+  workRuntime(cfg, slow, undefined, deps(time)).begin("prompt", CONTEXT, META(book.dir));
+  return { kinds, intruder };
+}
+
 describe("coalescing and fencing", () => {
   const live: Owner = { id: "other-owner", pid: process.pid, pidStart: null, host: hostname() };
 
@@ -466,14 +568,16 @@ describe("coalescing and fencing", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("a long synchronous execution keeps its claim: no takeover before the chain deadline", () => {
-    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
-    const store = WorkStore.open(cfg.runtimeDir);
-    const claimed = store.claim("fp", "req", live, T0 + 10 * 60_000, T0);
-    expect(claimed.kind).toBe("owner");
-    const intruder: Owner = { id: "intruder", pid: process.pid, pidStart: null, host: live.host };
-    // Nine minutes in, past any short nominal lease, the claim still stands.
-    expect(store.claim("fp", "req", intruder, T0 + 20 * 60_000, T0 + 9 * 60_000).kind).toBe("held");
+  test("a long synchronous execution keeps its claim: no takeover before the executor's chain deadline", () => {
+    const { kinds, intruder } = midCall((chainMs) => chainMs - 1_000);
+    expect(kinds).toEqual(["deferred"]);
+    expect(intruder.calls).toHaveLength(0);
+  });
+
+  test("control: past the executor's chain deadline the claim is taken over", () => {
+    const { kinds, intruder } = midCall((chainMs) => chainMs + 1_000);
+    expect(kinds).toEqual(["candidate"]);
+    expect(intruder.calls).toHaveLength(1);
   });
 
   test("a dead owner's claim is taken over with a new fence, and its late result cannot be accepted", () => {
@@ -498,7 +602,10 @@ describe("coalescing and fencing", () => {
         reply: "{}",
         fence: 1,
         call_ids: "[]",
+        pre_head: null,
+        pre_tree: null,
       },
+      live.id,
       T0 + 2_000,
     );
     expect(late).toBeNull();
@@ -526,7 +633,10 @@ describe("coalescing and fencing", () => {
         reply: "{}",
         fence: 1,
         call_ids: "[]",
+        pre_head: null,
+        pre_tree: null,
       },
+      dead.id,
       T0 + 500,
     );
     expect(accepted).not.toBeNull();
@@ -542,7 +652,7 @@ function fulfilled(env: Record<string, string> = { AK_LEARN_JUDGE_REUSE: "reflec
   const { send, calls } = scripted(cfg, [{ memory: "ok" }]);
   const runtime = workRuntime(cfg, send, undefined, deps(time));
   const book = ledger();
-  const first = runtime.begin("prompt", CONTEXT, META(book.dir));
+  const first = runtime.begin("prompt", CONTEXT, HEAD(book));
   first.accept("noop");
   first.apply(book, "noop");
   return { runtime, calls, book, time };
@@ -551,21 +661,21 @@ function fulfilled(env: Record<string, string> = { AK_LEARN_JUDGE_REUSE: "reflec
 describe("accepted-result reuse", () => {
   test("exact eligible inputs reuse the accepted result without a process and without usage", () => {
     const { runtime, calls, book } = fulfilled();
-    const again = runtime.begin("prompt", CONTEXT, META(book.dir));
+    const again = runtime.begin("prompt", CONTEXT, HEAD(book));
     expect(again.execution.kind).toBe("reused");
     expect(calls).toHaveLength(1);
   });
 
   test("control: a role outside the allowlist is judged again", () => {
     const { runtime, calls, book } = fulfilled({});
-    expect(runtime.begin("prompt", CONTEXT, META(book.dir)).execution.kind).toBe("candidate");
+    expect(runtime.begin("prompt", CONTEXT, HEAD(book)).execution.kind).toBe("candidate");
     expect(calls).toHaveLength(2);
   });
 
   test("changed evidence, gate version or ledger scope misses", () => {
     const { runtime, book } = fulfilled();
-    expect(runtime.begin("prompt changed", CONTEXT, META(book.dir)).execution.kind).toBe("candidate");
-    expect(runtime.begin("prompt", CONTEXT, { ledgerScope: book.dir, gateVersion: "reflector@2" }).execution.kind).toBe(
+    expect(runtime.begin("prompt changed", CONTEXT, HEAD(book)).execution.kind).toBe("candidate");
+    expect(runtime.begin("prompt", CONTEXT, { ...HEAD(book), gateVersion: "reflector@2" }).execution.kind).toBe(
       "candidate",
     );
     expect(runtime.begin("prompt", CONTEXT, META("elsewhere")).execution.kind).toBe("candidate");
@@ -574,7 +684,7 @@ describe("accepted-result reuse", () => {
   test("a rollback of the ledger revokes every cached result for it", () => {
     const { runtime, book } = fulfilled();
     runtime.revoke(book.dir);
-    expect(runtime.begin("prompt", CONTEXT, META(book.dir)).execution.kind).toBe("candidate");
+    expect(runtime.begin("prompt", CONTEXT, HEAD(book)).execution.kind).toBe("candidate");
   });
 
   test("an independent seat is never served from a cache", () => {
@@ -582,7 +692,7 @@ describe("accepted-result reuse", () => {
     const { send, calls } = scripted(cfg, [{ memory: "ok" }]);
     const runtime = workRuntime(cfg, send, undefined, deps(clock()));
     const book = ledger();
-    const meta = { ...META(book.dir), independence: "seat-b" };
+    const meta = { ...HEAD(book), independence: "seat-b" };
     const first = runtime.begin("prompt", CONTEXT, meta);
     first.accept("noop");
     first.apply(book, "noop");
@@ -590,7 +700,7 @@ describe("accepted-result reuse", () => {
     expect(calls).toHaveLength(2);
   });
 
-  test("a legacy (unmigrated) caller's reply never populates the cache", () => {
+  test("a legacy (unmigrated) caller's reply is returned, never left pending and never cached", () => {
     const cfg = config({ AK_LEARN_JUDGE_REUSE: "reflector" });
     const { send, calls } = scripted(cfg, [{ memory: "ok" }]);
     const runtime = workRuntime(cfg, send, undefined, deps(clock()));
@@ -598,6 +708,24 @@ describe("accepted-result reuse", () => {
     expect(runtime.judgeFn("prompt", CONTEXT)).toEqual({ memory: "ok" });
     expect(calls).toHaveLength(2);
     expect(storeOf(runtime).pending()).toHaveLength(0);
+  });
+
+  test("a fresh ledger HEAD misses the cache: a result is reused only at the HEAD it was accepted at", () => {
+    const { runtime, calls, book } = fulfilled();
+    expect(runtime.begin("prompt", CONTEXT, HEAD(book)).execution.kind).toBe("reused");
+    writeFileSync(book.path("memory.md"), "state changed\n");
+    book.commit("changed");
+    expect(runtime.begin("prompt", CONTEXT, HEAD(book)).execution.kind).toBe("candidate");
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a reused result is not applied once the ledger has moved past its HEAD", () => {
+    const { runtime, book } = fulfilled();
+    const again = runtime.begin("prompt", CONTEXT, HEAD(book));
+    expect(again.execution.kind).toBe("reused");
+    writeFileSync(book.path("memory.md"), "moved\n");
+    book.commit("moved");
+    expect(again.accept("noop")).toBeNull();
   });
 });
 
@@ -663,5 +791,175 @@ describe("canary rollback (AK-EFF-10)", () => {
     const after = workRuntime(enforce, resumed.send, undefined, deps(time)).begin("p3", CONTEXT, META("c"));
     expect(after.execution.kind).toBe("candidate");
     expect(resumed.calls).toHaveLength(1);
+  });
+});
+
+describe("fencing after acceptance (review item 38)", () => {
+  test("a judgment revoked after acceptance cannot commit, and its effects are rolled back", () => {
+    const cfg = config();
+    const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "old" }]).send, undefined, deps(clock()));
+    const book = ledger();
+    const head = book.head();
+    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    expect(judgment.accept("change")).not.toBeNull();
+    runtime.revoke(book.dir);
+    writeFileSync(book.path("memory.md"), "revoked\n");
+    expect(judgment.apply(book, "revoked")).toMatchObject({ kind: "failed", stage: "fence" });
+    expect(book.head()).toBe(head);
+    expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
+  });
+
+  test("control: the same judgment without the revoke commits", () => {
+    const cfg = config();
+    const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "old" }]).send, undefined, deps(clock()));
+    const book = ledger();
+    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    expect(judgment.accept("change")).not.toBeNull();
+    writeFileSync(book.path("memory.md"), "kept\n");
+    expect(judgment.apply(book, "kept").kind).toBe("committed");
+  });
+
+  test("a prompt superseded by changed evidence in its lineage cannot be accepted", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+    const runtime = workRuntime(
+      cfg,
+      scripted(cfg, [{ memory: "old" }, { memory: "new" }]).send,
+      undefined,
+      deps(clock()),
+    );
+    const book = ledger();
+    const old = runtime.begin("old prompt", CONTEXT, META(book.dir));
+    const next = runtime.begin("changed evidence", CONTEXT, META(book.dir));
+    expect(next.accept("change")).not.toBeNull();
+    expect(old.accept("change")).toBeNull();
+  });
+
+  test("a superseded result accepted before its successor arrived is refused at apply", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+    const runtime = workRuntime(
+      cfg,
+      scripted(cfg, [{ memory: "old" }, { memory: "new" }]).send,
+      undefined,
+      deps(clock()),
+    );
+    const book = ledger();
+    const old = runtime.begin("old prompt", CONTEXT, META(book.dir));
+    expect(old.accept("change")).not.toBeNull();
+    runtime.begin("changed evidence", CONTEXT, META(book.dir));
+    writeFileSync(book.path("memory.md"), "old\n");
+    expect(old.apply(book, "old")).toMatchObject({ kind: "failed", stage: "fence" });
+    expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
+  });
+
+  test("a ledger that moves between acceptance and apply refuses the apply", () => {
+    const cfg = config();
+    const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "x" }]).send, undefined, deps(clock()));
+    const book = ledger();
+    const judgment = runtime.begin("prompt", CONTEXT, HEAD(book));
+    expect(judgment.accept("change")).not.toBeNull();
+    writeFileSync(book.path("other.md"), "someone else\n");
+    book.commit("moved");
+    const head = book.head();
+    writeFileSync(book.path("memory.md"), "x\n");
+    expect(judgment.apply(book, "x")).toMatchObject({
+      kind: "failed",
+      stage: "fence",
+      reason: "ledger moved since acceptance; effects left as found over the moved HEAD",
+    });
+    expect(book.head()).toBe(head);
+    // The other writer's committed file is never reverted by a rollback to the older snapshot.
+    expect(readFileSync(book.path("other.md"), "utf8")).toBe("someone else\n");
+  });
+
+  test("a judgment whose ledger moved after its prompt was built is stale at acceptance", () => {
+    const cfg = config();
+    const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "x" }]).send, undefined, deps(clock()));
+    const book = ledger();
+    const judgment = runtime.begin("prompt", CONTEXT, HEAD(book));
+    writeFileSync(book.path("memory.md"), "someone else\n");
+    book.commit("moved");
+    expect(judgment.accept("change")).toBeNull();
+  });
+});
+
+describe("policy transitions (review item 38)", () => {
+  test("legacy defers, without dispatching, while an enforce owner holds a live claim", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+    const time = clock();
+    const book = ledger();
+    const active = workRuntime(cfg, scripted(cfg, [{ memory: "one" }]).send, undefined, deps(time)).begin(
+      "prompt",
+      CONTEXT,
+      META(book.dir),
+    );
+    expect(active.execution.kind).toBe("candidate");
+    const legacyCfg = { ...cfg, judgePolicy: { ...cfg.judgePolicy, mode: "legacy" as const } };
+    const legacyScript = scripted(legacyCfg, [{ memory: "two" }]);
+    const legacy = workRuntime(legacyCfg, legacyScript.send, undefined, deps(time));
+    expect(legacy.begin("prompt", CONTEXT, META(book.dir)).execution).toMatchObject({
+      kind: "deferred",
+      cause: "coalesced",
+    });
+    expect(legacyScript.calls).toHaveLength(0);
+    // Control: once the enforce owner settles, legacy dispatches.
+    expect(active.accept("change")).not.toBeNull();
+    writeFileSync(book.path("memory.md"), "one\n");
+    expect(active.apply(book, "one").kind).toBe("committed");
+    expect(legacy.begin("prompt", CONTEXT, META(book.dir)).execution.kind).toBe("candidate");
+    expect(legacyScript.calls).toHaveLength(1);
+  });
+
+  test("a legacy result cannot be accepted under a live enforce claim taken after it dispatched", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1", AK_LEARN_JUDGE_POLICY: "legacy" });
+    const time = clock();
+    const book = ledger();
+    const legacy = workRuntime(cfg, scripted(cfg, [{ memory: "late" }]).send, undefined, deps(time));
+    const judgment = legacy.begin("prompt", CONTEXT, META(book.dir));
+    expect(judgment.execution.kind).toBe("candidate");
+    const enforceCfg = { ...cfg, judgePolicy: { ...cfg.judgePolicy, mode: "enforce" as const } };
+    workRuntime(enforceCfg, scripted(enforceCfg, [{ memory: "owner" }]).send, undefined, deps(time)).begin(
+      "prompt",
+      CONTEXT,
+      META(book.dir),
+    );
+    expect(judgment.accept("change")).toBeNull();
+  });
+
+  test("a binding hold's retry time and dependency are recorded on the deferred request", () => {
+    const cfg = config({ AK_LEARN_JUDGE_BREAKER_HOURS: "0" });
+    const time = clock();
+    const runtime = workRuntime(cfg, scripted(cfg, ["auth"]).send, undefined, deps(time));
+    const judgment = runtime.begin("prompt", CONTEXT, META("scope"));
+    expect(judgment.execution.kind).toBe("failed");
+    const [request] = storeOf(runtime).pending();
+    const [hold] = storeOf(runtime).holds();
+    expect(hold?.next_retry_at).not.toBeNull();
+    expect(request).toMatchObject({ cause: "auth", next_retry_at: hold?.next_retry_at, dependency: "binding-hold" });
+  });
+
+  test("shadow predicts a reuse and a coalesced claim, as enforce would act", () => {
+    const dir = join(scratch("ak-work-"), "config");
+    const at = (policy: string) =>
+      loadConfig({
+        CLAUDE_CONFIG_DIR: dir,
+        AK_LEARN_JUDGE_POLICY: policy,
+        AK_LEARN_JUDGE_REUSE: "reflector",
+        AK_LEARN_JUDGE_COALESCE: "1",
+      });
+    const time = clock();
+    const book = ledger();
+    const enforce = workRuntime(at("enforce"), scripted(at("enforce"), [{ memory: "ok" }]).send, undefined, deps(time));
+    const first = enforce.begin("prompt", CONTEXT, HEAD(book));
+    first.accept("noop");
+    first.apply(book, "noop");
+    const shadowCfg = at("shadow");
+    const shadow = workRuntime(shadowCfg, scripted(shadowCfg, [{ memory: "ok" }]).send, undefined, deps(time));
+    shadow.begin("prompt", CONTEXT, HEAD(book));
+    enforce.begin("other", CONTEXT, HEAD(book));
+    shadow.begin("other", CONTEXT, HEAD(book));
+    const predicted = events(shadowCfg)
+      .filter((event) => event.event === "shadow")
+      .map((event) => event.shadow);
+    expect(predicted).toEqual([{ would: "reused" }, { would: "deferred", cause: "coalesced" }]);
   });
 });
