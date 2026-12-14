@@ -333,7 +333,7 @@ export function workAccounting(config: LearnConfig, now: number, days: number): 
   const waits = [...fulfilledAt]
     .flatMap(([id, at]) => {
       const start = firstEnqueued.get(id);
-      return start === undefined ? [] : [Math.max(0, at - start)];
+      return start === undefined || !eligible.has(id) ? [] : [Math.max(0, at - start)];
     })
     .toSorted((a, b) => a - b);
   const fulfilled = [...eligible].filter((id) => fulfilledAt.has(id)).length;
@@ -341,6 +341,7 @@ export function workAccounting(config: LearnConfig, now: number, days: number): 
   const usages = windowCalls.map(attemptUsage);
   const providerKnown = usages.filter((usage) => usage.provider_requests !== null);
   const linked = windowCalls.filter((row) => row.logical_request_id !== undefined && row.logical_request_id !== null);
+  const linkedEligible = linked.filter((row) => eligible.has(row.logical_request_id ?? ""));
 
   const pending = pendingWork(config);
 
@@ -378,8 +379,8 @@ export function workAccounting(config: LearnConfig, now: number, days: number): 
     },
     attempts: {
       processes: windowCalls.length,
-      per_eligible_request: ratio(linked.length, eligible.size),
-      per_fulfilled_request: ratio(linked.length, fulfilled),
+      per_eligible_request: ratio(linkedEligible.length, eligible.size),
+      per_fulfilled_request: ratio(linkedEligible.length, fulfilled),
       provider_requests: {
         known: providerKnown.reduce((sum, usage) => sum + (usage.provider_requests ?? 0), 0),
         known_attempts: providerKnown.length,

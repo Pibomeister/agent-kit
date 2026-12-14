@@ -954,6 +954,27 @@ describe("fencing after acceptance (review item 38)", () => {
     expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
   });
 
+  test("a failed application of a superseded request is not reported as unsettled", () => {
+    const cfg = config();
+    const runtime = workRuntime(
+      cfg,
+      scripted(cfg, [{ memory: "old" }, { memory: "new" }]).send,
+      undefined,
+      deps(clock()),
+    );
+    const book = ledger();
+    const old = runtime.begin("old prompt", CONTEXT, HEAD(book));
+    expect(old.accept("change")).not.toBeNull();
+    writeFileSync(book.path("other.md"), "someone else\n");
+    book.commit("moved");
+    writeFileSync(book.path("memory.md"), "old\n");
+    expect(old.apply(book, "old")).toMatchObject({ kind: "failed", stage: "fence" });
+    const store = storeOf(runtime);
+    expect(store.unsettledApplications(Number.MAX_SAFE_INTEGER)).toBe(1);
+    runtime.begin("changed evidence", CONTEXT, HEAD(book));
+    expect(store.unsettledApplications(Number.MAX_SAFE_INTEGER)).toBe(0);
+  });
+
   test("a ledger that moves between acceptance and apply refuses the apply", () => {
     const cfg = config();
     const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "x" }]).send, undefined, deps(clock()));

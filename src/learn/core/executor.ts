@@ -640,6 +640,11 @@ export function workRuntime(
       });
     };
 
+    const releaseClaim = (): void => {
+      const held = fence;
+      if (held !== null) guarded((w) => w.release(fingerprint, held), false);
+    };
+
     const fromSent = (sent: SentJudge): Judgment => {
       const callIds = sent.attempts.map((attempt) => attempt.call_id);
       for (const attempt of sent.attempts) {
@@ -660,6 +665,7 @@ export function workRuntime(
             const next = openRequestHold(w, requestKey, "missing-evidence", declared.why, now());
             w.defer(requestId, "deferred", "missing-evidence", declared.why, next, "evidence-change", now());
           }, undefined);
+        releaseClaim();
         emit({ ...base, event: "unavailable", logical_request_id: requestId });
         return finish({
           kind: "unavailable",
@@ -671,7 +677,10 @@ export function workRuntime(
       }
       const reply = jsonObject(sent.reply);
       if (reply !== null) {
-        if (!migrated) guarded((w) => w.markReturned(requestId), undefined);
+        if (!migrated) {
+          guarded((w) => w.markReturned(requestId), undefined);
+          releaseClaim();
+        }
         return finish({ kind: "candidate", logical_request_id: requestId, call_ids: callIds, reply });
       }
       const malformed = sent.reply !== null;
@@ -684,8 +693,7 @@ export function workRuntime(
       );
       const dependency = bindingCause(cause) ? BINDING_DEPENDENCY : null;
       guarded((w) => w.defer(requestId, "deferred", cause, failure, next, dependency, now()), undefined);
-      const held = fence;
-      if (held !== null) guarded((w) => w.release(fingerprint, held), false);
+      releaseClaim();
       emit({ ...base, event: "failed", logical_request_id: requestId, cause, next_retry_at: iso(next) });
       return finish({
         kind: "failed",

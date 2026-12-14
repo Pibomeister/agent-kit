@@ -117,10 +117,12 @@ compaction keeps the session's arm. Each start appends one row of ids and counts
 ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
 
 `ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
-the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly runs per
-ledger, and alerts. The alert fires on consecutive failed ticks, on a judge ok rate under 90% over
-at least 20 calls in 24 hours, or on a ledger whose nightly failed 3 runs in a row; the scheduled
-tick writes the same assessment to `health.json` and `ALERT`. `--strict` exits 1 on an alert, a
+the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly and
+weekly runs per ledger, pending judge work, and alerts. The alert fires on consecutive failed ticks,
+on a judge ok rate under 90% over at least 20 calls in 24 hours, on a ledger whose nightly or weekly
+merge pass failed 3 runs in a row, on judge work pending longer than `AK_LEARN_PENDING_ALERT_HOURS`
+(default 24; 0 turns it off), or on an accepted judge result left unapplied for over an hour; the
+scheduled tick writes the same assessment to `health.json` and `ALERT`. `--strict` exits 1 on an alert, a
 missing claude-mem database or an empty registry, and 0 when healthy or idle.
 
 Bind only adapters verified against this contract, with comparable reasoning capability. Each

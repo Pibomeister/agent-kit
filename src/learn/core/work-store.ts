@@ -807,12 +807,19 @@ export class WorkStore {
       .all();
   }
 
-  /** Applications prepared or failed and not touched since `before`: accepted work that is not landing. */
+  /**
+   * Applications prepared or failed and not touched since `before`: accepted work that is not landing.
+   * A failed one whose request has closed (superseded, fulfilled or returned) waits for nothing.
+   */
   unsettledApplications(before: number): number {
     return (
       this.db
         .query<{ n: number }, [number]>(
-          "SELECT COUNT(*) AS n FROM applications WHERE state IN ('prepared', 'failed') AND updated_at < ?1",
+          `SELECT COUNT(*) AS n FROM applications
+             LEFT JOIN results ON results.result_id = applications.result_id
+             LEFT JOIN requests ON requests.logical_request_id = COALESCE(applications.request_id, results.logical_request_id)
+           WHERE applications.updated_at < ?1 AND (applications.state = 'prepared'
+             OR (applications.state = 'failed' AND (requests.state IS NULL OR requests.state NOT IN ${CLOSED})))`,
         )
         .get(before)?.n ?? 0
     );

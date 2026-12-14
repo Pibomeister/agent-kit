@@ -185,6 +185,14 @@ describe("health signals", () => {
 });
 
 describe("ak learn doctor --strict", () => {
+  test("--help on the bare area lists every doctor verb and exits 0", async () => {
+    const result = await strict(testContext(), ["doctor", "--help"]);
+    expect(result.code).toBe(0);
+    for (const verb of ["health", "run", "collect", "render", "accept", "reject", "impact", "loop"])
+      expect(result.out).toContain(`ak learn doctor ${verb}`);
+    expect(result.out).not.toContain("status:");
+  });
+
   test("healthy: registered, source present, judge ok rate at or above 90% exits 0", async () => {
     const ctx = testContext();
     registered(ctx);

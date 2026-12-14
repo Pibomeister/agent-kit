@@ -663,7 +663,8 @@ export function consolidate(
   trigger = "tick",
 ): string {
   const work = workOf(ctx);
-  // An accepted result whose commit failed earlier is committed before new work, without a judge.
+  // An accepted result an interrupted run left prepared is settled before new work, without a judge:
+  // its commit is confirmed, or its uncommitted effects are rolled back.
   work.reconcile(ledger);
   // Events parked by an earlier run go out as soon as the review ledger is free, even on a night with nothing to consolidate.
   if (review !== null && !ctx.config.dryRun && existsSync(ledger.path(PENDING_REVIEW_FILE)))

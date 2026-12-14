@@ -4,7 +4,7 @@
  * repositories that only share a folder name stay apart.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeOrigin, repoIdentity, sameRepository } from "../../src/learn/core/identity.ts";
 import { run } from "../../src/learn/core/proc.ts";
@@ -139,6 +139,22 @@ describe("registerSession", () => {
     seedLesson(ctx, first, "acme only lesson");
     const place = registerSession(ctx.config, other);
     expect(place.ledgerRoot).toBe(other);
+    expect(readWorktrees(ctx.config)[other]).toBeUndefined();
+    expect(sessionStartBlock({ ...ctx, cwd: other })).not.toContain("acme only lesson");
+  });
+
+  test("an unrelated repository cloned where a mapped second clone stood keeps its own ledgers", () => {
+    const base = projectScratch();
+    const first = checkout(join(base, "work", "shop"), "git@github.com:acme/shop.git");
+    const spot = join(base, "mate", "shop");
+    const second = checkout(spot, "https://github.com/acme/shop");
+    const ctx = testContext({ cwd: first });
+    registerSession(ctx.config, first);
+    seedLesson(ctx, first, "acme only lesson");
+    expect(registerSession(ctx.config, second).ledgerRoot).toBe(first);
+    rmSync(spot, { recursive: true, force: true });
+    const other = checkout(spot, "git@github.com:other/tool.git");
+    expect(registerSession(ctx.config, other).ledgerRoot).toBe(other);
     expect(readWorktrees(ctx.config)[other]).toBeUndefined();
     expect(sessionStartBlock({ ...ctx, cwd: other })).not.toContain("acme only lesson");
   });

@@ -10,7 +10,7 @@
 import type { LearnArgs, LearnContext } from "../core/context.ts";
 import { alertAfter, assessHealth } from "../memory/health.ts";
 
-export const HEALTH_USAGE = "ak learn doctor health [--strict]";
+export const HEALTH_USAGE = "ak learn doctor health [--strict] [--help]";
 
 function percent(rate: number | null): string {
   return rate === null ? "n/a" : `${(rate * 100).toFixed(1)}%`;

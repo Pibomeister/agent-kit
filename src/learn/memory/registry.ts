@@ -96,6 +96,13 @@ export function recordResolvedWorktree(config: LearnConfig, worktree: string, ro
   writeJson(worktreesPath(config), { ...worktrees, [worktree]: root });
 }
 
+function forgetWorktree(config: LearnConfig, worktree: string): void {
+  if (config.dryRun) return;
+  const worktrees = readWorktrees(config);
+  if (worktrees[worktree] === undefined) return;
+  writeJson(worktreesPath(config), Object.fromEntries(Object.entries(worktrees).filter(([path]) => path !== worktree)));
+}
+
 /** Why a root may never hold a ledger, or null. Stat only, and a root that cannot be read is not judged. */
 function ineligible(root: string): string | null {
   if (
@@ -286,23 +293,17 @@ export function registerSession(
       ...registerRoot(config, resolved, at, own.identity === undefined ? identify(resolved) : null),
       ledgerRoot: resolved,
     };
-  const recorded = readWorktrees(config)[resolved];
-  const known = Object.values(current).find((entry) => entry.root === recorded);
-  if (known !== undefined && !absent(known.root)) {
-    const { registry, warnings } = registryHygiene(current);
-    return { registry, warnings, refusal: null, ledgerRoot: known.root };
-  }
   const identity = identify(resolved);
-  if (identity !== null) {
-    const cleaned = clean(current);
-    const primary = primaryFor(cleaned.held, resolved, identity, identify);
-    if (primary !== null) {
-      const registry = save(config, JSON.stringify(current), cleaned.held);
-      recordResolvedWorktree(config, resolved, primary.root);
-      return { registry, warnings: cleaned.warnings, refusal: null, ledgerRoot: primary.root };
-    }
+  const cleaned = clean(current);
+  const primary = identity === null ? null : primaryFor(cleaned.held, resolved, identity, identify);
+  const registry = save(config, JSON.stringify(current), cleaned.held);
+  if (primary !== null) {
+    recordResolvedWorktree(config, resolved, primary.root);
+    return { registry, warnings: cleaned.warnings, refusal: null, ledgerRoot: primary.root };
   }
-  return { ...registerRoot(config, resolved, at, identity), ledgerRoot: resolved };
+  forgetWorktree(config, resolved);
+  const registered = registerRoot(config, resolved, at, identity);
+  return { ...registered, warnings: [...new Set([...cleaned.warnings, ...registered.warnings])], ledgerRoot: resolved };
 }
 
 /** Append registry warnings raised outside a tick to the tick log, leaving the caller's own output alone. */

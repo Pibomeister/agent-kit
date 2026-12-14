@@ -515,11 +515,20 @@ function checkedVerb(usage: string, command: LearnCommand): LearnArea["verbs"][s
   };
 }
 
+/** `ak learn doctor --help`: the default verb takes the flag, so the help names every verb. */
+function doctorHelp(ctx: LearnContext): number {
+  ctx.io.out(`ak learn doctor — ${doctorArea.summary}`);
+  for (const entry of Object.values(doctorArea.verbs)) ctx.io.out(`  ${entry.usage}`);
+  return 0;
+}
+
 export const doctorArea: LearnArea = {
   summary: "report runtime health, score recent sessions, propose gated skill edits, render a local report",
   default: "health",
   verbs: {
-    health: checkedVerb(HEALTH_USAGE, healthCommand),
+    health: checkedVerb(HEALTH_USAGE, (args, ctx) =>
+      args.flags.has("help") ? doctorHelp(ctx) : healthCommand(args, ctx),
+    ),
     run: checkedVerb(`ak learn doctor run ${COLLECT_FLAGS} [--report FILE] [--title T] [--record]`, runCommand),
     collect: checkedVerb(`ak learn doctor collect ${COLLECT_FLAGS}`, collectCommand),
     render: checkedVerb("ak learn doctor render --out DIR [--report FILE]", renderCommand),

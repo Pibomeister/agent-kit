@@ -396,7 +396,8 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
   }
   try {
     const work = workOf(ctx);
-    // An accepted pass whose commit failed earlier is committed before new work, without a judge.
+    // An accepted pass an interrupted run left prepared is settled before new work, without a judge:
+    // its commit is confirmed, or its uncommitted effects are rolled back.
     work.reconcile(ledger);
     const registry = loadRegistry(ledger);
     const sessions = gatherSessions(ctx, root, options.days ?? DEFAULT_DAYS, registry, options.force === true);
