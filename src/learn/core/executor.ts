@@ -128,9 +128,19 @@ const isJsonValue = ajv.compile<JsonValue>({
 const isJsonObject = ajv.compile<JsonObject>({ type: "object" });
 const isJsonArray = ajv.compile<JsonValue[]>({ type: "array" });
 
-/** A reply as a JSON object, checked; null for anything that is not one. */
+/**
+ * A reply as a JSON object, checked; null for anything that is not one. It goes through JSON first,
+ * as a command judge's reply already has: a scripted judge's undefined field is absent, not invalid.
+ */
 function jsonObject(reply: ReturnType<JudgeFn>): JsonObject | null {
-  return reply !== null && isJsonValue(reply) && isJsonObject(reply) ? reply : null;
+  if (reply === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(JSON.stringify(reply));
+  } catch {
+    return null;
+  }
+  return isJsonValue(parsed) && isJsonObject(parsed) ? parsed : null;
 }
 
 /** A stored canonical reply; one that no longer parses as an object reads as empty, never as a judgment. */
@@ -520,8 +530,9 @@ export function workRuntime(
         if (!migrated) guarded((w) => w.markReturned(requestId), undefined);
         return finish({ kind: "candidate", logical_request_id: requestId, call_ids: callIds, reply });
       }
-      const cause = sent.cause ?? "unknown";
-      const failure = sent.failure ?? "no eligible binding";
+      const malformed = sent.reply !== null;
+      const cause = sent.cause ?? (malformed ? "invalid-output" : "unknown");
+      const failure = sent.failure ?? (malformed ? "reply is not a JSON object" : "no eligible binding");
       const next = guarded(
         (w) => (bindingCause(cause) ? null : openRequestHold(w, requestKey, cause, failure, now())),
         null,

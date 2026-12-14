@@ -22,6 +22,7 @@
  */
 import { existsSync } from "node:fs";
 import type { LearnContext } from "../core/context.ts";
+import { type Judgment, workOf } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { nowMs, readText, todayLocal, tokens, writeGated } from "../core/store.ts";
@@ -321,25 +322,49 @@ function screenReply(
   return { red, record, reason, outcome, kept: keptLines };
 }
 
+/** Version of the reflector's deterministic gates (provenance, redaction, size); bump it when they change. */
+export const REFLECTOR_GATES = "reflector@1";
+
 interface ReflectorResult {
   reply: ReflectReply | null;
   failure: "auth" | "timeout" | null;
+  judgment: Judgment;
 }
 
-function askReflector(ctx: LearnContext, prompt: string, memProject: string): ReflectorResult {
+function askReflector(
+  ctx: LearnContext,
+  prompt: string,
+  memProject: string,
+  ledger: Ledger,
+  job: string,
+): ReflectorResult {
   let failure: "auth" | "timeout" | null = null;
-  const reply = ctx.judge(prompt, {
-    ...runOf(ctx),
-    loop: "memory",
-    role: "reflector",
-    project: memProject,
-    onProcessResult: (outcome) => {
-      failure = outcome;
+  const judgment = workOf(ctx).begin(
+    prompt,
+    {
+      ...runOf(ctx),
+      loop: "memory",
+      role: "reflector",
+      project: memProject,
+      onProcessResult: (outcome) => {
+        failure = outcome;
+      },
     },
-  });
+    {
+      ledgerScope: ledger.dir,
+      gateVersion: REFLECTOR_GATES,
+      lineage: `reflector:${job}\0${ledger.dir}`,
+      preHead: ledger.head(),
+    },
+  );
+  const reply = judgment.reply;
   const memory = reply?.memory;
-  if (typeof memory !== "string" || memory.trim() === "") return { reply: null, failure };
-  return { reply: { memory, security_notes: reply?.security_notes }, failure };
+  if (typeof memory !== "string" || memory.trim() === "") {
+    // A reply that parsed but carries no memory is a schema rejection, never a usable decision.
+    if (judgment.execution.kind === "candidate") judgment.reject("reply has no memory text", "invalid-output");
+    return { reply: null, failure, judgment };
+  }
+  return { reply: { memory, security_notes: reply?.security_notes }, failure, judgment };
 }
 
 /** Gate, sanitize, guard, then write `memory.md`, bump the watermark and commit. */
@@ -353,6 +378,7 @@ export function applyReflection(
   meta: Record<string, unknown> = {},
   inputs: ReflectInputs = {},
   workerMaxObsId?: number,
+  judgment?: Judgment,
 ): ReflectResult {
   const memoryPath = ledger.path("memory.md");
   const previous = existsSync(memoryPath) ? readText(memoryPath) : "";
@@ -369,6 +395,7 @@ export function applyReflection(
   const redacted = outcome.dropped_by_redaction;
   const text = memoryText(kept, record);
   if (reason !== null) {
+    judgment?.reject(reason, "gate-rejected");
     markAttempt(ledger);
     appendRun(ledger, { job: "reflect", status: "rejected", reason, ...outcome, ...meta });
     logLine(ledger, `reflect rejected: ${reason}`);
@@ -404,7 +431,19 @@ export function applyReflection(
     ledger,
     `reflect ok: ${tokens(text)} tokens, ${dropped} bullets dropped by provenance, ${redacted} by redaction, ${outcome.quarantined.length} observation(s) quarantined, watermark obs:${maxObsId}`,
   );
-  ledger.commit(`reflect: watermark obs:${maxObsId}`);
+  const message = `reflect: watermark obs:${maxObsId}`;
+  if (judgment === undefined) {
+    ledger.commit(message);
+    return { ok: true, reason: null, dropped, redacted };
+  }
+  judgment.accept("change");
+  const receipt = judgment.apply(ledger, message);
+  if (receipt.kind === "failed") {
+    // The watermark and memory are written but not committed: the next commit carries them, and the
+    // accepted result stays applicable without a new judgment.
+    logLine(ledger, `reflect: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
+    return { ok: false, reason: `commit failed at ${receipt.stage}`, dropped, redacted };
+  }
   return { ok: true, reason: null, dropped, redacted };
 }
 
@@ -428,7 +467,7 @@ export function reflect(
     ctx.io.out(prompt);
     return `reflect: dry run (${observations.length} observations, ${tokens(prompt)} prompt tokens)`;
   }
-  const { reply, failure } = askReflector(ctx, prompt, memProject);
+  const { reply, failure, judgment } = askReflector(ctx, prompt, memProject, ledger, "reflect");
   if (reply === null) {
     markAttempt(ledger, failure);
     appendRun(ledger, { job: "reflect", status: "failed", reason: "no judge output", trigger });
@@ -458,6 +497,7 @@ export function reflect(
     },
     { observations, summaries },
     workerMaxObsId,
+    judgment,
   );
   const redacted = result.redacted > 0 ? `, ${result.redacted} redacted` : "";
   return `reflect: ${result.ok ? "ok" : `rejected: ${result.reason}`} (${observations.length} obs, ${result.dropped} dropped${redacted})`;
@@ -490,7 +530,7 @@ export function backfill(
     ctx.io.out(prompt);
     return `backfill: dry run (${observations.length} of ${pending.length} unscreened observations, ${tokens(prompt)} prompt tokens)`;
   }
-  const { reply, failure } = askReflector(ctx, prompt, memProject);
+  const { reply, failure, judgment } = askReflector(ctx, prompt, memProject, ledger, "backfill");
   saveState(ledger, { ...readState(ledger), reflect_process_failure: failure ?? undefined });
   if (reply === null) {
     appendRun(ledger, { job: "backfill", status: "failed", reason: "no judge output", trigger });
@@ -504,6 +544,7 @@ export function backfill(
     summaries,
   });
   if (reason !== null) {
+    judgment.reject(reason, "gate-rejected");
     appendRun(ledger, { job: "backfill", status: "rejected", reason, ...outcome, trigger });
     logLine(ledger, `backfill rejected: ${reason}`);
     return `backfill: rejected: ${reason}`;
@@ -522,6 +563,12 @@ export function backfill(
     ledger,
     `backfill ok: screened ${observations.length} observation(s), ${outcome.quarantined.length} quarantined`,
   );
-  ledger.commit(`backfill: screened ${observations.length} observation(s)`);
+  // Screening writes nothing to memory: an accepted no-op whose screened ids still need a durable receipt.
+  judgment.accept("noop");
+  const receipt = judgment.apply(ledger, `backfill: screened ${observations.length} observation(s)`);
+  if (receipt.kind === "failed") {
+    logLine(ledger, `backfill: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
+    return `backfill: commit failed at ${receipt.stage}`;
+  }
   return `backfill: ok (${observations.length} obs, ${pending.length - observations.length} left)`;
 }

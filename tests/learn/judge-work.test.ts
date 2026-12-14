@@ -12,7 +12,13 @@ import { join } from "node:path";
 import { bindingDescriptor } from "../../src/learn/core/binding.ts";
 import { breakerKey, recordBreaker } from "../../src/learn/core/breaker.ts";
 import { loadConfig, type LearnConfig } from "../../src/learn/core/config.ts";
-import { applyId, WORK_EVENTS_FILE, workRuntime, type RuntimeDeps } from "../../src/learn/core/executor.ts";
+import {
+  applyId,
+  judgeFnSend,
+  WORK_EVENTS_FILE,
+  workRuntime,
+  type RuntimeDeps,
+} from "../../src/learn/core/executor.ts";
 import type { AttemptRecord, JudgeCallContext, SendFn, SentJudge } from "../../src/learn/core/judge.ts";
 import { Ledger } from "../../src/learn/core/ledger.ts";
 import { WorkStore, type Owner } from "../../src/learn/core/work-store.ts";
@@ -186,6 +192,31 @@ describe("acceptance and application", () => {
     time.advance(60_000);
     expect(runtime.begin("prompt", CONTEXT, META("scope-a")).execution.kind).toBe("deferred");
     expect(calls.length).toBe(1);
+  });
+
+  test("a scripted reply with an undefined field is a candidate, as the same reply through JSON would be", () => {
+    const cfg = config();
+    const runtime = workRuntime(
+      cfg,
+      judgeFnSend(() => ({ memory: "m", security_notes: undefined })),
+      undefined,
+      deps(clock()),
+    );
+    const judgment = runtime.begin("prompt", CONTEXT, META("scope-a"));
+    expect(judgment.execution.kind).toBe("candidate");
+    expect(judgment.reply).toEqual({ memory: "m" });
+  });
+
+  test("control: a reply that cannot become JSON fails as invalid output, not as a missing binding", () => {
+    const cfg = config();
+    const runtime = workRuntime(
+      cfg,
+      judgeFnSend(() => ({ memory: 1n })),
+      undefined,
+      deps(clock()),
+    );
+    const execution = runtime.begin("prompt", CONTEXT, META("scope-a")).execution;
+    expect(execution).toMatchObject({ kind: "failed", cause: "invalid-output", failure: "reply is not a JSON object" });
   });
 
   test("a role's unavailable is not a no-op: it cannot be accepted or applied", () => {
