@@ -24935,235 +24935,6 @@ function run(cmd, options = {}) {
 }
 var init_proc = () => {};
 
-// src/learn/core/ledger.ts
-import { randomBytes } from "crypto";
-import { existsSync as existsSync10, linkSync, mkdirSync as mkdirSync4, readFileSync as readFileSync9, renameSync, rmSync as rmSync5, statSync as statSync7, writeFileSync as writeFileSync6 } from "fs";
-import { tmpdir as tmpdir3 } from "os";
-import { join as join14 } from "path";
-function staged(result) {
-  return result.code === 0 || result.code === 1 && result.stderr.trim().startsWith("The following paths are ignored");
-}
-function firstLine(result) {
-  const text = `${result.stderr}
-${result.stdout}`.trim();
-  return (text.split(`
-`)[0] ?? "").slice(0, 300) || `git exited ${result.code}`;
-}
-
-class Ledger {
-  dir;
-  constructor(dir) {
-    this.dir = dir;
-  }
-  path(...parts) {
-    return join14(this.dir, ...parts);
-  }
-  git(args, timeoutMs = 60000) {
-    return run(["git", ...args], { cwd: this.dir, timeoutMs, env: { ...process.env, ...GIT_ENV } });
-  }
-  gitIndexed(index, args) {
-    return run(["git", ...args], {
-      cwd: this.dir,
-      timeoutMs: 60000,
-      env: { ...process.env, ...GIT_ENV, GIT_INDEX_FILE: index }
-    });
-  }
-  snapshot() {
-    const index = join14(tmpdir3(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
-    try {
-      if (this.head() !== null && this.gitIndexed(index, ["read-tree", "HEAD"]).code !== 0)
-        return null;
-      if (!staged(this.gitIndexed(index, ["add", "-A", "--", ...STAGED])))
-        return null;
-      const tree = this.gitIndexed(index, ["write-tree"]);
-      return tree.code === 0 ? tree.stdout.trim() : null;
-    } finally {
-      rmSync5(index, { force: true });
-    }
-  }
-  restore(tree) {
-    const current = this.snapshot();
-    if (current === null)
-      return false;
-    if (current === tree)
-      return true;
-    const diff = this.git(["diff", "--name-status", "--no-renames", "-z", tree, current]);
-    if (diff.code !== 0)
-      return false;
-    const fields = diff.stdout.split("\x00").filter((field2) => field2 !== "");
-    const back = [];
-    for (let i = 0;i + 1 < fields.length; i += 2) {
-      const path = fields[i + 1] ?? "";
-      if (fields[i] === "A")
-        rmSync5(join14(this.dir, path), { force: true });
-      else
-        back.push(path);
-    }
-    const index = join14(tmpdir3(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
-    try {
-      if (this.gitIndexed(index, ["read-tree", tree]).code !== 0)
-        return false;
-      if (back.length > 0 && this.gitIndexed(index, ["checkout-index", "-f", "--", ...back]).code !== 0)
-        return false;
-    } finally {
-      rmSync5(index, { force: true });
-    }
-    return this.snapshot() === tree;
-  }
-  get initialized() {
-    return existsSync10(join14(this.dir, ".git"));
-  }
-  ensure(seed, message = "init ledger") {
-    mkdirSync4(this.dir, { recursive: true });
-    const fresh = !this.initialized;
-    if (fresh)
-      this.git(["init", "-q"]);
-    for (const [name, text] of Object.entries(seed)) {
-      const target = join14(this.dir, name);
-      if (existsSync10(target))
-        continue;
-      mkdirSync4(join14(target, ".."), { recursive: true });
-      writeFileSync6(target, text);
-    }
-    if (fresh)
-      this.commit(message);
-    return this;
-  }
-  commit(message) {
-    const receipt = this.commitReceipt(message);
-    return receipt.kind === "committed" ? receipt.sha : null;
-  }
-  commitReceipt(message, applyId = null, also = []) {
-    const added = this.git(["add", "-A", "--", ...STAGED]);
-    if (!staged(added))
-      return { kind: "failed", stage: "stage", reason: firstLine(added) };
-    const before = this.head();
-    const diff = before === null ? { code: 1, stdout: "", stderr: "", timedOut: false } : this.git(["diff", "--cached", "--quiet"]);
-    if (diff.code === 0)
-      return { kind: "no_change", head: before, verified_by: "index-clean" };
-    if (diff.code !== 1)
-      return { kind: "failed", stage: "diff", reason: firstLine(diff) };
-    const ids = applyId === null ? also : [applyId, ...also];
-    const body = ids.length === 0 ? message : `${message}
-
-${ids.map((id) => `${APPLY_TRAILER}: ${id}`).join(`
-`)}`;
-    const result = this.git(["commit", "-q", "--no-gpg-sign", "-m", body]);
-    if (result.code !== 0)
-      return { kind: "failed", stage: "commit", reason: firstLine(result) };
-    const after = this.head();
-    if (after === null || after === before)
-      return { kind: "failed", stage: "verify", reason: "HEAD did not move" };
-    return { kind: "committed", sha: after, apply_id: applyId };
-  }
-  appliedCommit(applyId) {
-    const result = this.git(["log", "--format=%H", "-F", `--grep=${APPLY_TRAILER}: ${applyId}`, "-n", "1"]);
-    if (result.code !== 0)
-      return null;
-    const sha = result.stdout.trim();
-    return sha === "" ? null : sha;
-  }
-  head() {
-    const result = this.git(["rev-parse", "HEAD"]);
-    return result.code === 0 ? result.stdout.trim() : null;
-  }
-  unknownRevision(rev) {
-    const recent = this.git(["log", "-3", "--format=%h %s"]).stdout.split(`
-`).filter((line) => line.trim() !== "");
-    return `unknown revision ${rev}; ${recent.length === 0 ? "the ledger has no commits" : `latest: ${recent.join("; ")}`}`;
-  }
-  revert(sha) {
-    const result = this.git(["revert", "--no-edit", "--no-gpg-sign", sha]);
-    if (result.code === 0)
-      return true;
-    this.git(["revert", "--abort"]);
-    return false;
-  }
-  tryLock(name = ".lock") {
-    mkdirSync4(this.dir, { recursive: true });
-    return acquireLock(join14(this.dir, name));
-  }
-}
-function alive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0)
-    return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error2) {
-    return error2.code === "EPERM";
-  }
-}
-function readLock(path) {
-  try {
-    return { text: readFileSync9(path, "utf8"), mtimeMs: statSync7(path).mtimeMs };
-  } catch {
-    return null;
-  }
-}
-function acquireLock(path) {
-  for (let attempt = 0;attempt < 2; attempt += 1) {
-    const own = `${path}.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    let linked = false;
-    try {
-      writeFileSync6(own, String(process.pid));
-      linkSync(own, path);
-      linked = true;
-    } catch (error2) {
-      if (error2.code !== "EEXIST") {
-        rmSync5(own, { force: true });
-        throw error2;
-      }
-    } finally {
-      rmSync5(own, { force: true });
-    }
-    if (linked) {
-      let released = false;
-      return () => {
-        if (released)
-          return;
-        released = true;
-        rmSync5(path, { force: true });
-      };
-    }
-    const seen = readLock(path);
-    if (seen === null)
-      continue;
-    const holder = /^\d+$/.test(seen.text.trim()) ? Number.parseInt(seen.text.trim(), 10) : null;
-    if (holder !== null && alive(holder))
-      return null;
-    if (holder === null && Date.now() - seen.mtimeMs < UNPARSEABLE_GRACE_MS)
-      return null;
-    const aside = `${path}.stale-${process.pid}-${Date.now()}`;
-    try {
-      renameSync(path, aside);
-    } catch {
-      return null;
-    }
-    const moved = readLock(aside);
-    if (moved === null || moved.text !== seen.text || moved.mtimeMs !== seen.mtimeMs) {
-      try {
-        linkSync(aside, path);
-      } catch {}
-      rmSync5(aside, { force: true });
-      return null;
-    }
-    rmSync5(aside, { force: true });
-  }
-  return null;
-}
-var RAW_STORE_FILE = "raw/learn.sqlite", APPLY_TRAILER = "Ak-Apply-Id", STAGED, GIT_ENV, UNPARSEABLE_GRACE_MS = 30000;
-var init_ledger = __esm(() => {
-  init_proc();
-  STAGED = [".", ":(exclude).lock*", ":(exclude)raw/.pipeline.1.log", `:(exclude)${RAW_STORE_FILE}*`];
-  GIT_ENV = {
-    GIT_AUTHOR_NAME: "ak learn",
-    GIT_AUTHOR_EMAIL: "ak-learn@local",
-    GIT_COMMITTER_NAME: "ak learn",
-    GIT_COMMITTER_EMAIL: "ak-learn@local"
-  };
-});
-
 // src/learn/core/secrets.ts
 function scrubSecrets(text) {
   const found = {};
@@ -25264,8 +25035,8 @@ var init_secrets = __esm(() => {
 });
 
 // src/learn/core/store.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync11, mkdirSync as mkdirSync5, readFileSync as readFileSync10, writeFileSync as writeFileSync7 } from "fs";
-import { dirname as dirname7, join as join15, relative as relative9 } from "path";
+import { appendFileSync as appendFileSync2, existsSync as existsSync10, mkdirSync as mkdirSync4, readFileSync as readFileSync9, writeFileSync as writeFileSync6 } from "fs";
+import { dirname as dirname7, join as join14, relative as relative9 } from "path";
 function nowIso(date = new Date) {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
@@ -25286,21 +25057,21 @@ function tokens(text) {
 }
 function readJson(path, fallback) {
   try {
-    return JSON.parse(readFileSync10(path, "utf8"));
+    return JSON.parse(readFileSync9(path, "utf8"));
   } catch {
     return fallback;
   }
 }
 function writeJson(path, data, gate) {
-  mkdirSync5(dirname7(path), { recursive: true });
+  mkdirSync4(dirname7(path), { recursive: true });
   const json = JSON.stringify(data, null, 1);
-  writeFileSync7(path, gate === undefined ? json : gateJsonText(gate, path, json));
+  writeFileSync6(path, gate === undefined ? json : gateJsonText(gate, path, json));
 }
 function readJsonl(path) {
-  if (!existsSync11(path))
+  if (!existsSync10(path))
     return [];
   const out = [];
-  for (const line of readFileSync10(path, "utf8").split(`
+  for (const line of readFileSync9(path, "utf8").split(`
 `)) {
     if (line.trim() !== "")
       out.push(JSON.parse(line));
@@ -25310,14 +25081,14 @@ function readJsonl(path) {
 function appendJsonl(path, rows2, gate) {
   if (rows2.length === 0)
     return;
-  mkdirSync5(dirname7(path), { recursive: true });
+  mkdirSync4(dirname7(path), { recursive: true });
   const lines = rows2.map((row) => `${JSON.stringify(row)}
 `).join("");
   appendFileSync2(path, gate === undefined ? lines : gateJsonText(gate, path, lines));
 }
 function readText(path, fallback = "") {
   try {
-    return readFileSync10(path, "utf8");
+    return readFileSync9(path, "utf8");
   } catch {
     return fallback;
   }
@@ -25326,7 +25097,7 @@ function recordRedactions(gate, path, found) {
   if (Object.keys(found).length === 0)
     return;
   const row = { at: nowIso(), file: relative9(gate, path), kinds: found };
-  appendJsonl(join15(gate, SECRET_REDACTIONS_FILE), [row]);
+  appendJsonl(join14(gate, SECRET_REDACTIONS_FILE), [row]);
 }
 function gateText(gate, path, text) {
   const { text: clean, found } = scrubSecrets(text);
@@ -25339,7 +25110,7 @@ function gateJsonText(gate, path, json) {
   return clean;
 }
 function writeGated(gate, path, text) {
-  writeFileSync7(path, gateText(gate, path, text));
+  writeFileSync6(path, gateText(gate, path, text));
 }
 function appendGated(gate, path, text) {
   appendFileSync2(path, gateText(gate, path, text));
@@ -25347,6 +25118,239 @@ function appendGated(gate, path, text) {
 var SECRET_REDACTIONS_FILE = "raw/secret-redactions.jsonl";
 var init_store = __esm(() => {
   init_secrets();
+});
+
+// src/learn/core/ledger.ts
+import { randomBytes } from "crypto";
+import { existsSync as existsSync11, linkSync, mkdirSync as mkdirSync5, readFileSync as readFileSync10, renameSync, rmSync as rmSync5, statSync as statSync7, writeFileSync as writeFileSync7 } from "fs";
+import { tmpdir as tmpdir3 } from "os";
+import { join as join15 } from "path";
+function staged(result) {
+  return result.code === 0 || result.code === 1 && result.stderr.trim().startsWith("The following paths are ignored");
+}
+function firstLine(result) {
+  const text = `${result.stderr}
+${result.stdout}`.trim();
+  return (text.split(`
+`)[0] ?? "").slice(0, 300) || `git exited ${result.code}`;
+}
+
+class Ledger {
+  dir;
+  constructor(dir) {
+    this.dir = dir;
+  }
+  path(...parts) {
+    return join15(this.dir, ...parts);
+  }
+  git(args, timeoutMs = 60000) {
+    return run(["git", ...args], { cwd: this.dir, timeoutMs, env: { ...process.env, ...GIT_ENV } });
+  }
+  gitIndexed(index, args) {
+    return run(["git", ...args], {
+      cwd: this.dir,
+      timeoutMs: 60000,
+      env: { ...process.env, ...GIT_ENV, GIT_INDEX_FILE: index }
+    });
+  }
+  snapshot() {
+    const index = join15(tmpdir3(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+      if (this.head() !== null && this.gitIndexed(index, ["read-tree", "HEAD"]).code !== 0)
+        return null;
+      if (!staged(this.gitIndexed(index, ["add", "-A", "--", ...STAGED])))
+        return null;
+      const tree = this.gitIndexed(index, ["write-tree"]);
+      return tree.code === 0 ? tree.stdout.trim() : null;
+    } finally {
+      rmSync5(index, { force: true });
+    }
+  }
+  restore(tree) {
+    const current = this.snapshot();
+    if (current === null)
+      return false;
+    if (current === tree)
+      return true;
+    const owned = ["--", ".", ...UNLOCKED_APPENDS.map((path) => `:(exclude)${path}`)];
+    const diff = this.git(["diff", "--name-status", "--no-renames", "-z", tree, current, ...owned]);
+    if (diff.code !== 0)
+      return false;
+    const fields = diff.stdout.split("\x00").filter((field2) => field2 !== "");
+    const back = [];
+    for (let i = 0;i + 1 < fields.length; i += 2) {
+      const path = fields[i + 1] ?? "";
+      if (fields[i] === "A")
+        rmSync5(join15(this.dir, path), { force: true });
+      else
+        back.push(path);
+    }
+    const index = join15(tmpdir3(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+      if (this.gitIndexed(index, ["read-tree", tree]).code !== 0)
+        return false;
+      if (back.length > 0 && this.gitIndexed(index, ["checkout-index", "-f", "--", ...back]).code !== 0)
+        return false;
+    } finally {
+      rmSync5(index, { force: true });
+    }
+    const after = this.snapshot();
+    return after !== null && this.git(["diff", "--quiet", tree, after, ...owned]).code === 0;
+  }
+  get initialized() {
+    return existsSync11(join15(this.dir, ".git"));
+  }
+  ensure(seed, message = "init ledger") {
+    mkdirSync5(this.dir, { recursive: true });
+    const fresh = !this.initialized;
+    if (fresh)
+      this.git(["init", "-q"]);
+    for (const [name, text] of Object.entries(seed)) {
+      const target = join15(this.dir, name);
+      if (existsSync11(target))
+        continue;
+      mkdirSync5(join15(target, ".."), { recursive: true });
+      writeFileSync7(target, text);
+    }
+    if (fresh)
+      this.commit(message);
+    return this;
+  }
+  commit(message) {
+    const receipt = this.commitReceipt(message);
+    return receipt.kind === "committed" ? receipt.sha : null;
+  }
+  commitReceipt(message, applyId = null, also = []) {
+    const added = this.git(["add", "-A", "--", ...STAGED]);
+    if (!staged(added))
+      return { kind: "failed", stage: "stage", reason: firstLine(added) };
+    const before = this.head();
+    const diff = before === null ? { code: 1, stdout: "", stderr: "", timedOut: false } : this.git(["diff", "--cached", "--quiet"]);
+    if (diff.code === 0)
+      return { kind: "no_change", head: before, verified_by: "index-clean" };
+    if (diff.code !== 1)
+      return { kind: "failed", stage: "diff", reason: firstLine(diff) };
+    const ids = applyId === null ? also : [applyId, ...also];
+    const body = ids.length === 0 ? message : `${message}
+
+${ids.map((id) => `${APPLY_TRAILER}: ${id}`).join(`
+`)}`;
+    const result = this.git(["commit", "-q", "--no-gpg-sign", "-m", body]);
+    if (result.code !== 0)
+      return { kind: "failed", stage: "commit", reason: firstLine(result) };
+    const after = this.head();
+    if (after === null || after === before)
+      return { kind: "failed", stage: "verify", reason: "HEAD did not move" };
+    return { kind: "committed", sha: after, apply_id: applyId };
+  }
+  appliedCommit(applyId) {
+    const result = this.git(["log", "--format=%H", "-F", `--grep=${APPLY_TRAILER}: ${applyId}`, "-n", "1"]);
+    if (result.code !== 0)
+      return null;
+    const sha = result.stdout.trim();
+    return sha === "" ? null : sha;
+  }
+  head() {
+    const result = this.git(["rev-parse", "HEAD"]);
+    return result.code === 0 ? result.stdout.trim() : null;
+  }
+  unknownRevision(rev) {
+    const recent = this.git(["log", "-3", "--format=%h %s"]).stdout.split(`
+`).filter((line) => line.trim() !== "");
+    return `unknown revision ${rev}; ${recent.length === 0 ? "the ledger has no commits" : `latest: ${recent.join("; ")}`}`;
+  }
+  revert(sha) {
+    const result = this.git(["revert", "--no-edit", "--no-gpg-sign", sha]);
+    if (result.code === 0)
+      return true;
+    this.git(["revert", "--abort"]);
+    return false;
+  }
+  tryLock(name = ".lock") {
+    mkdirSync5(this.dir, { recursive: true });
+    return acquireLock(join15(this.dir, name));
+  }
+}
+function alive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0)
+    return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error2) {
+    return error2.code === "EPERM";
+  }
+}
+function readLock(path) {
+  try {
+    return { text: readFileSync10(path, "utf8"), mtimeMs: statSync7(path).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+function acquireLock(path) {
+  for (let attempt = 0;attempt < 2; attempt += 1) {
+    const own = `${path}.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    let linked = false;
+    try {
+      writeFileSync7(own, String(process.pid));
+      linkSync(own, path);
+      linked = true;
+    } catch (error2) {
+      if (error2.code !== "EEXIST") {
+        rmSync5(own, { force: true });
+        throw error2;
+      }
+    } finally {
+      rmSync5(own, { force: true });
+    }
+    if (linked) {
+      let released = false;
+      return () => {
+        if (released)
+          return;
+        released = true;
+        rmSync5(path, { force: true });
+      };
+    }
+    const seen = readLock(path);
+    if (seen === null)
+      continue;
+    const holder = /^\d+$/.test(seen.text.trim()) ? Number.parseInt(seen.text.trim(), 10) : null;
+    if (holder !== null && alive(holder))
+      return null;
+    if (holder === null && Date.now() - seen.mtimeMs < UNPARSEABLE_GRACE_MS)
+      return null;
+    const aside = `${path}.stale-${process.pid}-${Date.now()}`;
+    try {
+      renameSync(path, aside);
+    } catch {
+      return null;
+    }
+    const moved = readLock(aside);
+    if (moved === null || moved.text !== seen.text || moved.mtimeMs !== seen.mtimeMs) {
+      try {
+        linkSync(aside, path);
+      } catch {}
+      rmSync5(aside, { force: true });
+      return null;
+    }
+    rmSync5(aside, { force: true });
+  }
+  return null;
+}
+var RAW_STORE_FILE = "raw/learn.sqlite", EVENTS_FILE = "raw/review-events.jsonl", OUTCOMES_FILE = "raw/outcomes.jsonl", UNLOCKED_APPENDS, APPLY_TRAILER = "Ak-Apply-Id", STAGED, GIT_ENV, UNPARSEABLE_GRACE_MS = 30000;
+var init_ledger = __esm(() => {
+  init_proc();
+  init_store();
+  UNLOCKED_APPENDS = [EVENTS_FILE, SECRET_REDACTIONS_FILE, OUTCOMES_FILE];
+  STAGED = [".", ":(exclude).lock*", ":(exclude)raw/.pipeline.1.log", `:(exclude)${RAW_STORE_FILE}*`];
+  GIT_ENV = {
+    GIT_AUTHOR_NAME: "ak learn",
+    GIT_AUTHOR_EMAIL: "ak-learn@local",
+    GIT_COMMITTER_NAME: "ak learn",
+    GIT_COMMITTER_EMAIL: "ak-learn@local"
+  };
 });
 
 // src/learn/core/breaker.ts
@@ -28594,7 +28598,7 @@ function reviewLedgerDir(config, root) {
 function reviewLedger(config, root) {
   return new Ledger(reviewLedgerDir(config, root)).ensure(REVIEW_SEED, "init review ledger");
 }
-var EVENTS_FILE = "raw/review-events.jsonl", RUNS_HEADER = `| date | prs | findings | repeats | new | repeat rate |
+var RUNS_HEADER = `| date | prs | findings | repeats | new | repeat rate |
 |---|---|---|---|---|---|
 `, PATTERNS_HEADER = `| id | count | last seen | status | problem \u2192 fix |
 |---|---|---|---|---|
@@ -33957,7 +33961,6 @@ function applyConsolidation(ledger, reply, valid, obsSession, options = {}) {
     dropped: 0,
     superseded: [],
     confirmed: [],
-    review_events: 0,
     review_events_parked: 0,
     repeated: [],
     similar: []
@@ -34039,9 +34042,9 @@ function applyConsolidation(ledger, reply, valid, obsSession, options = {}) {
   }
   if (options.review !== undefined) {
     const events = Array.isArray(reply.review_events) ? reply.review_events : [];
-    const delivered = forwardReviewEvents(options.review.ledger, ledger, options.review.project, events, valid, options.runId ?? null, options.review.sessions);
-    summary.review_events = delivered.forwarded;
-    summary.review_events_parked = delivered.parked;
+    const parked = buildReviewEvents(options.review.project, events, valid, options.runId ?? null, options.review.sessions);
+    appendJsonl(ledger.path(PENDING_REVIEW_FILE), parked, ledger.dir);
+    summary.review_events_parked = parked.length;
   }
   rewriteIndex(ledger);
   return summary;
@@ -34108,9 +34111,6 @@ function deliverReviewEvents(review, memory, events) {
   } finally {
     release();
   }
-}
-function forwardReviewEvents(review, memory, project, events, valid, runId, sessions) {
-  return deliverReviewEvents(review, memory, buildReviewEvents(project, events, valid, runId, sessions));
 }
 function triggerOf2(meta, obsSession, corrected) {
   if (list(meta.tags).includes("preference"))
@@ -34217,7 +34217,7 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
       reviewSessions.set(`obs:${row.id}`, row.memory_session_id);
   }
   const summary = applyConsolidation(ledger, reply, valid, obsSession, {
-    review: review === null ? undefined : { ledger: review, project: basename16(root), sessions: reviewSessions },
+    review: review === null ? undefined : { project: basename16(root), sessions: reviewSessions },
     runId,
     sessionOf: citedObsSessions(source, ledger)
   });
@@ -34271,7 +34271,7 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
   };
   const recorded = skippedProposals.length > 0 ? { ...run2, proposals_skipped: skippedProposals } : run2;
   appendRun(ledger, { ...recorded, log: log.slice(0, 200) });
-  logLine(ledger, `nightly ${runId}: ${included.length}/${chosen.length} episodes, +${summary.created.length} lessons, ${summary.repeated.length} repeats counted, ` + `${summary.dropped} dropped, ${summary.superseded.length} superseded, ${summary.review_events} review events forwarded, ` + `${summary.review_events_parked} parked, ${proposals.length} proposals. ${log}`);
+  logLine(ledger, `nightly ${runId}: ${included.length}/${chosen.length} episodes, +${summary.created.length} lessons, ${summary.repeated.length} repeats counted, ` + `${summary.dropped} dropped, ${summary.superseded.length} superseded, ${summary.review_events_parked} review events parked, ` + `${proposals.length} proposals. ${log}`);
   for (const { id, candidates } of summary.similar)
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
   const receipt = judgment.apply(ledger, `nightly ${runId}: +${summary.created.length} lessons`);
@@ -34279,9 +34279,14 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
     logLine(ledger, `nightly ${runId}: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `nightly: commit failed at ${receipt.stage}`;
   }
+  let forwarded = 0;
+  if (review !== null) {
+    forwarded = deliverReviewEvents(review, ledger, []).forwarded;
+    ledger.commit(`learn memory: +${forwarded} review events delivered`);
+  }
   const similar = summary.similar.map(({ id, candidates }) => `; similar ${similarLine(id, candidates)}`).join("");
   const repeats = summary.repeated.length > 0 ? `, ${summary.repeated.length} repeats counted` : "";
-  return `nightly: ${included.length}/${chosen.length} episodes -> +${summary.created.length} lessons${repeats}, ` + `${summary.review_events} review events${similar}`;
+  return `nightly: ${included.length}/${chosen.length} episodes -> +${summary.created.length} lessons${repeats}, ` + `${forwarded} review events${similar}`;
 }
 var INPUT_CHARS2 = 80000, OBS_PER_EPISODE = 15, SCOPES, OUTPUT_CONTRACT = `Reply with one object:
 {"lessons": [{"statement": "...", "scope": "repo", "evidence": ["obs:123", "S1a2b3c4d"], "confidence": 0.7, "supersedes": [], "tags": []}],
@@ -34835,8 +34840,9 @@ function recordOutcome(ledgerDir, row) {
     return;
   }
 }
-var OUTCOMES_FILE = "raw/outcomes.jsonl";
-var init_outcomes = () => {};
+var init_outcomes = __esm(() => {
+  init_ledger();
+});
 
 // src/learn/memory/reflect.ts
 import { existsSync as existsSync31 } from "fs";
