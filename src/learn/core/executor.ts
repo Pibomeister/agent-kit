@@ -48,7 +48,7 @@ const EVENTS_MAX_BYTES = 10 * 1024 * 1024;
 const CLAIM_MARGIN_MS = 60_000;
 
 /** What a migrated caller knows about the work, beyond the prompt. */
-export interface WorkMeta {
+interface WorkMeta {
   /** The ledger the decision applies to. */
   ledgerScope: string;
   /** The role's gate version; bump it when the gates change. */
@@ -86,7 +86,7 @@ export interface WorkRuntime {
 }
 
 /** The legacy dispatch path: the #330 breaker's suppression, or the chain it sent. */
-export type LegacyDispatch = (
+type LegacyDispatch = (
   prompt: string,
   context: JudgeCallContext,
   link: AttemptLink | undefined,

@@ -323,7 +323,7 @@ function screenReply(
 }
 
 /** Version of the reflector's deterministic gates (provenance, redaction, size); bump it when they change. */
-export const REFLECTOR_GATES = "reflector@1";
+const REFLECTOR_GATES = "reflector@1";
 
 interface ReflectorResult {
   reply: ReflectReply | null;

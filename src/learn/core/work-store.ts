@@ -19,8 +19,8 @@ import { join } from "node:path";
 import type { DecisionKind, FailureCause, HoldScope } from "./work.ts";
 import { newId } from "./work.ts";
 
-export const WORK_STORE_FILE = "work.sqlite";
-export const STORE_VERSION = 1;
+const WORK_STORE_FILE = "work.sqlite";
+const STORE_VERSION = 1;
 const BUSY_MS = 5_000;
 const RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -119,7 +119,7 @@ export interface Owner {
 }
 
 /** A pid's start time from `/proc/<pid>/stat` (Linux); null where unavailable. Distinguishes a reused pid. */
-export function pidStartToken(pid: number): string | null {
+function pidStartToken(pid: number): string | null {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     // Field 22 (starttime) follows the parenthesised command name, which may contain spaces.
@@ -140,7 +140,7 @@ export function currentOwner(): Owner {
 }
 
 /** Whether a recorded owner is provably gone: same host, and its pid is dead or now names another process. */
-export function ownerGone(owner: { pid: number; pid_start: string | null; host: string }): boolean {
+function ownerGone(owner: { pid: number; pid_start: string | null; host: string }): boolean {
   if (owner.host !== hostname()) return false;
   try {
     process.kill(owner.pid, 0);
@@ -152,7 +152,7 @@ export function ownerGone(owner: { pid: number; pid_start: string | null; host: 
   return now !== null && now !== owner.pid_start;
 }
 
-export interface RequestRow {
+interface RequestRow {
   logical_request_id: string;
   fingerprint: string;
   role: string;
@@ -175,7 +175,7 @@ export interface RequestRow {
   predecessor_id: string | null;
 }
 
-export interface ClaimRow {
+interface ClaimRow {
   fingerprint: string;
   logical_request_id: string;
   owner: string;
@@ -189,7 +189,7 @@ export interface ClaimRow {
   dispatched: number;
 }
 
-export interface ResultRow {
+interface ResultRow {
   result_id: string;
   logical_request_id: string;
   fingerprint: string;
@@ -207,7 +207,7 @@ export interface ResultRow {
   revoked: number;
 }
 
-export interface ApplicationRow {
+interface ApplicationRow {
   apply_id: string;
   result_id: string;
   ledger_scope: string;
@@ -219,7 +219,7 @@ export interface ApplicationRow {
   updated_at: number;
 }
 
-export interface HoldRow {
+interface HoldRow {
   scope_key: string;
   scope: HoldScope;
   cause: FailureCause;
@@ -236,11 +236,9 @@ export interface HoldRow {
 }
 
 /** What a claim attempt found. */
-export type ClaimOutcome =
-  | { kind: "owner"; fence: number; recovered: ClaimRow | null }
-  | { kind: "held"; claim: ClaimRow };
+type ClaimOutcome = { kind: "owner"; fence: number; recovered: ClaimRow | null } | { kind: "held"; claim: ClaimRow };
 
-export interface EnqueueInput {
+interface EnqueueInput {
   fingerprint: string;
   role: string;
   project: string;
@@ -255,7 +253,7 @@ export interface EnqueueInput {
 /** States after which a request no longer counts as pending. */
 const CLOSED = "('fulfilled', 'superseded', 'returned')";
 
-export interface PendingSummary {
+interface PendingSummary {
   open: number;
   deferred: number;
   blocked: number;

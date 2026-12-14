@@ -21,9 +21,9 @@ const isCount = ajv.compile<number>({ type: "number", minimum: 0 });
 const isString = ajv.compile<string>({ type: "string" });
 const isArray = ajv.compile<JsonValue[]>({ type: "array" });
 
-export const UNKNOWN: Amount = { state: "unknown", value: null, method: null };
+const UNKNOWN: Amount = { state: "unknown", value: null, method: null };
 
-export function known(value: number): Amount {
+function known(value: number): Amount {
   return { state: "known", value, method: null };
 }
 
@@ -86,47 +86,4 @@ export function normalizeUsage(envelope: JsonObject): AttemptUsage {
     provider_requests: requests,
     models: [fromSnake(model, usage, envelope.total_cost_usd)],
   };
-}
-
-export type Bucket = "input_uncached" | "cache_read" | "cache_write" | "output";
-export const BUCKETS: readonly Bucket[] = ["input_uncached", "cache_read", "cache_write", "output"];
-
-export interface UsageTotal {
-  /** Sum over attempts whose bucket was known. */
-  known: number;
-  /** Attempts whose bucket was known. */
-  known_attempts: number;
-  /** Attempts whose bucket was unknown, including attempts with no usage at all. */
-  unknown_attempts: number;
-}
-
-function emptyTotal(): UsageTotal {
-  return { known: 0, known_attempts: 0, unknown_attempts: 0 };
-}
-
-/**
- * Totals per bucket over attempts. Each attempt is one process aggregate, counted once; an attempt
- * with any unknown model bucket counts as unknown for that bucket rather than as a partial sum.
- */
-export function usageTotals(attempts: readonly AttemptUsage[]): Record<Bucket | "reported_cost_usd", UsageTotal> {
-  const keys = [...BUCKETS, "reported_cost_usd"] as const;
-  const out: Record<Bucket | "reported_cost_usd", UsageTotal> = {
-    input_uncached: emptyTotal(),
-    cache_read: emptyTotal(),
-    cache_write: emptyTotal(),
-    output: emptyTotal(),
-    reported_cost_usd: emptyTotal(),
-  };
-  for (const attempt of attempts) {
-    for (const key of keys) {
-      const amounts = attempt.models.map((model) => model[key]);
-      if (amounts.length === 0 || amounts.some((amount) => amount.state !== "known")) {
-        out[key].unknown_attempts += 1;
-        continue;
-      }
-      out[key].known += amounts.reduce((sum, amount) => sum + (amount.value ?? 0), 0);
-      out[key].known_attempts += 1;
-    }
-  }
-  return out;
 }

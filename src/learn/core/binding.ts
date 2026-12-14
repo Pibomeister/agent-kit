@@ -78,7 +78,7 @@ export function bindingDeclarations(raw: string | undefined): BindingDeclaration
   return entries.map((entry) => (isEntry(entry) ? declaration(entry) : NONE));
 }
 
-export function commandSha(command: readonly string[]): string {
+function commandSha(command: readonly string[]): string {
   return createHash("sha256").update(JSON.stringify(command)).digest("hex");
 }
 

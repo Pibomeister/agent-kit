@@ -22,7 +22,7 @@
  */
 import type { FailureCause, HoldScope } from "./work.ts";
 
-export type PolicyMode = "legacy" | "shadow" | "enforce";
+type PolicyMode = "legacy" | "shadow" | "enforce";
 
 export interface PolicyConfig {
   mode: PolicyMode;
@@ -38,7 +38,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 /** Base delay and cap per cause, in milliseconds. Exponential in the hold's failure count, with ±20% jitter. */
-export const POLICY_DEFAULTS: Readonly<Record<FailureCause, { scope: HoldScope; baseMs: number; capMs: number }>> = {
+const POLICY_DEFAULTS: Readonly<Record<FailureCause, { scope: HoldScope; baseMs: number; capMs: number }>> = {
   auth: { scope: "binding", baseMs: 30 * MINUTE, capMs: 6 * HOUR },
   quota: { scope: "binding", baseMs: 15 * MINUTE, capMs: 6 * HOUR },
   transient: { scope: "binding", baseMs: 2 * MINUTE, capMs: HOUR },
@@ -77,7 +77,7 @@ const SETUP = /\b(?:ENOENT|EACCES|command not found|no such file)\b/i;
 /** sysexits `EX_TEMPFAIL`: the runner's wrapper declares the binding temporarily unavailable (a cap, a lease). */
 const EX_TEMPFAIL = 75;
 
-export interface AttemptFacts {
+interface AttemptFacts {
   code: number;
   timedOut: boolean;
   /** The process could not be started at all. */
@@ -101,7 +101,7 @@ export function classifyAttempt(facts: AttemptFacts): FailureCause {
 }
 
 /** `retry after 120 s`, `retry-after: 120`, or an ISO reset time, from a quota message; null when absent. */
-export function retryAfterMs(text: string, now: number): number | null {
+function retryAfterMs(text: string, now: number): number | null {
   const seconds = /retry[- ]after[:\s]+(\d{1,6})\s*(?:s|sec|seconds)?\b/i.exec(text);
   if (seconds !== null) return now + Number(seconds[1]) * 1000;
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
@@ -114,7 +114,7 @@ export function retryAfterMs(text: string, now: number): number | null {
 }
 
 /** The next local midnight after `now`: a wrapper's daily cap resets then. */
-export function nextLocalMidnight(now: number): number {
+function nextLocalMidnight(now: number): number {
   const next = new Date(now);
   next.setHours(24, 0, 0, 0);
   return next.getTime();

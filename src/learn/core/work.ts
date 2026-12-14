@@ -30,14 +30,14 @@ export interface JsonObject {
 }
 
 /** Version of the fingerprint recipe; a change makes every old fingerprint a different key. */
-export const FINGERPRINT_VERSION = 1;
+const FINGERPRINT_VERSION = 1;
 
 /**
  * What decides a judgment. Two requests with equal fields are the same work; any decision-changing
  * difference must show up in one of them. Account, binding and retry configuration are deliberately
  * absent: they change who answers, not what is asked, and live in attempt metadata instead.
  */
-export interface WorkInput {
+interface WorkInput {
   /** The ledger the decision applies to, by stable identity (a path is acceptable within one runtime). */
   ledgerScope: string;
   /** The learn role whose prompt and output contract this is. */
@@ -74,15 +74,9 @@ export function newId(): string {
   return randomUUID();
 }
 
-/** Scheduling state of a logical request. */
-export type SchedulingState = "queued" | "dispatched" | "coalesced" | "deferred" | "blocked" | "fulfilled";
-/** What the judge process did. `not_dispatched` for a held, coalesced or reused request. */
-export type ProcessState = "not_dispatched" | "running" | "ok" | "spawn_error" | "exit_error" | "timeout" | "unknown";
-export type SchemaState = "not_checked" | "valid" | "invalid";
-export type GateState = "not_checked" | "accepted" | "rejected";
 /** `unavailable` is an inability to judge, never a no-op. */
 export type DecisionKind = "change" | "noop" | "unavailable";
-export type ApplicationState =
+type ApplicationState =
   | "not_started"
   | "prepared"
   | "committed"
@@ -132,7 +126,7 @@ export interface BindingDescriptor {
 }
 
 /** An amount's state. `estimated` always carries its method; unknown is never zero. */
-export type AmountState = "known" | "unknown" | "estimated";
+type AmountState = "known" | "unknown" | "estimated";
 
 export interface Amount {
   state: AmountState;
@@ -230,16 +224,6 @@ export type CommitReceipt =
   | { kind: "committed"; sha: string; apply_id: string | null }
   | { kind: "no_change"; head: string | null; verified_by: "index-clean" }
   | { kind: "failed"; stage: "stage" | "diff" | "commit" | "verify"; reason: string };
-
-/** The role's report of what it did with a candidate: schema, gates, decision, application. */
-export interface AcceptanceReport {
-  schema: SchemaState;
-  gates: GateState;
-  /** Null until the gates accept. */
-  decision: DecisionKind | null;
-  /** The gate's own words for a rejection. */
-  reason: string | null;
-}
 
 /** One row of the versioned logical-work stream (`work-events.jsonl`). Telemetry, never correctness state. */
 export interface WorkEvent {

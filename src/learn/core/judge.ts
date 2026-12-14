@@ -672,7 +672,7 @@ export interface SentJudge {
   declared: { why: string; source: "role" | "policy" } | null;
 }
 
-export interface SendOptions {
+interface SendOptions {
   /** Whether the binding at an index may be dispatched now; absent, every binding may. */
   eligible?: (index: number, descriptor: BindingDescriptor) => boolean;
   link?: AttemptLink;
@@ -680,7 +680,7 @@ export interface SendOptions {
 
 export type SendFn = (prompt: string, context: JudgeCallContext, options?: SendOptions) => SentJudge;
 
-export function sendJudge(
+function sendJudge(
   config: LearnConfig,
   options: CommandJudgeOptions,
   prompt: string,

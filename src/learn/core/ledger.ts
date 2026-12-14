@@ -18,7 +18,7 @@ import type { CommitReceipt } from "./work.ts";
 export const RAW_STORE_FILE = "raw/learn.sqlite";
 
 /** The commit trailer that names the application a ledger commit carries. */
-export const APPLY_TRAILER = "Ak-Apply-Id";
+const APPLY_TRAILER = "Ak-Apply-Id";
 
 function firstLine(result: RunResult): string {
   const text = `${result.stderr}\n${result.stdout}`.trim();
