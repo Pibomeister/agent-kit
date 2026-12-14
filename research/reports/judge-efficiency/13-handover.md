@@ -135,4 +135,7 @@ commit that follows it. Each fix has a red/green regression test, in `tests/lear
   executor-level reconcile tests. No test kills its removal there.
 - The `migrated` reuse gate is now an equivalent mutant: an unmigrated caller carries no HEAD.
 - A holdout start waits up to 2 s for the assignment lock before failing closed.
+- The nightly parks its review events in the memory ledger and delivers them only after the memory
+  commit lands. Its knowledgebase proposals are still written before that commit, so a nightly whose
+  memory commit fails may write a proposal that the re-judged run proposes again.
 

@@ -8,7 +8,7 @@
  * | `raw/learn.sqlite` | the raw store, outside git (`raw-store.ts`): one row per episode of an ended observed session, and the turns and sessions captured from worker host records (`sources/worker-sessions.ts`) |
  * | `episodes.jsonl`, `raw/worker-observations.jsonl`, `raw/worker-sessions.jsonl` | legacy input; migration rules are in `raw-store.ts` |
  * | `raw/consolidated.jsonl`, `raw/undone-runs.jsonl` | which run consolidated which session, and the runs a rollback undid |
- * | `raw/pending-review-events.jsonl` | review events waiting for the review ledger's lock; emptied once delivered |
+ * | `raw/pending-review-events.jsonl` | review events waiting for the nightly's commit and the review ledger's lock; emptied once delivered |
  * | `raw/secret-redactions.jsonl` | what the secret gate took out of each written file: kinds and counts, never values |
  * | `raw/outcomes.jsonl` | one row per session start: the holdout arm and the ids and counts shown (`outcomes.ts`) |
  * | `lessons/ls-NNN.md`, `lessons.md` | typed lessons and their index; a page may carry `failure`, `check` and `issue`, and `src/learn/lessons.ts` reads them for `ak doctor` coverage and after-run triage |

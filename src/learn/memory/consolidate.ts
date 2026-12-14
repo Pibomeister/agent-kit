@@ -297,8 +297,7 @@ export interface ConsolidateSummary {
   superseded: string[];
   /** Created or repeated lessons newly `confirmed`. */
   confirmed: string[];
-  review_events: number;
-  /** Events held in the memory ledger because the review ledger was locked. */
+  /** Review events held in the memory ledger until its commit lands and the review ledger is free. */
   review_events_parked: number;
   /** Existing lessons a judged lesson repeated, counted on that lesson instead of written again; once per repeat. */
   repeated: string[];
@@ -307,8 +306,9 @@ export interface ConsolidateSummary {
 }
 
 /**
- * Create lesson pages, mark superseded ones, and forward review events when a
- * review ledger is given. The runtime sets every id, status and count. A cited
+ * Create lesson pages, mark superseded ones, and park review events in
+ * `PENDING_REVIEW_FILE` when `review` is given, for delivery once the memory
+ * commit lands (`deliverReviewEvents`). The runtime sets every id, status and count. A cited
  * worker observation also puts its session's `S<sid>` on the lesson, since the
  * captured row is dropped from the ledger long before the lesson is.
  *
@@ -327,7 +327,7 @@ export function applyConsolidation(
   valid: ReadonlySet<string>,
   obsSession: ReadonlyMap<string, string>,
   options: {
-    review?: { ledger: Ledger; project: string; sessions: ReadonlyMap<string, string> };
+    review?: { project: string; sessions: ReadonlyMap<string, string> };
     runId?: string;
     today?: string;
     sessionOf?: ReadonlyMap<string, string>;
@@ -341,7 +341,6 @@ export function applyConsolidation(
     dropped: 0,
     superseded: [],
     confirmed: [],
-    review_events: 0,
     review_events_parked: 0,
     repeated: [],
     similar: [],
@@ -424,23 +423,21 @@ export function applyConsolidation(
   }
   if (options.review !== undefined) {
     const events = Array.isArray(reply.review_events) ? (reply.review_events as JudgedEvent[]) : [];
-    const delivered = forwardReviewEvents(
-      options.review.ledger,
-      ledger,
+    const parked = buildReviewEvents(
       options.review.project,
       events,
       valid,
       options.runId ?? null,
       options.review.sessions,
     );
-    summary.review_events = delivered.forwarded;
-    summary.review_events_parked = delivered.parked;
+    appendJsonl(ledger.path(PENDING_REVIEW_FILE), parked, ledger.dir);
+    summary.review_events_parked = parked.length;
   }
   rewriteIndex(ledger);
   return summary;
 }
 
-/** Review events built while the review ledger was locked, waiting for a run that gets the lock. */
+/** Review events waiting for the memory commit that carries their run, or for a run that gets the review ledger's lock. */
 export const PENDING_REVIEW_FILE = "raw/pending-review-events.jsonl";
 
 export function buildReviewEvents(
@@ -526,19 +523,6 @@ export function deliverReviewEvents(
   } finally {
     release();
   }
-}
-
-/** Build and deliver in one step. Returns how many events reached the review ledger and how many were parked. */
-export function forwardReviewEvents(
-  review: Ledger,
-  memory: Ledger,
-  project: string,
-  events: readonly JudgedEvent[],
-  valid: ReadonlySet<string>,
-  runId: string | null,
-  sessions: ReadonlyMap<string, string>,
-): { forwarded: number; parked: number } {
-  return deliverReviewEvents(review, memory, buildReviewEvents(project, events, valid, runId, sessions));
 }
 
 /** The lesson's origin as a knowledgebase trigger: a stated preference or a corrected session is a correction. */
@@ -690,7 +674,7 @@ export function consolidate(
     for (const row of obsBySid.get(episode.sid) ?? []) reviewSessions.set(`obs:${row.id}`, row.memory_session_id);
   }
   const summary = applyConsolidation(ledger, reply, valid, obsSession, {
-    review: review === null ? undefined : { ledger: review, project: basename(root), sessions: reviewSessions },
+    review: review === null ? undefined : { project: basename(root), sessions: reviewSessions },
     runId,
     sessionOf: citedObsSessions(source, ledger),
   });
@@ -752,8 +736,8 @@ export function consolidate(
   logLine(
     ledger,
     `nightly ${runId}: ${included.length}/${chosen.length} episodes, +${summary.created.length} lessons, ${summary.repeated.length} repeats counted, ` +
-      `${summary.dropped} dropped, ${summary.superseded.length} superseded, ${summary.review_events} review events forwarded, ` +
-      `${summary.review_events_parked} parked, ${proposals.length} proposals. ${log}`,
+      `${summary.dropped} dropped, ${summary.superseded.length} superseded, ${summary.review_events_parked} review events parked, ` +
+      `${proposals.length} proposals. ${log}`,
   );
   for (const { id, candidates } of summary.similar)
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
@@ -762,10 +746,15 @@ export function consolidate(
     logLine(ledger, `nightly ${runId}: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `nightly: commit failed at ${receipt.stage}`;
   }
+  let forwarded = 0;
+  if (review !== null) {
+    forwarded = deliverReviewEvents(review, ledger, []).forwarded;
+    ledger.commit(`learn memory: +${forwarded} review events delivered`);
+  }
   const similar = summary.similar.map(({ id, candidates }) => `; similar ${similarLine(id, candidates)}`).join("");
   const repeats = summary.repeated.length > 0 ? `, ${summary.repeated.length} repeats counted` : "";
   return (
     `nightly: ${included.length}/${chosen.length} episodes -> +${summary.created.length} lessons${repeats}, ` +
-    `${summary.review_events} review events${similar}`
+    `${forwarded} review events${similar}`
   );
 }

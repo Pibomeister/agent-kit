@@ -1,19 +1,19 @@
 /**
  * The nightly job: hypothesis / confirmed (two sessions) / superseded lessons,
- * review events forwarded into the review ledger, only episodes that fit the
+ * review events parked until the memory commit lands, then forwarded into the review ledger, only episodes that fit the
  * prompt consolidated, 40/40/20 stratification with failure pairs, and a
  * knowledgebase draft for every newly confirmed lesson.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendJsonl, readJson, readJsonl, todayLocal } from "../../src/learn/core/store.ts";
 import {
   applyConsolidation,
+  buildReviewEvents,
   consolidate,
   consolidatePrompt,
   deliverReviewEvents,
-  forwardReviewEvents,
   pairFailures,
   PENDING_REVIEW_FILE,
   rankObs,
@@ -102,12 +102,12 @@ const OBS_SESSION = new Map([
 const VALID = new Set([...OBS_SESSION.keys(), "Ssa", "Ssb", "Ssc"]);
 
 describe("consolidate apply", () => {
-  test("lessons, supersession, the index and forwarded review events", () => {
+  test("lessons, supersession, the index and parked review events", () => {
     const ctx = testContext();
     const ledger = ensureMemoryLedger(join(scratch(), "memory"));
     const review = reviewLedger(ctx.config, gitRepo(join(scratch(), "repo")));
     const summary = applyConsolidation(ledger, REPLY, VALID, OBS_SESSION, {
-      review: { ledger: review, project: "repo", sessions: OBS_SESSION },
+      review: { project: "repo", sessions: OBS_SESSION },
       runId: "nightly-test",
     });
     expect(summary).toEqual({
@@ -115,8 +115,7 @@ describe("consolidate apply", () => {
       dropped: 1,
       superseded: ["ls-001"],
       confirmed: ["ls-002"],
-      review_events: 1,
-      review_events_parked: 0,
+      review_events_parked: 1,
       repeated: [],
       similar: [],
     });
@@ -139,6 +138,8 @@ describe("consolidate apply", () => {
     ]);
     expect(readFileSync(ledger.path("lessons.md"), "utf8")).toContain("| ls-002 | confirmed | technology | 0.90 |");
 
+    expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 1, parked: 0 });
     const events = readJsonl<ReviewEvent>(review.path(EVENTS_FILE));
     expect(events.length).toBe(1);
     expect([events[0]!.source, events[0]!.kind, events[0]!.obs_id, events[0]!.path]).toEqual([
@@ -154,10 +155,8 @@ describe("consolidate apply", () => {
     expect(event?.session).toBe("sa");
     expect(review.git(["status", "--porcelain"]).stdout.trim()).toBe("");
     // The same text hashes the same, so a repeat forwards nothing.
-    expect(forwardReviewEvents(review, ledger, "repo", REPLY.review_events, VALID, "again", OBS_SESSION)).toEqual({
-      forwarded: 0,
-      parked: 0,
-    });
+    const again = buildReviewEvents("repo", REPLY.review_events, VALID, "again", OBS_SESSION);
+    expect(deliverReviewEvents(review, ledger, again)).toEqual({ forwarded: 0, parked: 0 });
   });
 
   test("the runtime sets status and counts; a judged status is ignored", () => {
@@ -821,6 +820,31 @@ describe("nightly", () => {
       source.close();
     }
     expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toHaveLength(1);
+  });
+
+  test("a nightly whose memory commit fails forwards no review events, and the next run delivers them once", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [
+      confirmedReply(o1, o2),
+      confirmedReply(o1, o2),
+    ]);
+    const reviewHead = review.head();
+    const lock = join(ledger.dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    try {
+      expect(consolidate(ctx, source, ledger, root, review)).toBe("nightly: commit failed at stage");
+      expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+      expect(review.head()).toBe(reviewHead);
+      expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
+      rmSync(lock);
+      expect(consolidate(ctx, source, ledger, root, review)).toBe(
+        "nightly: 2/2 episodes -> +1 lessons, 1 review events",
+      );
+      consolidate(ctx, source, ledger, root, review);
+    } finally {
+      rmSync(lock, { force: true });
+      source.close();
+    }
+    expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE)).map((event) => event.kind)).toEqual(["correction"]);
   });
 
   test("a rollback releases the episodes its undone run consolidated", () => {
