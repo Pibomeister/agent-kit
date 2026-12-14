@@ -584,15 +584,20 @@ describe("coalescing and fencing", () => {
     const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
     const store = WorkStore.open(cfg.runtimeDir);
     const dead: Owner = { id: "dead", pid: 2 ** 22 + 12_345, pidStart: null, host: live.host };
-    const first = store.claim("fp", "req", dead, T0 + 3_600_000, T0);
+    // An open request, so only the fence can refuse the late result.
+    const req = store.enqueue(
+      { fingerprint: "fp", role: "reflector", project: "shop", ledgerScope: "a", lineage: "l" },
+      T0,
+    ).request.logical_request_id;
+    const first = store.claim("fp", req, dead, T0 + 3_600_000, T0);
     expect(first).toMatchObject({ kind: "owner", fence: 1 });
-    store.markDispatched("fp", 1, "req", T0);
-    const second = store.claim("fp", "req", live, T0 + 3_600_000, T0 + 1_000);
+    store.markDispatched("fp", 1, req, T0);
+    const second = store.claim("fp", req, live, T0 + 3_600_000, T0 + 1_000);
     expect(second).toMatchObject({ kind: "owner", fence: 2 });
     expect(second.kind === "owner" && second.recovered?.dispatched).toBe(1);
     const late = store.accept(
       {
-        logical_request_id: "req",
+        logical_request_id: req,
         fingerprint: "fp",
         role: "reflector",
         ledger_scope: "a",
@@ -610,6 +615,38 @@ describe("coalescing and fencing", () => {
     );
     expect(late).toBeNull();
     expect(store.fenceCurrent("fp", 2)).toBe(true);
+  });
+
+  test("the store never serves a result accepted at an independent seat", () => {
+    const cfg = config();
+    const store = WorkStore.open(cfg.runtimeDir);
+    const req = store.enqueue(
+      { fingerprint: "fp-seat", role: "reflector", project: "shop", ledgerScope: "a", lineage: "seat" },
+      T0,
+    ).request.logical_request_id;
+    const row = {
+      logical_request_id: req,
+      fingerprint: "fp-seat",
+      role: "reflector",
+      ledger_scope: "a",
+      gate_version: "g",
+      independence: "seat-b",
+      decision: "noop" as const,
+      reply: "{}",
+      fence: null,
+      call_ids: "[]",
+      pre_head: "head",
+      pre_tree: null,
+    };
+    expect(store.accept(row, live.id, T0)).not.toBeNull();
+    expect(store.reusable("fp-seat", "g", "a", "seat-b", "head")).toBeNull();
+    // Control: the same row at a shared seat is served.
+    const shared = store.enqueue(
+      { fingerprint: "fp-shared", role: "reflector", project: "shop", ledgerScope: "a", lineage: "shared" },
+      T0,
+    ).request.logical_request_id;
+    store.accept({ ...row, logical_request_id: shared, fingerprint: "fp-shared", independence: "shared" }, live.id, T0);
+    expect(store.reusable("fp-shared", "g", "a", "shared", "head")).not.toBeNull();
   });
 
   test("fulfilling a result releases only its own fence, never a claim taken over since", () => {

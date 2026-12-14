@@ -24,9 +24,11 @@ session.
   - a holdout of 0 (disabled).
 
   Their outcome rows carry `unit: null`, and the cohort report counts them under `outside_cohort`.
-- `AK_LEARN_HOLDOUT_PERCENT=0` is the kill switch, and the one exception to persistence. It
-  overrides every recorded arm, so every start is treated while it is set. Setting a non-zero share
-  again restores each unit's recorded arm.
+- A recorded arm survives every share, 0 included (review item 38, finding 5). A share of 0 stops
+  new units from being assigned and leaves assigned units as they were. Treating every unit at once
+  is a new experiment: set `AK_LEARN_HOLDOUT_VERSION` to a new value with a share of 0. The lookup
+  and append run under a lock file, and a start whose assignment cannot be locked or written is
+  treated and outside the cohort. M22 and M42 killed.
 - The file grows by one line, about 200 bytes, per unit, and every session start reads it whole.
   At 10,000 units that is about 2 MB per start. If that cost matters, rotate the file at a new
   `AK_LEARN_HOLDOUT_VERSION`.

@@ -14,7 +14,7 @@ run() {
   cp "$file" "$backup"
   perl -0pi -e "$expr" "$file"
   if cmp -s "$file" "$backup"; then echo "$name: MUTATION DID NOT APPLY"; return; fi
-  out=$(TMPDIR=$(mktemp -d) bun test --timeout=60000 "$@" 2>&1 | grep -E "^ *[0-9]+ fail")
+  out=$(TMPDIR=$(mktemp -d) bun test --timeout=60000 "$@" 2>&1 | grep -aE "^ *[0-9]+ fail")
   echo "$name: ${out:- no failure count (compile error?)}"
   cp "$backup" "$file"
 }
@@ -69,5 +69,5 @@ run M39-shadow-never-reuses src/learn/core/executor.ts 's/would = "reused";//' $
 run M40-apply-ignores-moved-ledger src/learn/core/executor.ts 's/if \(ledger\.head\(\) !== acceptedHead\) return "ledger moved since acceptance";//' $W
 run M41-reuse-accept-ignores-head src/learn/core/executor.ts 's/row\.pre_head === null \|\| row\.pre_head !== head/row.pre_head === "never"/' $W
 run M42-unwritten-assignment-in-cohort src/learn/memory/holdout.ts 's/    \} catch \{\n      return unrecorded;/    } catch {\n      return assigned(drawn.arm);/' $C
-run M43-malformed-usage-dropped src/learn/core/usage.ts 's/return fields === null \? unreadable\(model\) : fromCamel\(model, fields\);/return fromCamel(model, fields ?? {});/' $R
+run M43-malformed-usage-dropped src/learn/core/usage.ts 's/\.map\(\(\[model, usage\]\) => \{/.flatMap(([model, usage]) => {/; s/return fields === null \? unreadable\(model\) : fromCamel\(model, fields\);/return fields === null ? [] : [fromCamel(model, fields)];/' $R
 run M44-capped-guardrails-unreported src/learn/memory/capped-block.ts 's/const capped = pieces\.guardrailsCapped \?\? 0;/const capped = 0;/' $R

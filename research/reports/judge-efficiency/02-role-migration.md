@@ -27,9 +27,10 @@ behavior.
 - **Commit results are no longer ignored.** This was a pre-existing defect in the reflector,
   consolidator, lesson-merger, skill-scout and pattern-maintainer. Each now reads a `CommitReceipt`,
   and a failed stage is returned and logged rather than reported as ok.
-- **Accepted results that were never applied are reconciled before new work.** Each migrated job
-  calls `reconcile(ledger)` first. A result whose commit failed or was interrupted is found again by
-  its trailer, or committed under it, without a judge.
+- **Accepted results that were never applied are reconciled before new work.** Each migrated job,
+  and the memory tick, calls `reconcile(ledger)` first. A commit that failed has already rolled its
+  effects back. An interrupted one is found by its trailer, or its effects are rolled back; reconcile
+  never commits on a result's behalf (ADR-0019, review amendments).
 - **A rollback revokes cached results.** `ak learn memory rollback` and `ak learn review rollback`
   bump the ledger's rollback generation. That generation also retires accepted results that were
   never applied, so a rollback cannot be undone by a later reconcile.
@@ -42,7 +43,7 @@ behavior.
 | A null weekly reply is failed, not ok | `memory-deep.test.ts` "a failed judge call is a failed merge pass…" | M10: null treated as ok (1 fail) |
 | The weekly backoff holds the job | the same test, through `decide` | M11: weekly backoff ignored (1 fail) |
 | Two batches share one commit and two trailers | `review-maintain.test.ts` "two accepted batches land in one commit…" | M12: one trailer only (1 fail) |
-| Reconcile applies an accepted result without a judge | `judge-work.test.ts` "reconcile commits an accepted result…" | M13: reconcile reads nothing (1 fail) |
+| Reconcile settles an interrupted commit from its trailers, never by committing | `judge-work.test.ts` "an interrupted batch commit that landed…", "an interrupted commit that did not land…" | M13: reconcile reads nothing; M34: lost effects kept |
 | A rollback retires unapplied results | `judge-work.test.ts` "a rollback before reconcile retires…" | M14: requests not superseded (1 fail) |
 | The CLI rollback revokes the cache | `memory-cli.test.ts` "a rollback revokes cached judge results…" | M15: no revoke (1 fail) |
 | A wrong-schema discover leaves sessions unmarked and says why | `skills-learn.test.ts` "parseable JSON without a candidates list…" | M16: treated as a failed call (1 fail) |

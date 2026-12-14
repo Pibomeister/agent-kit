@@ -13,7 +13,9 @@ Learning-judge work has an explicit identity. A repeated trigger is one logical 
 request carries a typed reason, and an accepted decision counts as done only after its application
 is confirmed (`docs/decisions/0019-judge-work-identity-and-application.md`).
 `AK_LEARN_JUDGE_POLICY` defaults to `legacy`, so behavior is unchanged until an operator opts in;
-reuse and coalescing are opt-in and off by default.
+reuse and coalescing are opt-in and off by default. A failed or refused application rolls its
+effects back rather than leaving them for a later commit; reuse is keyed to the ledger HEAD; and a
+recorded holdout arm survives every share, 0 included.
 
 ## 0.1.158
 

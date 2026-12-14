@@ -87,8 +87,9 @@ retires accepted results that were never applied.
 
 **Allowlist recommendation.** Keep it empty for the canary. Reuse saves a call only when an identical
 prompt recurs after an accepted application. A successful application moves the watermark, so that
-should be rare in steady state. Retries after a failed application are already served by
-`reconcile` without a judge call. Measure `reused` events in shadow-era accounting before adding
+should be rare in steady state. With the allowlist empty, a failed application is judged again on
+the role's next run: reconcile rolls effects back and never commits on a result's behalf, and only
+an allowlisted role reuses its own failed result, at the same ledger HEAD. Measure `reused` events in shadow-era accounting before adding
 any role. The doctor roles never enter the allowlist.
 
 ## 5. Codex delivery (AK-EFF-06)
