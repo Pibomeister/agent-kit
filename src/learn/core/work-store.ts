@@ -543,8 +543,9 @@ export class WorkStore {
           "UPDATE requests SET state = 'fulfilled', result_id = ?2, fulfilled_at = ?3, cause = NULL, next_retry_at = NULL, dependency = NULL WHERE logical_request_id = ?1",
         )
         .run(requestId, resultId, now);
-      const fp = this.request(requestId)?.fingerprint;
-      if (fp !== undefined) this.db.query("UPDATE claims SET state = 'released' WHERE fingerprint = ?1").run(fp);
+      const result = this.result(resultId);
+      if (result !== null && result.logical_request_id === requestId && result.fence !== null)
+        this.release(result.fingerprint, result.fence);
     });
   }
 

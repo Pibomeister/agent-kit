@@ -436,8 +436,7 @@ export function applyReflection(
     ledger.commit(message);
     return { ok: true, reason: null, dropped, redacted };
   }
-  judgment.accept("change");
-  const receipt = judgment.apply(ledger, message);
+  const receipt = judgment.accept("change") === null ? ledger.commitReceipt(message) : judgment.apply(ledger, message);
   if (receipt.kind === "failed") {
     // The watermark and memory are written but not committed: the next commit carries them, and the
     // accepted result stays applicable without a new judgment.
@@ -564,8 +563,8 @@ export function backfill(
     `backfill ok: screened ${observations.length} observation(s), ${outcome.quarantined.length} quarantined`,
   );
   // Screening writes nothing to memory: an accepted no-op whose screened ids still need a durable receipt.
-  judgment.accept("noop");
-  const receipt = judgment.apply(ledger, `backfill: screened ${observations.length} observation(s)`);
+  const message = `backfill: screened ${observations.length} observation(s)`;
+  const receipt = judgment.accept("noop") === null ? ledger.commitReceipt(message) : judgment.apply(ledger, message);
   if (receipt.kind === "failed") {
     logLine(ledger, `backfill: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `backfill: commit failed at ${receipt.stage}`;

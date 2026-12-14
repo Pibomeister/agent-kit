@@ -504,6 +504,36 @@ describe("coalescing and fencing", () => {
     expect(late).toBeNull();
     expect(store.fenceCurrent("fp", 2)).toBe(true);
   });
+
+  test("fulfilling a result releases only its own fence, never a claim taken over since", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+    const store = WorkStore.open(cfg.runtimeDir);
+    const dead: Owner = { id: "dead", pid: 2 ** 22 + 12_345, pidStart: null, host: live.host };
+    const request = store.enqueue(
+      { fingerprint: "fp", role: "reflector", project: "shop", ledgerScope: "a", lineage: "l" },
+      T0,
+    ).request.logical_request_id;
+    store.claim("fp", request, dead, T0 + 3_600_000, T0);
+    const accepted = store.accept(
+      {
+        logical_request_id: request,
+        fingerprint: "fp",
+        role: "reflector",
+        ledger_scope: "a",
+        gate_version: "g",
+        independence: "shared",
+        decision: "change",
+        reply: "{}",
+        fence: 1,
+        call_ids: "[]",
+      },
+      T0 + 500,
+    );
+    expect(accepted).not.toBeNull();
+    expect(store.claim("fp", request, live, T0 + 3_600_000, T0 + 1_000)).toMatchObject({ kind: "owner", fence: 2 });
+    store.fulfill(request, accepted?.result_id ?? "", T0 + 2_000);
+    expect(store.fenceCurrent("fp", 2)).toBe(true);
+  });
 });
 
 function fulfilled(env: Record<string, string> = { AK_LEARN_JUDGE_REUSE: "reflector" }) {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
+import { workOf } from "../../src/learn/core/executor.ts";
 import { loopDir, projectFolderName } from "../../src/learn/core/paths.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { skillsArea } from "../../src/learn/skills/cli.ts";
@@ -236,6 +237,17 @@ describe("discover", () => {
     expect(readFileSync(ledger.path("candidates", "sk-001.md"), "utf8")).toContain("# bot-re-review");
     expect(run(["git", "status", "--porcelain"], { cwd: ledger.dir }).stdout).toBe("");
     expect(repoClean(root)).toBe(true);
+  });
+
+  test("a pass whose acceptance is refused as stale still commits what it wrote", () => {
+    const { ctx, root, packageRoot } = fixture([{ candidates: [CAND] }]);
+    const work = workOf(ctx);
+    const stale: TestContext = {
+      ...ctx,
+      work: { ...work, begin: (...args) => ({ ...work.begin(...args), accept: () => null }) },
+    };
+    expect(discover(stale, root, { packageRoot })).toBe("analysed 3 sessions; 1 new candidates: sk-001 bot-re-review");
+    expect(run(["git", "status", "--porcelain"], { cwd: skillsLedger(ctx, root).dir }).stdout).toBe("");
   });
 
   test("a dry run prints the prompt and writes nothing", () => {

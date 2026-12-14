@@ -486,8 +486,11 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
       ledger.dir,
     );
     ctx.span?.attr("kept", made.length);
-    judgment.accept(made.length > 0 ? "change" : "noop");
-    const receipt = judgment.apply(ledger, `discover: ${made.length} candidates from ${sessions.length} sessions`);
+    const message = `discover: ${made.length} candidates from ${sessions.length} sessions`;
+    const receipt =
+      judgment.accept(made.length > 0 ? "change" : "noop") === null
+        ? ledger.commitReceipt(message)
+        : judgment.apply(ledger, message);
     if (receipt.kind === "failed") {
       ctx.span?.status("failed", "error");
       return `discover: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`;

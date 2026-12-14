@@ -755,8 +755,11 @@ export function consolidate(
   for (const { id, candidates } of summary.similar)
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
   const changed = summary.created.length + summary.superseded.length + summary.repeated.length > 0;
-  judgment.accept(changed ? "change" : "noop");
-  const receipt = judgment.apply(ledger, `nightly ${runId}: +${summary.created.length} lessons`);
+  const message = `nightly ${runId}: +${summary.created.length} lessons`;
+  const receipt =
+    judgment.accept(changed ? "change" : "noop") === null
+      ? ledger.commitReceipt(message)
+      : judgment.apply(ledger, message);
   if (receipt.kind === "failed") {
     logLine(ledger, `nightly ${runId}: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `nightly: commit failed at ${receipt.stage}`;

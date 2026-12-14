@@ -345,8 +345,10 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
   const message = `weekly ${runId}`;
   let receipt: CommitReceipt;
   if (judgment !== null && judgeFailure === null) {
-    judgment.accept(pairs.merged.length + pairs.conflicts.length > 0 ? "change" : "noop");
-    receipt = judgment.apply(ledger, message);
+    receipt =
+      judgment.accept(pairs.merged.length + pairs.conflicts.length > 0 ? "change" : "noop") === null
+        ? ledger.commitReceipt(message)
+        : judgment.apply(ledger, message);
   } else receipt = ledger.commitReceipt(message);
   if (receipt.kind === "failed") {
     logLine(ledger, `weekly ${runId}: commit failed at ${receipt.stage}: ${receipt.reason}`);
