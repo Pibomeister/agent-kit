@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import { breakerKey, recordBreaker } from "../../src/learn/core/breaker.ts";
 import { Ledger } from "../../src/learn/core/ledger.ts";
+import { WorkStore } from "../../src/learn/core/work-store.ts";
 import { ALERT_FILE, readHealth, recordTick } from "../../src/learn/memory/health.ts";
 import { memoryDir, saveState } from "../../src/learn/memory/ledger.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
@@ -59,6 +60,74 @@ async function strict(ctx: TestContext, argv = ["doctor", "--strict"]): Promise<
   });
   return { code, out: out.join("\n") };
 }
+
+/** One logical request enqueued `ageMs` ago and never fulfilled. */
+function pendingWork(ctx: TestContext, ageMs: number): WorkStore {
+  mkdirSync(ctx.config.runtimeDir, { recursive: true });
+  const store = WorkStore.open(ctx.config.runtimeDir);
+  store.enqueue(
+    { fingerprint: "f1", role: "reflector", project: "shop", ledgerScope: "/l", lineage: "reflector\0/l" },
+    Date.now() - ageMs,
+  );
+  return store;
+}
+
+describe("judge work health", () => {
+  test("work pending past the threshold alerts on a green tick with no judge calls at all", () => {
+    const ctx = testContext();
+    pendingWork(ctx, 25 * 3_600_000);
+    expect(recordTick(ctx.config, OK_TICK, 2)).toContain("judge work pending since");
+    expect(readHealth(ctx.config)).toMatchObject({ alert: true, judge_calls_24h: 0, work: { open: 1 } });
+  });
+
+  test("control: younger pending work does not alert, and zero hours turns the alert off", () => {
+    const young = testContext();
+    pendingWork(young, 3_600_000);
+    expect(recordTick(young.config, OK_TICK, 2)).toBeNull();
+    const off = testContext({ env: { AK_LEARN_PENDING_ALERT_HOURS: "0" } });
+    pendingWork(off, 48 * 3_600_000);
+    expect(recordTick(off.config, OK_TICK, 2)).toBeNull();
+    expect(readHealth(off.config)?.work?.oldest_pending_age_ms).toBeGreaterThan(47 * 3_600_000);
+  });
+
+  test("an accepted result not applied for an hour alerts", () => {
+    const ctx = testContext();
+    const store = pendingWork(ctx, 60_000);
+    store.recordApplication(
+      {
+        apply_id: "a1",
+        result_id: "r1",
+        ledger_scope: "/l",
+        pre_head: null,
+        state: "failed",
+        sha: null,
+        stage: "commit",
+        reason: "x",
+      },
+      Date.now() - 2 * 3_600_000,
+    );
+    expect(recordTick(ctx.config, OK_TICK, 2)).toContain("1 accepted judge result(s) not applied for over an hour");
+  });
+
+  test("a weekly merge pass that failed 3 runs in a row alerts", () => {
+    const ctx = testContext();
+    const root = registered(ctx);
+    const dir = memoryDir(ctx.config, root);
+    mkdirSync(dir, { recursive: true });
+    saveState(new Ledger(dir), { weekly_failures: 3, last_weekly_attempt: Date.now() });
+    expect(recordTick(ctx.config, OK_TICK, 2)).toContain(`weekly merge pass failed 3 runs in a row for ${root}`);
+  });
+
+  test("open judge work makes the doctor report healthy or degraded, never idle", async () => {
+    const ctx = testContext();
+    registered(ctx);
+    withSource(ctx);
+    pendingWork(ctx, 60_000);
+    const { out } = await strict(ctx, ["doctor", "health"]);
+    expect(out).toContain("1 open (oldest since");
+    expect(out).not.toContain("status: idle");
+  });
+});
 
 describe("health signals", () => {
   test("a judge ok rate under 90% over 20 or more calls raises the alert", () => {

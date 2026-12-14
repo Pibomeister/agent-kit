@@ -26,7 +26,7 @@ import { mainRepoRoot, rootOf } from "../core/paths.ts";
 import { readText, todayLocal, tokens } from "../core/store.ts";
 import { guardrailsSection } from "../review/guardrails.ts";
 import { rosterSection } from "../skills/roster.ts";
-import { type BlockPieces, fitBlock, MEMORY_HEADER } from "./capped-block.ts";
+import { type BlockPieces, type FitReport, fitBlockReport, MEMORY_HEADER } from "./capped-block.ts";
 import type { Arm } from "./holdout.ts";
 import { ageWords, loadLessons, memoryDir, readState, splitLines, str } from "./ledger.ts";
 import { logRegistryWarnings, recordWorktree, registerSession } from "./registry.ts";
@@ -237,6 +237,8 @@ interface Built {
   root: string | null;
   /** The checkout the session started in; differs from `root` for a second clone or a linked worktree. */
   found: string | null;
+  /** What fitting the block to a host budget cut or dropped; null for an uncapped block. */
+  fit: FitReport | null;
 }
 
 interface BlockOptions {
@@ -252,13 +254,11 @@ export function sessionStart(ctx: LearnContext, host?: HostId, options: BlockOpt
   const roster = rosterSection(ctx, found, host === undefined ? {} : { host });
   const budget = options.budgetChars ?? 0;
   const arm = options.arm ?? "treated";
-  if (found === null)
-    return {
-      block:
-        budget > 0 ? fitBlock({ guardrails: "", lessons: [], memory: "", status: "", roster }, budget, trim) : roster,
-      root: null,
-      found,
-    };
+  if (found === null) {
+    const fit =
+      budget > 0 ? fitBlockReport({ guardrails: "", lessons: [], memory: "", status: "", roster }, budget, trim) : null;
+    return { block: fit === null ? roster : fit.block, root: null, found, fit };
+  }
   // A second checkout of a registered repository reads that repository's ledgers.
   const place = registerSession(ctx.config, found);
   const root = place.ledgerRoot;
@@ -275,11 +275,12 @@ export function sessionStart(ctx: LearnContext, host?: HostId, options: BlockOpt
       status: memory?.status ?? "",
       roster,
     };
-    return { block: fitBlock(pieces, budget, trim), root, found };
+    const fit = fitBlockReport(pieces, budget, trim);
+    return { block: fit.block, root, found, fit };
   }
   const parts = blockBody(ctx, root, ctx.config.memoryTokens, arm);
   if (roster.trim() !== "") parts.push(roster.trim());
-  return { block: joined(parts), root, found };
+  return { block: joined(parts), root, found, fit: null };
 }
 
 export function sessionStartBlock(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): string {

@@ -118,6 +118,16 @@
           "items": { "type": "string", "pattern": "^(rp-[0-9]{1,6}|(lg-[0-9a-f]{12}:)?ls-[0-9]{1,6})$" }
         },
         "session": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "payload_chars": { "$ref": "#/$defs/count" },
+        "rendered": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "shown_rev": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^(lg-[0-9a-f]{12}:)?ls-[0-9]{1,6}@[0-9a-f]{8}$" }
+        },
+        "budget_chars": { "$ref": "#/$defs/count" },
+        "cut": { "$ref": "#/$defs/count" },
+        "omitted": { "$ref": "#/$defs/count" },
+        "required_dropped": { "$ref": "#/$defs/count" },
         "arm": { "enum": ["control", "treated"] },
         "arm_basis": { "enum": ["host", "fallback", "unsalted", "disabled"] },
         "spawned": { "type": "boolean" },

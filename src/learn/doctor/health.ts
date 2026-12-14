@@ -40,9 +40,20 @@ export function healthCommand(args: LearnArgs, ctx: LearnContext): number {
     `${health.judge_calls_24h} calls, ok rate ${percent(health.judge_ok_rate_24h)}, ${health.suppressed_calls_24h} suppressed by the breaker`,
   );
   out("nightly failures", nightly.length === 0 ? "none" : nightly.map(([root, runs]) => `${root}: ${runs}`).join(", "));
+  const weekly = Object.entries(health.weekly_failures);
+  out("weekly failures", weekly.length === 0 ? "none" : weekly.map(([root, runs]) => `${root}: ${runs}`).join(", "));
+  const work = health.work;
+  out(
+    "judge work",
+    work === null
+      ? "no work store"
+      : `${work.open} open (oldest since ${work.oldest_pending_since ?? "-"}), last fulfilled ${work.last_fulfilled_at ?? "never"}, ` +
+          `${work.holds} holds (oldest since ${work.oldest_hold_since ?? "-"}, ${work.suppressed} suppressed), ${work.unsettled_applications} unsettled applications`,
+  );
   out("alerts", health.alerts.length === 0 ? "none" : health.alerts.join("; "));
-  const state =
-    problems.length > 0 ? `degraded: ${problems.join("; ")}` : health.judge_calls_24h === 0 ? "idle" : "healthy";
+  // Idle means nothing ran and nothing waits: open judge work is never idle, even with no calls.
+  const idle = health.judge_calls_24h === 0 && (work === null || work.open === 0);
+  const state = problems.length > 0 ? `degraded: ${problems.join("; ")}` : idle ? "idle" : "healthy";
   ctx.io.out(`status: ${state}`);
   return args.flags.has("strict") && problems.length > 0 ? 1 : 0;
 }

@@ -261,6 +261,8 @@ interface PendingSummary {
   last_fulfilled_at: number | null;
   holds: number;
   oldest_hold_failed_at: number | null;
+  /** Dispatches suppressed by the open holds, in total. */
+  suppressed: number;
 }
 
 export class WorkStore {
@@ -685,6 +687,17 @@ export class WorkStore {
       .all();
   }
 
+  /** Applications prepared or failed and not touched since `before`: accepted work that is not landing. */
+  unsettledApplications(before: number): number {
+    return (
+      this.db
+        .query<{ n: number }, [number]>(
+          "SELECT COUNT(*) AS n FROM applications WHERE state IN ('prepared', 'failed') AND updated_at < ?1",
+        )
+        .get(before)?.n ?? 0
+    );
+  }
+
   summary(): PendingSummary {
     const open = this.pending();
     const holds = this.holds();
@@ -699,6 +712,7 @@ export class WorkStore {
       last_fulfilled_at: last?.at ?? null,
       holds: holds.length,
       oldest_hold_failed_at: holds[0]?.failed_at ?? null,
+      suppressed: holds.reduce((sum, hold) => sum + hold.suppressed, 0),
     };
   }
 

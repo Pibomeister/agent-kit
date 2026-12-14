@@ -10,6 +10,10 @@
  * page trimmed to what is left, the status line, then the skill roster, which shrinks to a count
  * and the lookup command when it does not fit. Lessons are printed first so their ids sit at the
  * head of the payload whatever the guardrails cost. Anything dropped is named on one closing line.
+ *
+ * A lesson cut to its compact length ends on a word with a marker that names where the full
+ * statement is, so a dropped qualifier or negation is never silent (AK-EFF-06). `fitBlockReport`
+ * returns what was cut or dropped beside the block, for the hook's delivery receipt.
  */
 /** The default whole-payload budget for Codex, below the clip point with room for the host's own wrapper. */
 export const CODEX_PAYLOAD_CHARS = 9_000;
@@ -19,6 +23,8 @@ const LESSONS_HEADER = "Confirmed lessons for this repo (from past sessions; id 
 export const MEMORY_HEADER =
   "Working memory for this repo (derived from past sessions; every bullet cites its evidence ids):";
 const ROSTER_LOOKUP = "`ak learn skills roster`";
+/** What a cut lesson says in place of its tail: the full statement is in the lessons index. */
+export const LESSON_CUT_MARKER = "… (cut; full text: `ak learn memory show`)";
 /** Room kept for the omission line, which names at most five dropped parts. */
 const OMISSION_RESERVE = 240;
 
@@ -54,14 +60,19 @@ function headLines(lines: readonly string[], room: number): string[] {
   return kept;
 }
 
+/** Whether a lesson's statement is longer than its compact line holds. */
+function cut(lesson: { statement: string }): boolean {
+  return lesson.statement.replace(/\s+/g, " ").trim().length > LESSON_STATEMENT_CHARS;
+}
+
 function lessonLine(lesson: { id: string; statement: string }): string {
   const flat = lesson.statement.replace(/\s+/g, " ").trim();
-  // A cut that would split a surrogate pair drops its first half too.
-  const statement =
-    flat.length > LESSON_STATEMENT_CHARS
-      ? `${flat.slice(0, LESSON_STATEMENT_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
-      : flat;
-  return `- ${statement} [${lesson.id}]`;
+  if (flat.length <= LESSON_STATEMENT_CHARS) return `- ${flat} [${lesson.id}]`;
+  // Cut on a word, never inside one, and never between the halves of a surrogate pair.
+  const head = flat.slice(0, LESSON_STATEMENT_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "");
+  const space = head.lastIndexOf(" ");
+  const words = space > LESSON_STATEMENT_CHARS / 2 ? head.slice(0, space) : head;
+  return `- ${words.trimEnd()}${LESSON_CUT_MARKER} [${lesson.id}]`;
 }
 
 /** The memory page cut to `room`: bullets go from the bottom, then any prose that still overflows. Empty when nothing fits. */
@@ -93,11 +104,31 @@ function rosterEntries(roster: string): number {
     );
 }
 
+/** A fitted block and what fitting it cost, for the hook's delivery receipt. */
+export interface FitReport {
+  block: string;
+  budget: number;
+  /** Parts named on the omission line. */
+  omitted: string[];
+  /** Ids of delivered lessons whose statement was cut to its compact line. */
+  cut: string[];
+  /** Guardrail bullets that did not fit: required controls the host never saw. */
+  guardrailsDropped: number;
+}
+
 /**
  * The block for `pieces` within `budget` serialized characters, separator and omission line
  * included. `trim` is the memory page's bullet trim (`session-context.ts` `trim`).
  */
 export function fitBlock(pieces: BlockPieces, budget: number, trim: (text: string, cap: number) => string): string {
+  return fitBlockReport(pieces, budget, trim).block;
+}
+
+export function fitBlockReport(
+  pieces: BlockPieces,
+  budget: number,
+  trim: (text: string, cap: number) => string,
+): FitReport {
   const omitted: string[] = [];
   let room = budget - OMISSION_RESERVE;
   const spend = (part: string): string => {
@@ -116,6 +147,14 @@ export function fitBlock(pieces: BlockPieces, budget: number, trim: (text: strin
   const lessonKept = rows.length === 0 ? [] : headLines([LESSONS_HEADER, ...rows], room);
   if (lessonKept.length - 1 < rows.length) omitted.push(`${rows.length - Math.max(0, lessonKept.length - 1)} lessons`);
   const lessons = spend(lessonKept.length > 1 ? lessonKept.join("\n") : "");
+  const delivered = pieces.lessons.slice(0, Math.max(0, lessonKept.length - 1));
+  const report = (block: string): FitReport => ({
+    block,
+    budget,
+    omitted,
+    cut: delivered.filter(cut).map((lesson) => lesson.id),
+    guardrailsDropped: guardDropped,
+  });
 
   const fullRoster = pieces.roster.trim();
   const compact =
@@ -155,9 +194,9 @@ export function fitBlock(pieces: BlockPieces, budget: number, trim: (text: strin
   const omission =
     omitted.length > 0 ? `(omitted to fit this host's ${budget}-character limit: ${omitted.join(", ")})` : "";
   const block = `${[...parts, omission].filter((part) => part !== "").join("\n\n")}\n`;
-  if (block.trim() === "") return "";
-  if (serializedChars(block) <= budget) return block;
+  if (block.trim() === "") return report("");
+  if (serializedChars(block) <= budget) return report(block);
   // Only a budget smaller than the omission reserve reaches here: whole lines from the top, then the omission line.
   const body = headLines(parts.join("\n\n").split("\n"), budget - serializedChars(omission) - 3);
-  return `${[...body, ...(omission === "" ? [] : ["", omission])].join("\n")}\n`;
+  return report(`${[...body, ...(omission === "" ? [] : ["", omission])].join("\n")}\n`);
 }

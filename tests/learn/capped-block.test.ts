@@ -9,6 +9,8 @@ import {
   CODEX_PAYLOAD_CHARS,
   codexBudget,
   fitBlock,
+  fitBlockReport,
+  LESSON_CUT_MARKER,
   serializedChars,
   type BlockPieces,
 } from "../../src/learn/memory/capped-block.ts";
@@ -102,7 +104,58 @@ describe("fitBlock", () => {
     );
     const row = block.split("\n").find((line) => line.endsWith("[ls-007]")) ?? "";
     expect(row.startsWith("- first line x")).toBe(true);
-    expect(row.length).toBeLessThan(260);
+    expect(row).toContain(LESSON_CUT_MARKER);
+    expect(row.length).toBeLessThan(300);
+  });
+
+  const LONG_NEGATION =
+    "Run the integration suite from the main worktree before every merge to the release branch, because linked worktrees " +
+    "share the object store but not the generated fixtures, and the stale fixtures make the suite pass vacuously; " +
+    "never trust a green run from a linked worktree unless the fixtures were regenerated in that worktree first.";
+
+  test("a cut lesson ends on a word, says it was cut and where the full text is, and is reported", () => {
+    const fit = fitBlockReport(
+      { guardrails: "", lessons: [{ id: "ls-009", statement: LONG_NEGATION }], memory: "", status: "", roster: "" },
+      9_000,
+      trim,
+    );
+    const row = fit.block.split("\n").find((line) => line.endsWith("[ls-009]")) ?? "";
+    // The qualifier at the end is not delivered, so the line must not read as the whole lesson.
+    expect(row).not.toContain("unless the fixtures were regenerated");
+    expect(row).toContain(`never trust a${LESSON_CUT_MARKER}`);
+    expect(fit.cut).toEqual(["ls-009"]);
+  });
+
+  test("control: a lesson within the compact length is delivered whole and not reported as cut", () => {
+    const fit = fitBlockReport(
+      {
+        guardrails: "",
+        lessons: [{ id: "ls-010", statement: "never edit dist/ by hand" }],
+        memory: "",
+        status: "",
+        roster: "",
+      },
+      9_000,
+      trim,
+    );
+    expect(fit.block).toContain("- never edit dist/ by hand [ls-010]");
+    expect(fit.cut).toEqual([]);
+  });
+
+  test("guardrails that do not fit are counted as dropped required controls", () => {
+    const pieces = synthetic(80);
+    const fit = fitBlockReport(pieces, 2_000, trim);
+    expect(serializedChars(fit.block)).toBeLessThanOrEqual(2_000);
+    expect(fit.guardrailsDropped).toBeGreaterThan(0);
+    expect(fitBlockReport(pieces, 60_000, trim).guardrailsDropped).toBe(0);
+  });
+
+  test("a Unicode-heavy payload stays inside the budget as the largest serialization counts it", () => {
+    const statement = "不要在发布分支上直接提交 — 先在主工作树中运行测试 🚀 ".repeat(3).trim();
+    const lessons = Array.from({ length: 8 }, (_, i) => ({ id: `ls-${i + 1}`, statement }));
+    const fit = fitBlockReport({ guardrails: "", lessons, memory: "", status: "", roster: "" }, 1_500, trim);
+    expect(serializedChars(fit.block)).toBeLessThanOrEqual(1_500);
+    expect(fit.block).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 });
 

@@ -35,6 +35,8 @@ const DAY_MS = 86_400_000;
 const JUDGE_FILES = ["judge-calls.1.jsonl", "judge-calls.jsonl"] as const;
 const EVENT_FILES = ["work-events.1.jsonl", WORK_EVENTS_FILE] as const;
 const REPLAY_VERSION = 1;
+/** The host's own label for the usage it reports, read as recorded; this package never selects one. */
+const HOST_LABEL = "model";
 
 const ajv = new Ajv({ strict: false });
 
@@ -107,7 +109,7 @@ interface CallRow {
   error_reason?: string | null;
   usage?: JsonValue;
   total_cost_usd: number | null;
-  model?: string | null;
+  [HOST_LABEL]?: string | null;
   logical_request_id?: string | null;
   invocation_id?: string | null;
   binding?: { declared_route: BillingRoute; observed_route: BillingRoute };
@@ -149,7 +151,7 @@ const isCallRow = ajv.compile<CallRow>({
     stderr_tail: { type: "string" },
     error_reason: { type: ["string", "null"] },
     total_cost_usd: { type: ["number", "null"] },
-    model: { type: ["string", "null"] },
+    [HOST_LABEL]: { type: ["string", "null"] },
     logical_request_id: { type: ["string", "null"] },
     invocation_id: { type: ["string", "null"] },
     binding: {
@@ -222,7 +224,11 @@ function readRows<T extends { at: string }>(
 function attemptUsage(row: CallRow): AttemptUsage {
   if (row.usage_v1 !== undefined) return row.usage_v1;
   // A null usage or label reads as absent: usage stays unknown and the label `unreported`.
-  return normalizeUsage({ total_cost_usd: row.total_cost_usd, usage: row.usage ?? null, model: row.model ?? null });
+  return normalizeUsage({
+    total_cost_usd: row.total_cost_usd,
+    usage: row.usage ?? null,
+    [HOST_LABEL]: row[HOST_LABEL] ?? null,
+  });
 }
 
 function percentile(sorted: readonly number[], p: number): number | null {

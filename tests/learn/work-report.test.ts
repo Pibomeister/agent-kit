@@ -18,6 +18,8 @@ import {
 } from "../../src/learn/work-report.ts";
 import { scratch } from "./helpers.ts";
 
+/** The judge trace field holding the host's usage label, as the host reports it. */
+const HOST_LABEL = "model";
 const T0 = Date.parse("2026-12-01T00:00:00.000Z");
 const MIN = 60_000;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -135,7 +137,7 @@ function mixedCohort(config: LearnConfig): void {
     call("c3", T0 + 40 * MIN, {
       usage: { input_tokens: 50, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       total_cost_usd: 0.005,
-      model: "r",
+      [HOST_LABEL]: "r",
     }),
   ];
   writeFileSync(join(config.runtimeDir, "judge-calls.jsonl"), lines(calls, ["{broken"]));

@@ -12,12 +12,13 @@
  * the ledger's `raw/outcomes.jsonl` (`memory/outcomes.ts`).
  */
 import Ajv from "ajv";
+import { createHash } from "node:crypto";
 import { repoAllowed } from "./core/config.ts";
 import { flag, type LearnArea, type LearnArgs, type LearnContext } from "./core/context.ts";
 import { mainRepoRoot } from "./core/paths.ts";
 import { tokens } from "./core/store.ts";
 import { sessionKey, span } from "./core/trace.ts";
-import { codexBudget } from "./memory/capped-block.ts";
+import { codexBudget, type FitReport, serializedChars } from "./memory/capped-block.ts";
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
 import { type Arm, type ArmAssignment, assignArm, fallbackKey } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
@@ -105,6 +106,7 @@ function recordExposure(
   block: string,
   hostSessionId: string | undefined,
   ledger: string | null,
+  fit: FitReport | null = null,
 ): void {
   const session = sessionKey(ctx.config, hostSessionId ?? "");
   if (session !== null) ctx.span?.attr("session", session);
@@ -114,7 +116,34 @@ function recordExposure(
   ctx.span?.attr("guardrails", guardrails.length);
   ctx.span?.attr("lessons", lessons.length);
   ctx.span?.attr("block_tokens", tokens(block));
+  recordDelivery(ctx, block, ledger, fit);
   if (block.trim() === "") ctx.span?.status("nothing");
+}
+
+const sha = (text: string, chars: number) => createHash("sha256").update(text).digest("hex").slice(0, chars);
+
+/**
+ * The delivery receipt (AK-EFF-06): what this hook serialized, not what the host finally showed the
+ * model, which no hook can observe. Each lesson is recorded with the hash of the line it was shown
+ * as, so a later edit of the lesson is a different exposure. A required control that did not fit
+ * the host budget is said on stderr as well as recorded. The hook still exits 0.
+ */
+function recordDelivery(ctx: LearnContext, block: string, ledger: string | null, fit: FitReport | null): void {
+  ctx.span?.attr("payload_chars", serializedChars(block));
+  ctx.span?.attr("rendered", sha(block, 16));
+  const revisions = [...block.matchAll(/^- .*\[(ls-\d{1,6})\]$/gm)].map(
+    (match) => `${ledger === null ? "" : `${ledger}:`}${match[1] ?? ""}@${sha(match[0], 8)}`,
+  );
+  ctx.span?.attr("shown_rev", revisions);
+  if (fit === null) return;
+  ctx.span?.attr("budget_chars", fit.budget);
+  ctx.span?.attr("cut", fit.cut.length);
+  ctx.span?.attr("omitted", fit.omitted.length);
+  ctx.span?.attr("required_dropped", fit.guardrailsDropped);
+  if (fit.guardrailsDropped > 0)
+    ctx.io.err(
+      `ak learn session-start: ${fit.guardrailsDropped} guardrail(s) did not fit the ${fit.budget}-character host limit; raise AK_LEARN_CODEX_CHARS or retire guardrails`,
+    );
 }
 
 /** The session's holdout arm, drawn before the block is built (`memory/holdout.ts`). */
@@ -253,7 +282,7 @@ function sessionStartHook(args: LearnArgs, ctx: LearnContext): void {
       arm: assignment.arm,
     });
     if (built.block.trim() !== "") traced.io.out(built.block.trimEnd());
-    recordExposure(traced, built.block, hostSessionId, blockLedger(traced, built.root));
+    recordExposure(traced, built.block, hostSessionId, blockLedger(traced, built.root), built.fit);
     recordArm(traced, source ?? "claude-code", assignment, built);
   });
 }

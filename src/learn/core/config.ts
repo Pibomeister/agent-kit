@@ -24,6 +24,8 @@ export interface LearnConfig {
   /** Ordered, operator-verified alternatives, with the same stdin/JSON contract as the primary. */
   judgeFallbackCommands: string[][];
   judgeTimeoutMs: number;
+  /** `AK_LEARN_PENDING_ALERT_HOURS`: judge work pending this long raises the health alert; zero turns it off. */
+  pendingAlertHours: number;
   /**
    * `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6): a role and prompt whose last call failed is not sent
    * again for this many hours (`breaker.ts`). Zero or less turns the breaker off.
@@ -275,6 +277,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     judgeCommand: judge,
     judgeFallbackCommands: judgeFallbacks(env.AK_LEARN_JUDGE_FALLBACKS),
     judgeTimeoutMs: int(env, "AK_LEARN_JUDGE_TIMEOUT_S", 300) * 1000,
+    pendingAlertHours: int(env, "AK_LEARN_PENDING_ALERT_HOURS", 24),
     judgeBreakerHours: int(env, "AK_LEARN_JUDGE_BREAKER_HOURS", 6),
     judgePolicy: policyConfig(env, int(env, "AK_LEARN_JUDGE_BREAKER_HOURS", 6)),
     judgeBindings: bindingDeclarations(env.AK_LEARN_JUDGE_BINDING),
