@@ -25639,9 +25639,9 @@ class WorkStore {
   fulfill(requestId, resultId, now) {
     this.tx(() => {
       this.db.query("UPDATE requests SET state = 'fulfilled', result_id = ?2, fulfilled_at = ?3, cause = NULL, next_retry_at = NULL, dependency = NULL WHERE logical_request_id = ?1").run(requestId, resultId, now);
-      const fp = this.request(requestId)?.fingerprint;
-      if (fp !== undefined)
-        this.db.query("UPDATE claims SET state = 'released' WHERE fingerprint = ?1").run(fp);
+      const result = this.result(resultId);
+      if (result !== null && result.logical_request_id === requestId && result.fence !== null)
+        this.release(result.fingerprint, result.fence);
     });
   }
   application(applyId) {
@@ -29985,6 +29985,7 @@ function maintain(ctx, ledger, project) {
     return `dry run (${pending.length} unprocessed events, showing the first batch)`;
   }
   let unusable = 0;
+  let stale = 0;
   const accepted = [];
   for (let i = 0;i < pending.length; i += size) {
     const chunk = pending.slice(i, i + size);
@@ -30003,9 +30004,12 @@ function maintain(ctx, ledger, project) {
       logLine2(ledger, `maintainer: judge reply unusable on batch ${i / size + 1}; ${chunk.length} events left unprocessed`);
       continue;
     }
+    if (judgment.accept("change") === null) {
+      stale += 1;
+      continue;
+    }
     applyReply(ctx, ledger, chunk, reply, state);
-    if (judgment.accept("change") !== null)
-      accepted.push(judgment);
+    accepted.push(judgment);
   }
   for (const reason of state.rejected)
     logLine2(ledger, `maintainer rejected: ${reason}`);
@@ -30016,6 +30020,10 @@ function maintain(ctx, ledger, project) {
   ctx.span?.attr("unusable", unusable);
   ctx.span?.attr("rejected_parts", state.rejected.length);
   const done = Object.keys(state.processed).length;
+  if (done === 0 && unusable === 0 && stale > 0) {
+    ctx.span?.status("skipped");
+    return `stale result: a newer claim owns ${stale} batch(es), nothing applied`;
+  }
   if (done === 0) {
     ctx.span?.status("failed", "no-judge-output");
     const receipt2 = ledger.commitReceipt("maintain: judge reply unusable");
@@ -33612,6 +33620,12 @@ function hasLists(reply, keys) {
   }
   return check2(reply);
 }
+function listedEntries(reply, keys) {
+  return keys.reduce((total, key) => {
+    const value = reply[key];
+    return total + (Array.isArray(value) ? value.length : 0);
+  }, 0);
+}
 var import_ajv13, ajv7, compiled2;
 var init_reply_schema = __esm(() => {
   import_ajv13 = __toESM(require_ajv(), 1);
@@ -34000,6 +34014,9 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
     nightlyFailed(ledger, runId, trigger, "reply has no lessons or review_events list");
     return "nightly: rejected: reply has no lessons or review_events list";
   }
+  const decision = listedEntries(reply, ["lessons", "review_events"]) > 0 ? "change" : "noop";
+  if (judgment.accept(decision) === null)
+    return "nightly: stale result: a newer claim owns this request, nothing applied";
   const shown = new Set(included.map((episode) => sid8(episode.sid).slice(1)));
   const obsSession = new Map([...obsSessionAll].filter(([, sid]) => shown.has(sid)));
   const valid = new Set([...obsSession.keys(), ...included.map((episode) => sid8(episode.sid))]);
@@ -34068,8 +34085,6 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
   logLine(ledger, `nightly ${runId}: ${included.length}/${chosen.length} episodes, +${summary.created.length} lessons, ${summary.repeated.length} repeats counted, ` + `${summary.dropped} dropped, ${summary.superseded.length} superseded, ${summary.review_events} review events forwarded, ` + `${summary.review_events_parked} parked, ${proposals.length} proposals. ${log}`);
   for (const { id, candidates } of summary.similar)
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
-  const changed = summary.created.length + summary.superseded.length + summary.repeated.length > 0;
-  judgment.accept(changed ? "change" : "noop");
   const receipt = judgment.apply(ledger, `nightly ${runId}: +${summary.created.length} lessons`);
   if (receipt.kind === "failed") {
     logLine(ledger, `nightly ${runId}: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
@@ -34296,12 +34311,11 @@ function deep(ctx, ledger, root, review, trigger = "tick") {
   }
   const work = workOf(ctx);
   work.reconcile(ledger);
-  const compacted = review === null ? 0 : compactReviewLedger(review);
-  const stale = decayLessons(ledger);
   let pairs = { merged: [], conflicts: [], confirmed: [] };
   const runId = runOf(ctx).runId ?? `weekly-${todayLocal()}-${nowMs() % 1e5}`;
   let judgment = null;
   let judgeFailure = null;
+  let merge = null;
   if (index !== "(none)") {
     judgment = work.begin(deepPrompt(ctx, index), { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "lesson-merger", project: basename17(root) }, {
       ledgerScope: ledger.dir,
@@ -34315,9 +34329,15 @@ function deep(ctx, ledger, root, review, trigger = "tick") {
     else if (!hasLists(reply, ["merge", "contradict"])) {
       judgeFailure = "reply has no merge or contradict list";
       judgment.reject(judgeFailure, "invalid-output");
-    } else
-      pairs = applyPairs(ledger, reply, todayLocal(), lessonObsSessions(ctx, ledger));
+    } else if (judgment.accept(listedEntries(reply, ["merge", "contradict"]) > 0 ? "change" : "noop") === null)
+      return "weekly: stale result: a newer claim owns this request, nothing applied";
+    else
+      merge = reply;
   }
+  const compacted = review === null ? 0 : compactReviewLedger(review);
+  const stale = decayLessons(ledger);
+  if (merge !== null)
+    pairs = applyPairs(ledger, merge, todayLocal(), lessonObsSessions(ctx, ledger));
   const lessons = loadLessons(ledger);
   const workers = WorkerSessionSource.open(ledger);
   const claude = ClaudeMemSource.open(ctx.config.memDb);
@@ -34368,10 +34388,9 @@ function deep(ctx, ledger, root, review, trigger = "tick") {
   logLine(ledger, `weekly: ${compactNote}, ${stale.length} lessons stale, ${pairs.merged.length} merged, ${pairs.conflicts.length} conflicts`);
   const message = `weekly ${runId}`;
   let receipt;
-  if (judgment !== null && judgeFailure === null) {
-    judgment.accept(pairs.merged.length + pairs.conflicts.length > 0 ? "change" : "noop");
+  if (judgment !== null && judgeFailure === null)
     receipt = judgment.apply(ledger, message);
-  } else
+  else
     receipt = ledger.commitReceipt(message);
   if (receipt.kind === "failed") {
     logLine(ledger, `weekly ${runId}: commit failed at ${receipt.stage}: ${receipt.reason}`);
@@ -34784,12 +34803,10 @@ function markAttempt(ledger, failure = null) {
     reflect_failures: (state.reflect_failures ?? 0) + 1
   });
 }
-function screenReply(ledger, reply, valid, previous, inputTokens, cap, inputs) {
+function screenReply(reply, valid, previous, inputTokens, cap, inputs) {
   const allowed = new Set([...valid, ...citedIds(previous)]);
   const { kept, dropped, candidates } = provenanceGate(splitLines(reply.memory), allowed);
   const { notes, rejected } = parseSecurityNotes(reply.security_notes, valid);
-  if (rejected > 0)
-    logLine(ledger, `reflect: ${rejected} security note(s) dropped, citing no observation shown`);
   const observations = inputs.observations ?? [];
   const red = redact(kept, {
     observations,
@@ -34828,6 +34845,10 @@ function screenReply(ledger, reply, valid, previous, inputTokens, cap, inputs) {
   const outcome = { dropped_by_provenance: dropped, dropped_by_redaction: red.flagged + red.tokens, ...security };
   return { red, record, reason, outcome, kept: keptLines };
 }
+function logRejectedNotes(ledger, rejected) {
+  if (rejected > 0)
+    logLine(ledger, `reflect: ${rejected} security note(s) dropped, citing no observation shown`);
+}
 function askReflector(ctx, prompt, memProject2, ledger, job) {
   let failure = null;
   const judgment = workOf(ctx).begin(prompt, {
@@ -34856,10 +34877,13 @@ function askReflector(ctx, prompt, memProject2, ledger, job) {
 function applyReflection(ledger, reply, valid, inputTokens, maxObsId, cap, meta = {}, inputs = {}, workerMaxObsId, judgment) {
   const memoryPath = ledger.path("memory.md");
   const previous = existsSync31(memoryPath) ? readText(memoryPath) : "";
-  const { record, reason, outcome, kept } = screenReply(ledger, typeof reply === "string" ? { memory: reply } : reply, valid, previous, inputTokens, cap, inputs);
+  const { record, reason, outcome, kept } = screenReply(typeof reply === "string" ? { memory: reply } : reply, valid, previous, inputTokens, cap, inputs);
   const dropped = outcome.dropped_by_provenance;
   const redacted = outcome.dropped_by_redaction;
   const text3 = memoryText(kept, record);
+  if (reason === null && judgment !== undefined && judgment.accept("change") === null)
+    return { ok: false, reason: STALE, dropped, redacted };
+  logRejectedNotes(ledger, outcome.security_notes_rejected);
   if (reason !== null) {
     judgment?.reject(reason, "gate-rejected");
     markAttempt(ledger);
@@ -34899,7 +34923,6 @@ function applyReflection(ledger, reply, valid, inputTokens, maxObsId, cap, meta 
     ledger.commit(message);
     return { ok: true, reason: null, dropped, redacted };
   }
-  judgment.accept("change");
   const receipt = judgment.apply(ledger, message);
   if (receipt.kind === "failed") {
     logLine(ledger, `reflect: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
@@ -34960,18 +34983,22 @@ function backfill(ctx, source, ledger, memProject2, deferred, trigger = "tick") 
     return `backfill: dry run (${observations.length} of ${pending.length} unscreened observations, ${tokens(prompt)} prompt tokens)`;
   }
   const { reply, failure, judgment } = askReflector(ctx, prompt, memProject2, ledger, "backfill");
-  saveState(ledger, { ...readState(ledger), reflect_process_failure: failure ?? undefined });
   if (reply === null) {
+    saveState(ledger, { ...readState(ledger), reflect_process_failure: failure ?? undefined });
     appendRun(ledger, { job: "backfill", status: "failed", reason: "no judge output", trigger });
     logLine(ledger, "backfill failed: no judge output");
     return "backfill: judge call failed";
   }
   const valid = new Set([...observations.map((row) => `obs:${row.id}`), ...sids.map(sid8)]);
   const inputTokens = tokens(observations.map(formatObservation).join(""));
-  const { reason, outcome } = screenReply(ledger, reply, valid, previous, inputTokens, ctx.config.memoryTokens, {
+  const { reason, outcome } = screenReply(reply, valid, previous, inputTokens, ctx.config.memoryTokens, {
     observations,
     summaries
   });
+  if (reason === null && judgment.accept("noop") === null)
+    return `backfill: ${STALE}`;
+  saveState(ledger, { ...readState(ledger), reflect_process_failure: failure ?? undefined });
+  logRejectedNotes(ledger, outcome.security_notes_rejected);
   if (reason !== null) {
     judgment.reject(reason, "gate-rejected");
     appendRun(ledger, { job: "backfill", status: "rejected", reason, ...outcome, trigger });
@@ -34989,7 +35016,6 @@ function backfill(ctx, source, ledger, memProject2, deferred, trigger = "tick") 
     sessions: sids.length
   });
   logLine(ledger, `backfill ok: screened ${observations.length} observation(s), ${outcome.quarantined.length} quarantined`);
-  judgment.accept("noop");
   const receipt = judgment.apply(ledger, `backfill: screened ${observations.length} observation(s)`);
   if (receipt.kind === "failed") {
     logLine(ledger, `backfill: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
@@ -34997,7 +35023,7 @@ function backfill(ctx, source, ledger, memProject2, deferred, trigger = "tick") 
   }
   return `backfill: ok (${observations.length} obs, ${pending.length - observations.length} left)`;
 }
-var INPUT_CHARS3 = 60000, SUMMARY_CHARS = 20000, BACKFILL_BATCH = 100, field2 = (value) => (value ?? "").slice(0, 600), SECTION_HEADINGS, REFLECTOR_GATES = "reflector@1";
+var INPUT_CHARS3 = 60000, SUMMARY_CHARS = 20000, BACKFILL_BATCH = 100, field2 = (value) => (value ?? "").slice(0, 600), SECTION_HEADINGS, STALE = "stale result: a newer claim owns this request, nothing applied", REFLECTOR_GATES = "reflector@1";
 var init_reflect = __esm(() => {
   init_executor();
   init_roles();
@@ -36024,15 +36050,23 @@ ${s.messages.map((m) => `- ${m.slice(0, 300)}`).join(`
       ...registry.rejected,
       ...Object.values(registry.candidates).map((c) => c.name)
     ]);
-    const made = [];
-    const created = todayUtc();
+    const kept = [];
     for (const raw of proposed) {
       const candidate = gateCandidate(raw, sessions, taken);
       if (candidate === null)
         continue;
+      taken.add(candidate.name);
+      kept.push(candidate);
+    }
+    if (judgment.accept(kept.length > 0 ? "change" : "noop") === null) {
+      ctx.span?.status("skipped");
+      return "stale result: a newer claim owns this request, nothing applied (sessions left unmarked)";
+    }
+    const made = [];
+    const created = todayUtc();
+    for (const candidate of kept) {
       const id = `sk-${String(registry.next).padStart(3, "0")}`;
       registry.next += 1;
-      taken.add(candidate.name);
       mkdirSync19(ledger.path("candidates"), { recursive: true });
       writeGated(ledger.dir, ledger.path("candidates", `${id}.md`), renderDraft(candidate, id, created));
       registry.candidates[id] = {
@@ -36051,7 +36085,6 @@ ${s.messages.map((m) => `- ${m.slice(0, 300)}`).join(`
     saveRegistry(ledger, registry);
     appendJsonl(ledger.path("raw", "discover.jsonl"), [{ at: registry.last_discover, sessions: sessions.length, proposed: proposed.length, kept: made }], ledger.dir);
     ctx.span?.attr("kept", made.length);
-    judgment.accept(made.length > 0 ? "change" : "noop");
     const receipt = judgment.apply(ledger, `discover: ${made.length} candidates from ${sessions.length} sessions`);
     if (receipt.kind === "failed") {
       ctx.span?.status("failed", "error");
