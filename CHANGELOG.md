@@ -7,6 +7,14 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.159
+
+Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held
+request carries a typed reason, and an accepted decision counts as done only after its application
+is confirmed (`docs/decisions/0019-judge-work-identity-and-application.md`).
+`AK_LEARN_JUDGE_POLICY` defaults to `legacy`, so behavior is unchanged until an operator opts in;
+reuse and coalescing are opt-in and off by default.
+
 ## 0.1.158
 
 At the review round cap, `ak review decide` approves when no row blocks and every deferred
