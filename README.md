@@ -268,12 +268,16 @@ CI needs Firstmate installed.
 
 **The council is optional.** `ak council run --card <card.json> --council-config <roster> [--context <file>]... [--out <record.json>]`
 asks two primary seats one question outside a runner, and asks a blind veto seat the same question only when both
-primary seats choose `approve`. Before it seats anyone it reads the current quota-axi JSON. Each launcher names an
-opaque `family` and `runner`. If the run cannot assign three distinct families with spare quota to the three seats,
-it names the missing seats before any launcher starts and refuses the run. `isCouncilCard` and `runCouncil` in
-`src/council/cli.ts` define the card and the exit status; `isCouncilConfig`, `rosterProblems` and `isCouncilAnswer`
-in `src/council/config.ts` define the owner-only roster and a launcher's answer. `runnerHasSpareQuota` and
-`selectCouncilSeats` in `src/council/quota.ts` define spare quota and the seating choice. The record grants no authority.
+primary seats choose the card's approving option. The record grants no authority.
+
+Make `quota-axi` available on `PATH`. Set `runner` and `family` for every launcher in the owner-only
+roster, including substitutes. Match `runner` to a quota-axi `provider`. Use one `family` ID per model family.
+If the quota read fails or the three seats cannot use distinct families with spare quota, the command
+names the missing seats on stderr and exits 2 without launching seats or writing a council record.
+
+`isCouncilCard` and `runCouncil` in `src/council/cli.ts` define the card and the exit status.
+`isCouncilConfig`, `rosterProblems` and `isCouncilAnswer`
+in `src/council/config.ts` define the shared roster format and a launcher's answer.
 [ADR-0015](docs/decisions/0015-council-blind-veto.md) owns the rule and the outbound gate;
 [`adapters/runner-contract/CLI.md`](adapters/runner-contract/CLI.md) owns the runner's `--council-config`.
 

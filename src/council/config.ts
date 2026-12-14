@@ -3,18 +3,13 @@
  * council seat and in what order substitutes are tried. Its schema is
  * committed and carries no values; the values stay on the operator's host.
  *
- * A seat's `chain` is ordered. The first launcher is the seat's holder and
- * each later one is a substitute, tried only when every earlier launcher
- * failed to start or returned no valid answer. A valid answer is never
- * replaced. `requested` is the operator's own label for what the launcher
- * asks for; the council records it and never routes on it.
+ * The chain gives preference order among eligible launchers. Standalone
+ * preflight can skip the holder without a launch attempt (ADR-0015).
+ * `requested` is the operator's label for what the launcher asks for.
+ * The council records it and never routes on it.
  *
- * `family` and `runner` are opaque roster strings. `ak council run` requires
- * both before it seats anyone: `runner` is matched to a quota-axi row, and
- * `family` must be distinct across the three seated launchers. This preflight
- * covers only `ak council run`. A charter council dispatched by `serve` reads
- * no quota and checks no family distinctness, even with blind veto enabled.
- * Charter preflight is separate follow-up work.
+ * The shared schema keeps `family` and `runner` optional for charter rosters.
+ * `assertStandaloneRoster` in quota.ts requires both for `ak council run`.
  */
 
 import { readFileSync, realpathSync, statSync } from "node:fs";

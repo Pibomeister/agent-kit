@@ -45,8 +45,8 @@ judgment:
 - A missing, unavailable, non-independent or non-approving veto turns the approval into one
   escalation, with `charter_rule` `runner:council-veto`. The veto never breaks a tie and never
   approves alone.
-- A substitute in the chain is tried only when a launcher fails to start, exits non-zero or returns
-  no valid answer. A valid answer is never replaced.
+- Within an eligible chain, the next launcher runs only if the previous one fails to start, exits
+  non-zero or returns no valid answer. A valid answer is never replaced.
 - A worker token sees only that the veto ran and its choice. Actor, lineage, model labels, rationale
   and launcher failures stay with the admin token, and the escalation names no seat.
 - The veto seat must be independent of both primary seats and of every excluded actor, by the same
@@ -66,17 +66,18 @@ pair, asks the veto when the pair approves, and writes a record of each seat's c
 and served model labels, and the outcome. The record grants no authority. It approves no
 checkpoint, ticket, merge or deploy.
 
-Before any launcher starts, `ak council run` reads quota-axi. A depleted window, finite credit
-balance or known effective limit blocks the runner even when another limit shows spare quota.
-The run takes the first complete assignment of three distinct families with spare quota in roster
-order. If no complete assignment exists, the run refuses before launch and names the missing seats.
-Each primary may use an ordered substitute that leaves a distinct family available for each remaining
-seat. After both primaries approve, the veto tries eligible launchers in roster order, excluding
-only the families that answered the two primary seats. Family and runner are opaque roster strings.
+Before launch, `ak council run` reads `quota-axi --json --no-credential-refresh` with a 30-second
+timeout. A launcher cannot choose which account it spends from, so every matching provider row
+must show fresh, usable quota. See `runnerHasSpareQuota` in [quota.ts](../../src/council/quota.ts)
+for the allowance checks.
 
-This preflight covers only `ak council run`. A charter council dispatched by `serve` reads no quota
-and checks no family distinctness, even with blind veto enabled. Charter preflight is separate
-follow-up work.
+Preflight finds the first complete assignment of three distinct eligible families in roster order.
+The primaries run in sequence so the second can account for the family that answered the first.
+Each primary skips launchers that would leave no distinct assignment for the remaining seats.
+Only a valid answer reserves a family. If both primaries approve, the veto tries eligible launchers
+in roster order, excluding the two answering families.
+
+Charter councils skip this preflight. See the [runner's `--council-config` contract](../../adapters/runner-contract/CLI.md).
 
 ## Not built
 
