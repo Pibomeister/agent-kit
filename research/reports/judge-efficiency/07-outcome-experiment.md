@@ -27,8 +27,10 @@ session.
 - A recorded arm survives every share, 0 included (review item 38, finding 5). A share of 0 stops
   new units from being assigned and leaves assigned units as they were. Treating every unit at once
   is a new experiment: set `AK_LEARN_HOLDOUT_VERSION` to a new value with a share of 0. The lookup
-  and append run under a lock file, and a start whose assignment cannot be locked or written is
-  treated and outside the cohort. M22 and M42 killed.
+  and append run under a lock file. A start that cannot take the lock or read an existing log is
+  withheld (control) and outside the cohort, so an enrolled control is never exposed to treatment;
+  with no holdout and no log it is treated. A new assignment that cannot be written is treated and
+  outside the cohort. M22, M42, M52 and M53 killed.
 - The file grows by one line, about 200 bytes, per unit, and every session start reads it whole.
   At 10,000 units that is about 2 MB per start. If that cost matters, rotate the file at a new
   `AK_LEARN_HOLDOUT_VERSION`.

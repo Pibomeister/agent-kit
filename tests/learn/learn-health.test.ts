@@ -103,6 +103,7 @@ describe("judge work health", () => {
         sha: null,
         stage: "commit",
         reason: "x",
+        request_id: null,
       },
       Date.now() - 2 * 3_600_000,
     );

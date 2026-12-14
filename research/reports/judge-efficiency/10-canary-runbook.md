@@ -20,7 +20,8 @@ every stage.
 
 Stage C's coalescing stays out of scope, and stage C runs with `AK_LEARN_JUDGE_COALESCE` unset, until an
 independent reviewer confirms that review item 38's fencing and policy-transition fixes are closed
-(`13-handover.md` §6). The reuse allowlist stays empty in every stage.
+(`13-handover.md` §§6–7). No stage starts before the round-2 fixes are re-reviewed, because its
+application findings sit on stage A's default path. The reuse allowlist stays empty in every stage.
 
 After every environment change, run `ak learn setup schedule` again so the unit picks it up.
 
@@ -87,7 +88,7 @@ This step was not executed here; it touches the deployed unit.
 | Symptom (`ak learn doctor` / `stats work`) | Meaning | Action |
 |---|---|---|
 | `judge work pending since …` | a request has waited longer than `AK_LEARN_PENDING_ALERT_HOURS` | Read `stats work --json` `pending`. A binding hold names the cause and `next_retry_at`. Fix auth or quota at the runner; holds clear on the next healthy call or on a binding configuration change |
-| `N accepted judge result(s) not applied for over an hour` | a commit failed after acceptance | Check the ledger with `git -C <ledger> status` (index lock, disk, permissions). The failed commit's effects were rolled back. The role's next run judges again, or reuses the result at the same HEAD if the role is on the reuse allowlist. A receipt reading `effects left as found` means HEAD moved under the role: inspect the working tree before the next run |
+| `N accepted judge result(s) not applied for over an hour` | a commit failed after acceptance | Check the ledger with `git -C <ledger> status` (index lock, disk, permissions). The failed commit's effects were rolled back. The role's next run judges again, or reuses the result at the same HEAD if the role is on the reuse allowlist. A receipt reading `effects could not be rolled back` means git could not restore the snapshot: inspect the working tree before the next commit on that ledger |
 | hold cause `auth` | the wrapper or host reported a login or permission problem, or the command is missing | Re-authenticate the runner's account; a configuration change clears the hold at once |
 | hold cause `quota` | daily cap (exit 75) or a provider limit | Nothing; it probes at the reset time, never past 6 h |
 | hold cause `invalid-output` / `gate-rejected` | the reply failed the role's schema or gates for that exact input | The request holds up to `AK_LEARN_JUDGE_BREAKER_HOURS`; new evidence makes a new request that is not held |

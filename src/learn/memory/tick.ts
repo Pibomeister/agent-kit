@@ -310,6 +310,9 @@ export function runProject(
   if (release === null) return ["another run holds this project's memory ledger"];
   const trigger: SpanTrigger = options.force === true ? "force" : "tick";
   try {
+    // An application left prepared is settled before anything here commits: the episodes commit
+    // stages the whole tree, and must never carry effects no application commit certified.
+    if (!dryRun) workOf(ctx).reconcile(ledger);
     const out: string[] = [];
     let captured = 0;
     let refreshed = 0;
@@ -355,8 +358,6 @@ export function runProject(
       out.push(`episodes failed: ${(error as Error).message}`);
       if (!dryRun) logLine(ledger, `episodes failed: ${(error as Error).message}`);
     }
-    // Applications interrupted mid-commit are settled before due work is selected from the ledger.
-    if (!dryRun) workOf(ctx).reconcile(ledger);
     const state = readState(ledger);
     const lastActivity = source.lastActivityMs(memProject);
     if (!lastActivity)

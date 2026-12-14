@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { workOf } from "../../src/learn/core/executor.ts";
 import { appendJsonl, readJson, readJsonl, todayLocal } from "../../src/learn/core/store.ts";
 import {
   applyConsolidation,
@@ -39,7 +40,7 @@ import {
 import { backfill, unscreenedIds } from "../../src/learn/memory/reflect.ts";
 import { lessonsBlock } from "../../src/learn/memory/session-context.ts";
 import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
-import type { ReviewEvent } from "../../src/learn/review/events.ts";
+import { makeEvent, type ReviewEvent } from "../../src/learn/review/events.ts";
 import { ClaudeMemSource, type ObservationRow } from "../../src/learn/sources/claude-mem.ts";
 import { WorkerSessionSource } from "../../src/learn/sources/worker-sessions.ts";
 import {
@@ -139,6 +140,10 @@ describe("consolidate apply", () => {
     expect(readFileSync(ledger.path("lessons.md"), "utf8")).toContain("| ls-002 | confirmed | technology | 0.90 |");
 
     expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+    // A queue no memory commit carries is not delivered (re-review round 2, finding 3).
+    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 0, parked: 0 });
+    expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+    expect(ledger.commit("consolidated")).not.toBeNull();
     expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 1, parked: 0 });
     const events = readJsonl<ReviewEvent>(review.path(EVENTS_FILE));
     expect(events.length).toBe(1);
@@ -890,5 +895,87 @@ describe("nightly", () => {
     expect(readState(ledger).last_nightly).toBe(todayLocal());
     expect(unconsolidatedEpisodes(ledger)).toEqual([]);
     expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+  });
+});
+
+describe("review delivery after the memory commit (re-review round 2)", () => {
+  test("a nightly that dies before apply delivers nothing; the restart rolls it back and delivers after its commit", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [
+      confirmedReply(o1, o2),
+      confirmedReply(o1, o2),
+    ]);
+    const original = workOf(ctx);
+    const before = ledger.head();
+    let crashed = false;
+    ctx.work = {
+      ...original,
+      begin(prompt, context, meta) {
+        const judgment = original.begin(prompt, context, meta);
+        return {
+          ...judgment,
+          apply() {
+            crashed = true;
+            throw new Error("crash before prepare");
+          },
+        };
+      },
+    };
+    try {
+      expect(() => consolidate(ctx, source, ledger, root, review)).toThrow("crash before prepare");
+      expect(crashed).toBe(true);
+      expect(ledger.head()).toBe(before);
+      expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(true);
+      expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+      ctx.work = original;
+      expect(consolidate(ctx, source, ledger, root, review)).toMatch(
+        /^nightly: 2\/2 episodes -> \+1 lessons.*, 1 review events/,
+      );
+      // The events went out only once a memory commit carried the run, and the queue is gone with it.
+      expect(ledger.head()).not.toBe(before);
+      expect(ledger.git(["log", "--format=%s", `${before}..HEAD`]).stdout).toMatch(
+        /^learn memory: \+1 review events delivered\nnightly /,
+      );
+      expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toHaveLength(1);
+      expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
+      expect(unconsolidatedEpisodes(ledger)).toEqual([]);
+    } finally {
+      source.close();
+    }
+  });
+
+  test("a review commit that fails keeps the memory queue and reports nothing forwarded", () => {
+    const { ledger, review, source } = nightlyFixture(() => []);
+    source.close();
+    const event = makeEvent(
+      {
+        source: "memory",
+        kind: "finding",
+        project: "shop",
+        pr: null,
+        sha: null,
+        author: "memory",
+        severity: null,
+        path: null,
+        line: null,
+        text: "outbox event",
+        url: null,
+        ts: new Date().toISOString(),
+      },
+      "event-1",
+    );
+    appendJsonl(ledger.path(PENDING_REVIEW_FILE), [event]);
+    expect(ledger.commit("durable pending")).not.toBeNull();
+    const lock = join(review.dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    const head = review.head();
+    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 0, parked: 1 });
+    expect(review.head()).toBe(head);
+    expect(readJsonl<ReviewEvent>(ledger.path(PENDING_REVIEW_FILE))).toHaveLength(1);
+    // Control: with the review ledger free the retry lands, counts the event once and empties the queue.
+    rmSync(lock);
+    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 1, parked: 0 });
+    expect(review.head()).not.toBe(head);
+    expect(review.git(["show", `HEAD:${EVENTS_FILE}`]).stdout).toContain("outbox event");
+    expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
   });
 });

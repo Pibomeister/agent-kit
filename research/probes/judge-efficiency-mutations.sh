@@ -60,14 +60,33 @@ R=tests/learn/judge-review-regressions.test.ts
 run M31-accept-superseded src/learn/core/work-store.ts 's/if \(this\.closed\(row\.logical_request_id\)\) return null;//' $W
 run M32-apply-ignores-revocation src/learn/core/work-store.ts 's/if \(result\.revoked !== 0 \|\| result\.rollback_generation !== this\.generation\(result\.ledger_scope\)\)/if (false)/' $W
 run M33-failed-commit-keeps-effects src/learn/core/executor.ts 's/\{ \.\.\.receipt, reason: `\$\{receipt\.reason\}; \$\{rollBack\(ledger\)\}` \}/receipt/' $W $R
-run M34-reconcile-keeps-lost-effects src/learn/core/executor.ts 's/earliest\.pre_head === head && ledger\.restore\(earliest\.pre_tree\)/earliest.pre_head === head/' $W
+run M34-reconcile-keeps-lost-effects src/learn/core/executor.ts 's/target !== null && ledger\.restore\(target\)/target !== null/' $W
 run M35-legacy-ignores-enforce-claim src/learn/core/executor.ts 's/if \(owned !== null\) return deferred\("coalesced", "claim", owned\.deadline, null\);//' $W
 run M36-reuse-ignores-head src/learn/core/work-store.ts 's/ AND pre_head = \?5/ AND ?5 = ?5/' $W
 run M37-short-claim-deadline src/learn/core/executor.ts 's/const chainMs = bindings\.length \* 2 \* config\.judgeTimeoutMs \+ CLAIM_MARGIN_MS;/const chainMs = CLAIM_MARGIN_MS;/' $W
 run M38-binding-dependency-dropped src/learn/core/executor.ts 's/const dependency = bindingCause\(cause\) \? BINDING_DEPENDENCY : null;/const dependency = null;/' $W
 run M39-shadow-never-reuses src/learn/core/executor.ts 's/would = "reused";//' $W
-run M40-apply-ignores-moved-ledger src/learn/core/executor.ts 's/if \(ledger\.head\(\) !== acceptedHead\) return "ledger moved since acceptance";//' $W
+run M40-apply-ignores-moved-ledger src/learn/core/executor.ts 's/if \(!onAccepted\) return "ledger moved since acceptance";//' $W
 run M41-reuse-accept-ignores-head src/learn/core/executor.ts 's/row\.pre_head === null \|\| row\.pre_head !== head/row.pre_head === "never"/' $W
 run M42-unwritten-assignment-in-cohort src/learn/memory/holdout.ts 's/    \} catch \{\n      return unrecorded;/    } catch {\n      return assigned(drawn.arm);/' $C
 run M43-malformed-usage-dropped src/learn/core/usage.ts 's/\.map\(\(\[model, usage\]\) => \{/.flatMap(([model, usage]) => {/; s/return fields === null \? unreadable\(model\) : fromCamel\(model, fields\);/return fields === null ? [] : [fromCamel(model, fields)];/' $R
 run M44-capped-guardrails-unreported src/learn/memory/capped-block.ts 's/const capped = pieces\.guardrailsCapped \?\? 0;/const capped = 0;/' $R
+# Re-review round 2: one mutation per new finding's guard (two where a finding has two guards).
+K=tests/learn/memory-consolidate.test.ts
+P=tests/learn/memory-tick.test.ts
+L=tests/learn/memory-cli.test.ts
+run M45-accept-not-prepared src/learn/core/executor.ts 's/if \(stored !== undefined\) guarded\(\(db\) => record\(db, stored\.result_id, "prepared", null\), undefined\);//' $W
+run M46-tick-reconciles-after-episodes src/learn/memory/tick.ts 's/if \(!dryRun\) workOf\(ctx\)\.reconcile\(ledger\);\n    const out: string\[\] = \[\];/const out: string[] = [];/' $P
+run M47-moved-head-effects-left src/learn/core/executor.ts 's/const target = ledger\.rollbackTarget\(preTree, acceptedHead\);/if (ledger.head() !== acceptedHead) return "effects left as found over the moved HEAD";\n      const target = ledger.rollbackTarget(preTree, acceptedHead);/' $W
+run M48-rollback-reverts-later-commits src/learn/core/ledger.ts 's/if \(now === head\) return tree;/if (now !== null) return tree;/' $W
+run M49-drain-trusts-working-queue src/learn/memory/consolidate.ts 's/readJsonl<ReviewEvent>\(pendingPath\)\.filter\(\(row\) => atHead\.has\(JSON\.stringify\(row\)\)\)/readJsonl<ReviewEvent>(pendingPath)/' $K
+run M50-rollback-commit-unverified src/learn/memory/cli.ts 's/if \(receipt\.kind !== "committed"\) \{/if (receipt.kind === "never") {/' $L
+run M51-fenceless-ignores-claim src/learn/core/work-store.ts 's/if \(fence === null && this\.claimHeld\(result\.fingerprint, owner, now\) !== null\)\n      return "another owner claims this request";//' $W
+run M52-unreadable-log-empty src/learn/memory/holdout.ts 's/error\.code === "ENOENT" \? \[\] : null/error.code !== "never" ? [] : null/' $C
+run M53-lock-timeout-treated src/learn/memory/holdout.ts 's/if \(release === null\) return unprotected \? outside : withheld;/if (release === null) return unrecorded;/' $C
+run M54-trailer-before-checks src/learn/core/executor.ts 's/const already = ledger\.appliedCommit\(id\);/const already = ledger.appliedCommit(id);\n          if (already !== null) return settled({ kind: "committed", sha: already, apply_id: id });/' $W
+run M55-reuse-ignores-tree src/learn/core/work-store.ts 's/AND pre_tree = \?6 AND/AND ?6 = ?6 AND/' $W
+run M56-reuse-ignores-bindings src/learn/core/work-store.ts 's/AND binding_revision = \?7/AND ?7 = ?7/' $W
+run M57-reconcile-source-request src/learn/core/executor.ts 's/const requestId = row\.app_request_id \?\? row\.logical_request_id;/const requestId = row.logical_request_id;/' $W
+run M58-review-commit-unchecked src/learn/memory/consolidate.ts 's/if \(receipt\.kind === "failed"\) \{\n      appendJsonl\(pendingPath, events, memory\.dir\);/if (receipt.kind === "never") {\n      appendJsonl(pendingPath, events, memory.dir);/' $K
+run M59-cli-commits-unsettled src/learn/memory/cli.ts 's/if \(!ctx\.config\.dryRun\) workOf\(ctx\)\.reconcile\(ledger\);\n    return body\(\);/return body();/' $L

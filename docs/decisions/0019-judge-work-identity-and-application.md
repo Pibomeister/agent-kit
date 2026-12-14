@@ -172,3 +172,37 @@ landed. These amendments replace the parts they name.
   lookup and append run under a lock file, and a start whose assignment cannot be locked or written
   is treated and outside the cohort. Treating every unit at once is a new experiment version with a
   holdout of 0.
+
+## Amendments after the second independent review (2026-12-14)
+
+A second review of PR #333, at `4f8cf144`, reproduced cases the first amendments left open. These
+replace the parts they name.
+
+- **Prepared from acceptance.** Acceptance records the application as `prepared`, before the role
+  writes anything, so effects written before `apply` and left behind by a stopped process are
+  rolled back by the next `reconcile` of that ledger. The memory tick reconciles before its
+  episodes commit, and the locked memory commands (`mute`, `unmute`, `triage`, `rollback`) before
+  their own commits.
+- **Rollback over a moved HEAD.** A rollback restores the acceptance snapshot except for paths a
+  commit since acceptance changed, which keep that commit's content (`Ledger.rollbackTarget`). A
+  refused apply over a moved HEAD therefore takes its effects back without reverting the other
+  writer's commit. This replaces "left as found". When git cannot compute or restore that tree, the
+  receipt says the effects could not be rolled back.
+- **An old trailer certifies nothing on its own.** Every refusal is checked before the trailer
+  lookup. A commit carrying the apply id counts only when it is HEAD and sits directly on the
+  accepted HEAD, and only for a result that is still owned, unrevoked and open.
+- **Fence-less work honours live claims at apply.** An apply without a fence is refused while
+  another owner holds a live claim on the fingerprint, as acceptance already was.
+- **Reuse is keyed to the full ledger state and the bindings.** Besides the HEAD, a reused result
+  needs the working-tree snapshot it was accepted at, and the same binding revision: every
+  configured binding's command, declared revision and capability version. An application records
+  the request it serves, so a reused result's interrupted commit fulfils the reusing request.
+- **Review delivery follows a landed memory commit.** The nightly sends only queued review events
+  that memory HEAD carries, and removes them from the queue only after a verified review commit. A
+  failed review commit keeps the queue and reports nothing forwarded.
+- **The rollback command is verified.** A rollback commit git rejects puts the restored paths back,
+  exits non-zero and revokes nothing. Revocation follows only a verified rollback commit.
+- **Holdout fails closed.** A start that cannot take the assignment lock, or cannot read an
+  existing assignment log, is withheld (control) and outside the cohort, so an enrolled control is
+  never exposed to treatment. With no holdout running and no log at all it is treated. A new
+  assignment that cannot be written is still treated and outside the cohort: the read proved no record exists.

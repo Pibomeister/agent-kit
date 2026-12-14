@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS results (
   call_ids TEXT NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0,
   pre_head TEXT,
-  pre_tree TEXT
+  pre_tree TEXT,
+  binding_revision TEXT
 );
 CREATE INDEX IF NOT EXISTS results_fp ON results(fingerprint);
 CREATE TABLE IF NOT EXISTS applications (
@@ -92,7 +93,8 @@ CREATE TABLE IF NOT EXISTS applications (
   sha TEXT,
   stage TEXT,
   reason TEXT,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  request_id TEXT
 );
 CREATE TABLE IF NOT EXISTS generations (ledger_scope TEXT PRIMARY KEY, rollback_generation INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS holds (
@@ -111,6 +113,14 @@ CREATE TABLE IF NOT EXISTS holds (
   last_suppressed_at INTEGER
 );
 `;
+
+/** Columns added after version 1, each `[table, column]`, all nullable text. */
+const MIGRATED_COLUMNS = [
+  ["results", "pre_head"],
+  ["results", "pre_tree"],
+  ["results", "binding_revision"],
+  ["applications", "request_id"],
+] as const;
 
 /** This process, as a claim owner: host, pid, the pid's start token where the OS exposes one, and a random nonce. */
 export interface Owner {
@@ -209,8 +219,13 @@ interface ResultRow {
   revoked: number;
   /** The ledger HEAD when the result was accepted: it is reusable only while HEAD is still this. */
   pre_head: string | null;
-  /** The ledger's working tree when the result was accepted (`Ledger.snapshot`), for rolling effects back. */
+  /**
+   * The ledger's working tree when the result was accepted (`Ledger.snapshot`): effects are rolled
+   * back to it, and the result is reusable only while the tree is still this.
+   */
   pre_tree: string | null;
+  /** The configured bindings' commands, revisions and capability versions: a change ends reuse. */
+  binding_revision: string | null;
 }
 
 interface ApplicationRow {
@@ -223,6 +238,8 @@ interface ApplicationRow {
   stage: string | null;
   reason: string | null;
   updated_at: number;
+  /** The request the application serves: a reused result's is the reusing request, not its source's. */
+  request_id: string | null;
 }
 
 interface HoldRow {
@@ -239,6 +256,13 @@ interface HoldRow {
   probe_deadline: number | null;
   suppressed: number;
   last_suppressed_at: number | null;
+}
+
+/** The ledger state a reusable result must have been accepted at. */
+export interface ReuseState {
+  head: string | null;
+  tree: string | null;
+  bindings: string;
 }
 
 /** What a claim attempt found. */
@@ -285,12 +309,12 @@ export class WorkStore {
       const row = db.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'version'").get();
       if (row !== null && Number(row.value) > STORE_VERSION)
         throw new Error(`work store version ${row.value} is newer than ${STORE_VERSION}`);
-      // A version 1 store lacks the result's ledger state: the columns are added empty, so no older
-      // result is reusable and none can be rolled back.
-      const columns = db.query<{ name: string }, []>("PRAGMA table_info(results)").all();
-      if (!columns.some((column) => column.name === "pre_head")) {
-        db.exec("ALTER TABLE results ADD COLUMN pre_head TEXT");
-        db.exec("ALTER TABLE results ADD COLUMN pre_tree TEXT");
+      // An older store lacks the result's ledger state and binding revision, and the request an
+      // application serves: the columns are added empty, so no older result is reusable and none can
+      // be rolled back.
+      for (const [table, column] of MIGRATED_COLUMNS) {
+        const columns = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
+        if (!columns.some((info) => info.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
       }
       db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
     } catch (error) {
@@ -489,8 +513,8 @@ export class WorkStore {
       if (row.fence === null && this.claimHeld(row.fingerprint, owner, now) !== null) return null;
       this.db
         .query(
-          `UPDATE applications SET state = 'abandoned' WHERE state = 'failed'
-             AND result_id IN (SELECT result_id FROM results WHERE logical_request_id = ?1)`,
+          `UPDATE applications SET state = 'abandoned' WHERE state = 'failed' AND (request_id = ?1
+             OR (request_id IS NULL AND result_id IN (SELECT result_id FROM results WHERE logical_request_id = ?1)))`,
         )
         .run(row.logical_request_id);
       const result: ResultRow = {
@@ -504,8 +528,9 @@ export class WorkStore {
       this.db
         .query(
           `INSERT INTO results (result_id, logical_request_id, fingerprint, role, ledger_scope, gate_version, independence,
-             rollback_generation, decision, reply, result_hash, fence, accepted_at, call_ids, revoked, pre_head, pre_tree)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0, ?15, ?16)`,
+             rollback_generation, decision, reply, result_hash, fence, accepted_at, call_ids, revoked, pre_head, pre_tree,
+             binding_revision)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0, ?15, ?16, ?17)`,
         )
         .run(
           result.result_id,
@@ -524,6 +549,7 @@ export class WorkStore {
           result.call_ids,
           result.pre_head,
           result.pre_tree,
+          result.binding_revision,
         );
       this.db
         .query("UPDATE requests SET result_id = ?2, cause = NULL WHERE logical_request_id = ?1")
@@ -545,40 +571,45 @@ export class WorkStore {
   /**
    * Why an accepted result may not be applied for `requestId` now, or null when it may: the result is
    * gone or revoked, the ledger was rolled back since it was accepted, the request was closed or
-   * superseded, or `fence` (the applying owner's claim) is no longer the current one.
+   * superseded, or `fence` (the applying owner's claim) is no longer the current one. Work without a
+   * fence is refused while another owner holds a live claim on the fingerprint (a policy change mid-flight).
    */
-  unapplicable(resultId: string, requestId: string, fence: number | null): string | null {
+  unapplicable(resultId: string, requestId: string, fence: number | null, owner: string, now: number): string | null {
     const result = this.result(resultId);
     if (result === null) return "result no longer recorded";
     if (result.revoked !== 0 || result.rollback_generation !== this.generation(result.ledger_scope))
       return "result revoked by a rollback";
     if (this.closed(requestId)) return "request closed or superseded";
     if (fence !== null && !this.fenceCurrent(result.fingerprint, fence)) return "a newer claim owns this request";
+    if (fence === null && this.claimHeld(result.fingerprint, owner, now) !== null)
+      return "another owner claims this request";
     return null;
   }
 
   /**
    * The newest accepted result that may stand in for a fresh judgment: same fingerprint, gate
    * version, ledger scope and independence scope, not revoked, and accepted under the ledger's
-   * current rollback generation, from the ledger HEAD it is asked about (`head`; with none, nothing
-   * is reusable). Only a `shared` independence scope is ever reusable.
+   * current rollback generation, from the ledger state it is asked about (`at`: HEAD, working tree
+   * and binding revision; with any of them unknown, nothing is reusable). Only a `shared`
+   * independence scope is ever reusable.
    */
   reusable(
     fingerprint: string,
     gateVersion: string,
     ledgerScope: string,
     independence: string,
-    head: string | null,
+    at: ReuseState,
   ): ResultRow | null {
     if (independence !== "shared") return null;
-    if (head === null) return null;
+    if (at.head === null || at.tree === null) return null;
     return this.db
-      .query<ResultRow, [string, string, string, number, string]>(
+      .query<ResultRow, [string, string, string, number, string, string, string]>(
         `SELECT * FROM results WHERE fingerprint = ?1 AND gate_version = ?2 AND ledger_scope = ?3
            AND independence = 'shared' AND revoked = 0 AND rollback_generation = ?4 AND pre_head = ?5
+           AND pre_tree = ?6 AND binding_revision = ?7
          ORDER BY accepted_at DESC LIMIT 1`,
       )
-      .get(fingerprint, gateVersion, ledgerScope, this.generation(ledgerScope), head);
+      .get(fingerprint, gateVersion, ledgerScope, this.generation(ledgerScope), at.head, at.tree, at.bindings);
   }
 
   /** A legacy caller took the reply: acceptance and application are unknown, and the request stops being pending. */
@@ -618,21 +649,41 @@ export class WorkStore {
     return this.db.query<ApplicationRow, [string]>("SELECT * FROM applications WHERE apply_id = ?1").get(applyId);
   }
 
+  /** Record an application's state. A committed application stays committed: a later refusal never undoes it. */
   recordApplication(row: Omit<ApplicationRow, "updated_at">, now: number): void {
     this.db
       .query(
-        `INSERT INTO applications (apply_id, result_id, ledger_scope, pre_head, state, sha, stage, reason, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-         ON CONFLICT(apply_id) DO UPDATE SET state = ?5, sha = ?6, stage = ?7, reason = ?8, updated_at = ?9`,
+        `INSERT INTO applications (apply_id, result_id, ledger_scope, pre_head, state, sha, stage, reason, updated_at, request_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(apply_id) DO UPDATE SET state = ?5, sha = ?6, stage = ?7, reason = ?8, updated_at = ?9,
+           request_id = COALESCE(?10, request_id)
+         WHERE applications.state <> 'committed' OR ?5 = 'committed'`,
       )
-      .run(row.apply_id, row.result_id, row.ledger_scope, row.pre_head, row.state, row.sha, row.stage, row.reason, now);
+      .run(
+        row.apply_id,
+        row.result_id,
+        row.ledger_scope,
+        row.pre_head,
+        row.state,
+        row.sha,
+        row.stage,
+        row.reason,
+        now,
+        row.request_id,
+      );
   }
 
-  /** Accepted results whose application is prepared or failed: applicable again without a new judgment. */
-  unapplied(ledgerScope: string): Array<ResultRow & { apply_id: string; app_state: string }> {
+  /**
+   * Accepted results whose application is prepared or failed: applicable again without a new judgment.
+   * `app_request_id` is the request the application serves, when it recorded one.
+   */
+  unapplied(
+    ledgerScope: string,
+  ): Array<ResultRow & { apply_id: string; app_state: string; app_request_id: string | null }> {
     return this.db
-      .query<ResultRow & { apply_id: string; app_state: string }, [string]>(
-        `SELECT results.*, applications.apply_id AS apply_id, applications.state AS app_state FROM results
+      .query<ResultRow & { apply_id: string; app_state: string; app_request_id: string | null }, [string]>(
+        `SELECT results.*, applications.apply_id AS apply_id, applications.state AS app_state,
+           applications.request_id AS app_request_id FROM results
            JOIN applications ON applications.result_id = results.result_id
          WHERE results.ledger_scope = ?1 AND applications.state IN ('prepared', 'failed') AND results.revoked = 0`,
       )
@@ -665,7 +716,8 @@ export class WorkStore {
         .query(
           `UPDATE requests SET state = 'superseded', next_retry_at = NULL, dependency = NULL
            WHERE state NOT IN ${CLOSED} AND logical_request_id IN (
-             SELECT results.logical_request_id FROM applications JOIN results ON results.result_id = applications.result_id
+             SELECT COALESCE(applications.request_id, results.logical_request_id) FROM applications
+               JOIN results ON results.result_id = applications.result_id
              WHERE applications.ledger_scope = ?1 AND applications.state IN ('prepared', 'failed'))`,
         )
         .run(ledgerScope);

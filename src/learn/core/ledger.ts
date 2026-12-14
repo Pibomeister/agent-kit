@@ -126,6 +126,44 @@ export class Ledger {
     return after !== null && this.git(["diff", "--quiet", tree, after, ...owned]).code === 0;
   }
 
+  /**
+   * The tree to roll effects back to: `tree`, a snapshot taken while HEAD was `head`, except that a
+   * path a commit since `head` changed keeps that commit's content, so a rollback over a moved HEAD
+   * takes back only what no commit carries. Null when `head` is not an ancestor of HEAD or git cannot say.
+   */
+  rollbackTarget(tree: string, head: string): string | null {
+    const now = this.head();
+    if (now === null) return null;
+    if (now === head) return tree;
+    if (this.git(["merge-base", "--is-ancestor", head, now]).code !== 0) return null;
+    const diff = this.git(["diff", "--name-only", "--no-renames", "-z", head, now]);
+    if (diff.code !== 0) return null;
+    const paths = diff.stdout.split("\0").filter((path) => path !== "");
+    const index = join(tmpdir(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+      if (this.gitIndexed(index, ["read-tree", tree]).code !== 0) return null;
+      for (const path of paths) {
+        const entry = this.git(["ls-tree", "-z", now, "--", path]).stdout.split("\0")[0] ?? "";
+        const match = /^(\d+) blob ([0-9a-f]+)\t/.exec(entry);
+        const args =
+          match === null
+            ? ["update-index", "--force-remove", "--", path]
+            : ["update-index", "--add", "--cacheinfo", `${match[1]},${match[2]},${path}`];
+        if (this.gitIndexed(index, args).code !== 0) return null;
+      }
+      const written = this.gitIndexed(index, ["write-tree"]);
+      return written.code === 0 ? written.stdout.trim() : null;
+    } finally {
+      rmSync(index, { force: true });
+    }
+  }
+
+  /** The first parent of `sha`, or null. */
+  parent(sha: string): string | null {
+    const result = this.git(["rev-parse", "--verify", "--quiet", `${sha}^`]);
+    return result.code === 0 ? result.stdout.trim() : null;
+  }
+
   get initialized(): boolean {
     return existsSync(join(this.dir, ".git"));
   }

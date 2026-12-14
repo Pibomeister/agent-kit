@@ -14,14 +14,17 @@
  * arm and counts once; otherwise it is the host session. The first start of a unit records its arm in
  * `<runtimeDir>/holdout-assignments.jsonl`. Every later start reads that arm back, so a change of
  * `AK_LEARN_HOLDOUT_PERCENT`, to 0 included, moves only units not yet assigned. The lookup and the
- * append run under one lock file, so two first starts of a unit record one arm. A start whose
- * assignment cannot be locked or written is treated and outside the cohort. `AK_LEARN_HOLDOUT_VERSION`
+ * append run under one lock file, so two first starts of a unit record one arm. A start that cannot
+ * take the lock or read an existing log cannot prove its unit's arm: it fails closed, withheld as
+ * control and outside the cohort, so a unit enrolled as control is never exposed to treatment (with
+ * no holdout running and no log at all there is no arm to protect, and it is treated). A start whose
+ * new assignment cannot be written is treated and outside the cohort. `AK_LEARN_HOLDOUT_VERSION`
  * names the experiment; a new version starts fresh assignments, which is how every unit is treated at
  * once: a new version with a holdout of 0. A start with no unit id, no salt, or a holdout of 0 and no
  * recorded arm is not recorded: it stays operational and outside the randomized cohort.
  */
 import Ajv from "ajv";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LearnConfig } from "../core/config.ts";
 import { acquireLock } from "../core/ledger.ts";
@@ -102,13 +105,18 @@ const isAssignment = new Ajv({ strict: false }).compile<AssignmentRow>({
   },
 });
 
-/** Every recorded assignment, in the order written; a line that is not one is skipped. */
+/** Every recorded assignment, in the order written; a line that is not one is skipped. An unreadable log reads as empty. */
 export function readAssignments(config: LearnConfig): AssignmentRow[] {
+  return loadAssignments(config) ?? [];
+}
+
+/** Every recorded assignment, or null when the log exists and cannot be read; a missing log is empty. */
+function loadAssignments(config: LearnConfig): AssignmentRow[] | null {
   let text: string;
   try {
     text = readFileSync(join(config.runtimeDir, ASSIGNMENTS_FILE), "utf8");
-  } catch {
-    return [];
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ENOENT" ? [] : null;
   }
   return text.split("\n").flatMap((line) => {
     if (line.trim() === "") return [];
@@ -158,12 +166,20 @@ export function assignUnit(
     unit,
     unit_basis: basis,
   });
-  // A start that cannot prove its assignment is durable stays outside the cohort, and treated.
+  // A new assignment that cannot be written stays outside the cohort, and treated: no record exists.
   const unrecorded: UnitAssignment = { ...outside, arm: "treated" };
+  // A start that cannot read its unit's record fails closed: withheld, outside the cohort. With no
+  // holdout running and no log at all, no unit has an arm to protect.
+  const withheld: UnitAssignment = { ...outside, arm: "control" };
+  const unprotected =
+    (drawn.basis === "disabled" || drawn.basis === "unsalted") &&
+    !existsSync(join(config.runtimeDir, ASSIGNMENTS_FILE));
   const release = lockAssignments(config);
-  if (release === null) return unrecorded;
+  if (release === null) return unprotected ? outside : withheld;
   try {
-    const recorded = readAssignments(config).find((row) => row.experiment === experiment && row.unit === unit);
+    const rows = loadAssignments(config);
+    if (rows === null) return withheld;
+    const recorded = rows.find((row) => row.experiment === experiment && row.unit === unit);
     if (recorded !== undefined) return assigned(recorded.arm);
     if (drawn.basis === "disabled" || drawn.basis === "unsalted") return outside;
     const row: AssignmentRow = {

@@ -20,18 +20,19 @@
  * is counted on it rather than written again, and a new lesson lists the
  * existing ones it resembles (`core/similar.ts`).
  */
+import Ajv from "ajv";
 import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
 import { workOf } from "../core/executor.ts";
-import type { Ledger } from "../core/ledger.ts";
+import { EVENTS_FILE, type Ledger } from "../core/ledger.ts";
 import type { PageMeta } from "../core/pages.ts";
 import { patchBody, renderPage } from "../core/pages.ts";
 import { type Candidate, type Comparable, contentKey, similarLine, similarTo } from "../core/similar.ts";
 import { hasLists, listedEntries } from "../core/reply-schema.ts";
 import { buildPrompt } from "../core/roles.ts";
-import { appendJsonl, nowIso, nowMs, readJsonl, todayLocal, tokens, writeGated } from "../core/store.ts";
+import { appendJsonl, nowIso, nowMs, readJsonl, todayLocal, tokens, writeGated, writeJsonl } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
 import { LIVE_LESSON_STATUSES } from "../lessons.ts";
 import { appendEvents, makeEvent, type ReviewEvent } from "../review/events.ts";
@@ -498,16 +499,14 @@ export function buildReviewEvents(
  * Append review events to the review ledger's raw layer, where the review
  * loop classifies them on its own next run. Takes the review ledger's lock.
  * A busy ledger parks the events in the memory ledger's
- * `raw/pending-review-events.jsonl` instead of losing them; the next call that
- * gets the lock sends the parked events first and then empties the queue.
- * `appendEvents` deduplicates by hash, so a crash between the two resends
- * nothing twice.
+ * `raw/pending-review-events.jsonl` instead of losing them. Of that queue,
+ * only the rows memory HEAD carries are sent: a row only in the working tree
+ * belongs to an application that has not committed, and is committed with it
+ * or rolled back. The sent rows leave the queue only once the review commit is
+ * verified; a failed review commit keeps the queue and reports nothing
+ * forwarded. `appendEvents` deduplicates by hash, so a retry resends nothing twice.
  */
-export function deliverReviewEvents(
-  review: Ledger,
-  memory: Ledger,
-  events: readonly ReviewEvent[],
-): { forwarded: number; parked: number } {
+export function deliverReviewEvents(review: Ledger, memory: Ledger, events: readonly ReviewEvent[]): Delivery {
   const release = review.tryLock();
   if (release === null) {
     appendJsonl(memory.path(PENDING_REVIEW_FILE), events, memory.dir);
@@ -515,14 +514,57 @@ export function deliverReviewEvents(
   }
   try {
     const pendingPath = memory.path(PENDING_REVIEW_FILE);
-    const parked = readJsonl<ReviewEvent>(pendingPath);
-    const fresh = appendEvents(review, [...parked, ...events]);
-    if (fresh > 0) review.commit(`learn memory: +${fresh} review events`);
-    if (existsSync(pendingPath)) rmSync(pendingPath);
+    const atHead = committedLines(memory, PENDING_REVIEW_FILE);
+    const committed = readJsonl<ReviewEvent>(pendingPath).filter((row) => atHead.has(JSON.stringify(row)));
+    const batch = [...committed, ...events];
+    if (batch.length === 0) return { forwarded: 0, parked: 0 };
+    // Forwarded counts what the review commit adds, so a retry after a failed commit still counts it.
+    const landed = new Set([...committedLines(review, EVENTS_FILE)].map((line) => hashOf(line)));
+    appendEvents(review, batch);
+    const fresh = new Set(batch.flatMap((row) => (landed.has(row.hash) ? [] : [row.hash]))).size;
+    const receipt = review.commitReceipt(`learn memory: +${fresh} review events`);
+    if (receipt.kind === "failed") {
+      appendJsonl(pendingPath, events, memory.dir);
+      return { forwarded: 0, parked: batch.length };
+    }
+    const sent = new Set(committed.map((row) => JSON.stringify(row)));
+    const left = readJsonl<ReviewEvent>(pendingPath).filter((row) => !sent.has(JSON.stringify(row)));
+    if (left.length > 0) writeJsonl(pendingPath, left);
+    else if (existsSync(pendingPath)) rmSync(pendingPath);
     return { forwarded: fresh, parked: 0 };
   } finally {
     release();
   }
+}
+
+/** What a delivery did: events the review commit added, and events left queued. */
+interface Delivery {
+  forwarded: number;
+  parked: number;
+}
+
+/** A JSONL file's rows as `ledger`'s HEAD carries them, each re-serialized: what a landed commit recorded. */
+function committedLines(ledger: Ledger, file: string): Set<string> {
+  const shown = ledger.git(["show", `HEAD:${file}`]);
+  if (shown.code !== 0) return new Set();
+  return new Set(shown.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [reserialized(line)])));
+}
+
+/** A JSON line as `JSON.stringify` writes it, so a row compares equal however it was spaced. */
+function reserialized(line: string): string {
+  return JSON.stringify(JSON.parse(line));
+}
+
+const hasHash = new Ajv({ strict: false }).compile<{ hash: string }>({
+  type: "object",
+  required: ["hash"],
+  properties: { hash: { type: "string" } },
+});
+
+/** A serialized review event's hash, or the line itself when it has none. */
+function hashOf(line: string): string {
+  const row: unknown = JSON.parse(line);
+  return hasHash(row) ? row.hash : line;
 }
 
 /** The lesson's origin as a knowledgebase trigger: a stated preference or a corrected session is a correction. */
