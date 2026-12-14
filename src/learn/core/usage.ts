@@ -39,7 +39,7 @@ function count(value: JsonValue | undefined): Amount {
 function fromSnake(model: string, usage: JsonObject, cost: JsonValue | undefined): ModelUsage {
   const details = object(usage.output_tokens_details) ?? object(usage.completion_tokens_details);
   return {
-    model,
+    reported_as: model,
     input_uncached: count(usage.input_tokens),
     cache_read: count(usage.cache_read_input_tokens),
     cache_write: count(usage.cache_creation_input_tokens),
@@ -51,7 +51,7 @@ function fromSnake(model: string, usage: JsonObject, cost: JsonValue | undefined
 
 function fromCamel(model: string, usage: JsonObject): ModelUsage {
   return {
-    model,
+    reported_as: model,
     input_uncached: count(usage.inputTokens),
     cache_read: count(usage.cacheReadInputTokens),
     cache_write: count(usage.cacheCreationInputTokens),

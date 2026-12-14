@@ -142,7 +142,8 @@ export interface Amount {
  * to totals a second time.
  */
 export interface ModelUsage {
-  model: string;
+  /** The host's own key for this usage row, as reported; this package never selects one. */
+  reported_as: string;
   input_uncached: Amount;
   cache_read: Amount;
   cache_write: Amount;
