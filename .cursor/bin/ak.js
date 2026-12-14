@@ -60456,7 +60456,7 @@ ${entry.text}` }))
         return result2;
       };
       const firstFamilies = new Set(seatedA.chain.map((item) => item.family));
-      const overlap = [...primaryCandidates.chain, ...vetoCandidates.chain].some((item) => firstFamilies.has(item.family));
+      const overlap = primaryCandidates.chain.some((item) => firstFamilies.has(item.family));
       const first = launch(seatedA);
       if (overlap)
         await first;

@@ -558,6 +558,63 @@ describe("ak council run", () => {
     expect(existsSync(s.out)).toBe(false);
   });
 
+  test("both primaries start together when only the veto shares the first primary's backup", async () => {
+    const s = setup();
+    const waitForSecond = `
+      const deadline = Date.now() + 3000;
+      while (!require("node:fs").existsSync(${JSON.stringify(s.log)})) {
+        if (Date.now() >= deadline) process.exit(1);
+        await Bun.sleep(10);
+      }
+    `;
+    const roster = updated(record(s.config), ["pair", 0, "chain"], () => [
+      {
+        actor: "a",
+        lineage: ["a"],
+        family: "family-a",
+        runner: "runner-a",
+        command: ["bun", "-e", waitForSecond + answer("yes", s.log), "a"],
+      },
+      {
+        actor: "backup",
+        lineage: ["backup"],
+        family: "family-v",
+        runner: "runner-v",
+        command: ["bun", "-e", answer("yes", s.log), "backup"],
+      },
+    ]);
+    writeFileSync(s.config, JSON.stringify(roster));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(0);
+    expect(
+      readFileSync(s.log, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.split(" ")[0]),
+    ).toEqual(["b", "a", "v1"]);
+  });
+
+  test("a shared primary family waits for the first answer and excludes that family from the second", async () => {
+    const s = setup();
+    const requireFirst = `if (!require("node:fs").existsSync(${JSON.stringify(s.log)})) process.exit(1);`;
+    const roster = updated(record(s.config), ["pair", 1, "chain"], () =>
+      ["a", "b"].map((family) => ({
+        actor: `second-${family}`,
+        lineage: [`second-${family}`],
+        family: `family-${family}`,
+        runner: `runner-${family}`,
+        command: ["bun", "-e", requireFirst + answer("yes", s.log), `second-${family}`],
+      })),
+    );
+    writeFileSync(s.config, JSON.stringify(roster));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(0);
+    expect(record(s.out)).toMatchObject({
+      outcome: "approve",
+      seats: [{ actor: "a" }, { actor: "second-b", attempts: [{ actor: "second-b" }] }, { actor: "v1" }],
+    });
+  });
+
   test("a failed second primary can use the first primary's unused substitute family", async () => {
     const s = setup();
     const backup = (actor: string) => ({
