@@ -13,11 +13,11 @@ import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
 import { type Judgment, workOf } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
-import { hasLists } from "../core/reply-schema.ts";
+import { hasLists, listedEntries } from "../core/reply-schema.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { nowMs, todayLocal, writeGated } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
-import type { CommitReceipt } from "../core/work.ts";
+import type { CommitReceipt, JsonObject } from "../core/work.ts";
 import { ClaudeMemSource } from "../sources/claude-mem.ts";
 import { ProjectMemorySource, WorkerSessionSource } from "../sources/worker-sessions.ts";
 import { citedObsSessions, sessionsOf } from "./consolidate.ts";
@@ -264,13 +264,12 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
   }
   const work = workOf(ctx);
   work.reconcile(ledger);
-  const compacted = review === null ? 0 : compactReviewLedger(review);
-  const stale = decayLessons(ledger);
   let pairs: PairResult = { merged: [], conflicts: [], confirmed: [] };
   // Inside a tick the run is the job's span; called on its own it keeps the dated id.
   const runId = runOf(ctx).runId ?? `weekly-${todayLocal()}-${nowMs() % 100_000}`;
   let judgment: Judgment | null = null;
   let judgeFailure: string | null = null;
+  let merge: JsonObject | null = null;
   if (index !== "(none)") {
     judgment = work.begin(
       deepPrompt(ctx, index),
@@ -287,8 +286,13 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
     else if (!hasLists(reply, ["merge", "contradict"])) {
       judgeFailure = "reply has no merge or contradict list";
       judgment.reject(judgeFailure, "invalid-output");
-    } else pairs = applyPairs(ledger, reply, todayLocal(), lessonObsSessions(ctx, ledger));
+    } else if (judgment.accept(listedEntries(reply, ["merge", "contradict"]) > 0 ? "change" : "noop") === null)
+      return "weekly: stale result: a newer claim owns this request, nothing applied";
+    else merge = reply;
   }
+  const compacted = review === null ? 0 : compactReviewLedger(review);
+  const stale = decayLessons(ledger);
+  if (merge !== null) pairs = applyPairs(ledger, merge, todayLocal(), lessonObsSessions(ctx, ledger));
   const lessons = loadLessons(ledger);
   const workers = WorkerSessionSource.open(ledger);
   const claude = ClaudeMemSource.open(ctx.config.memDb);
@@ -344,12 +348,8 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
   );
   const message = `weekly ${runId}`;
   let receipt: CommitReceipt;
-  if (judgment !== null && judgeFailure === null) {
-    receipt =
-      judgment.accept(pairs.merged.length + pairs.conflicts.length > 0 ? "change" : "noop") === null
-        ? ledger.commitReceipt(message)
-        : judgment.apply(ledger, message);
-  } else receipt = ledger.commitReceipt(message);
+  if (judgment !== null && judgeFailure === null) receipt = judgment.apply(ledger, message);
+  else receipt = ledger.commitReceipt(message);
   if (receipt.kind === "failed") {
     logLine(ledger, `weekly ${runId}: commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `weekly: commit failed at ${receipt.stage}`;

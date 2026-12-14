@@ -67,7 +67,9 @@ times its retries, plus a fixed margin. Nothing extends it. A claim is taken ove
 deadline passes, or when its owner process is proven gone: the pid is not alive, or on Linux its
 start time differs from the one recorded. Each claim increments a fencing generation. A result is
 accepted, and an application commits, only while the fence it was dispatched under is still
-current. A late result from an older fence is recorded as stale and applies nothing.
+current. A late result from an older fence is recorded as stale and applies nothing. Every
+migrated role accepts its result before it writes any ledger effect, so a refused acceptance leaves
+the ledger and its input untouched.
 
 A follower that finds a live claim returns a typed `deferred` with cause `coalesced` at once. It
 never waits, so it never holds a ledger lock while waiting for another owner.

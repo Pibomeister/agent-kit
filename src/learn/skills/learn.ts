@@ -456,14 +456,22 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
       ...registry.rejected,
       ...Object.values(registry.candidates).map((c) => c.name),
     ]);
-    const made: string[] = [];
-    const created = todayUtc();
+    const kept: Array<NonNullable<ReturnType<typeof gateCandidate>>> = [];
     for (const raw of proposed) {
       const candidate = gateCandidate(raw, sessions, taken);
       if (candidate === null) continue;
+      taken.add(candidate.name);
+      kept.push(candidate);
+    }
+    if (judgment.accept(kept.length > 0 ? "change" : "noop") === null) {
+      ctx.span?.status("skipped");
+      return "stale result: a newer claim owns this request, nothing applied (sessions left unmarked)";
+    }
+    const made: string[] = [];
+    const created = todayUtc();
+    for (const candidate of kept) {
       const id = `sk-${String(registry.next).padStart(3, "0")}`;
       registry.next += 1;
-      taken.add(candidate.name);
       mkdirSync(ledger.path("candidates"), { recursive: true });
       writeGated(ledger.dir, ledger.path("candidates", `${id}.md`), renderDraft(candidate, id, created));
       registry.candidates[id] = {
@@ -486,11 +494,7 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
       ledger.dir,
     );
     ctx.span?.attr("kept", made.length);
-    const message = `discover: ${made.length} candidates from ${sessions.length} sessions`;
-    const receipt =
-      judgment.accept(made.length > 0 ? "change" : "noop") === null
-        ? ledger.commitReceipt(message)
-        : judgment.apply(ledger, message);
+    const receipt = judgment.apply(ledger, `discover: ${made.length} candidates from ${sessions.length} sessions`);
     if (receipt.kind === "failed") {
       ctx.span?.status("failed", "error");
       return `discover: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`;

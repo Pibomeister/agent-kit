@@ -22,3 +22,11 @@ export function hasLists(reply: JsonObject, keys: readonly string[]): boolean {
   }
   return check(reply);
 }
+
+/** How many entries the named lists hold together: a gated reply's change-or-noop, known before any write. */
+export function listedEntries(reply: JsonObject, keys: readonly string[]): number {
+  return keys.reduce((total, key) => {
+    const value = reply[key];
+    return total + (Array.isArray(value) ? value.length : 0);
+  }, 0);
+}

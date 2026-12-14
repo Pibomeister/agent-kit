@@ -342,6 +342,7 @@ export function maintain(ctx: LearnContext, ledger: Ledger, project: string): st
   }
 
   let unusable = 0;
+  let stale = 0;
   const accepted: Judgment[] = [];
   for (let i = 0; i < pending.length; i += size) {
     const chunk = pending.slice(i, i + size);
@@ -368,8 +369,12 @@ export function maintain(ctx: LearnContext, ledger: Ledger, project: string): st
       );
       continue;
     }
+    if (judgment.accept("change") === null) {
+      stale += 1;
+      continue;
+    }
     applyReply(ctx, ledger, chunk, reply, state);
-    if (judgment.accept("change") !== null) accepted.push(judgment);
+    accepted.push(judgment);
   }
   for (const reason of state.rejected) logLine(ledger, `maintainer rejected: ${reason}`);
   for (const id of state.repeated) logLine(ledger, `maintainer: a create restated ${id}; counted there, no new page`);
@@ -378,6 +383,10 @@ export function maintain(ctx: LearnContext, ledger: Ledger, project: string): st
   ctx.span?.attr("unusable", unusable);
   ctx.span?.attr("rejected_parts", state.rejected.length);
   const done = Object.keys(state.processed).length;
+  if (done === 0 && unusable === 0 && stale > 0) {
+    ctx.span?.status("skipped");
+    return `stale result: a newer claim owns ${stale} batch(es), nothing applied`;
+  }
   if (done === 0) {
     ctx.span?.status("failed", "no-judge-output");
     const receipt = ledger.commitReceipt("maintain: judge reply unusable");

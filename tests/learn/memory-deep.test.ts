@@ -15,7 +15,7 @@ import { decide } from "../../src/learn/memory/tick.ts";
 import { lessonsBlock } from "../../src/learn/memory/session-context.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
 import { type CapturedSession, WorkerSessionSource } from "../../src/learn/sources/worker-sessions.ts";
-import { gitRepo, MemFixture, scratch, testContext } from "./helpers.ts";
+import { claimsTakenOver, gitRepo, ledgerBytes, MemFixture, scratch, testContext } from "./helpers.ts";
 
 function workerSession(nativeId: string, at: number, modified = Date.now()): CapturedSession {
   return {
@@ -335,6 +335,16 @@ const weeklyRunRows = (ledger: Ledger) =>
   );
 
 describe("weekly", () => {
+  test("a merge whose claim was taken over writes and commits nothing", () => {
+    const { root, ledger } = twoHypotheses();
+    const ctx = testContext({ cwd: root, replies: [{ merge: [["ls-001", "ls-002"]], contradict: [] }] });
+    const before = ledgerBytes(ledger);
+    expect(deep(claimsTakenOver(ctx), ledger, root, null)).toBe(
+      "weekly: stale result: a newer claim owns this request, nothing applied",
+    );
+    expect(ledgerBytes(ledger)).toEqual(before);
+  });
+
   test("a failed judge call is a failed merge pass, not an ok week: the job backs off and runs again", () => {
     const { root, ledger } = twoHypotheses();
     const ctx = testContext({ cwd: root, replies: [null] });

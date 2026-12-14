@@ -15,7 +15,7 @@ import {
 import { addEvidence, loadPatterns, sourceFamily, statusFor, str } from "../../src/learn/review/patterns.ts";
 import { propose } from "../../src/learn/review/propose.ts";
 import { buildReviewEvents } from "../../src/learn/memory/consolidate.ts";
-import { scratch, testContext } from "./helpers.ts";
+import { claimsTakenOver, ledgerBytes, scratch, testContext } from "./helpers.ts";
 
 const PAGE = `---
 id: rp-001
@@ -662,6 +662,17 @@ describe("independence gate", () => {
 });
 
 describe("maintain", () => {
+  test("a batch whose claim was taken over writes and commits nothing, and its events stay pending", () => {
+    const { ledger } = seeded();
+    appendEvents(ledger, [E1, E2, E3, E4]);
+    const ctx = testContext({ replies: [REPLY] });
+    const before = ledgerBytes(ledger);
+    expect(maintain(claimsTakenOver(ctx), ledger, "shop")).toBe(
+      "stale result: a newer claim owns 1 batch(es), nothing applied",
+    );
+    expect(ledgerBytes(ledger)).toEqual(before);
+  });
+
   test("classifies pending events with the scripted judge, writes pages, index, log and processed map in one commit", () => {
     const { ledger } = seeded();
     appendEvents(ledger, [E1, E2, E3, E4]);

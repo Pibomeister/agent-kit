@@ -4,10 +4,22 @@
  * fixture database carrying only the columns the runtime reads.
  */
 import { Database } from "bun:sqlite";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import type { LearnContext } from "../../src/learn/core/context.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
+import type { Ledger } from "../../src/learn/core/ledger.ts";
 import type { JudgeCallContext, JudgeFn } from "../../src/learn/core/judge.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { ensureMemoryLedger, SECTIONS } from "../../src/learn/memory/ledger.ts";
@@ -207,6 +219,50 @@ export function testContext(
     prompts,
     judgeContexts,
   };
+}
+
+/**
+ * The context under `enforce` with coalescing, where every judgment it begins loses its claim to
+ * another live owner before the role can accept it: the fence moves under the role (ADR-0019), so
+ * the role's acceptance is refused as stale.
+ */
+export function claimsTakenOver<T extends LearnContext>(ctx: T): T {
+  const policy = loadConfig({ ...ctx.env, AK_LEARN_JUDGE_POLICY: "enforce", AK_LEARN_JUDGE_COALESCE: "1" });
+  const work = workRuntime(
+    { ...ctx.config, judgePolicy: policy.judgePolicy },
+    judgeFnSend((prompt, context) => ctx.judge(prompt, context)),
+  );
+  const other = { id: "newer-owner", pid: process.pid, pidStart: null, host: hostname() };
+  const later = Date.now() + 365 * 86_400_000;
+  return {
+    ...ctx,
+    work: {
+      ...work,
+      begin(prompt, context, meta) {
+        const judgment = work.begin(prompt, context, meta);
+        const store = work.store();
+        const request = store?.request(judgment.execution.logical_request_id);
+        if (store === null || request === null || request === undefined)
+          throw new Error("claim takeover needs the work store");
+        store.claim(request.fingerprint, request.logical_request_id, other, later + 3_600_000, later);
+        return judgment;
+      },
+    },
+  };
+}
+
+/** Every file under each ledger, byte for byte, and each ledger's HEAD: what a stale result must leave alone. */
+export function ledgerBytes(...ledgers: Ledger[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const ledger of ledgers) {
+    out.set(`${ledger.dir}#HEAD`, ledger.head() ?? "");
+    for (const entry of readdirSync(ledger.dir, { recursive: true, withFileTypes: true })) {
+      const path = join(entry.parentPath, entry.name);
+      if (!entry.isFile() || path.startsWith(join(ledger.dir, ".git"))) continue;
+      out.set(path, readFileSync(path).toString("base64"));
+    }
+  }
+  return out;
 }
 
 /**

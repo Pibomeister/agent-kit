@@ -29,7 +29,7 @@ import type { Ledger } from "../core/ledger.ts";
 import type { PageMeta } from "../core/pages.ts";
 import { patchBody, renderPage } from "../core/pages.ts";
 import { type Candidate, type Comparable, contentKey, similarLine, similarTo } from "../core/similar.ts";
-import { hasLists } from "../core/reply-schema.ts";
+import { hasLists, listedEntries } from "../core/reply-schema.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { appendJsonl, nowIso, nowMs, readJsonl, todayLocal, tokens, writeGated } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
@@ -677,6 +677,9 @@ export function consolidate(
     nightlyFailed(ledger, runId, trigger, "reply has no lessons or review_events list");
     return "nightly: rejected: reply has no lessons or review_events list";
   }
+  const decision = listedEntries(reply, ["lessons", "review_events"]) > 0 ? "change" : "noop";
+  if (judgment.accept(decision) === null)
+    return "nightly: stale result: a newer claim owns this request, nothing applied";
   const shown = new Set(included.map((episode) => sid8(episode.sid).slice(1)));
   const obsSession = new Map([...obsSessionAll].filter(([, sid]) => shown.has(sid)));
   const valid = new Set([...obsSession.keys(), ...included.map((episode) => sid8(episode.sid))]);
@@ -754,12 +757,7 @@ export function consolidate(
   );
   for (const { id, candidates } of summary.similar)
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
-  const changed = summary.created.length + summary.superseded.length + summary.repeated.length > 0;
-  const message = `nightly ${runId}: +${summary.created.length} lessons`;
-  const receipt =
-    judgment.accept(changed ? "change" : "noop") === null
-      ? ledger.commitReceipt(message)
-      : judgment.apply(ledger, message);
+  const receipt = judgment.apply(ledger, `nightly ${runId}: +${summary.created.length} lessons`);
   if (receipt.kind === "failed") {
     logLine(ledger, `nightly ${runId}: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `nightly: commit failed at ${receipt.stage}`;

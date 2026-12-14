@@ -63,7 +63,8 @@ malformed value falls back to the default, so a typo can never switch enforcemen
     same host, and the pid is dead or now names another process.
   - On hosts without `/proc`, only the deadline frees a claim.
 - **Fences.** Every takeover increments the fence. A result from an older fence is recorded as stale
-  and applies nothing. A dispatched attempt whose owner died is recorded as ambiguous: the provider
+  and applies nothing. Roles accept before they write any ledger effect, so a refused acceptance
+  writes nothing and leaves the input pending. A dispatched attempt whose owner died is recorded as ambiguous: the provider
   may have run and charged.
 - **Coalescing.** With `AK_LEARN_JUDGE_COALESCE=1`, a follower returns `deferred/coalesced` at once
   and never waits while holding a ledger lock.

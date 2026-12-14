@@ -42,7 +42,16 @@ import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
 import type { ReviewEvent } from "../../src/learn/review/events.ts";
 import { ClaudeMemSource, type ObservationRow } from "../../src/learn/sources/claude-mem.ts";
 import { WorkerSessionSource } from "../../src/learn/sources/worker-sessions.ts";
-import { gitRepo, MemFixture, reflectorOrEmptyJudge, reflectorReply, scratch, testContext } from "./helpers.ts";
+import {
+  claimsTakenOver,
+  gitRepo,
+  ledgerBytes,
+  MemFixture,
+  reflectorOrEmptyJudge,
+  reflectorReply,
+  scratch,
+  testContext,
+} from "./helpers.ts";
 
 const REPLY = {
   lessons: [
@@ -511,6 +520,19 @@ function growingFixture() {
 }
 
 describe("nightly", () => {
+  test("a result whose claim was taken over writes and commits nothing in either ledger", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [confirmedReply(o1, o2)]);
+    const before = ledgerBytes(ledger, review);
+    try {
+      expect(consolidate(claimsTakenOver(ctx), source, ledger, root, review)).toBe(
+        "nightly: stale result: a newer claim owns this request, nothing applied",
+      );
+    } finally {
+      source.close();
+    }
+    expect(ledgerBytes(ledger, review)).toEqual(before);
+  });
+
   test.each(["observation", "session"])("forwarded %s evidence retains full originating session ids", (kind) => {
     const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [
       {
