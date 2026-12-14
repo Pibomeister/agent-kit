@@ -182,7 +182,9 @@ replace the parts they name.
   writes anything, so effects written before `apply` and left behind by a stopped process are
   rolled back by the next `reconcile` of that ledger. The memory tick reconciles before its
   episodes commit, and the locked memory commands (`mute`, `unmute`, `triage`, `rollback`) before
-  their own commits.
+  their own commits. So does every other commit under a ledger's lock: the review commands, the
+  nightly's review delivery and the weekly evidence compaction on the review ledger, the skills
+  ledger's `uses`, `promote` and `reject`, and the doctor's run, decision and rewrite records.
 - **Rollback over a moved HEAD.** A rollback restores the acceptance snapshot except for paths a
   commit since acceptance changed, which keep that commit's content (`Ledger.rollbackTarget`). A
   refused apply over a moved HEAD therefore takes its effects back without reverting the other

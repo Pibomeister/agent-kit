@@ -13,7 +13,7 @@ and the test that holds it.
 | `AK_LEARN_JUDGE_FALLBACKS` | JSON array of command strings, tried in order on quota or service failure | no | `core/config.ts` |
 | `AK_LEARN_JUDGE_BINDING` | JSON object (primary) or array (primary, then fallbacks): `binding_id`, `account_scope`, `route` (`subscription`/`metered`), `config_revision`, `capability_version`; nonsecret strings ≤ 200 chars | no; without it every route is `unknown` | `core/binding.ts` |
 | Exit status 75 (`EX_TEMPFAIL`) | the wrapper declares the binding temporarily unavailable (a cap or a lease) | no | `core/policy.ts` |
-| `retry after N s`, `retry-after: N`, `reset at <ISO>`, `daily cap` on stderr or in the envelope | a trustworthy reset time; honoured up to the cause's cap | no | `core/policy.ts` |
+| `retry after N` with an optional unit (seconds by default; `s`, `min` or `h` and their spellings), `retry-after: N`, `reset at <ISO>`, `daily cap` on stderr or in the envelope | a trustworthy reset time; honoured up to the cause's cap | no | `core/policy.ts` |
 | `AK_LEARN_TASK_ID` | the runner's task id; makes the task the holdout unit | no | `memory/holdout.ts` |
 | `<runtimeDir>/task-outcomes.jsonl` | `{v:1, task_id, status, completed_at?, review_rounds?, rework?, human_interventions?}` | no; without it efficacy cannot be measured | `cohort.ts` |
 

@@ -65,7 +65,7 @@ paths that are not covered.
 | Holds | Typed holds by cause and scope, honouring reset times, never extended by suppression |
 | Claims | Fenced claims with dead-owner takeover; coalescing without waiting |
 | Reuse | Opt-in, allowlist and independence first, keyed by fingerprint, gate version, rollback generation, the ledger HEAD and working tree it was accepted at, and the binding revision |
-| Application | Commit receipts. Rollback of failed or refused effects, over a moved HEAD too, keeping later commits. Effects written between acceptance and apply rolled back by the next reconcile of the ledger. Fenced apply, live claims refusing fence-less work, no trailer shortcut past a refusal. Trailer reconcile fulfilling the request the application served. Sibling trailers. Rollback retiring unapplied work. Reconcile before the memory tick's episodes commit and the locked memory commands |
+| Application | Commit receipts. Rollback of failed or refused effects, over a moved HEAD too, keeping later commits. Effects written between acceptance and apply rolled back by the next reconcile of the ledger. Fenced apply, live claims refusing fence-less work, no trailer shortcut past a refusal. Trailer reconcile fulfilling the request the application served. Sibling trailers. Rollback retiring unapplied work. Reconcile before every commit under a ledger's lock (ADR-0019, "Prepared from acceptance") |
 | Policy transitions | Legacy and shadow defer under a live enforce claim; shadow predicts reuse and coalescing |
 | Telemetry | Accounting and a replay that self-checks |
 | Delivery | Delivery receipt and cut marker. Nightly review events sent only from a landed memory commit, and kept queued when the review commit fails |
@@ -153,11 +153,12 @@ still isolates its guard: acceptance now supersedes a revoked request by itself.
 **What remains, stated rather than closed.**
 
 - Round 2 has not been reviewed by anyone independent of the fix.
-- Reconcile runs before the memory tick, every migrated role and the locked memory commands. Other
-  ledger commits do not reconcile first: review ingest, propose, promote, retire and rollback; the
-  nightly's review delivery and the weekly evidence compaction; the skills ledger's uses, promote and
-  reject; the doctor ledger. Effects a stopped run left in one of those ledgers can ride in such a
-  commit until that ledger's next reconcile (review maintain, skills discover).
+- Reconcile now runs before every commit under a ledger's lock (ADR-0019, "Prepared from
+  acceptance"). The placements beyond the memory tick, the migrated roles and the locked memory
+  commands came from the gate's review fixes after this receipt (`659bb9c7`, `81e952fa`) and have no
+  mutation controls. Tests cover the nightly's review delivery, the review verbs, skills `reject`
+  and the doctor's decision; the weekly compaction, skills `uses` and `promote`, and the doctor's
+  run and rewrite records are covered by code reading only.
 - A rollback covers the ledger's staged paths. Writes outside the ledger, such as knowledgebase
   proposals and runtime files, are not rolled back, so a nightly that stops after proposing may
   propose again when re-judged.
