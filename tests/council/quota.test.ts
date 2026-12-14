@@ -78,8 +78,16 @@ describe("runnerHasSpareQuota", () => {
     expect(runnerHasSpareQuota(report([{ ...mixed, credits: { unlimited: true } }]), "runner-a")).toBe(false);
   });
 
-  test("a row that is not set up does not count, and unlimited credits do", () => {
-    expect(runnerHasSpareQuota(report([fresh("runner-a", 40, { notSetUp: true })]), "runner-a")).toBe(false);
+  test("one unconfigured account blocks its runner regardless of row order", () => {
+    const inactive = fresh("runner-a", 40, { notSetUp: true });
+    const active = fresh("runner-a", 40);
+    expect(runnerHasSpareQuota(report([inactive]), "runner-a")).toBe(false);
+    expect(runnerHasSpareQuota(report([active, inactive]), "runner-a")).toBe(false);
+    expect(runnerHasSpareQuota(report([inactive, active]), "runner-a")).toBe(false);
+    expect(runnerHasSpareQuota(report([active, { ...inactive, provider: "runner-b" }]), "runner-a")).toBe(true);
+  });
+
+  test("unlimited credits count as spare quota", () => {
     expect(
       runnerHasSpareQuota(
         report([{ provider: "runner-a", state: { status: "fresh" }, windows: [], credits: { unlimited: true } }]),
@@ -194,6 +202,21 @@ describe("selectCouncilSeats", () => {
 });
 
 describe("readQuotaAxi", () => {
+  for (const command of ["exec sleep 10", "sleep 10 & exit 0"]) {
+    test(`bounds quota collection when the process or its pipes hang (${command})`, async () => {
+      const dir = processScratch("ak-council-quota-");
+      writeFileSync(join(dir, "quota-axi"), `#!/bin/sh\necho '{"providers":[]}'\n${command}\n`, { mode: 0o700 });
+      const env = { PATH: `${dir}:${process.env.PATH}` };
+      await expect(readQuotaAxi(env, undefined, 500)).rejects.toThrow("quota-axi timed out after 500ms");
+    });
+  }
+
+  test("returns the live report when the command closes both pipes and exits", async () => {
+    const dir = processScratch("ak-council-quota-");
+    writeFileSync(join(dir, "quota-axi"), `#!/bin/sh\necho '{"providers":[]}'\n`, { mode: 0o700 });
+    expect(await readQuotaAxi({ PATH: dir })).toEqual({ providers: [] });
+  });
+
   test("reads a quota file without spawning quota-axi", async () => {
     const dir = processScratch("ak-council-quota-");
     const file = join(dir, "quota.json");

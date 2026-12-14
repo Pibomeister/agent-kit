@@ -2,7 +2,8 @@
  * Quota preflight for `ak council run`. Before any seat is launched, the
  * command reads quota-axi and finds the first complete assignment in roster
  * order. Each family can serve only one seat, including substitutes.
- * Family and runner are opaque strings from the roster.
+ * Family and runner are opaque strings from the roster. The quota command
+ * has 30 seconds to exit and close both output streams.
  *
  * Spare quota is fail-closed. A runner has it only when every quota-axi row
  * for that runner is fresh, not exhausted, and shows allowance left. One
@@ -16,6 +17,7 @@ import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import type { CouncilLauncher, CouncilSeat } from "./config.ts";
+import { collectDetached, watchCouncilSignals } from "./seat.ts";
 
 export const QUOTA_ARGV = ["quota-axi", "--json", "--no-credential-refresh"] as const;
 
@@ -25,7 +27,7 @@ export interface QuotaChild {
   stderr: string;
 }
 
-export type QuotaSpawn = (argv: readonly string[], env: NodeJS.ProcessEnv) => Promise<QuotaChild>;
+export type QuotaSpawn = (argv: readonly string[], env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<QuotaChild>;
 
 /** The fields this preflight reads from one quota-axi provider row. */
 export interface QuotaProvider {
@@ -115,7 +117,7 @@ export function parseQuotaReport(text: string): QuotaReport {
 }
 
 function hasAllowance(row: QuotaProvider): boolean {
-  if (row.state?.status !== "fresh") return false;
+  if (row.notSetUp === true || row.state?.status !== "fresh") return false;
   const effective = row.quotaSemantics?.effectiveAvailability ?? [];
   if (effective.some((item) => item.runway?.status === "exhausted_now")) return false;
   const unlimited = row.credits?.unlimited === true;
@@ -129,7 +131,7 @@ function hasAllowance(row: QuotaProvider): boolean {
 
 /** True when every reported row for `runner` is fresh and still has allowance. */
 export function runnerHasSpareQuota(report: QuotaReport, runner: string): boolean {
-  const rows = report.providers.filter((row) => row.provider === runner && row.notSetUp !== true);
+  const rows = report.providers.filter((row) => row.provider === runner);
   return rows.length > 0 && rows.every(hasAllowance);
 }
 
@@ -187,14 +189,16 @@ export function selectCouncilSeats(
   return { ok: true, seats: [selected(0), selected(1), selected(2)] };
 }
 
-async function spawnQuotaAxi(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<QuotaChild> {
-  const child = Bun.spawn([...argv], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { exitCode, stdout, stderr };
+async function spawnQuotaAxi(argv: readonly string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<QuotaChild> {
+  const live = new Set<number>();
+  const unwatch = watchCouncilSignals(live);
+  try {
+    const child = Bun.spawn([...argv], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
+    const { exitCode, stdout, stderr } = await collectDetached(child, live, timeoutMs, "quota-axi");
+    return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
+  } finally {
+    unwatch();
+  }
 }
 
 /**
@@ -204,10 +208,11 @@ async function spawnQuotaAxi(argv: readonly string[], env: NodeJS.ProcessEnv): P
 export async function readQuotaAxi(
   env: NodeJS.ProcessEnv = process.env,
   spawn: QuotaSpawn = spawnQuotaAxi,
+  timeoutMs = 30_000,
 ): Promise<QuotaReport> {
   const file = env.AK_COUNCIL_QUOTA_FILE;
   if (file !== undefined && file.length > 0) return parseQuotaReport(readFileSync(file, "utf8"));
-  const child = await spawn(QUOTA_ARGV, env);
+  const child = await spawn(QUOTA_ARGV, env, timeoutMs);
   if (child.exitCode !== 0) throw new Error(`quota-axi exited ${child.exitCode}: ${child.stderr.trim().slice(0, 300)}`);
   return parseQuotaReport(child.stdout);
 }

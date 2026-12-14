@@ -30,10 +30,10 @@ import { readQuotaAxi, selectCouncilSeats, type QuotaReport } from "./quota.ts";
 import { councilOutcome, type CouncilResult } from "./rule.ts";
 import {
   collectDetached,
-  killGroup,
   launchSeat,
   UNSPECIFIED,
   UNVERIFIED,
+  watchCouncilSignals,
   type Attempt,
   type SeatResult,
   type Spawn,
@@ -213,17 +213,8 @@ async function run(
   if (refusals.length === 0) {
     const scratch = mkdtempSync(join(tmpdir(), "ak-council-"));
     const live = new Set<number>();
-    const stopOn = (code: number) => () => {
-      for (const pid of live) killGroup(pid);
-      rmSync(scratch, { recursive: true, force: true });
-      process.exit(code);
-    };
-    const stops = [
-      ["SIGHUP", stopOn(129)],
-      ["SIGINT", stopOn(130)],
-      ["SIGTERM", stopOn(143)],
-    ] as const;
-    for (const [signal, stop] of stops) process.once(signal, stop);
+    const cleanup = () => rmSync(scratch, { recursive: true, force: true });
+    const unwatch = watchCouncilSignals(live, cleanup);
     try {
       const spawn = spawner(scratch, live);
       const seatedPair = [seatedA, seatedB];
@@ -241,8 +232,8 @@ async function run(
       }
       decided = councilOutcome(card.approve, choices, veto);
     } finally {
-      for (const [signal, stop] of stops) process.off(signal, stop);
-      rmSync(scratch, { recursive: true, force: true });
+      unwatch();
+      cleanup();
     }
   }
   const disclosed =
