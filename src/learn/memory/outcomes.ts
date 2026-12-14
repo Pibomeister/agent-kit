@@ -7,9 +7,10 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { OUTCOMES_FILE } from "../core/ledger.ts";
 import type { Arm, ArmAssignment } from "./holdout.ts";
 
-export const OUTCOMES_FILE = "raw/outcomes.jsonl";
+export { OUTCOMES_FILE };
 
 interface OutcomeRow {
   /** The salted session key (`sessionKey`); null without a salt. */

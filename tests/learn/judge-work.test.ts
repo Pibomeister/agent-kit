@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import Ajv from "ajv";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { bindingDescriptor } from "../../src/learn/core/binding.ts";
@@ -20,7 +20,8 @@ import {
   type RuntimeDeps,
 } from "../../src/learn/core/executor.ts";
 import type { AttemptRecord, JudgeCallContext, SendFn, SentJudge } from "../../src/learn/core/judge.ts";
-import { Ledger } from "../../src/learn/core/ledger.ts";
+import { EVENTS_FILE, Ledger } from "../../src/learn/core/ledger.ts";
+import { SECRET_REDACTIONS_FILE } from "../../src/learn/core/store.ts";
 import { WorkStore, type Owner } from "../../src/learn/core/work-store.ts";
 import { type FailureCause, type JsonObject, type WorkEvent, workFingerprint } from "../../src/learn/core/work.ts";
 import { scratch } from "./helpers.ts";
@@ -844,6 +845,27 @@ describe("fencing after acceptance (review item 38)", () => {
     expect(judgment.apply(book, "revoked")).toMatchObject({ kind: "failed", stage: "fence" });
     expect(book.head()).toBe(head);
     expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
+  });
+
+  test("a rollback keeps a raw event an unlocked hook appended after acceptance", () => {
+    const cfg = config();
+    const runtime = workRuntime(cfg, scripted(cfg, [{ memory: "old" }]).send, undefined, deps(clock()));
+    const book = new Ledger(join(scratch("ak-work-ledger-"), "ledger")).ensure({
+      "memory.md": "start\n",
+      [EVENTS_FILE]: "",
+    });
+    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    expect(judgment.accept("change")).not.toBeNull();
+    runtime.revoke(book.dir);
+    writeFileSync(book.path("memory.md"), "revoked\n");
+    appendFileSync(book.path(EVENTS_FILE), '{"id":"e"}\n');
+    appendFileSync(book.path(SECRET_REDACTIONS_FILE), '{"file":"memory.md"}\n');
+    const receipt = judgment.apply(book, "revoked");
+    expect(receipt).toMatchObject({ kind: "failed", stage: "fence" });
+    expect(receipt.kind === "failed" ? receipt.reason : "").toEndWith("effects rolled back");
+    expect(readFileSync(book.path("memory.md"), "utf8")).toBe("start\n");
+    expect(readFileSync(book.path(EVENTS_FILE), "utf8")).toBe('{"id":"e"}\n');
+    expect(readFileSync(book.path(SECRET_REDACTIONS_FILE), "utf8")).toBe('{"file":"memory.md"}\n');
   });
 
   test("control: the same judgment without the revoke commits", () => {

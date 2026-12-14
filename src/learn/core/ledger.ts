@@ -14,10 +14,23 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, stat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, type RunResult } from "./proc.ts";
+import { SECRET_REDACTIONS_FILE } from "./store.ts";
 import type { CommitReceipt } from "./work.ts";
 
 /** The ledger's raw SQLite store (`memory/raw-store.ts`). `commit` never stages it or its journal. */
 export const RAW_STORE_FILE = "raw/learn.sqlite";
+
+/** The review ledger's raw event log, appended by the prompt hook without the ledger lock. */
+export const EVENTS_FILE = "raw/review-events.jsonl";
+
+/** The memory ledger's per-session exposure rows, appended by the session-start hook without the lock. */
+export const OUTCOMES_FILE = "raw/outcomes.jsonl";
+
+/**
+ * Raw records appended without the ledger lock, by hooks and the secret gate. `restore` never
+ * rewinds them: a row appended while a judge call held the lock must survive its rollback.
+ */
+const UNLOCKED_APPENDS = [EVENTS_FILE, SECRET_REDACTIONS_FILE, OUTCOMES_FILE] as const;
 
 /** The commit trailer that names the application a ledger commit carries. */
 const APPLY_TRAILER = "Ak-Apply-Id";
@@ -84,14 +97,15 @@ export class Ledger {
 
   /**
    * Put every staged path of the working tree back to `tree` (a `snapshot`): a path added since is
-   * removed, a changed or removed one is written back. The index, HEAD and ignored files are left
-   * alone. True only when a fresh snapshot then equals `tree`.
+   * removed, a changed or removed one is written back. The index, HEAD, ignored files and the
+   * `UNLOCKED_APPENDS` are left alone. True only when every other path then matches `tree`.
    */
   restore(tree: string): boolean {
     const current = this.snapshot();
     if (current === null) return false;
     if (current === tree) return true;
-    const diff = this.git(["diff", "--name-status", "--no-renames", "-z", tree, current]);
+    const owned = ["--", ".", ...UNLOCKED_APPENDS.map((path) => `:(exclude)${path}`)];
+    const diff = this.git(["diff", "--name-status", "--no-renames", "-z", tree, current, ...owned]);
     if (diff.code !== 0) return false;
     const fields = diff.stdout.split("\0").filter((field) => field !== "");
     const back: string[] = [];
@@ -108,7 +122,8 @@ export class Ledger {
     } finally {
       rmSync(index, { force: true });
     }
-    return this.snapshot() === tree;
+    const after = this.snapshot();
+    return after !== null && this.git(["diff", "--quiet", tree, after, ...owned]).code === 0;
   }
 
   get initialized(): boolean {
