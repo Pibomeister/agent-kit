@@ -72,11 +72,11 @@ const isExposure = new Ajv({ strict: false }).compile<Exposure>({
 interface Lines {
   rows: unknown[];
   /** Lines that are not JSON. */
-  invalid: number;
+  malformed: number;
 }
 
 function jsonLines(path: string): Lines {
-  const lines: Lines = { rows: [], invalid: 0 };
+  const lines: Lines = { rows: [], malformed: 0 };
   if (!existsSync(path)) return lines;
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (line.trim() === "") continue;
@@ -84,7 +84,7 @@ function jsonLines(path: string): Lines {
       const row: unknown = JSON.parse(line);
       lines.rows.push(row);
     } catch {
-      lines.invalid += 1;
+      lines.malformed += 1;
     }
   }
   return lines;
@@ -134,7 +134,7 @@ interface CohortReport {
   outside_cohort: Record<string, number>;
   /** Exposure rows naming a unit with no assignment row: a lost or edited assignments file. */
   unassigned_exposures: number;
-  task_outcome_rows: { valid: number; invalid: number; unmatched: number };
+  task_outcome_rows: { valid: number; malformed: number; unmatched: number };
 }
 
 function emptyArm(): ArmCohort {
@@ -167,15 +167,15 @@ function exposuresOf(config: LearnConfig): Exposure[] {
 interface TaskOutcomes {
   byUnit: Map<string, TaskOutcome>;
   valid: number;
-  invalid: number;
+  malformed: number;
 }
 
 /** Latest outcome row per salted task unit, in file order; rows that fail the contract are counted. */
 function taskOutcomes(config: LearnConfig): TaskOutcomes {
-  const { rows, invalid } = jsonLines(join(config.runtimeDir, TASK_OUTCOMES_FILE));
+  const { rows, malformed } = jsonLines(join(config.runtimeDir, TASK_OUTCOMES_FILE));
   const byUnit = new Map<string, TaskOutcome>();
   let valid = 0;
-  let bad = invalid;
+  let bad = malformed;
   for (const row of rows) {
     if (!isTaskOutcome(row)) {
       bad += 1;
@@ -186,7 +186,7 @@ function taskOutcomes(config: LearnConfig): TaskOutcomes {
     valid += 1;
     byUnit.set(unit, row);
   }
-  return { byUnit, valid, invalid: bad };
+  return { byUnit, valid, malformed: bad };
 }
 
 function joinArm(
@@ -235,10 +235,13 @@ export function cohortReport(config: LearnConfig, env: NodeJS.ProcessEnv): Cohor
   let unassigned = 0;
   for (const row of exposuresOf(config)) {
     if (row.unit === null || row.unit === undefined || row.experiment !== experiment) {
+      // A row written before units existed names no experiment; one from another version is not this one's.
       const basis =
-        row.experiment === experiment || row.experiment === undefined
-          ? (row.sid_basis ?? "unknown")
-          : "other-experiment";
+        row.experiment === undefined
+          ? "unversioned"
+          : row.experiment === experiment
+            ? (row.sid_basis ?? "unknown")
+            : "other-experiment";
       outside[basis] = (outside[basis] ?? 0) + 1;
       continue;
     }
@@ -265,7 +268,7 @@ export function cohortReport(config: LearnConfig, env: NodeJS.ProcessEnv): Cohor
     },
     outside_cohort: outside,
     unassigned_exposures: unassigned,
-    task_outcome_rows: { valid: outcomes.valid, invalid: outcomes.invalid, unmatched },
+    task_outcome_rows: { valid: outcomes.valid, malformed: outcomes.malformed, unmatched },
   };
 }
 
@@ -286,7 +289,7 @@ export function renderCohort(report: CohortReport): string[] {
   const outside = Object.entries(report.outside_cohort).map(([basis, count]) => `${basis} ${count}`);
   lines.push(
     `outside the cohort: ${outside.join(", ") || "none"}; exposures with no assignment: ${report.unassigned_exposures}`,
-    `task outcome rows: ${report.task_outcome_rows.valid} valid, ${report.task_outcome_rows.invalid} invalid, ${report.task_outcome_rows.unmatched} for no assigned unit`,
+    `task outcome rows: ${report.task_outcome_rows.valid} valid, ${report.task_outcome_rows.malformed} malformed, ${report.task_outcome_rows.unmatched} for no assigned unit`,
   );
   return lines;
 }

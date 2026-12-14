@@ -24,6 +24,12 @@ session.
   - a holdout of 0 (disabled).
 
   Their outcome rows carry `unit: null`, and the cohort report counts them under `outside_cohort`.
+- `AK_LEARN_HOLDOUT_PERCENT=0` is the kill switch, and the one exception to persistence. It
+  overrides every recorded arm, so every start is treated while it is set. Setting a non-zero share
+  again restores each unit's recorded arm.
+- The file grows by one line, about 200 bytes, per unit, and every session start reads it whole.
+  At 10,000 units that is about 2 MB per start. If that cost matters, rotate the file at a new
+  `AK_LEARN_HOLDOUT_VERSION`.
 - Both arms get their guardrails; only lessons are held out. The cohort report asserts this per
   exposure (`exposures_with_guardrails`).
 
@@ -35,7 +41,7 @@ A runner appends to `<runtimeDir>/task-outcomes.jsonl`, one row per task state c
 {"v":1,"task_id":"…","status":"completed|abandoned|pending","completed_at":"…","review_rounds":0,"rework":false,"human_interventions":0}
 ```
 
-The latest valid row per task wins. Rows that fail the contract are counted as invalid. Rows for a
+The latest valid row per task wins. Rows that fail the contract are counted as malformed. Rows for a
 task that was never assigned are counted as unmatched. The `ak learn` runtime never writes this
 file.
 
@@ -46,6 +52,7 @@ file.
 | `censored` | a task unit whose latest row is `pending` | M24 killed |
 | `missing` | a task unit with no outcome row | cohort test |
 | `no_outcome_source` | a session unit: nothing names its task | cohort test |
+| `outside_cohort` | starts outside the cohort, by basis; `unversioned` for rows written before units existed (#330), `other-experiment` for another `AK_LEARN_HOLDOUT_VERSION` | cohort test |
 | `unassigned_exposures` | an exposure whose unit has no assignment row, i.e. a lost or edited assignments file | M25 killed |
 | `percents` | every control share units were assigned under; more than one means the share changed mid-experiment | cohort verb test |
 
@@ -59,7 +66,7 @@ file.
 | Assignment | salted hash, persistent per unit; share set by `AK_LEARN_HOLDOUT_PERCENT` |
 | Primary outcomes | completion vs abandonment; review rounds; rework; human interventions (runner-reported) |
 | Exposure measures | starts per unit; lessons shown; delivery receipt (`03-policy-and-operations.md` §5) |
-| Exclusions | fallback, unsalted and disabled starts; units with invalid outcome rows |
+| Exclusions | fallback, unsalted and disabled starts; units whose only outcome rows are malformed (they count as missing) |
 | Analysis | per-arm counts and means from `ak learn stats cohort --json`; censored units are reported, not dropped or counted as failures |
 
 **Status: efficacy unmeasured.** No runner writes `task-outcomes.jsonl` yet (Firstmate binds no

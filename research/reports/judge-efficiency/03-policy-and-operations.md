@@ -17,7 +17,7 @@ malformed value falls back to the default, so a typo can never switch enforcemen
 | `AK_LEARN_JUDGE_BINDING` | none | JSON object or array | The runner's nonsecret binding declarations (`09-runner-contract.md`) | `core/binding.ts` |
 | `AK_LEARN_PENDING_ALERT_HOURS` | 24 | integer ≥ 0 | Health alert for pending judge work; 0 turns the alert off | `memory/health.ts` |
 | `AK_LEARN_CODEX_CHARS` | 9000 | integer ≥ 0 | Codex session-start block budget; 0 uncapped | `memory/capped-block.ts` |
-| `AK_LEARN_HOLDOUT_PERCENT` | 20 | 0–100 | Control share for **new** units | `memory/holdout.ts` |
+| `AK_LEARN_HOLDOUT_PERCENT` | 20 | 0–100 | Control share for **new** units; 0 treats every start, overriding recorded arms | `memory/holdout.ts` |
 | `AK_LEARN_HOLDOUT_VERSION` | 1 | `[A-Za-z0-9._-]{1,32}` | Names the experiment; a new value assigns afresh | `memory/holdout.ts` |
 | `AK_LEARN_TASK_ID` | none | runner task id | Makes the task the holdout unit | `memory/holdout.ts` |
 

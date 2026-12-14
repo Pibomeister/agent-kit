@@ -33,8 +33,14 @@ function seeded(env: Record<string, string> = HOLDOUT): Seeded {
   return { ctx, ledger: ledger.dir };
 }
 
-async function start(ctx: TestContext, sessionId: string, task?: string): Promise<void> {
-  const env = task === undefined ? ctx.env : { ...ctx.env, AK_LEARN_TASK_ID: task };
+async function start(
+  ctx: TestContext,
+  sessionId: string,
+  task?: string,
+  extra: Record<string, string> = {},
+): Promise<void> {
+  const env: NodeJS.ProcessEnv = { ...ctx.env, ...extra };
+  if (task !== undefined) env.AK_LEARN_TASK_ID = task;
   const code = await runLearn(["hook", "session-start"], {
     cwd: ctx.cwd,
     io: { out: () => undefined, err: (line) => ctx.err.push(line) },
@@ -98,6 +104,19 @@ describe("persistent holdout assignment (AK-EFF-07)", () => {
     expect(ids.map((id) => assignUnit(ctx.config, everyone, id, "f", undefined).arm)).not.toEqual(before);
   });
 
+  test("a holdout of 0 is the kill switch: it treats a recorded control unit, and a share restores the arm", () => {
+    const { ctx } = seeded();
+    const everyone = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "100" };
+    expect(assignUnit(ctx.config, everyone, "killed", "f", undefined).arm).toBe("control");
+    expect(assignUnit(ctx.config, { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "0" }, "killed", "f", undefined).arm).toBe(
+      "treated",
+    );
+    expect(assignUnit(ctx.config, { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "1" }, "killed", "f", undefined).arm).toBe(
+      "control",
+    );
+    expect(readAssignments(ctx.config)).toHaveLength(1);
+  });
+
   test("a runner task is the unit: its sessions share one arm and one assignment row", () => {
     const { ctx } = seeded();
     const arms = ["s-1", "s-2", "s-3"].map((id) => assignUnit(ctx.config, ctx.env, id, "f", "task-42"));
@@ -153,7 +172,7 @@ describe("ak learn stats cohort", () => {
     expect(report.arms.control.exposures + report.arms.treated.exposures).toBe(5);
     expect(report.arms.control.session_units + report.arms.treated.session_units).toBe(1);
     expect(report.arms.control.no_outcome_source + report.arms.treated.no_outcome_source).toBe(1);
-    expect(report.task_outcome_rows).toEqual({ valid: 4, invalid: 2, unmatched: 1 });
+    expect(report.task_outcome_rows).toEqual({ valid: 4, malformed: 2, unmatched: 1 });
     // The control arm still gets its guardrails; only the lessons are held out.
     expect(report.arms.control.exposures_with_guardrails).toBe(report.arms.control.exposures);
     expect(report.arms.control.exposures_with_lessons).toBe(0);
@@ -163,6 +182,19 @@ describe("ak learn stats cohort", () => {
     expect(rows.every((row) => row.experiment === "holdout@1" && row.unit !== null)).toBe(true);
     // The raw task id never reaches a file the report reads back.
     expect(readFileSync(join(ledger, OUTCOMES_FILE), "utf8")).not.toContain(control);
+  });
+
+  test("rows from before units existed, and from another experiment, are counted apart", async () => {
+    const { ctx, ledger } = seeded();
+    await start(ctx, "g-1");
+    await start(ctx, "g-2", undefined, { AK_LEARN_HOLDOUT_VERSION: "2" });
+    appendFileSync(join(ledger, OUTCOMES_FILE), `${JSON.stringify({ sid: "x", sid_basis: "host", arm: "treated" })}\n`);
+    await start(ctx, "g-3", undefined, { AK_LEARN_HOLDOUT_PERCENT: "0" });
+    expect(cohortReport(ctx.config, ctx.env).outside_cohort).toEqual({
+      "other-experiment": 1,
+      unversioned: 1,
+      disabled: 1,
+    });
   });
 
   test("an exposure whose assignment was lost is counted, not silently dropped", async () => {
