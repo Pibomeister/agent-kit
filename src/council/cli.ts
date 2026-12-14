@@ -11,6 +11,10 @@
  *
  * The record grants no authority. It is evidence an owner or a runner may
  * read; it approves no checkpoint, ticket, merge or deploy.
+ *
+ * Before any launcher starts, the command reads quota-axi and seats three
+ * distinct roster families that have spare quota. Fewer than three refuses
+ * the run and names the missing seats.
  */
 
 import { createHash } from "node:crypto";
@@ -22,6 +26,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import { DEFAULT_TIMEOUT_MS, readCouncilConfig, rosterProblems, type CouncilSeat } from "./config.ts";
 import { checkOutbound, describeRefusals, type OutboundItem } from "./outbound.ts";
+import { readQuotaAxi, selectCouncilSeats, type QuotaReport } from "./quota.ts";
 import { councilOutcome, type CouncilResult } from "./rule.ts";
 import {
   collectDetached,
@@ -157,16 +162,40 @@ function parseArgs(argv: readonly string[]): Parsed {
   return { ok: true, args: { card, config, context, out } };
 }
 
-async function run(args: RunArgs, io: Io): Promise<number> {
+async function run(
+  args: RunArgs,
+  io: Io,
+  readQuota: (env: NodeJS.ProcessEnv) => Promise<QuotaReport>,
+): Promise<number> {
   const config = readCouncilConfig(args.config);
   const pair = config.pair;
   if (pair === undefined) throw new Error("a standalone council needs a pair in its council configuration");
   const problems = rosterProblems([...pair, config.veto]);
   if (problems.length > 0) throw new Error(`invalid council configuration: ${problems.join("; ")}`);
+  const [primaryA, primaryB] = pair;
+  if (primaryA === undefined || primaryB === undefined)
+    throw new Error("a standalone council needs a pair in its council configuration");
   const cardValue: unknown = JSON.parse(readFileSync(args.card, "utf8"));
   if (!isCouncilCard(cardValue)) throw new Error(`invalid card: ${JSON.stringify(isCouncilCard.errors)}`);
   const card = cardValue;
   if (!card.options.includes(card.approve)) throw new Error("the card's approving option is not one of its options");
+  const offered: [CouncilSeat, CouncilSeat, CouncilSeat] = [primaryA, primaryB, config.veto];
+  let seated: [CouncilSeat, CouncilSeat, CouncilSeat];
+  try {
+    const quota = await readQuota(process.env);
+    const selected = selectCouncilSeats(offered, quota);
+    if (!selected.ok) {
+      const names = selected.missing.map((item) => `${item.seat} (${item.reason})`).join(", ");
+      throw new Error(`fewer than 3 families have spare quota; missing seats: ${names}`);
+    }
+    seated = selected.seats;
+  } catch (cause) {
+    if (cause instanceof Error && cause.message.startsWith("fewer than 3 families have spare quota")) throw cause;
+    const names = offered.map((item) => item.seat).join(", ");
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`quota preflight failed: ${message}; missing seats: ${names}`, { cause });
+  }
+  const [seatedA, seatedB, seatedVeto] = seated;
 
   const context = args.context.map((path) => ({ path, name: basename(path), text: readFileSync(path, "utf8") }));
   const items: OutboundItem[] = [
@@ -197,15 +226,16 @@ async function run(args: RunArgs, io: Io): Promise<number> {
     for (const [signal, stop] of stops) process.once(signal, stop);
     try {
       const spawn = spawner(scratch, live);
+      const seatedPair = [seatedA, seatedB];
       const results = await Promise.all(
-        pair.map((seat) => launchSeat(seat, payload, card.options, spawn, card.approve)),
+        seatedPair.map((seat) => launchSeat(seat, payload, card.options, spawn, card.approve)),
       );
-      seats.push(...pair.map((seat, i) => seatEntry("primary", seat, results[i] ?? { ok: false, attempts: [] })));
+      seats.push(...seatedPair.map((seat, i) => seatEntry("primary", seat, results[i] ?? { ok: false, attempts: [] })));
       const choices = seats.map((entry) => entry.choice);
       let veto: string | null | undefined;
       if (choices.every((choice) => choice === card.approve)) {
-        const result = await launchSeat(config.veto, payload, card.options, spawn, card.approve);
-        const entry = seatEntry("veto", config.veto, result);
+        const result = await launchSeat(seatedVeto, payload, card.options, spawn, card.approve);
+        const entry = seatEntry("veto", seatedVeto, result);
         seats.push(entry);
         veto = entry.choice;
       }
@@ -251,7 +281,11 @@ async function run(args: RunArgs, io: Io): Promise<number> {
   return record.outcome === "approve" || record.outcome === "decline" ? 0 : 1;
 }
 
-export async function runCouncil(argv: readonly string[], io: Io): Promise<number> {
+export async function runCouncil(
+  argv: readonly string[],
+  io: Io,
+  deps: { readQuota?: (env: NodeJS.ProcessEnv) => Promise<QuotaReport> } = {},
+): Promise<number> {
   if (argv[0] !== "run") {
     io.err(USAGE);
     return 2;
@@ -263,7 +297,7 @@ export async function runCouncil(argv: readonly string[], io: Io): Promise<numbe
     return 2;
   }
   try {
-    return await run(parsed.args, io);
+    return await run(parsed.args, io, deps.readQuota ?? readQuotaAxi);
   } catch (cause) {
     io.err(`ak council: ${cause instanceof Error ? cause.message : String(cause)}`);
     return 2;

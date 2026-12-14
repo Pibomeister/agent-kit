@@ -3,6 +3,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runCouncil } from "../../src/council/cli.ts";
+import type { QuotaReport } from "../../src/council/quota.ts";
 import { parseJson, updated, type JsonValue } from "../helpers/json.ts";
 import { MIXED_ENDING_REJECT, MIXED_JSON_PLUS_VERDICT } from "../helpers/mixed-stdout.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
@@ -11,6 +12,8 @@ const transcriptLauncher = (actor: string, body: string) => ({
   actor,
   lineage: [actor],
   command: ["bun", "-e", `console.log(${JSON.stringify(body)})`],
+  family: `family-${actor}`,
+  runner: `runner-${actor}`,
 });
 
 const rejectTranscript = "This looks WORTHY at first glance.\nThe constructed failure still stands.\nVERDICT: REJECT";
@@ -50,6 +53,8 @@ function setup(vetoChoice = "yes", pairChoice = "yes") {
     actor,
     lineage: [actor],
     command: ["bun", "-e", answer(choice, log), actor],
+    family: `family-${actor}`,
+    runner: `runner-${actor}`,
   });
   const config = join(dir, "council.json");
   writeFileSync(
@@ -62,8 +67,14 @@ function setup(vetoChoice = "yes", pairChoice = "yes") {
       veto: {
         seat: "veto",
         chain: [
-          { actor: "v0", lineage: ["v0"], command: ["bun", "-e", "process.exit(4)"] },
-          launcher("v1", vetoChoice),
+          {
+            actor: "v0",
+            lineage: ["v0"],
+            command: ["bun", "-e", "process.exit(4)"],
+            family: "family-v",
+            runner: "runner-v",
+          },
+          { ...launcher("v1", vetoChoice), family: "family-v", runner: "runner-v" },
         ],
       },
     }),
@@ -76,10 +87,26 @@ function setup(vetoChoice = "yes", pairChoice = "yes") {
   return { dir, log, config, card, context, out: join(dir, "record.json") };
 }
 
-async function run(argv: string[]) {
+function spareReport(runners = ["runner-a", "runner-b", "runner-v"]): QuotaReport {
+  return {
+    providers: runners.map((provider) => ({
+      provider,
+      state: { status: "fresh" },
+      windows: [{ percentRemaining: 40 }],
+    })),
+  };
+}
+
+async function run(argv: string[], quota: QuotaReport | Error = spareReport()) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await runCouncil(argv, { out: (line) => out.push(line), err: (line) => err.push(line) });
+  const code = await runCouncil(
+    argv,
+    { out: (line) => out.push(line), err: (line) => err.push(line) },
+    {
+      readQuota: () => (quota instanceof Error ? Promise.reject(quota) : Promise.resolve(quota)),
+    },
+  );
   return { code, out, err };
 }
 
@@ -454,12 +481,17 @@ describe("ak council run", () => {
         {
           actor: "a",
           lineage: ["a"],
+          family: "family-a",
+          runner: "runner-a",
           command: ["sh", "-c", `node ${shQuote(hang)} ${shQuote(pidFile)} ${process.pid} & wait`],
         },
       ]);
       writeFileSync(s.config, JSON.stringify(hung), { mode: 0o600 });
+      const quotaFile = join(s.dir, "quota.json");
+      writeFileSync(quotaFile, JSON.stringify(spareReport()));
       const child = Bun.spawn(["bun", "src/cli.ts", "council", "run", "--card", s.card, "--council-config", s.config], {
         cwd: join(import.meta.dir, "..", ".."),
+        env: { ...process.env, AK_COUNCIL_QUOTA_FILE: quotaFile },
         stdout: "ignore",
         stderr: "ignore",
       });
@@ -490,6 +522,31 @@ describe("ak council run", () => {
     const result = await run(["run", "--card", s.card, "--council-config", s.config]);
     expect(result.code).toBe(2);
     expect(result.err.join("\n")).toContain("owner only");
+  });
+
+  test("fewer than 3 families with spare quota refuses before any seat starts and names the missing seat", async () => {
+    const s = setup();
+    const dry = spareReport();
+    dry.providers[1] = { provider: "runner-b", state: { status: "fresh" }, windows: [{ percentRemaining: 0 }] };
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out], dry);
+    expect(result.code).toBe(2);
+    expect(result.err.join("\n")).toContain("missing seats: primary-b (no spare quota)");
+    expect(existsSync(s.log)).toBe(false);
+    expect(existsSync(s.out)).toBe(false);
+  });
+
+  test("a quota read failure refuses before any seat starts and names every seat", async () => {
+    const s = setup();
+    const result = await run(
+      ["run", "--card", s.card, "--council-config", s.config, "--out", s.out],
+      new Error("quota-axi exited 1: down"),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err.join("\n")).toContain(
+      "quota preflight failed: quota-axi exited 1: down; missing seats: primary-a, primary-b, veto",
+    );
+    expect(existsSync(s.log)).toBe(false);
+    expect(existsSync(s.out)).toBe(false);
   });
 
   test("a roster whose veto shares a lineage with the pair is refused", async () => {

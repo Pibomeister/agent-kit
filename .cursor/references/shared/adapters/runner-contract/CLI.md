@@ -63,6 +63,9 @@ violations of [seat independence](CONTRACT.md#3-seat-independence) with
 Each launcher receives a frozen card on stdin and returns JSON with `choice` and
 `rationale`. The optional private council config (ADR-0015) names the blind veto seat as
 `{"veto":{"seat":"...","chain":[{"actor":"...","lineage":["..."],"command":["..."],"requested":"..."}]}}`.
+A launcher may also name opaque `family` and `runner` strings. `.cursor/bin/ak council run` requires both, reads
+quota-axi before it seats anyone, and refuses before launch when fewer than three distinct families have
+spare quota, naming the missing seats. `serve` does not read quota and does not require those strings.
 The outbound cap, launcher timeout and deny-list are fixed and no configuration changes them. Only its owner may read or write
 it. `serve` refuses a council config that names a `pair`, a chain that repeats an actor, or a veto
 lineage shared with either seat launcher. A veto launcher may add `model_served` to its answer.

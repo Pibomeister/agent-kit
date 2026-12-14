@@ -66,6 +66,12 @@ pair, asks the veto when the pair approves, and writes a record of each seat's c
 and served model labels, and the outcome. The record grants no authority. It approves no
 checkpoint, ticket, merge or deploy.
 
+Before any launcher starts, `ak council run` reads quota-axi. A launcher is seated only when its
+roster `family` is still unused and its roster `runner` has spare quota. The run needs three such
+families, two primary seats and the veto. Fewer than three refuses the run before launch and names
+the missing seats. Family and runner are opaque roster strings. The runner's veto dispatch does not
+read quota: the charter pair is not selected from this roster.
+
 ## Not built
 
 The v3 supplemental delegation, its signature verifier, its charter-hash binding, council merge,

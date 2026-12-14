@@ -8,6 +8,11 @@
  * failed to start or returned no valid answer. A valid answer is never
  * replaced. `requested` is the operator's own label for what the launcher
  * asks for; the council records it and never routes on it.
+ *
+ * `family` and `runner` are opaque roster strings. `ak council run` requires
+ * both before it seats anyone: `runner` is matched to a quota-axi row, and
+ * `family` must be distinct across the three seated launchers. The runner's
+ * veto dispatch does not read them.
  */
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -26,6 +31,10 @@ export interface CouncilLauncher {
   requested?: string;
   /** Names of caller environment variables `ak council run` passes to this launcher, beyond the base set. */
   env?: string[];
+  /** Opaque family id. `ak council run` seats three distinct families. */
+  family?: string;
+  /** Opaque runner id matched to a quota-axi provider row. */
+  runner?: string;
 }
 
 export interface CouncilSeat {
@@ -57,6 +66,8 @@ const launcher = {
     command: { type: "array", minItems: 1, items: nonEmpty },
     requested: nonEmpty,
     env: { type: "array", items: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$" } },
+    family: nonEmpty,
+    runner: nonEmpty,
   },
 };
 const seat = {

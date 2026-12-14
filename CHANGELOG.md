@@ -7,6 +7,10 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.159
+
+`ak council run` reads quota-axi before it seats anyone. It seats three distinct roster families that have spare quota, and it refuses before launch when fewer than three do, naming the missing seats.
+
 ## 0.1.158
 
 At the review round cap, `ak review decide` approves when no row blocks and every deferred
