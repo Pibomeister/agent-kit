@@ -558,40 +558,35 @@ describe("ak council run", () => {
     expect(existsSync(s.out)).toBe(false);
   });
 
-  test("both primaries start together when only the veto shares the first primary's backup", async () => {
+  test("primaries [A], [B,C] leave B for veto [A,B] and approve in A/C/B order", async () => {
     const s = setup();
-    const waitForSecond = `
-      const deadline = Date.now() + 3000;
-      while (!require("node:fs").existsSync(${JSON.stringify(s.log)})) {
-        if (Date.now() >= deadline) process.exit(1);
-        await Bun.sleep(10);
-      }
-    `;
-    const roster = updated(record(s.config), ["pair", 0, "chain"], () => [
-      {
-        actor: "a",
-        lineage: ["a"],
-        family: "family-a",
-        runner: "runner-a",
-        command: ["bun", "-e", waitForSecond + answer("yes", s.log), "a"],
-      },
-      {
-        actor: "backup",
-        lineage: ["backup"],
-        family: "family-v",
-        runner: "runner-v",
-        command: ["bun", "-e", answer("yes", s.log), "backup"],
-      },
-    ]);
+    const candidate = (actor: string, family: string, runner: string) => ({
+      actor,
+      lineage: [actor],
+      family,
+      runner,
+      command: ["bun", "-e", answer("yes", s.log), actor],
+    });
+    const roster = {
+      pair: [
+        { seat: "primary-a", chain: [candidate("first-a", "A", "runner-a")] },
+        { seat: "primary-b", chain: [candidate("second-b", "B", "runner-b"), candidate("second-c", "C", "runner-v")] },
+      ],
+      veto: { seat: "veto", chain: [candidate("veto-a", "A", "runner-a"), candidate("veto-b", "B", "runner-b")] },
+    };
     writeFileSync(s.config, JSON.stringify(roster));
     const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
     expect(result.code).toBe(0);
+    expect(record(s.out)).toMatchObject({
+      outcome: "approve",
+      seats: [{ actor: "first-a" }, { actor: "second-c" }, { actor: "veto-b" }],
+    });
     expect(
       readFileSync(s.log, "utf8")
         .trim()
         .split("\n")
         .map((line) => line.split(" ")[0]),
-    ).toEqual(["b", "a", "v1"]);
+    ).toEqual(["first-a", "second-c", "veto-b"]);
   });
 
   test("a shared primary family waits for the first answer and excludes that family from the second", async () => {

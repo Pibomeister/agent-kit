@@ -2,8 +2,8 @@
  * `ak council run`: ask the council one question outside a runner and write
  * down what each seat answered (ADR-0015).
  *
- * The primary seats answer the same blind payload. They start together
- * unless their eligible chains share a family. When they agree to
+ * The primary seats answer the same blind payload in sequence. The second
+ * seat leaves a distinct family for the veto. When both primaries
  * approve, the blind veto seat answers that same payload. All three must
  * approve before the record says `approve`; any other result is `decline`
  * when the pair agreed not to approve, and otherwise one escalation. The
@@ -219,12 +219,9 @@ async function run(args: RunArgs, io: Io, env: NodeJS.ProcessEnv): Promise<numbe
         if (result.ok && result.launcher.family !== undefined) used.add(result.launcher.family);
         return result;
       };
-      const firstFamilies = new Set(seatedA.chain.map((item) => item.family));
-      const overlap = primaryCandidates.chain.some((item) => firstFamilies.has(item.family));
-      const first = launch(seatedA);
-      if (overlap) await first;
+      const a = await launch(seatedA);
       const seatedB = availableSeat(primaryCandidates, [vetoCandidates], used);
-      const [a, b] = await Promise.all([first, launch(seatedB)]);
+      const b = await launch(seatedB);
       seats.push(seatEntry("primary", seatedA, a), seatEntry("primary", seatedB, b));
       const choices = seats.map((entry) => entry.choice);
       let veto: string | null | undefined;

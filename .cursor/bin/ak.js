@@ -60455,13 +60455,9 @@ ${entry.text}` }))
           used.add(result2.launcher.family);
         return result2;
       };
-      const firstFamilies = new Set(seatedA.chain.map((item) => item.family));
-      const overlap = primaryCandidates.chain.some((item) => firstFamilies.has(item.family));
-      const first = launch(seatedA);
-      if (overlap)
-        await first;
+      const a = await launch(seatedA);
       const seatedB = availableSeat(primaryCandidates, [vetoCandidates], used);
-      const [a, b] = await Promise.all([first, launch(seatedB)]);
+      const b = await launch(seatedB);
       seats.push(seatEntry("primary", seatedA, a), seatEntry("primary", seatedB, b));
       const choices = seats.map((entry) => entry.choice);
       let veto;
