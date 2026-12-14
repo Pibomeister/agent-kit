@@ -142,7 +142,9 @@ landed. These amendments replace the parts they name.
   and a snapshot of the working tree as a commit would stage it (`Ledger.snapshot`, a git tree
   object written through a private index). A commit that fails, or an apply that is refused, puts
   every staged path back to that snapshot (`Ledger.restore`), so an uncommitted write never counts as
-  done and never rides in a later commit. A role records the failure after the rollback. Rollback
+  done and never rides in a later commit. The raw logs that hooks and the secret gate append without
+  the ledger lock (`UNLOCKED_APPENDS` in `src/learn/core/ledger.ts`) are left as found, so a row
+  appended during the judge call survives the rollback. A role records the failure after the rollback. Rollback
   runs only while HEAD is still the accepted one; over a moved HEAD the snapshot would revert another
   writer's commit, so the effects are left as found and the receipt says so.
 - **Reconcile settles only interrupted commits.** `reconcile` no longer commits the working tree.
