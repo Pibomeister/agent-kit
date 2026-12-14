@@ -8,15 +8,15 @@ import {
   selectCouncilSeats,
   type QuotaProvider,
   type QuotaReport,
+  type StandaloneSeat,
 } from "../../src/council/quota.ts";
-import type { CouncilSeat } from "../../src/council/config.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
 
-function seat(id: string, chain: CouncilSeat["chain"]): CouncilSeat {
+function seat(id: string, chain: StandaloneSeat["chain"]): StandaloneSeat {
   return { seat: id, chain };
 }
 
-function launcher(actor: string, family: string, runner: string): CouncilSeat["chain"][number] {
+function launcher(actor: string, family: string, runner: string): StandaloneSeat["chain"][number] {
   return { actor, lineage: [actor], command: ["hold"], family, runner };
 }
 

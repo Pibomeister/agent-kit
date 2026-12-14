@@ -524,6 +524,23 @@ describe("ak council run", () => {
     expect(result.err.join("\n")).toContain("owner only");
   });
 
+  for (const [path, problem] of [
+    [["pair", 0, "chain", 0, "family"], "primary-a launcher a missing family"],
+    [["pair", 1, "chain", 0, "runner"], "primary-b launcher b missing runner"],
+    [["veto", "chain", 0, "runner"], "veto launcher v0 missing runner"],
+    [["veto", "chain", 1, "family"], "veto launcher v1 missing family"],
+  ] as const) {
+    test(`rejects an incomplete roster before reading quota when ${problem}`, async () => {
+      const s = setup();
+      const incomplete = updated(record(s.config), [...path], () => undefined);
+      writeFileSync(s.config, JSON.stringify(incomplete));
+      const result = await run(["run", "--card", s.card, "--council-config", s.config], new Error("quota offline"));
+      expect(result.code).toBe(2);
+      expect(result.err.join("\n")).toContain(`invalid council configuration: seat ${problem}`);
+      expect(existsSync(s.log)).toBe(false);
+    });
+  }
+
   test("fewer than 3 families with spare quota refuses before any seat starts and names the missing seat", async () => {
     const s = setup();
     const dry = spareReport();

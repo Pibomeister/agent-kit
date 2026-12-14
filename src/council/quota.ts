@@ -153,19 +153,29 @@ function assignFamilies(
   return skipped.size > best.size ? skipped : best;
 }
 
-export function selectCouncilSeats(
+export interface StandaloneSeat extends CouncilSeat {
+  chain: (CouncilLauncher & { family: string; runner: string })[];
+}
+
+type StandaloneRoster = readonly [StandaloneSeat, StandaloneSeat, StandaloneSeat];
+
+export function assertStandaloneRoster(
   seats: readonly [CouncilSeat, CouncilSeat, CouncilSeat],
-  report: QuotaReport,
-): SeatSelection {
-  function eligibleChain(seat: CouncilSeat) {
-    return seat.chain.filter(
-      (item): item is CouncilLauncher & { family: string } =>
-        item.family !== undefined &&
-        item.family.length > 0 &&
-        item.runner !== undefined &&
-        item.runner.length > 0 &&
-        runnerHasSpareQuota(report, item.runner),
-    );
+): asserts seats is StandaloneRoster {
+  for (const { seat, chain } of seats) {
+    for (const launcher of chain) {
+      const missing = (["family", "runner"] as const).filter((field) => !launcher[field]);
+      if (missing.length > 0)
+        throw new Error(
+          `invalid council configuration: seat ${seat} launcher ${launcher.actor} missing ${missing.join(" and ")}`,
+        );
+    }
+  }
+}
+
+export function selectCouncilSeats(seats: StandaloneRoster, report: QuotaReport): SeatSelection {
+  function eligibleChain(seat: StandaloneSeat) {
+    return seat.chain.filter((item) => runnerHasSpareQuota(report, item.runner));
   }
   const eligible = [eligibleChain(seats[0]), eligibleChain(seats[1]), eligibleChain(seats[2])] as const;
   const families = eligible.map((chain) => [...new Set(chain.map((item) => item.family))]);

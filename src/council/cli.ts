@@ -12,7 +12,8 @@
  * The record grants no authority. It is evidence an owner or a runner may
  * read; it approves no checkpoint, ticket, merge or deploy.
  *
- * Before any launcher starts, the command reads quota-axi and seats three
+ * The command requires family and runner on every launcher, including
+ * substitutes. It then reads quota-axi and seats three
  * distinct roster families that have spare quota. Fewer than three refuses
  * the run and names the missing seats.
  */
@@ -26,7 +27,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import { DEFAULT_TIMEOUT_MS, readCouncilConfig, rosterProblems, type CouncilSeat } from "./config.ts";
 import { checkOutbound, describeRefusals, type OutboundItem } from "./outbound.ts";
-import { readQuotaAxi, selectCouncilSeats, type QuotaReport } from "./quota.ts";
+import { assertStandaloneRoster, readQuotaAxi, selectCouncilSeats, type QuotaReport } from "./quota.ts";
 import { councilOutcome, type CouncilResult } from "./rule.ts";
 import {
   collectDetached,
@@ -175,11 +176,12 @@ async function run(
   const [primaryA, primaryB] = pair;
   if (primaryA === undefined || primaryB === undefined)
     throw new Error("a standalone council needs a pair in its council configuration");
+  const offered = [primaryA, primaryB, config.veto] as const;
+  assertStandaloneRoster(offered);
   const cardValue: unknown = JSON.parse(readFileSync(args.card, "utf8"));
   if (!isCouncilCard(cardValue)) throw new Error(`invalid card: ${JSON.stringify(isCouncilCard.errors)}`);
   const card = cardValue;
   if (!card.options.includes(card.approve)) throw new Error("the card's approving option is not one of its options");
-  const offered: [CouncilSeat, CouncilSeat, CouncilSeat] = [primaryA, primaryB, config.veto];
   let seated: [CouncilSeat, CouncilSeat, CouncilSeat];
   try {
     const quota = await readQuota(process.env);
