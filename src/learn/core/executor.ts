@@ -1,0 +1,527 @@
+/**
+ * The judge executor (ADR-0019): resolves a prompt to its logical request, decides whether a judge
+ * process runs, and tracks what the role did with the reply until its ledger commit.
+ *
+ * `workRuntime` serves two kinds of caller:
+ *
+ * - `judgeFn`, the legacy `JudgeFn` shape, for callers not yet migrated. It returns an object or
+ *   null exactly as before; the request is closed as `returned` once a reply is handed over, since
+ *   acceptance is then unknown.
+ * - `begin`, for migrated roles: a `Judgment` whose `accept`, `reject` and `apply` record schema,
+ *   gates, decision and application. Only these roles can be fulfilled, and only their accepted
+ *   results can be reused.
+ *
+ * Policy (`policy.ts`): `legacy` and `shadow` dispatch through the caller-supplied legacy path (the
+ * PR #330 breaker); `enforce` uses binding and request holds, optional coalescing and the role reuse
+ * allowlist. In `legacy` and `shadow` a store error only loses telemetry. In `enforce` a store that
+ * cannot be opened defers the request: ownership cannot be proven, so nothing is dispatched or written.
+ */
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { bindingKey, configRevision, configuredBindings } from "./binding.ts";
+import { breakerKey, openFailure } from "./breaker.ts";
+import type { LearnConfig } from "./config.ts";
+import type { AttemptLink, JudgeCallContext, JudgeFn, SendFn, SentJudge } from "./judge.ts";
+import type { Ledger } from "./ledger.ts";
+import { bindingCause, nextRetryAt } from "./policy.ts";
+import { gateJsonText } from "./store.ts";
+import { currentOwner, type Owner, WorkStore } from "./work-store.ts";
+import {
+  type CommitReceipt,
+  type DecisionKind,
+  type FailureCause,
+  type JudgeExecution,
+  legacyReply,
+  newId,
+  WORK_CONTRACT_VERSION,
+  type WorkEvent,
+  workFingerprint,
+} from "./work.ts";
+
+export const WORK_EVENTS_FILE = "work-events.jsonl";
+const EVENTS_MAX_BYTES = 10 * 1024 * 1024;
+/** Time beyond the judge chain's own timeouts before a claim or probe may be taken over. */
+const CLAIM_MARGIN_MS = 60_000;
+
+/** What a migrated caller knows about the work, beyond the prompt. */
+export interface WorkMeta {
+  /** The ledger the decision applies to. */
+  ledgerScope: string;
+  /** The role's gate version; bump it when the gates change. */
+  gateVersion: string;
+  /** `shared` unless the seat requires an independent judgment. */
+  independence?: string;
+  /** The slot the judgment fills; defaults to role and ledger. */
+  lineage?: string;
+  /** The ledger HEAD the prompt was built from. */
+  preHead?: string | null;
+}
+
+export interface Judgment {
+  execution: JudgeExecution;
+  /** The legacy view: an object for a candidate or reused reply, else null (or a policy `unavailable`). */
+  reply: Record<string, unknown> | null;
+  /** The role's gates accepted the reply. Returns the result id, or null when the fence moved (stale). */
+  accept(decision: Exclude<DecisionKind, "unavailable">, canonical?: unknown): string | null;
+  /** The role's schema or gates rejected the reply: nothing is cached and the evidence stays pending. */
+  reject(reason: string, cause: "invalid-output" | "gate-rejected"): void;
+  /**
+   * Commit the accepted result's effects with a receipt. `no_change` only for a verified clean index.
+   * The request is fulfilled on `committed` or `no_change`; on `failed` it stays open with its
+   * accepted result, so a later trigger can apply it again without a new judgment.
+   */
+  apply(ledger: Ledger, message: string): CommitReceipt;
+}
+
+export interface WorkRuntime {
+  judgeFn: JudgeFn;
+  begin(prompt: string, context: JudgeCallContext, meta: WorkMeta): Judgment;
+  /** A rollback of `ledgerScope`: every cached result for it becomes ineligible. */
+  revoke(ledgerScope: string): void;
+  store(): WorkStore | null;
+}
+
+/** The legacy dispatch path: the #330 breaker's suppression, or the chain it sent. */
+export type LegacyDispatch = (
+  prompt: string,
+  context: JudgeCallContext,
+  link: AttemptLink | undefined,
+) => { suppressed: string } | { sent: SentJudge };
+
+export interface RuntimeDeps {
+  now?: () => number;
+  random?: () => number;
+  owner?: Owner;
+}
+
+function iso(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.keys(value)
+      .toSorted()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+
+export function applyId(resultId: string, ledgerScope: string): string {
+  return createHash("sha256").update(`${resultId}\0${ledgerScope}`).digest("hex").slice(0, 32);
+}
+
+export function workRuntime(
+  config: LearnConfig,
+  send: SendFn,
+  legacy: LegacyDispatch = (prompt, context, link) => ({ sent: send(prompt, context, { link }) }),
+  deps: RuntimeDeps = {},
+): WorkRuntime {
+  const policy = config.judgePolicy;
+  const now = deps.now ?? Date.now;
+  const random = deps.random ?? Math.random;
+  const owner = deps.owner ?? currentOwner();
+  const bindings = configuredBindings(config);
+  const chainMs = bindings.length * 2 * config.judgeTimeoutMs + CLAIM_MARGIN_MS;
+  let opened: WorkStore | null | undefined;
+  let storeError: string | null = null;
+
+  function store(): WorkStore | null {
+    if (opened !== undefined) return opened;
+    try {
+      opened = WorkStore.open(config.runtimeDir);
+    } catch (error) {
+      storeError = error instanceof Error ? error.message : String(error);
+      opened = null;
+    }
+    return opened;
+  }
+
+  /** Best-effort: a stream that cannot be written never changes a decision. */
+  function emit(event: Omit<WorkEvent, "v" | "at">): void {
+    if (config.dryRun) return;
+    try {
+      mkdirSync(config.runtimeDir, { recursive: true });
+      const path = join(config.runtimeDir, WORK_EVENTS_FILE);
+      const line = gateJsonText(
+        config.runtimeDir,
+        path,
+        `${JSON.stringify({ v: WORK_CONTRACT_VERSION, at: new Date(now()).toISOString(), ...event })}\n`,
+      );
+      if (existsSync(path) && statSync(path).size + Buffer.byteLength(line) > EVENTS_MAX_BYTES)
+        renameSync(path, join(config.runtimeDir, "work-events.1.jsonl"));
+      appendFileSync(path, line);
+    } catch {
+      return;
+    }
+  }
+
+  /** Run a store step; in `enforce` an error propagates, elsewhere it is telemetry lost. */
+  function guarded<T>(step: (db: WorkStore) => T, fallback: T): T {
+    const db = store();
+    if (db === null) return fallback;
+    try {
+      return step(db);
+    } catch (error) {
+      if (policy.mode === "enforce") throw error;
+      return fallback;
+    }
+  }
+
+  function recordHolds(db: WorkStore, sent: SentJudge, requestKey: string, at: number): void {
+    for (const attempt of sent.attempts) {
+      const key = bindingKey(attempt.binding);
+      if (attempt.cause === null) db.clearHold(key);
+      else if (bindingCause(attempt.cause)) {
+        const failures = (db.hold(key)?.failures ?? 0) + 1;
+        db.openHold(
+          key,
+          "binding",
+          attempt.cause,
+          `${attempt.cause}: ${attempt.text || "no diagnostics"}`,
+          nextRetryAt(attempt.cause, failures, at, attempt.text, random, policy.requestHoldHours),
+          null,
+          configRevision(attempt.binding),
+          at,
+        );
+      }
+    }
+    if (sent.reply !== null && sent.declared === null) db.clearHold(requestKey);
+  }
+
+  function openRequestHold(db: WorkStore, key: string, cause: FailureCause, failure: string, at: number): number | null {
+    if (policy.requestHoldHours <= 0) return null;
+    const failures = (db.hold(key)?.failures ?? 0) + 1;
+    return db.openHold(
+      key,
+      "request",
+      cause,
+      failure,
+      nextRetryAt(cause, failures, at, failure, random, policy.requestHoldHours),
+      cause === "missing-evidence" ? "evidence-change" : null,
+      null,
+      at,
+    ).next_retry_at;
+  }
+
+  /** Bindings that may be dispatched now, clearing holds whose configuration changed and taking due probes. */
+  function eligibleBindings(db: WorkStore, at: number): { eligible: Set<number>; earliest: number | null; cause: FailureCause | null; failure: string | null } {
+    const eligible = new Set<number>();
+    let earliest: number | null = null;
+    let cause: FailureCause | null = null;
+    let failure: string | null = null;
+    for (const binding of bindings) {
+      const key = bindingKey(binding);
+      const hold = db.hold(key);
+      if (hold === null) {
+        eligible.add(binding.index);
+        continue;
+      }
+      if (hold.config_revision !== null && hold.config_revision !== configRevision(binding)) {
+        db.clearHold(key);
+        eligible.add(binding.index);
+        continue;
+      }
+      if (db.takeProbe(key, owner.id, at + chainMs, at) !== null) {
+        eligible.add(binding.index);
+        continue;
+      }
+      db.noteSuppressed(key, at);
+      cause ??= hold.cause;
+      failure ??= hold.original_failure;
+      const next = hold.probe_deadline !== null && (hold.next_retry_at ?? 0) <= at ? hold.probe_deadline : hold.next_retry_at;
+      if (next !== null && (earliest === null || next < earliest)) earliest = next;
+    }
+    return { eligible, earliest, cause, failure };
+  }
+
+  function begin(prompt: string, context: JudgeCallContext, meta: WorkMeta, migrated: boolean): Judgment {
+    const at = now();
+    const invocationId = newId();
+    const independence = meta.independence ?? "shared";
+    const fingerprint = workFingerprint({
+      ledgerScope: meta.ledgerScope,
+      role: context.role,
+      prompt,
+      gateVersion: meta.gateVersion,
+      independence,
+    });
+    const base = { invocation_id: invocationId, fingerprint, role: context.role, project: context.project };
+    const requestKey = `request:${fingerprint}`;
+    let fence: number | null = null;
+    let resultId: string | null = null;
+    let requestId = "";
+
+    const finish = (execution: JudgeExecution): Judgment => {
+      const judgment: Judgment = {
+        execution,
+        reply: legacyReply(execution),
+        accept(decision, canonical) {
+          if (execution.kind === "reused") {
+            resultId = execution.source_result_id;
+            return resultId;
+          }
+          if (execution.kind !== "candidate") return null;
+          const stored = guarded(
+            (db) =>
+              db.accept(
+                {
+                  logical_request_id: requestId,
+                  fingerprint,
+                  role: context.role,
+                  ledger_scope: meta.ledgerScope,
+                  gate_version: meta.gateVersion,
+                  independence,
+                  decision,
+                  reply: canonicalJson(canonical ?? execution.reply),
+                  fence,
+                  call_ids: JSON.stringify(execution.call_ids),
+                },
+                now(),
+              ),
+            undefined,
+          );
+          if (stored === null) {
+            emit({ ...base, event: "rejected", logical_request_id: requestId, cause: "unknown", application: "stale" });
+            return null;
+          }
+          // Without a store the decision is still the role's to apply; it just cannot be cached.
+          resultId = stored?.result_id ?? `unrecorded-${newId()}`;
+          guarded((db) => db.clearHold(requestKey), undefined);
+          emit({ ...base, event: "accepted", logical_request_id: requestId, result_id: resultId, decision });
+          return resultId;
+        },
+        reject(reason, cause) {
+          const failedAt = now();
+          guarded((db) => {
+            const next = openRequestHold(db, requestKey, cause, `${cause}: ${reason}`, failedAt);
+            db.defer(requestId, "deferred", cause, `${cause}: ${reason}`, next, null, failedAt);
+            if (fence !== null) db.release(fingerprint, fence);
+          }, undefined);
+          emit({ ...base, event: "rejected", logical_request_id: requestId, cause });
+        },
+        apply(ledger, message) {
+          if (resultId === null) return { kind: "failed", stage: "verify", reason: "no accepted result to apply" };
+          const id = applyId(resultId, meta.ledgerScope);
+          const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
+          if (recorded !== null)
+            guarded(
+              (db) =>
+                db.recordApplication(
+                  { apply_id: id, result_id: recorded, ledger_scope: meta.ledgerScope, pre_head: meta.preHead ?? null, state: "prepared", sha: null, stage: null, reason: null },
+                  now(),
+                ),
+              undefined,
+            );
+          const already = ledger.appliedCommit(id);
+          const receipt: CommitReceipt =
+            already !== null ? { kind: "committed", sha: already, apply_id: id } : ledger.commitReceipt(message, id);
+          const state = receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
+          if (recorded !== null)
+            guarded((db) => {
+              db.recordApplication(
+                {
+                  apply_id: id,
+                  result_id: recorded,
+                  ledger_scope: meta.ledgerScope,
+                  pre_head: meta.preHead ?? null,
+                  state,
+                  sha: receipt.kind === "committed" ? receipt.sha : null,
+                  stage: receipt.kind === "failed" ? receipt.stage : null,
+                  reason: receipt.kind === "failed" ? receipt.reason : null,
+                },
+                now(),
+              );
+              if (receipt.kind !== "failed") db.fulfill(requestId, recorded, now());
+              else db.defer(requestId, "deferred", null, null, null, "application-retry", now());
+            }, undefined);
+          emit({
+            ...base,
+            event: receipt.kind === "failed" ? "apply-failed" : "applied",
+            logical_request_id: requestId,
+            result_id: resultId,
+            apply_id: id,
+            application: state,
+            commit: receipt,
+          });
+          if (receipt.kind !== "failed") emit({ ...base, event: "fulfilled", logical_request_id: requestId, result_id: resultId });
+          return receipt;
+        },
+      };
+      return judgment;
+    };
+
+    // 1. Resolve the logical request.
+    const db = store();
+    if (db === null && policy.mode === "enforce") {
+      emit({ ...base, event: "held", logical_request_id: "", cause: "unknown", scope: "claim" });
+      return finish({
+        kind: "deferred",
+        logical_request_id: "",
+        cause: "unknown",
+        scope: "claim",
+        next_retry_at: null,
+        dependency: `work-store: ${storeError ?? "unavailable"}`,
+        original_failure: storeError,
+        first_enqueued_at: new Date(at).toISOString(),
+      });
+    }
+    const enqueued = guarded(
+      (store) => store.enqueue({ fingerprint, role: context.role, project: context.project, ledgerScope: meta.ledgerScope, lineage: meta.lineage ?? `${context.role}\0${meta.ledgerScope}` }, at),
+      null,
+    );
+    requestId = enqueued?.request.logical_request_id ?? newId();
+    const firstEnqueued = new Date(enqueued?.request.first_enqueued_at ?? at).toISOString();
+    emit({ ...base, event: enqueued?.created === false ? "triggered" : "enqueued", logical_request_id: requestId, first_enqueued_at: firstEnqueued });
+    const link: AttemptLink = { logicalRequestId: requestId, invocationId };
+
+    const deferred = (cause: FailureCause | "coalesced", scope: "binding" | "request" | "claim", next: number | null, failure: string | null, dependency: string | null = null): Judgment => {
+      if (cause !== "coalesced")
+        guarded((store) => store.defer(requestId, "deferred", cause, failure, next, dependency, now()), undefined);
+      emit({ ...base, event: cause === "coalesced" ? "coalesced" : "held", logical_request_id: requestId, cause, scope, next_retry_at: iso(next), first_enqueued_at: firstEnqueued });
+      return finish({ kind: "deferred", logical_request_id: requestId, cause, scope, next_retry_at: iso(next), dependency, original_failure: failure, first_enqueued_at: firstEnqueued });
+    };
+
+    const fromSent = (sent: SentJudge): Judgment => {
+      const callIds = sent.attempts.map((attempt) => attempt.call_id);
+      for (const attempt of sent.attempts)
+        emit({ ...base, event: "attempt", logical_request_id: requestId, call_id: attempt.call_id, binding: attempt.binding, ...(attempt.cause === null ? {} : { cause: attempt.cause }) });
+      if (sent.declared !== null) {
+        if (sent.declared.source === "role")
+          guarded((store) => {
+            const next = openRequestHold(store, requestKey, "missing-evidence", sent.declared!.why, now());
+            store.defer(requestId, "deferred", "missing-evidence", sent.declared!.why, next, "evidence-change", now());
+          }, undefined);
+        emit({ ...base, event: "unavailable", logical_request_id: requestId });
+        return finish({ kind: "unavailable", logical_request_id: requestId, why: sent.declared.why, source: sent.declared.source, call_ids: callIds });
+      }
+      if (sent.reply !== null) {
+        if (!migrated) guarded((store) => store.markReturned(requestId), undefined);
+        return finish({ kind: "candidate", logical_request_id: requestId, call_ids: callIds, reply: sent.reply });
+      }
+      const cause = sent.cause ?? "unknown";
+      const failure = sent.failure ?? "no eligible binding";
+      const next = guarded((store) => (bindingCause(cause) ? null : openRequestHold(store, requestKey, cause, failure, now())), null);
+      guarded((store) => store.defer(requestId, "deferred", cause, failure, next, null, now()), undefined);
+      if (fence !== null) guarded((store) => store.release(fingerprint, fence!), false);
+      emit({ ...base, event: "failed", logical_request_id: requestId, cause, next_retry_at: iso(next) });
+      return finish({ kind: "failed", logical_request_id: requestId, cause, failure, call_ids: callIds, ambiguous: cause === "timeout" });
+    };
+
+    // 2. Legacy and shadow: the #330 path dispatches.
+    if (policy.mode !== "enforce") {
+      if (policy.mode === "shadow" && db !== null) emitShadow(db, base, requestId, requestKey, at);
+      const outcome = legacy(prompt, context, link);
+      if ("suppressed" in outcome) {
+        guarded((store) => store.defer(requestId, "deferred", "unknown", outcome.suppressed, null, "legacy-breaker", now()), undefined);
+        emit({ ...base, event: "held", logical_request_id: requestId, cause: "unknown", scope: "request", first_enqueued_at: firstEnqueued });
+        return finish({ kind: "deferred", logical_request_id: requestId, cause: "unknown", scope: "request", next_retry_at: null, dependency: "legacy-breaker", original_failure: outcome.suppressed, first_enqueued_at: firstEnqueued });
+      }
+      guarded((store) => recordHolds(store, outcome.sent, requestKey, now()), undefined);
+      return fromSent(outcome.sent);
+    }
+
+    // 3. Enforce. The store is open: ownership-critical steps below throw rather than fall through.
+    const work = db!;
+    const request = enqueued!.request;
+    // An accepted result whose application has not been confirmed is applied again, not re-judged.
+    if (migrated && request.result_id !== null) {
+      const prior = work.result(request.result_id);
+      if (prior !== null && prior.revoked === 0 && prior.rollback_generation === work.generation(meta.ledgerScope)) {
+        emit({ ...base, event: "reused", logical_request_id: requestId, result_id: prior.result_id });
+        resultId = prior.result_id;
+        return finish({ kind: "reused", logical_request_id: requestId, source_result_id: prior.result_id, reply: JSON.parse(prior.reply) as Record<string, unknown> });
+      }
+    }
+    if (migrated && policy.reuseRoles.has(context.role)) {
+      const cached = work.reusable(fingerprint, meta.gateVersion, meta.ledgerScope, independence);
+      if (cached !== null) {
+        emit({ ...base, event: "reused", logical_request_id: requestId, result_id: cached.result_id });
+        return finish({ kind: "reused", logical_request_id: requestId, source_result_id: cached.result_id, reply: JSON.parse(cached.reply) as Record<string, unknown> });
+      }
+    }
+    // Request hold, including one imported from the #330 breaker for the same role and prompt.
+    let hold = work.hold(requestKey);
+    if (hold === null && policy.requestHoldHours > 0) {
+      const legacyOpen = openFailure({ ...config, judgeBreakerHours: policy.requestHoldHours }, breakerKey(context.role, prompt), at);
+      if (legacyOpen !== null)
+        hold = work.openHold(requestKey, "request", "unknown", `${legacyOpen.reason ?? "unknown"} (imported from judge-breaker at ${legacyOpen.at})`, Date.parse(legacyOpen.at) + policy.requestHoldHours * 3_600_000, null, null, at);
+    }
+    if (hold !== null && policy.requestHoldHours > 0 && work.takeProbe(requestKey, owner.id, at + chainMs, at) === null) {
+      work.noteSuppressed(requestKey, at);
+      return deferred(hold.cause, "request", hold.next_retry_at ?? hold.probe_deadline, hold.original_failure, hold.dependency);
+    }
+    const { eligible, earliest, cause, failure } = eligibleBindings(work, at);
+    if (eligible.size === 0) return deferred(cause ?? "unknown", "binding", earliest, failure);
+    if (policy.coalesce) {
+      const claimed = work.claim(fingerprint, requestId, owner, at + chainMs, at);
+      if (claimed.kind === "held") return deferred("coalesced", "claim", claimed.claim.deadline, null);
+      fence = claimed.fence;
+      if (claimed.recovered !== null && claimed.recovered.dispatched === 1)
+        emit({ ...base, event: "held", logical_request_id: requestId, cause: "timeout", scope: "claim", first_enqueued_at: firstEnqueued });
+      work.markDispatched(fingerprint, fence, requestId, at);
+    } else {
+      work.markDispatchedUnclaimed(requestId, at);
+    }
+    emit({ ...base, event: "dispatched", logical_request_id: requestId });
+    const sent = send(prompt, context, { eligible: (index) => eligible.has(index), link });
+    recordHolds(work, sent, requestKey, now());
+    return fromSent(sent);
+  }
+
+  /** Shadow: what `enforce` would do, computed without probes, claims or suppression counts. */
+  function emitShadow(db: WorkStore, base: Pick<WorkEvent, "invocation_id" | "fingerprint" | "role" | "project">, requestId: string, requestKey: string, at: number): void {
+    try {
+      let would: "dispatch" | "deferred" | "reused" = "dispatch";
+      let cause: string | undefined;
+      const hold = db.hold(requestKey);
+      if (hold !== null && policy.requestHoldHours > 0 && (hold.next_retry_at ?? 0) > at) {
+        would = "deferred";
+        cause = `request:${hold.cause}`;
+      } else {
+        const held = bindings.filter((binding) => {
+          const row = db.hold(bindingKey(binding));
+          return row !== null && (row.next_retry_at ?? Number.POSITIVE_INFINITY) > at && row.config_revision === configRevision(binding);
+        });
+        if (held.length === bindings.length) {
+          would = "deferred";
+          cause = `binding:${db.hold(bindingKey(held[0]!))?.cause ?? "unknown"}`;
+        }
+      }
+      emit({ ...base, event: "shadow", logical_request_id: requestId, shadow: { would, ...(cause === undefined ? {} : { cause }) } });
+    } catch {
+      return;
+    }
+  }
+
+  return {
+    judgeFn: (prompt, context) =>
+      begin(prompt, context, { ledgerScope: context.project, gateVersion: "legacy" }, false).reply,
+    begin: (prompt, context, meta) => begin(prompt, context, meta, true),
+    revoke(ledgerScope) {
+      guarded((db) => db.bumpGeneration(ledgerScope), 0);
+    },
+    store,
+  };
+}
+
+/** A scripted `JudgeFn` (tests, evals) as a send: its object is the reply, its null an unexplained failure. */
+export function judgeFnSend(judge: JudgeFn): SendFn {
+  return (prompt, context) => {
+    const reply = judge(prompt, context);
+    return {
+      reply,
+      failure: reply === null ? "unknown: no reply" : null,
+      cause: reply === null ? "unknown" : null,
+      attempts: [],
+      declared: null,
+    };
+  };
+}
+
+/** The context's executor, or one over its scripted judge (tests and evals construct contexts by hand). */
+export function workOf(ctx: { config: LearnConfig; judge: JudgeFn; work?: WorkRuntime }): WorkRuntime {
+  return ctx.work ?? workRuntime(ctx.config, judgeFnSend(ctx.judge));
+}

@@ -4,6 +4,7 @@
  */
 import type { LearnConfig } from "./config.ts";
 import type { DistillFn } from "./distill.ts";
+import type { WorkRuntime } from "./executor.ts";
 import type { JudgeFn } from "./judge.ts";
 import type { SpanHandle } from "./trace.ts";
 
@@ -17,6 +18,8 @@ export interface LearnContext {
   io: LearnIo;
   config: LearnConfig;
   judge: JudgeFn;
+  /** The judge executor (ADR-0019) behind `judge`; migrated roles call `begin` on it (`workOf`). */
+  work?: WorkRuntime;
   /** The tool-call distiller seam; absent, the memory tick binds the configured per-host commands. */
   distill?: DistillFn;
   env: NodeJS.ProcessEnv;

@@ -11,10 +11,19 @@
  */
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { run } from "./proc.ts";
+import { run, type RunResult } from "./proc.ts";
+import type { CommitReceipt } from "./work.ts";
 
 /** The ledger's raw SQLite store (`memory/raw-store.ts`). `commit` never stages it or its journal. */
 export const RAW_STORE_FILE = "raw/learn.sqlite";
+
+/** The commit trailer that names the application a ledger commit carries. */
+export const APPLY_TRAILER = "Ak-Apply-Id";
+
+function firstLine(result: RunResult): string {
+  const text = `${result.stderr}\n${result.stdout}`.trim();
+  return (text.split("\n")[0] ?? "").slice(0, 300) || `git exited ${result.code}`;
+}
 
 export const GIT_ENV = {
   GIT_AUTHOR_NAME: "ak learn",
@@ -66,7 +75,18 @@ export class Ledger {
    * the same reason: ledgers seeded before they existed do not ignore them.
    */
   commit(message: string): string | null {
-    this.git([
+    const receipt = this.commitReceipt(message);
+    return receipt.kind === "committed" ? receipt.sha : null;
+  }
+
+  /**
+   * Stage, commit and verify, returning what happened (ADR-0019). `no_change` is returned only when
+   * staging succeeded and git reports the index equal to HEAD; any failed git step is `failed` with
+   * its stage, never a no-change. With `applyId`, the commit carries an `Ak-Apply-Id:` trailer, so an
+   * application interrupted after its commit is found again by `appliedCommit`.
+   */
+  commitReceipt(message: string, applyId: string | null = null): CommitReceipt {
+    const staged = this.git([
       "add",
       "-A",
       "--",
@@ -75,9 +95,29 @@ export class Ledger {
       ":(exclude)raw/.pipeline.1.log",
       `:(exclude)${RAW_STORE_FILE}*`,
     ]);
-    const result = this.git(["commit", "-q", "--no-gpg-sign", "-m", message]);
+    // `git add` exits 1 when a path it was named is gitignored, after staging everything else; only
+    // that report is benign. Whether anything is staged is then decided by the diff below.
+    const ignoredOnly = staged.code === 1 && /^The following paths are ignored/.test(staged.stderr.trim());
+    if (staged.code !== 0 && !ignoredOnly) return { kind: "failed", stage: "stage", reason: firstLine(staged) };
+    const before = this.head();
+    // An unborn branch has no HEAD to compare against: anything staged is a change.
+    const diff = before === null ? { code: 1, stdout: "", stderr: "", timedOut: false } : this.git(["diff", "--cached", "--quiet"]);
+    if (diff.code === 0) return { kind: "no_change", head: before, verified_by: "index-clean" };
+    if (diff.code !== 1) return { kind: "failed", stage: "diff", reason: firstLine(diff) };
+    const body = applyId === null ? message : `${message}\n\n${APPLY_TRAILER}: ${applyId}`;
+    const result = this.git(["commit", "-q", "--no-gpg-sign", "-m", body]);
+    if (result.code !== 0) return { kind: "failed", stage: "commit", reason: firstLine(result) };
+    const after = this.head();
+    if (after === null || after === before) return { kind: "failed", stage: "verify", reason: "HEAD did not move" };
+    return { kind: "committed", sha: after, apply_id: applyId };
+  }
+
+  /** The commit that carries `applyId`'s trailer, or null when none does (or git cannot say). */
+  appliedCommit(applyId: string): string | null {
+    const result = this.git(["log", "--format=%H", "-F", `--grep=${APPLY_TRAILER}: ${applyId}`, "-n", "1"]);
     if (result.code !== 0) return null;
-    return this.head();
+    const sha = result.stdout.trim();
+    return sha === "" ? null : sha;
   }
 
   head(): string | null {
