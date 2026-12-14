@@ -96,7 +96,7 @@ killed mutation that shows it can fail.
 
 ## 5. Publication bundle
 
-The bundle file name, sha256 and verification transcript are in `receipts/13-final-gates.md`. It
-carries `ak-eff/integration` from `origin/main` at `7fded111`, so it includes PR #329's and #330's
+The bundle file name, sha256 and verification transcript are in the handoff folder's `VERIFY.md`
+beside the bundle; `receipts/13-final-gates.md` holds the gate results it was cut from. It carries `ak-eff/integration` from `origin/main` at `7fded111`, so it includes PR #329's and #330's
 commits. Unbundle it on M4, check out the branch, and push through `git push no-mistakes
 ak-eff/integration` only on the owner's go-ahead.

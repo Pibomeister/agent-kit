@@ -47,5 +47,4 @@ behavior.
 | The CLI rollback revokes the cache | `memory-cli.test.ts` "a rollback revokes cached judge results…" | M15: no revoke (1 fail) |
 | A wrong-schema discover leaves sessions unmarked and says why | `skills-learn.test.ts` "parseable JSON without a candidates list…" | M16: treated as a failed call (1 fail) |
 
-The script that runs M9 to M16 lives in the integration owner's scratch space and is not part of
-the repository. Each mutation is a single substitution, shown in the third column.
+The script that runs M9 to M16 is `research/probes/judge-efficiency-mutations.sh`. Each mutation is a single substitution, shown in the third column.
