@@ -66,9 +66,11 @@ pair, asks the veto when the pair approves, and writes a record of each seat's c
 and served model labels, and the outcome. The record grants no authority. It approves no
 checkpoint, ticket, merge or deploy.
 
-Before any launcher starts, `ak council run` reads quota-axi. A launcher is seated only when its
-roster `family` is still unused and its roster `runner` has spare quota. The run needs three such
-families, two primary seats and the veto. Fewer than three refuses the run before launch and names
+Before any launcher starts, `ak council run` reads quota-axi. A depleted window, finite credit
+balance or known effective limit blocks the runner even when another limit shows spare quota.
+The run takes the first complete assignment of three distinct families with spare quota in roster
+order. Each family stays with one seat, including substitutes. The first seat to list an unused
+eligible family keeps it for substitution. If no complete assignment exists, the run refuses before launch and names
 the missing seats. Family and runner are opaque roster strings. The runner's veto dispatch does not
 read quota: the charter pair is not selected from this roster.
 

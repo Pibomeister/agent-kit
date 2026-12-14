@@ -71,7 +71,7 @@ function setup(vetoChoice = "yes", pairChoice = "yes") {
             actor: "v0",
             lineage: ["v0"],
             command: ["bun", "-e", "process.exit(4)"],
-            family: "family-v",
+            family: "family-v0",
             runner: "runner-v",
           },
           { ...launcher("v1", vetoChoice), family: "family-v", runner: "runner-v" },

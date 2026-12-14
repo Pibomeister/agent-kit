@@ -62,8 +62,24 @@ describe("runnerHasSpareQuota", () => {
     ).toBe(false);
   });
 
+  test("a depleted window or known effective limit overrides other spare allowances", () => {
+    const mixed = fresh("runner-a", 60, { windows: [{ percentRemaining: 0 }, { percentRemaining: 60 }] });
+    expect(runnerHasSpareQuota(report([mixed]), "runner-a")).toBe(false);
+    const capped = fresh("runner-a", 60, {
+      credits: { remaining: 20 },
+      quotaSemantics: {
+        effectiveAvailability: [
+          { status: "known", effectivePercentRemaining: 50 },
+          { status: "known", effectivePercentRemaining: 0 },
+        ],
+      },
+    });
+    expect(runnerHasSpareQuota(report([capped]), "runner-a")).toBe(false);
+    expect(runnerHasSpareQuota(report([{ ...mixed, credits: { unlimited: true } }]), "runner-a")).toBe(false);
+  });
+
   test("a row that is not set up does not count, and unlimited credits do", () => {
-    expect(runnerHasSpareQuota(report([{ ...fresh("runner-a", 0), notSetUp: true }]), "runner-a")).toBe(false);
+    expect(runnerHasSpareQuota(report([fresh("runner-a", 40, { notSetUp: true })]), "runner-a")).toBe(false);
     expect(
       runnerHasSpareQuota(
         report([{ provider: "runner-a", state: { status: "fresh" }, windows: [], credits: { unlimited: true } }]),
@@ -95,6 +111,33 @@ describe("runnerHasSpareQuota", () => {
 });
 
 describe("selectCouncilSeats", () => {
+  test("reserves a later seat's only family even when the first primary prefers it", () => {
+    const first = seat("primary-a", [launcher("a0", "family-b", "runner-a"), launcher("a1", "family-a", "runner-a")]);
+    const selected = selectCouncilSeats(
+      [first, trio[1], trio[2]],
+      report([fresh("runner-a", 10), fresh("runner-b", 10), fresh("runner-v", 10)]),
+    );
+    expect(selected.ok).toBe(true);
+    if (!selected.ok) return;
+    expect(selected.seats.map(({ chain }) => chain.map(({ actor }) => actor))).toEqual([["a1"], ["b"], ["v"]]);
+  });
+
+  test("keeps ordered substitutes across families without sharing one between seats", () => {
+    const seats = [
+      seat("primary-a", [launcher("a", "A", "r"), launcher("a1", "D", "r"), launcher("a2", "B", "r")]),
+      seat("primary-b", [launcher("b", "B", "r"), launcher("b1", "D", "r"), launcher("b2", "E", "r")]),
+      seat("veto", [launcher("v", "C", "r"), launcher("v1", "F", "r"), launcher("v2", "A", "r")]),
+    ] as const;
+    const selected = selectCouncilSeats(seats, report([fresh("r", 10)]));
+    expect(selected.ok).toBe(true);
+    if (!selected.ok) return;
+    expect(selected.seats.map(({ chain }) => chain.map(({ actor }) => actor))).toEqual([
+      ["a", "a1"],
+      ["b", "b2"],
+      ["v", "v1"],
+    ]);
+  });
+
   test("seats three distinct families and keeps a same-family substitute that also has spare quota", () => {
     const seats = [
       trio[0],

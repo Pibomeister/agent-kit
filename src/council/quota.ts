@@ -1,9 +1,8 @@
 /**
  * Quota preflight for `ak council run`. Before any seat is launched, the
- * command reads quota-axi and keeps a launcher only when its roster runner
- * has spare quota and its roster family is not already seated. Fewer than
- * three such families refuses the run. Family and runner are opaque strings
- * from the roster; this module names none.
+ * command reads quota-axi and finds the first complete assignment in roster
+ * order. Each family can serve only one seat, including substitutes.
+ * Family and runner are opaque strings from the roster.
  *
  * Spare quota is fail-closed. A runner has it only when every quota-axi row
  * for that runner is fresh, not exhausted, and shows allowance left. One
@@ -115,84 +114,77 @@ export function parseQuotaReport(text: string): QuotaReport {
   return value;
 }
 
-function exhausted(row: QuotaProvider): boolean {
-  return row.quotaSemantics?.effectiveAvailability?.some((item) => item.runway?.status === "exhausted_now") ?? false;
-}
-
-/** True when the row itself shows allowance left. */
-function positive(row: QuotaProvider): boolean {
-  if (row.credits?.unlimited === true) return true;
-  const remaining = row.credits?.remaining;
-  if (remaining !== undefined && remaining > 0) return true;
-  if (row.windows?.some((window) => window.percentRemaining !== undefined && window.percentRemaining > 0)) return true;
-  return (
-    row.quotaSemantics?.effectiveAvailability?.some(
-      (item) =>
-        item.status === "known" && item.effectivePercentRemaining !== undefined && item.effectivePercentRemaining > 0,
-    ) ?? false
-  );
-}
-
-function blocked(row: QuotaProvider): boolean {
-  if (row.state?.status !== "fresh") return true;
-  if (exhausted(row)) return true;
-  const remaining = row.credits?.remaining;
-  return row.credits?.unlimited !== true && remaining !== undefined && remaining <= 0;
+function hasAllowance(row: QuotaProvider): boolean {
+  if (row.state?.status !== "fresh") return false;
+  const effective = row.quotaSemantics?.effectiveAvailability ?? [];
+  if (effective.some((item) => item.runway?.status === "exhausted_now")) return false;
+  const unlimited = row.credits?.unlimited === true;
+  const limits = [
+    unlimited ? undefined : row.credits?.remaining,
+    ...(row.windows ?? []).map((window) => window.percentRemaining),
+    ...effective.filter((item) => item.status === "known").map((item) => item.effectivePercentRemaining),
+  ].filter((limit) => limit !== undefined);
+  return (unlimited || limits.length > 0) && limits.every((limit) => limit > 0);
 }
 
 /** True when every reported row for `runner` is fresh and still has allowance. */
 export function runnerHasSpareQuota(report: QuotaReport, runner: string): boolean {
   const rows = report.providers.filter((row) => row.provider === runner && row.notSetUp !== true);
-  return rows.length > 0 && rows.every((row) => !blocked(row) && positive(row));
+  return rows.length > 0 && rows.every(hasAllowance);
 }
 
-function declared(launcher: CouncilLauncher): { family: string; runner: string } | undefined {
-  const family = launcher.family;
-  const runner = launcher.runner;
-  if (family === undefined || family.length === 0) return undefined;
-  if (runner === undefined || runner.length === 0) return undefined;
-  return { family, runner };
+function assignFamilies(
+  chains: readonly string[][],
+  index = 0,
+  owners = new Map<string, number>(),
+): Map<string, number> {
+  const families = chains[index];
+  if (families === undefined) return owners;
+  let best = owners;
+  for (const family of families) {
+    if (owners.has(family)) continue;
+    const match = assignFamilies(chains, index + 1, new Map(owners).set(family, index));
+    if (match.size === chains.length) return match;
+    if (match.size > best.size) best = match;
+  }
+  const skipped = assignFamilies(chains, index + 1, owners);
+  return skipped.size > best.size ? skipped : best;
 }
 
-/**
- * Narrows each seat's chain to launchers of one family with spare quota.
- * Seats are taken in order, so an earlier seat keeps a family a later seat
- * also could have used. A seat with no remaining launcher is missing.
- */
 export function selectCouncilSeats(
   seats: readonly [CouncilSeat, CouncilSeat, CouncilSeat],
   report: QuotaReport,
 ): SeatSelection {
-  const used = new Set<string>();
-  const missing: MissingSeat[] = [];
-  const chosen: CouncilSeat[] = [];
-  for (const seat of seats) {
-    let family: string | undefined;
-    let sawTaken = false;
-    const chain: CouncilLauncher[] = [];
-    for (const launcher of seat.chain) {
-      const name = declared(launcher);
-      if (name === undefined || !runnerHasSpareQuota(report, name.runner)) continue;
-      if (family === undefined) {
-        if (used.has(name.family)) {
-          sawTaken = true;
-          continue;
-        }
-        family = name.family;
-        used.add(family);
-      } else if (name.family !== family) continue;
-      chain.push(launcher);
-    }
-    if (family === undefined || chain.length === 0) {
-      missing.push({ seat: seat.seat, reason: sawTaken ? "family already seated" : "no spare quota" });
-      continue;
-    }
-    chosen.push({ seat: seat.seat, chain });
+  function eligibleChain(seat: CouncilSeat) {
+    return seat.chain.filter(
+      (item): item is CouncilLauncher & { family: string } =>
+        item.family !== undefined &&
+        item.family.length > 0 &&
+        item.runner !== undefined &&
+        item.runner.length > 0 &&
+        runnerHasSpareQuota(report, item.runner),
+    );
   }
-  const [first, second, third] = chosen;
-  if (missing.length > 0 || first === undefined || second === undefined || third === undefined)
+  const eligible = [eligibleChain(seats[0]), eligibleChain(seats[1]), eligibleChain(seats[2])] as const;
+  const families = eligible.map((chain) => [...new Set(chain.map((item) => item.family))]);
+  const owners = assignFamilies(families);
+  if (owners.size < seats.length) {
+    const filled = new Set(owners.values());
+    const missing: MissingSeat[] = [];
+    for (const [index, { seat }] of seats.entries()) {
+      if (!filled.has(index))
+        missing.push({ seat, reason: families[index]?.length === 0 ? "no spare quota" : "family already seated" });
+    }
     return { ok: false, missing };
-  return { ok: true, seats: [first, second, third] };
+  }
+  function selected(index: 0 | 1 | 2): CouncilSeat {
+    const chain = eligible[index].filter(({ family }) => {
+      if (!owners.has(family)) owners.set(family, index);
+      return owners.get(family) === index;
+    });
+    return { seat: seats[index].seat, chain };
+  }
+  return { ok: true, seats: [selected(0), selected(1), selected(2)] };
 }
 
 async function spawnQuotaAxi(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<QuotaChild> {
