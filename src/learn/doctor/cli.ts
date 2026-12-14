@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { flag, type LearnArea, type LearnArgs, type LearnCommand, type LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { Ledger } from "../core/ledger.ts";
 import { loopDir, mainRepoRoot } from "../core/paths.ts";
 import { run as runProcess } from "../core/proc.ts";
@@ -389,7 +390,7 @@ function runCommand(args: LearnArgs, ctx: LearnContext): number {
   let decideRepo: string | null = null;
   if (record && ledgerRoot !== undefined) {
     const recorded = skillsLedger(ctx, ledgerRoot);
-    const sha = recordRun(recorded, runId, scores, summary, advice);
+    const sha = recordRun(recorded, runId, scores, summary, advice, workOf(ctx));
     if (sha === null)
       ctx.io.err(`ak learn doctor run: run ${runId} was not recorded: ${recorded.dir} is locked or its commit failed`);
     else {
@@ -467,7 +468,7 @@ function decideCommand(status: "accepted" | "rejected") {
       ctx.io.out(`dry run: ${id} was not ${status}; the skills ledger was not written`);
       return 0;
     }
-    const result = decide(ledger, id, status, flag(args, "reason"));
+    const result = decide(ledger, id, status, flag(args, "reason"), workOf(ctx));
     if (result === "unknown") ctx.io.err(`ak learn doctor ${verb}: no proposal ${id}`);
     else if (result === "decided") ctx.io.err(`ak learn doctor ${verb}: ${id} was already decided`);
     else if (result === "locked") ctx.io.err(`ak learn doctor ${verb}: ${ledger.dir} is locked; try again`);

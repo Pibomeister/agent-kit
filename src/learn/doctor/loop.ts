@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { flag, type LearnArgs, type LearnCommand, type LearnContext } from "../core/context.ts";
+import { type WorkRuntime, workOf } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
 import { mainRepoRoot } from "../core/paths.ts";
 import { nowIso, readJson, writeGated, writeJson } from "../core/store.ts";
@@ -68,10 +69,16 @@ function loadRewrites(ledger: Ledger): RewriteEntry[] {
 }
 
 /** A change to the record under the ledger's lock, committed. False when another job holds the lock. */
-function updateRewrites(ledger: Ledger, message: string, change: (entries: RewriteEntry[]) => void): boolean {
+function updateRewrites(
+  ledger: Ledger,
+  work: Pick<WorkRuntime, "reconcile">,
+  message: string,
+  change: (entries: RewriteEntry[]) => void,
+): boolean {
   const release = ledger.tryLock();
   if (release === null) return false;
   try {
+    work.reconcile(ledger);
     const entries = loadRewrites(ledger);
     change(entries);
     mkdirSync(dirname(ledger.path(REWRITES_FILE)), { recursive: true });
@@ -104,13 +111,13 @@ function reconcile(ctx: LearnContext, repo: string, ledger: Ledger): string[] {
     // The decision is recorded first: a busy ledger leaves the entry open, so the next pass records it.
     const decision =
       status === "merged"
-        ? decide(ledger, entry.proposal, "accepted", `pull request merged: ${seen.url}`)
+        ? decide(ledger, entry.proposal, "accepted", `pull request merged: ${seen.url}`, workOf(ctx))
         : status === "closed"
-          ? decide(ledger, entry.proposal, "rejected", `pull request closed unmerged: ${seen.url}`)
+          ? decide(ledger, entry.proposal, "rejected", `pull request closed unmerged: ${seen.url}`, workOf(ctx))
           : "ok";
     const saved =
       decision !== "locked" &&
-      updateRewrites(ledger, `doctor: ${entry.proposal} ${status}`, (entries) => {
+      updateRewrites(ledger, workOf(ctx), `doctor: ${entry.proposal} ${status}`, (entries) => {
         const row = entries.find((item) => item.branch === entry.branch);
         if (row === undefined) return;
         row.status = status;
@@ -279,11 +286,11 @@ function passProposal(input: PassInput, suggestion: Suggestion, openSkills: Set<
     at: nowIso(),
   };
   // Recorded before the push, so a crash after it cannot open the same rule twice.
-  if (!updateRewrites(ledger, `doctor: rewrite ${suggestion.id}`, (entries) => entries.push(entry)))
+  if (!updateRewrites(ledger, workOf(ctx), `doctor: rewrite ${suggestion.id}`, (entries) => entries.push(entry)))
     return skip("the skills ledger is locked");
   const refused = pushBranch(target, ctx.env, branch, commit);
   if (refused !== null) {
-    const forgotten = updateRewrites(ledger, `doctor: rewrite ${suggestion.id} not pushed`, (entries) => {
+    const forgotten = updateRewrites(ledger, workOf(ctx), `doctor: rewrite ${suggestion.id} not pushed`, (entries) => {
       const index = entries.findIndex((item) => item.branch === branch);
       if (index !== -1) entries.splice(index, 1);
     });
