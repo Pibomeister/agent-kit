@@ -19,14 +19,14 @@ run() {
   cp "$backup" "$file"
 }
 W=tests/learn/judge-work.test.ts
-run M1-no-request-hold src/learn/core/executor.ts 's/if \(hold !== null && policy\.requestHoldHours > 0 && work\.takeProbe/if (false \&\& hold !== null \&\& policy.requestHoldHours > 0 \&\& work.takeProbe/' $W
+run M1-no-request-hold src/learn/core/executor.ts 's/hold !== null &&\s+policy\.requestHoldHours > 0 &&\s+work\.takeProbe/false \&\& work.takeProbe/' $W
 run M2-no-fence-check src/learn/core/work-store.ts 's/if \(row\.fence !== null && !this\.fenceCurrent\(row\.fingerprint, row\.fence\)\) return null;//' $W
 run M3-stage-fail-as-noop src/learn/core/ledger.ts 's/return \{ kind: "failed", stage: "stage", reason: firstLine\(staged\) \}/return { kind: "no_change", head: null, verified_by: "index-clean" }/' $W
 run M4-reuse-ignores-generation src/learn/core/work-store.ts 's/AND revoked = 0 AND rollback_generation = \?4/AND ?4 = ?4/' $W
 run M5-reuse-ignores-independence src/learn/core/work-store.ts 's/if \(independence !== "shared"\) return null;//; s/AND independence = .shared. AND/AND/' $W
 run M6-suppression-moves-retry src/learn/core/work-store.ts 's/UPDATE holds SET suppressed = suppressed \+ 1, last_suppressed_at = \?2 WHERE/UPDATE holds SET suppressed = suppressed + 1, last_suppressed_at = ?2, next_retry_at = ?2 + 1, failed_at = ?2 WHERE/' $W
 run M7-claim-ignores-live-owner src/learn/core/work-store.ts 's/if \(current\.deadline > now && !ownerGone\(current\)\) return \{ kind: "held", claim: current \};//' $W
-run M8-legacy-returned-cached src/learn/core/executor.ts 's/if \(migrated && policy\.reuseRoles\.has/if (policy.reuseRoles.has/; s/if \(!migrated\) guarded\(\(store\) => store\.markReturned\(requestId\), undefined\);//' $W
+run M8-legacy-returned-cached src/learn/core/executor.ts 's/if \(migrated && policy\.reuseRoles\.has/if (policy.reuseRoles.has/; s/if \(!migrated\) guarded\(\(w\) => w\.markReturned\(requestId\), undefined\);//' $W
 run M9-nightly-schema-gate-off src/learn/memory/consolidate.ts 's/if \(!hasLists\(reply, \["lessons", "review_events"\]\)\)/if (false)/' tests/learn/memory-consolidate.test.ts
 run M10-weekly-null-is-ok src/learn/memory/deep.ts 's/if \(reply === null\) judgeFailure = "no judge output";/if (reply === null) judgeFailure = null;/' tests/learn/memory-deep.test.ts
 run M11-weekly-no-backoff src/learn/memory/tick.ts 's/ && backoffElapsed\(input\.state, "weekly", now\)//' tests/learn/memory-deep.test.ts

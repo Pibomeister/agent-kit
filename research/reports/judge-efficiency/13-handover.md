@@ -90,7 +90,7 @@ killed mutation that shows it can fail.
 
 | Claim | Status | Basis |
 |---|---|---|
-| Implementation verified | **Yes, at the revision in `receipts/13-final-gates.md`** | Full gate set on a clean worktree with `.donors/` copied in; failures there are the pre-existing ones listed in the stage-1 receipt; M1–M30 all killed |
+| Implementation verified | **Yes, at the revision in `receipts/13-final-gates.md`** | Verified at `ec85a4ae`. The full gate set ran on a clean worktree with `.donors/` copied in. The only test failures are the pre-existing grok case and a Cursor overlay comparison that fails only through the instrument's symlinked `node_modules` and passes with a real one. M1–M30 are all killed |
 | Ready for canary | **Ready for the owner's stage A decision, not started** | The packet, rollback and runbook exist. Publication and deployment need the owner's go-ahead and the M4 no-mistakes run |
 | Efficacy measured | **No** | The deployed runtime predates the work store and holdout. Its retained window has 8 attempts, all successful, so a replay there avoids nothing. No runner reports task outcomes. Efficacy needs canary stages A–C and a runner for stage D |
 
