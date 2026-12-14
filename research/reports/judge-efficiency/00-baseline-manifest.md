@@ -89,6 +89,9 @@ consolidator, lesson-merger. Doctor roles stay in legacy/no-cache mode in this m
 operator-started, subscription-only and not in the repeated-prompt evidence. Unmigrated roles are
 listed as `legacy` in coverage reports and never enter the reuse allowlist.
 
+Status at `3844cf68`: the reflector (reflect and backfill) runs through the executor. A failed
+commit now returns `commit failed at <stage>` instead of ok. The other roles are still `legacy`.
+
 ## 6. Checks run once on both trees to separate pre-existing failures
 
 Instrument: WSL Ubuntu (kernel 6.18.58.1-microsoft-standard-WSL2), bun 1.3.14, node v26.13.1, git
