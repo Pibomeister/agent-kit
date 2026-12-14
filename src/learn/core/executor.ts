@@ -355,6 +355,9 @@ export function workRuntime(
       bindings: bindingRevision,
     });
     const stale = (): null => {
+      guarded((db) => {
+        if (fence !== null) db.release(fingerprint, fence);
+      }, undefined);
       emit({ ...base, event: "rejected", logical_request_id: requestId, cause: "unknown", application: "stale" });
       return null;
     };

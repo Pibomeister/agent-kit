@@ -48,6 +48,7 @@ function locked(args: LearnArgs, ctx: LearnContext, body: (ledger: Ledger, root:
     return 0;
   }
   try {
+    if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
     const code = body(ledger, root);
     if (ctx.config.dryRun) ctx.span?.status("dry-run");
     return code;

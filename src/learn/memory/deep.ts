@@ -11,7 +11,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
-import { type Judgment, workOf } from "../core/executor.ts";
+import { type Judgment, type WorkRuntime, workOf } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
 import { hasLists, listedEntries } from "../core/reply-schema.ts";
 import { buildPrompt } from "../core/roles.ts";
@@ -115,12 +115,17 @@ export function compactEvidence(text: string, today: string): string {
  * number of pages changed, or -1 when the review loop holds the lock (the job
  * retries next week).
  */
-export function compactReviewLedger(review: Ledger, today = todayLocal()): number {
+export function compactReviewLedger(
+  review: Ledger,
+  work: Pick<WorkRuntime, "reconcile">,
+  today = todayLocal(),
+): number {
   const dir = review.path("patterns");
   if (!existsSync(dir)) return 0;
   const release = review.tryLock();
   if (release === null) return -1;
   try {
+    work.reconcile(review);
     let changed = 0;
     for (const name of readdirSync(dir)
       .filter((file) => /^rp-.*\.md$/.test(file))
@@ -290,7 +295,7 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
       return "weekly: stale result: a newer claim owns this request, nothing applied";
     else merge = reply;
   }
-  const compacted = review === null ? 0 : compactReviewLedger(review);
+  const compacted = review === null ? 0 : compactReviewLedger(review, work);
   const stale = decayLessons(ledger);
   if (merge !== null) pairs = applyPairs(ledger, merge, todayLocal(), lessonObsSessions(ctx, ledger));
   const lessons = loadLessons(ledger);

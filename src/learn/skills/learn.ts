@@ -562,6 +562,7 @@ function skillLearnRun(ctx: LearnContext, root: string): string {
       return;
     }
     try {
+      workOf(inner).reconcile(ledger);
       const registry = loadRegistry(ledger);
       const changed = measureUses(inner, ledger, registry);
       if (changed > 0) {
@@ -586,6 +587,10 @@ function skillLearnRun(ctx: LearnContext, root: string): string {
 /** The draft as a `writing-skills` input, and the candidate marked as handed to a human. */
 export function promoteCandidate(ctx: LearnContext, root: string, id: string): string | null {
   const ledger = skillsLedger(ctx, root);
+  return underLock(ctx, ledger, () => promote(ctx, ledger, id));
+}
+
+function promote(ctx: LearnContext, ledger: Ledger, id: string): string | null {
   const registry = loadRegistry(ledger);
   const info = registry.candidates[id];
   const path = ledger.path("candidates", `${id}.md`);
@@ -608,6 +613,10 @@ export function promoteCandidate(ctx: LearnContext, root: string, id: string): s
 /** Delete the draft and never propose its name again. */
 export function rejectCandidate(ctx: LearnContext, root: string, id: string): boolean {
   const ledger = skillsLedger(ctx, root);
+  return underLock(ctx, ledger, () => reject(ctx, ledger, id));
+}
+
+function reject(ctx: LearnContext, ledger: Ledger, id: string): boolean {
   const registry = loadRegistry(ledger);
   const info = registry.candidates[id];
   if (info === undefined) return false;
@@ -618,4 +627,20 @@ export function rejectCandidate(ctx: LearnContext, root: string, id: string): bo
   saveRegistry(ledger, registry);
   ledger.commit(`reject ${id} ${info.name}`);
   return true;
+}
+
+/**
+ * Hold the skills ledger's lock around a hand-run verb. An application left prepared is settled
+ * first, so the verb's commit never stages its effects; a held lock refuses the verb.
+ */
+function underLock<T>(ctx: LearnContext, ledger: Ledger, body: () => T): T {
+  if (ctx.config.dryRun) return body();
+  const release = ledger.tryLock();
+  if (release === null) throw new Error("another run holds the skills ledger lock");
+  try {
+    workOf(ctx).reconcile(ledger);
+    return body();
+  } finally {
+    release();
+  }
 }

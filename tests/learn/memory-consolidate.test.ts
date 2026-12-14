@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { workOf } from "../../src/learn/core/executor.ts";
+import { judgeFnSend, workOf, workRuntime } from "../../src/learn/core/executor.ts";
 import { appendJsonl, readJson, readJsonl, todayLocal } from "../../src/learn/core/store.ts";
 import {
   applyConsolidation,
@@ -48,6 +48,7 @@ import {
   gitRepo,
   ledgerBytes,
   MemFixture,
+  NO_WORK,
   reflectorOrEmptyJudge,
   reflectorReply,
   scratch,
@@ -141,10 +142,10 @@ describe("consolidate apply", () => {
 
     expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
     // A queue no memory commit carries is not delivered (re-review round 2, finding 3).
-    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 0, parked: 0 });
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 0, parked: 0 });
     expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
     expect(ledger.commit("consolidated")).not.toBeNull();
-    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 1, parked: 0 });
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 1, parked: 0 });
     const events = readJsonl<ReviewEvent>(review.path(EVENTS_FILE));
     expect(events.length).toBe(1);
     expect([events[0]!.source, events[0]!.kind, events[0]!.obs_id, events[0]!.path]).toEqual([
@@ -161,7 +162,7 @@ describe("consolidate apply", () => {
     expect(review.git(["status", "--porcelain"]).stdout.trim()).toBe("");
     // The same text hashes the same, so a repeat forwards nothing.
     const again = buildReviewEvents("repo", REPLY.review_events, VALID, "again", OBS_SESSION);
-    expect(deliverReviewEvents(review, ledger, again)).toEqual({ forwarded: 0, parked: 0 });
+    expect(deliverReviewEvents(review, ledger, again, NO_WORK)).toEqual({ forwarded: 0, parked: 0 });
   });
 
   test("the runtime sets status and counts; a judged status is ignored", () => {
@@ -820,7 +821,7 @@ describe("nightly", () => {
       expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
       // Exactly once: a further run and a replay of the parked batch add nothing.
       consolidate(ctx, source, ledger, root, review);
-      expect(deliverReviewEvents(review, ledger, parked)).toEqual({ forwarded: 0, parked: 0 });
+      expect(deliverReviewEvents(review, ledger, parked, NO_WORK)).toEqual({ forwarded: 0, parked: 0 });
     } finally {
       source.close();
     }
@@ -968,14 +969,51 @@ describe("review delivery after the memory commit (re-review round 2)", () => {
     const lock = join(review.dir, ".git", "index.lock");
     writeFileSync(lock, "");
     const head = review.head();
-    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 0, parked: 1 });
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 0, parked: 1 });
     expect(review.head()).toBe(head);
     expect(readJsonl<ReviewEvent>(ledger.path(PENDING_REVIEW_FILE))).toHaveLength(1);
     // Control: with the review ledger free the retry lands, counts the event once and empties the queue.
     rmSync(lock);
-    expect(deliverReviewEvents(review, ledger, [])).toEqual({ forwarded: 1, parked: 0 });
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 1, parked: 0 });
     expect(review.head()).not.toBe(head);
     expect(review.git(["show", `HEAD:${EVENTS_FILE}`]).stdout).toContain("outbox event");
     expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
+  });
+
+  test("delivery settles a review application left prepared before its commit stages the tree", () => {
+    const { ctx, ledger, review, source } = nightlyFixture(() => []);
+    source.close();
+    const work = workOf(ctx);
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed batch",
+      { loop: "review", role: "pattern-maintainer", project: "shop", runId: null },
+      { ledgerScope: review.dir, gateVersion: "pattern-maintainer@1", preHead: review.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(review.path("crashed.md"), "effect of a run that died\n");
+    const event = makeEvent(
+      {
+        source: "memory",
+        kind: "finding",
+        project: "shop",
+        pr: null,
+        sha: null,
+        author: "memory",
+        severity: null,
+        path: null,
+        line: null,
+        text: "delivered event",
+        url: null,
+        ts: new Date().toISOString(),
+      },
+      "event-2",
+    );
+    expect(deliverReviewEvents(review, ledger, [event], work)).toEqual({ forwarded: 1, parked: 0 });
+    expect(review.git(["show", `HEAD:${EVENTS_FILE}`]).stdout).toContain("delivered event");
+    expect(review.git(["ls-tree", "-r", "--name-only", "HEAD"]).stdout).not.toContain("crashed.md");
+    expect(existsSync(review.path("crashed.md"))).toBe(false);
   });
 });

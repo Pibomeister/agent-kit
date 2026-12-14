@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
-import { workOf } from "../core/executor.ts";
+import { type WorkRuntime, workOf } from "../core/executor.ts";
 import { EVENTS_FILE, type Ledger } from "../core/ledger.ts";
 import type { PageMeta } from "../core/pages.ts";
 import { patchBody, renderPage } from "../core/pages.ts";
@@ -506,13 +506,19 @@ export function buildReviewEvents(
  * verified; a failed review commit keeps the queue and reports nothing
  * forwarded. `appendEvents` deduplicates by hash, so a retry resends nothing twice.
  */
-export function deliverReviewEvents(review: Ledger, memory: Ledger, events: readonly ReviewEvent[]): Delivery {
+export function deliverReviewEvents(
+  review: Ledger,
+  memory: Ledger,
+  events: readonly ReviewEvent[],
+  work: Pick<WorkRuntime, "reconcile">,
+): Delivery {
   const release = review.tryLock();
   if (release === null) {
     appendJsonl(memory.path(PENDING_REVIEW_FILE), events, memory.dir);
     return { forwarded: 0, parked: events.length };
   }
   try {
+    work.reconcile(review);
     const pendingPath = memory.path(PENDING_REVIEW_FILE);
     const atHead = committedLines(memory, PENDING_REVIEW_FILE);
     const committed = readJsonl<ReviewEvent>(pendingPath).filter((row) => atHead.has(JSON.stringify(row)));
@@ -661,7 +667,7 @@ export function consolidate(
   work.reconcile(ledger);
   // Events parked by an earlier run go out as soon as the review ledger is free, even on a night with nothing to consolidate.
   if (review !== null && !ctx.config.dryRun && existsSync(ledger.path(PENDING_REVIEW_FILE)))
-    deliverReviewEvents(review, ledger, []);
+    deliverReviewEvents(review, ledger, [], work);
   const all = loadEpisodes(ledger);
   const pending = unconsolidatedEpisodes(ledger);
   if (pending.length === 0) return nothingToConsolidate(ctx, ledger, "nightly: no unconsolidated episodes");
@@ -790,7 +796,7 @@ export function consolidate(
   }
   let forwarded = 0;
   if (review !== null) {
-    forwarded = deliverReviewEvents(review, ledger, []).forwarded;
+    forwarded = deliverReviewEvents(review, ledger, [], work).forwarded;
     ledger.commit(`learn memory: +${forwarded} review events delivered`);
   }
   const similar = summary.similar.map(({ id, candidates }) => `; similar ${similarLine(id, candidates)}`).join("");

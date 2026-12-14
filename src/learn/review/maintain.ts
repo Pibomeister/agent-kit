@@ -324,8 +324,6 @@ const MAINTAINER_GATES = "pattern-maintainer@1";
 
 export function maintain(ctx: LearnContext, ledger: Ledger, project: string): string {
   const work = workOf(ctx);
-  // An accepted batch whose commit failed earlier is committed before new work, without a judge.
-  work.reconcile(ledger);
   const processed = readJson<Record<string, string[]>>(ledger.path(PROCESSED_FILE), {});
   const pending = loadEvents(ledger).filter((event) => !(event.hash in processed));
   if (pending.length === 0) {

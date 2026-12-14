@@ -15,7 +15,7 @@ import { decide } from "../../src/learn/memory/tick.ts";
 import { lessonsBlock } from "../../src/learn/memory/session-context.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
 import { type CapturedSession, WorkerSessionSource } from "../../src/learn/sources/worker-sessions.ts";
-import { claimsTakenOver, gitRepo, ledgerBytes, MemFixture, scratch, testContext } from "./helpers.ts";
+import { claimsTakenOver, gitRepo, ledgerBytes, MemFixture, NO_WORK, scratch, testContext } from "./helpers.ts";
 
 function workerSession(nativeId: string, at: number, modified = Date.now()): CapturedSession {
   return {
@@ -113,12 +113,12 @@ describe("evidence compaction", () => {
     const review = reviewLedger(testContext().config, gitRepo(join(scratch(), "repo")));
     mkdirSync(review.path("patterns"), { recursive: true });
     writeFileSync(review.path("patterns", "rp-003.md"), PAGE);
-    expect(compactReviewLedger(review, "2026-09-18")).toBe(1);
+    expect(compactReviewLedger(review, NO_WORK, "2026-09-18")).toBe(1);
     expect(readFileSync(review.path("patterns", "rp-003.md"), "utf8")).toBe(EXPECTED);
     expect(review.git(["status", "--porcelain"]).stdout.trim()).toBe("");
     const release = review.tryLock()!;
     try {
-      expect(compactReviewLedger(review, "2026-09-18")).toBe(-1);
+      expect(compactReviewLedger(review, NO_WORK, "2026-09-18")).toBe(-1);
     } finally {
       release();
     }

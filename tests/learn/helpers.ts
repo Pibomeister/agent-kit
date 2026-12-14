@@ -18,7 +18,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import type { LearnContext } from "../../src/learn/core/context.ts";
-import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
+import { judgeFnSend, type WorkRuntime, workRuntime } from "../../src/learn/core/executor.ts";
 import type { Ledger } from "../../src/learn/core/ledger.ts";
 import type { JudgeCallContext, JudgeFn } from "../../src/learn/core/judge.ts";
 import { run } from "../../src/learn/core/proc.ts";
@@ -109,6 +109,9 @@ export function startScratch(prefix = "ak-learn-"): string {
 export function removeStartScratch(): void {
   for (const dir of startScratches.splice(0)) rmSync(dir, { recursive: true, force: true });
 }
+
+/** A runtime with nothing prepared to reconcile, for helpers driven without a context. */
+export const NO_WORK: Pick<WorkRuntime, "reconcile"> = { reconcile: () => [] };
 
 export const ROLE_IDS = [
   "pattern-maintainer",

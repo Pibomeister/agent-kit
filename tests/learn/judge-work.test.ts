@@ -956,6 +956,20 @@ describe("fencing after acceptance (review item 38)", () => {
     book.commit("moved");
     expect(judgment.accept("change")).toBeNull();
   });
+
+  test("a judgment refused as stale at acceptance releases its claim, so the next owner is not coalesced", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+    const time = clock();
+    const book = ledger();
+    const first = workRuntime(cfg, scripted(cfg, [{ memory: "x" }]).send, undefined, deps(time));
+    const judgment = first.begin("prompt", CONTEXT, HEAD(book));
+    expect(judgment.execution.kind).toBe("candidate");
+    writeFileSync(book.path("memory.md"), "someone else\n");
+    book.commit("moved");
+    expect(judgment.accept("change")).toBeNull();
+    const next = workRuntime(cfg, scripted(cfg, [{ memory: "y" }]).send, undefined, deps(time));
+    expect(next.begin("prompt", CONTEXT, HEAD(book)).execution.kind).toBe("candidate");
+  });
 });
 
 describe("policy transitions (review item 38)", () => {

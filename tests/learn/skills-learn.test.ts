@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
 import { loopDir, projectFolderName } from "../../src/learn/core/paths.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { skillsArea } from "../../src/learn/skills/cli.ts";
@@ -308,6 +309,26 @@ describe("discover", () => {
     expect(discover(ctx, root, { packageRoot, force: true })).toContain("0 new candidates");
     expect(ctx.prompts[1]).toContain("## Rejected names (never propose again)\n\nbot-re-review");
     expect(loadRegistry(ledger).rejected).toEqual(["bot-re-review"]);
+  });
+
+  test("a reject settles a pass left prepared before its commit stages the ledger", () => {
+    const { ctx, root, packageRoot } = fixture([{ candidates: [CAND] }]);
+    discover(ctx, root, { packageRoot });
+    const ledger = skillsLedger(ctx, root);
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed pass",
+      { loop: "skills", role: "skill-scout", project: "repo", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "skill-scout@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(ledger.path("candidates", "sk-999.md"), "effect of a pass that died\n");
+    expect(rejectCandidate(ctx, root, "sk-001")).toBe(true);
+    expect(ledger.git(["log", "-1", "--format=%s"]).stdout).toStartWith("reject sk-001");
+    expect(ledger.git(["ls-tree", "-r", "--name-only", "HEAD"]).stdout).not.toContain("sk-999.md");
+    expect(existsSync(ledger.path("candidates", "sk-999.md"))).toBe(false);
   });
 });
 
