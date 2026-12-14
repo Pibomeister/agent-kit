@@ -175,7 +175,9 @@ The worktree record is `<runtimeDir>/worktrees.json`, linked worktree or second 
 registered root. It is written by the foreground session-start, stop and prompt hooks, where Git may
 run, and by the tick when it resolves a linked worktree. Session start also records a second
 checkout of a registered repository, matched by repository identity: the normalised origin, or the
-first root commit when the origin is absent or a local path. Discovery skips a recorded checkout
+first root commit when the origin is absent or a local path. Session start matches that identity
+again on every start, so a path that now holds a repository no registered root matches drops its
+record and registers as its own root. Discovery skips a recorded checkout
 without a registry warning. Tick persistence runs no Git and is skipped on a dry run; a
 write failure does not prevent placement in the current scan. The record outlives the worktree and
 its pointer, so later sessions from that path still reach their project. Gate repositories under
