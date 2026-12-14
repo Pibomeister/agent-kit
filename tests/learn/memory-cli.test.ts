@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
+import { WorkStore } from "../../src/learn/core/work-store.ts";
 import { rollbackWiki } from "../../src/learn/memory/cli.ts";
 import { UNDONE_RUNS_FILE } from "../../src/learn/memory/episodes.ts";
 import { appendRun, ensureMemoryLedger, memoryDir } from "../../src/learn/memory/ledger.ts";
@@ -231,5 +232,17 @@ describe("rollback", () => {
     expect(await learn(ctx, ["memory", "rollback"])).toBe(0);
     expect(ctx.out.at(-1)).toMatch(/^rolled back 1 file to /);
     expect(readFileSync(ledger.path("memory.md"), "utf8")).toBe("");
+  });
+
+  test("a rollback revokes cached judge results for the ledger; nothing to roll back revokes nothing", async () => {
+    const { root, ctx } = project();
+    const ledger = ensureMemoryLedger(memoryDir(ctx.config, root));
+    expect(await learn(ctx, ["memory", "rollback"])).toBe(0);
+    const store = WorkStore.open(ctx.config.runtimeDir);
+    expect(store.generation(ledger.dir)).toBe(0);
+    writeFileSync(ledger.path("memory.md"), "changed\n");
+    ledger.commit("reflect");
+    expect(await learn(ctx, ["memory", "rollback"])).toBe(0);
+    expect(store.generation(ledger.dir)).toBe(1);
   });
 });

@@ -262,6 +262,15 @@ describe("discover", () => {
     expect(discover(ctx, root, { packageRoot })).toContain("1 new candidates");
   });
 
+  test("parseable JSON without a candidates list is rejected and leaves the sessions unmarked", () => {
+    const { ctx, root, packageRoot } = fixture([{ skills: [CAND] }, { candidates: [CAND] }]);
+    expect(discover(ctx, root, { packageRoot })).toBe(
+      "judge reply rejected: no candidates list (sessions left unmarked)",
+    );
+    expect(loadRegistry(skillsLedger(ctx, root)).seen_sessions).toEqual({});
+    expect(discover(ctx, root, { packageRoot })).toContain("1 new candidates");
+  });
+
   test("fewer than three new sessions calls no judge and marks nothing", () => {
     const ctx = testContext();
     const root = gitRepo(join(scratch(), "repo"));

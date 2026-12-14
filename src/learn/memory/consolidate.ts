@@ -24,10 +24,12 @@ import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
 import type { PageMeta } from "../core/pages.ts";
 import { patchBody, renderPage } from "../core/pages.ts";
 import { type Candidate, type Comparable, contentKey, similarLine, similarTo } from "../core/similar.ts";
+import { hasLists } from "../core/reply-schema.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { appendJsonl, nowIso, nowMs, readJsonl, todayLocal, tokens, writeGated } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
@@ -605,6 +607,21 @@ function nothingToConsolidate(ctx: LearnContext, ledger: Ledger, message: string
   return message;
 }
 
+/** Version of the consolidator's deterministic gates (reply schema, evidence filter); bump it when they change. */
+const CONSOLIDATOR_GATES = "consolidator@1";
+
+/** A run that got no usable reply: the backoff counter moves and nothing is consumed. */
+function nightlyFailed(ledger: Ledger, runId: string, trigger: string, reason: string): void {
+  const state = readState(ledger);
+  saveState(ledger, {
+    ...state,
+    last_nightly_attempt: nowMs(),
+    nightly_failures: (state.nightly_failures ?? 0) + 1,
+  });
+  appendRun(ledger, { job: "nightly", id: runId, status: "failed", reason, trigger });
+  logLine(ledger, `nightly failed: ${reason}`);
+}
+
 export function consolidate(
   ctx: LearnContext,
   source: MemoryObservationSource,
@@ -613,6 +630,9 @@ export function consolidate(
   review: Ledger | null,
   trigger = "tick",
 ): string {
+  const work = workOf(ctx);
+  // An accepted result whose commit failed earlier is committed before new work, without a judge.
+  work.reconcile(ledger);
   // Events parked by an earlier run go out as soon as the review ledger is free, even on a night with nothing to consolidate.
   if (review !== null && !ctx.config.dryRun && existsSync(ledger.path(PENDING_REVIEW_FILE)))
     deliverReviewEvents(review, ledger, []);
@@ -636,23 +656,26 @@ export function consolidate(
   }
   // Inside a tick the run is the job's span; called on its own it keeps the dated id rollback also reads.
   const runId = runOf(ctx).runId ?? `nightly-${todayLocal()}-${nowMs() % 100_000}`;
-  const reply = ctx.judge(prompt, {
-    runId,
-    traceId: runOf(ctx).traceId,
-    loop: "memory",
-    role: "consolidator",
-    project: basename(root),
-  });
+  const judgment = work.begin(
+    prompt,
+    { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "consolidator", project: basename(root) },
+    {
+      ledgerScope: ledger.dir,
+      gateVersion: CONSOLIDATOR_GATES,
+      lineage: `consolidator\0${ledger.dir}`,
+      preHead: ledger.head(),
+    },
+  );
+  const reply = judgment.reply;
   if (reply === null) {
-    const state = readState(ledger);
-    saveState(ledger, {
-      ...state,
-      last_nightly_attempt: nowMs(),
-      nightly_failures: (state.nightly_failures ?? 0) + 1,
-    });
-    appendRun(ledger, { job: "nightly", id: runId, status: "failed", reason: "no judge output", trigger });
-    logLine(ledger, "nightly failed: no judge output");
+    nightlyFailed(ledger, runId, trigger, "no judge output");
     return "nightly: judge call failed";
+  }
+  if (!hasLists(reply, ["lessons", "review_events"])) {
+    // Parseable JSON with neither list is a schema rejection: no episode is marked consolidated.
+    judgment.reject("reply has no lessons or review_events list", "invalid-output");
+    nightlyFailed(ledger, runId, trigger, "reply has no lessons or review_events list");
+    return "nightly: rejected: reply has no lessons or review_events list";
   }
   const shown = new Set(included.map((episode) => sid8(episode.sid).slice(1)));
   const obsSession = new Map([...obsSessionAll].filter(([, sid]) => shown.has(sid)));
@@ -731,7 +754,13 @@ export function consolidate(
   );
   for (const { id, candidates } of summary.similar)
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
-  ledger.commit(`nightly ${runId}: +${summary.created.length} lessons`);
+  const changed = summary.created.length + summary.superseded.length + summary.repeated.length > 0;
+  judgment.accept(changed ? "change" : "noop");
+  const receipt = judgment.apply(ledger, `nightly ${runId}: +${summary.created.length} lessons`);
+  if (receipt.kind === "failed") {
+    logLine(ledger, `nightly ${runId}: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
+    return `nightly: commit failed at ${receipt.stage}`;
+  }
   const similar = summary.similar.map(({ id, candidates }) => `; similar ${similarLine(id, candidates)}`).join("");
   const repeats = summary.repeated.length > 0 ? `, ${summary.repeated.length} repeats counted` : "";
   return (

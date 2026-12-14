@@ -91,6 +91,8 @@ listed as `legacy` in coverage reports and never enter the reuse allowlist.
 
 Status at `3844cf68`: the reflector (reflect and backfill) runs through the executor. A failed
 commit now returns `commit failed at <stage>` instead of ok. The other roles are still `legacy`.
+Since AK-EFF-02 completed, all five learning roles run through the executor; only the two doctor roles stay `legacy`.
+The migration matrix is in `02-role-migration.md`.
 
 ## 6. Checks run once on both trees to separate pre-existing failures
 

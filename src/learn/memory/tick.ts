@@ -90,9 +90,15 @@ export interface Thresholds {
   nightlyHour: number;
 }
 
-function backoffElapsed(state: MemoryState, job: "reflect" | "nightly", now: number): boolean {
-  const failures = job === "reflect" ? state.reflect_failures : state.nightly_failures;
-  const attempted = job === "reflect" ? state.last_reflect_attempt : state.last_nightly_attempt;
+function backoffElapsed(state: MemoryState, job: "reflect" | "nightly" | "weekly", now: number): boolean {
+  const failures =
+    job === "reflect" ? state.reflect_failures : job === "nightly" ? state.nightly_failures : state.weekly_failures;
+  const attempted =
+    job === "reflect"
+      ? state.last_reflect_attempt
+      : job === "nightly"
+        ? state.last_nightly_attempt
+        : state.last_weekly_attempt;
   if (!failures || attempted === undefined) return true;
   const delay = Math.min(FAILURE_BACKOFF_MIN_MS * 2 ** (failures - 1), FAILURE_BACKOFF_MAX_MS);
   return now - attempted >= delay;
@@ -115,7 +121,7 @@ function backfillHeld(state: MemoryState, attempted: number | undefined, now: nu
  * | nightly | past the nightly hour, not yet run today, one ready episode; or a backlog of 25 ready while idle |
  * | weekly | idle and a week since the last |
  *
- * A failed or rejected reflect, and a failed nightly, hold that job back for
+ * A failed or rejected reflect, a failed nightly, and a weekly whose merge pass failed, hold that job back for
  * 1h, doubling per consecutive failure up to 24h. Backfill holds only after
  * judge auth failures or timeouts, timed from the latest reflect/backfill run;
  * a reply rejected over its formatting does not hold backfill back, or one
@@ -146,7 +152,8 @@ export function decide(input: DecideInput, thresholds: Thresholds): Job[] {
   ) {
     due.push("nightly");
   }
-  if (idle && now - (input.state.last_weekly ?? 0) >= WEEK_MS) due.push("weekly");
+  if (idle && now - (input.state.last_weekly ?? 0) >= WEEK_MS && backoffElapsed(input.state, "weekly", now))
+    due.push("weekly");
   return due;
 }
 

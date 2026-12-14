@@ -276,6 +276,40 @@ describe("acceptance and application", () => {
     expect(storeOf(runtime).pending()).toHaveLength(0);
   });
 
+  test("reconcile commits an accepted result whose commit failed, on a new prompt's turn, without a judge", () => {
+    const cfg = config();
+    const { send, calls } = scripted(cfg, [{ memory: "new" }]);
+    const runtime = workRuntime(cfg, send, undefined, deps(clock()));
+    const book = ledger();
+    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    judgment.accept("change");
+    writeFileSync(book.path("memory.md"), "new\n");
+    writeFileSync(join(book.dir, ".git", "index.lock"), "");
+    expect(judgment.apply(book, "reflect").kind).toBe("failed");
+    rmIndexLock(book);
+    const [receipt] = runtime.reconcile(book);
+    expect(receipt?.kind).toBe("committed");
+    expect(calls.length).toBe(1);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
+    expect(book.git(["log", "-1", "--format=%B"]).stdout).toContain(`Ak-Apply-Id: ${judgment.applyIdOf() ?? "none"}`);
+    expect(runtime.reconcile(book)).toEqual([]);
+  });
+
+  test("a rollback before reconcile retires the unapplied result: it is never applied afterwards", () => {
+    const cfg = config();
+    const { send } = scripted(cfg, [{ memory: "new" }]);
+    const runtime = workRuntime(cfg, send, undefined, deps(clock()));
+    const book = ledger();
+    const judgment = runtime.begin("prompt", CONTEXT, META(book.dir));
+    judgment.accept("change");
+    writeFileSync(join(book.dir, ".git", "index.lock"), "");
+    expect(judgment.apply(book, "reflect").kind).toBe("failed");
+    rmIndexLock(book);
+    runtime.revoke(book.dir);
+    expect(runtime.reconcile(book)).toEqual([]);
+    expect(storeOf(runtime).pending()).toHaveLength(0);
+  });
+
   test("a crash after the commit and before the receipt reconciles from the trailer, with no second commit", () => {
     const cfg = config();
     const { send } = scripted(cfg, [{ memory: "new" }]);

@@ -745,3 +745,31 @@ describe("maintain", () => {
     expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
   });
 });
+
+/** A pattern-maintainer reply that classifies one event and matches no pattern. */
+function matchedNone(hash: string) {
+  return { event_matches: [{ hash, pattern_ids: [] }] };
+}
+
+describe("maintainer judgments", () => {
+  const events = [ev("b1", { text: "first finding" }), ev("b2", { text: "second finding", pr: 1874 })];
+
+  test("two accepted batches land in one commit that carries both apply ids", () => {
+    const ctx = testContext({ env: { AK_LEARN_BATCH: "1" }, replies: [matchedNone("b1"), matchedNone("b2")] });
+    const ledger = reviewLedger(ctx.config, scratch());
+    appendEvents(ledger, events);
+    maintain(ctx, ledger, "shop");
+    const body = ledger.git(["log", "-1", "--format=%B"]).stdout;
+    expect(body.match(/^Ak-Apply-Id: [0-9a-f]{32}$/gm)).toHaveLength(2);
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8")))).toEqual(["b1", "b2"]);
+  });
+
+  test("parseable JSON without event_matches is rejected and its events stay unprocessed", () => {
+    const ctx = testContext({ env: { AK_LEARN_BATCH: "1" }, replies: [{ matches: [] }, matchedNone("b2")] });
+    const ledger = reviewLedger(ctx.config, scratch());
+    appendEvents(ledger, events);
+    maintain(ctx, ledger, "shop");
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8")))).toEqual(["b2"]);
+    expect(ledger.git(["log", "-1", "--format=%B"]).stdout.match(/^Ak-Apply-Id: /gm)).toHaveLength(1);
+  });
+});

@@ -82,10 +82,10 @@ export class Ledger {
   /**
    * Stage, commit and verify, returning what happened (ADR-0019). `no_change` is returned only when
    * staging succeeded and git reports the index equal to HEAD; any failed git step is `failed` with
-   * its stage, never a no-change. With `applyId`, the commit carries an `Ak-Apply-Id:` trailer, so an
-   * application interrupted after its commit is found again by `appliedCommit`.
+   * its stage, never a no-change. With `applyId` (and `also`), the commit carries one `Ak-Apply-Id:`
+   * trailer per id, so an application interrupted after its commit is found again by `appliedCommit`.
    */
-  commitReceipt(message: string, applyId: string | null = null): CommitReceipt {
+  commitReceipt(message: string, applyId: string | null = null, also: readonly string[] = []): CommitReceipt {
     const staged = this.git([
       "add",
       "-A",
@@ -107,7 +107,8 @@ export class Ledger {
         : this.git(["diff", "--cached", "--quiet"]);
     if (diff.code === 0) return { kind: "no_change", head: before, verified_by: "index-clean" };
     if (diff.code !== 1) return { kind: "failed", stage: "diff", reason: firstLine(diff) };
-    const body = applyId === null ? message : `${message}\n\n${APPLY_TRAILER}: ${applyId}`;
+    const ids = applyId === null ? also : [applyId, ...also];
+    const body = ids.length === 0 ? message : `${message}\n\n${ids.map((id) => `${APPLY_TRAILER}: ${id}`).join("\n")}`;
     const result = this.git(["commit", "-q", "--no-gpg-sign", "-m", body]);
     if (result.code !== 0) return { kind: "failed", stage: "commit", reason: firstLine(result) };
     const after = this.head();

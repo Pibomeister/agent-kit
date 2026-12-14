@@ -57,7 +57,8 @@ function project(extraEnv: Record<string, string> = {}, seed?: (mem: MemFixture,
   const judge = join(base, "judge.sh");
   writeFileSync(
     judge,
-    `cat > /dev/null\nprintf '%s\\n' '{"result":"{}","total_cost_usd":0.01,"usage":{"input_tokens":10,"output_tokens":2}}'\n`,
+    // Empty lists the consolidator and lesson-merger schemas accept; `{}` alone is a schema rejection there.
+    `cat > /dev/null\nprintf '%s\\n' '{"result":"{\\"lessons\\":[],\\"review_events\\":[],\\"merge\\":[],\\"contradict\\":[]}","total_cost_usd":0.01,"usage":{"input_tokens":10,"output_tokens":2}}'\n`,
   );
   const dbPath = join(base, "mem.db");
   const mem = new MemFixture(dbPath);

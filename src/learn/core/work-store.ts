@@ -592,6 +592,20 @@ export class WorkStore {
         )
         .run(ledgerScope, next);
       this.db.query("UPDATE results SET revoked = 1 WHERE ledger_scope = ?1").run(ledgerScope);
+      // An accepted result not yet applied is rolled back with the ledger: it is never applied later.
+      this.db
+        .query(
+          `UPDATE requests SET state = 'superseded', next_retry_at = NULL, dependency = NULL
+           WHERE state NOT IN ${CLOSED} AND logical_request_id IN (
+             SELECT results.logical_request_id FROM applications JOIN results ON results.result_id = applications.result_id
+             WHERE applications.ledger_scope = ?1 AND applications.state IN ('prepared', 'failed'))`,
+        )
+        .run(ledgerScope);
+      this.db
+        .query(
+          "UPDATE applications SET state = 'rolled_back' WHERE ledger_scope = ?1 AND state IN ('prepared', 'failed')",
+        )
+        .run(ledgerScope);
       return next;
     });
   }

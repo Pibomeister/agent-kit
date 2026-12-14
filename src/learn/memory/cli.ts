@@ -10,6 +10,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { unknownSelector } from "../../util/suggest.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { flag } from "../core/context.ts";
 import { Ledger } from "../core/ledger.ts";
 import { mainRepoRoot, projectFolderName, tickLogPath } from "../core/paths.ts";
@@ -324,6 +325,8 @@ export const memoryArea: LearnArea = {
         }
         return locked(ctx, ledger, () => {
           const message = rollbackWiki(ledger, flag(args, "to"));
+          // Rolled-back effects must not come back from the result cache (ADR-0019).
+          if (message.startsWith("rolled back")) workOf(ctx).revoke(ledger.dir);
           ctx.io.out(message);
           return message.startsWith("rolled back") || message === "nothing to roll back" ? 0 : 1;
         });

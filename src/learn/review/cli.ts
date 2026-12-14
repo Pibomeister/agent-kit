@@ -8,6 +8,7 @@
 import { basename } from "node:path";
 import { unknownSelector } from "../../util/suggest.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { flag } from "../core/context.ts";
 import { Ledger } from "../core/ledger.ts";
 import { mainRepoRoot } from "../core/paths.ts";
@@ -219,6 +220,8 @@ export const reviewArea: LearnArea = {
             return 0;
           }
           const message = rollback(ledger, flag(args, "to"));
+          // Rolled-back effects must not come back from the result cache (ADR-0019).
+          if (message.startsWith("reverted")) workOf(ctx).revoke(ledger.dir);
           ctx.io.out(message);
           return message.startsWith("reverted") || message === "nothing to roll back" ? 0 : 1;
         }),

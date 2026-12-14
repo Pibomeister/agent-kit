@@ -531,6 +531,33 @@ describe("nightly", () => {
     }
   });
 
+  test("parseable JSON with neither list is a schema rejection: no episode is consumed and the job backs off", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture(() => [{ log: "nothing useful" }]);
+    try {
+      expect(consolidate(ctx, source, ledger, root, review)).toBe(
+        "nightly: rejected: reply has no lessons or review_events list",
+      );
+    } finally {
+      source.close();
+    }
+    expect(unconsolidatedEpisodes(ledger)).toHaveLength(2);
+    expect(readState(ledger).nightly_failures).toBe(1);
+    expect(readState(ledger).last_nightly).toBeUndefined();
+  });
+
+  test("control: a valid reply with empty lists consumes the episodes as a no-op night", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture(() => [{ lessons: [], review_events: [] }]);
+    try {
+      expect(consolidate(ctx, source, ledger, root, review)).toBe(
+        "nightly: 2/2 episodes -> +0 lessons, 0 review events",
+      );
+    } finally {
+      source.close();
+    }
+    expect(unconsolidatedEpisodes(ledger)).toHaveLength(0);
+    expect(ledger.git(["log", "-1", "--format=%B"]).stdout).toContain("Ak-Apply-Id: ");
+  });
+
   test("quarantined observations never reach the consolidator prompt", () => {
     const { ctx, root, ledger, review, source, o1 } = nightlyFixture(() => [{ lessons: [], review_events: [] }]);
     appendRun(ledger, { job: "reflect", status: "ok", quarantined: [`obs:${o1}`] });

@@ -19,7 +19,7 @@
 import Ajv from "ajv";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { bindingKey, configRevision, configuredBindings } from "./binding.ts";
 import { breakerKey, openFailure } from "./breaker.ts";
 import type { LearnConfig } from "./config.ts";
@@ -74,7 +74,11 @@ export interface Judgment {
    * The request is fulfilled on `committed` or `no_change`; on `failed` it stays open with its
    * accepted result, so a later trigger can apply it again without a new judgment.
    */
-  apply(ledger: Ledger, message: string): CommitReceipt;
+  apply(ledger: Ledger, message: string, also?: readonly Judgment[]): CommitReceipt;
+  /** The accepted result's apply id for this ledger, or null before acceptance. */
+  applyIdOf(): string | null;
+  /** Record a commit another judgment made carrying this result's apply id too (`apply`'s `also`). */
+  settle(receipt: CommitReceipt): void;
 }
 
 export interface WorkRuntime {
@@ -82,6 +86,12 @@ export interface WorkRuntime {
   begin(prompt: string, context: JudgeCallContext, meta: WorkMeta): Judgment;
   /** A rollback of `ledgerScope`: every cached result for it becomes ineligible. */
   revoke(ledgerScope: string): void;
+  /**
+   * Apply accepted results whose earlier application failed or was interrupted, before new work on
+   * this ledger: a commit carrying the apply id is found again, otherwise the effects already written
+   * are committed under it. No judge runs. Returns the receipts, one per result.
+   */
+  reconcile(ledger: Ledger): CommitReceipt[];
   store(): WorkStore | null;
 }
 
@@ -365,31 +375,13 @@ export function workRuntime(
           }, undefined);
           emit({ ...base, event: "rejected", logical_request_id: requestId, cause });
         },
-        apply(ledger, message) {
-          if (resultId === null) return { kind: "failed", stage: "verify", reason: "no accepted result to apply" };
+        applyIdOf() {
+          return resultId === null ? null : applyId(resultId, meta.ledgerScope);
+        },
+        settle(receipt) {
+          if (resultId === null) return;
           const id = applyId(resultId, meta.ledgerScope);
           const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
-          if (recorded !== null)
-            guarded(
-              (db) =>
-                db.recordApplication(
-                  {
-                    apply_id: id,
-                    result_id: recorded,
-                    ledger_scope: meta.ledgerScope,
-                    pre_head: meta.preHead ?? null,
-                    state: "prepared",
-                    sha: null,
-                    stage: null,
-                    reason: null,
-                  },
-                  now(),
-                ),
-              undefined,
-            );
-          const already = ledger.appliedCommit(id);
-          const receipt: CommitReceipt =
-            already !== null ? { kind: "committed", sha: already, apply_id: id } : ledger.commitReceipt(message, id);
           const state =
             receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
           if (recorded !== null)
@@ -421,6 +413,40 @@ export function workRuntime(
           });
           if (receipt.kind !== "failed")
             emit({ ...base, event: "fulfilled", logical_request_id: requestId, result_id: resultId });
+        },
+        apply(ledger, message, also = []) {
+          if (resultId === null) return { kind: "failed", stage: "verify", reason: "no accepted result to apply" };
+          const id = applyId(resultId, meta.ledgerScope);
+          const recorded = resultId.startsWith("unrecorded-") ? null : resultId;
+          if (recorded !== null)
+            guarded(
+              (db) =>
+                db.recordApplication(
+                  {
+                    apply_id: id,
+                    result_id: recorded,
+                    ledger_scope: meta.ledgerScope,
+                    pre_head: meta.preHead ?? null,
+                    state: "prepared",
+                    sha: null,
+                    stage: null,
+                    reason: null,
+                  },
+                  now(),
+                ),
+              undefined,
+            );
+          const siblings = also.flatMap((other) => {
+            const otherId = other.applyIdOf();
+            return otherId === null || otherId === id ? [] : [otherId];
+          });
+          const already = ledger.appliedCommit(id);
+          const receipt: CommitReceipt =
+            already !== null
+              ? { kind: "committed", sha: already, apply_id: id }
+              : ledger.commitReceipt(message, id, siblings);
+          judgment.settle(receipt);
+          for (const other of also) if (other !== judgment) other.settle(receipt);
           return receipt;
         },
       };
@@ -716,6 +742,57 @@ export function workRuntime(
     begin: (prompt, context, meta) => begin(prompt, context, meta, true),
     revoke(ledgerScope) {
       guarded((db) => db.bumpGeneration(ledgerScope), 0);
+    },
+    reconcile(ledger) {
+      if (config.dryRun) return [];
+      const pending = guarded((db) => db.unapplied(ledger.dir), []);
+      return pending.map((row) => {
+        const already = ledger.appliedCommit(row.apply_id);
+        const receipt: CommitReceipt =
+          already !== null
+            ? { kind: "committed", sha: already, apply_id: row.apply_id }
+            : ledger.commitReceipt(
+                `learn: apply accepted ${row.role} result ${row.result_id.slice(0, 8)}`,
+                row.apply_id,
+              );
+        const state =
+          receipt.kind === "committed" ? "committed" : receipt.kind === "no_change" ? "no_effect_required" : "failed";
+        guarded((db) => {
+          const app = db.application(row.apply_id);
+          db.recordApplication(
+            {
+              apply_id: row.apply_id,
+              result_id: row.result_id,
+              ledger_scope: row.ledger_scope,
+              pre_head: app?.pre_head ?? null,
+              state,
+              sha: receipt.kind === "committed" ? receipt.sha : null,
+              stage: receipt.kind === "failed" ? receipt.stage : null,
+              reason: receipt.kind === "failed" ? receipt.reason : null,
+            },
+            now(),
+          );
+          if (receipt.kind !== "failed") db.fulfill(row.logical_request_id, row.result_id, now());
+        }, undefined);
+        const base = {
+          invocation_id: newId(),
+          logical_request_id: row.logical_request_id,
+          fingerprint: row.fingerprint,
+          role: row.role,
+          project:
+            guarded((db) => db.request(row.logical_request_id)?.project, undefined) ?? basename(row.ledger_scope),
+          result_id: row.result_id,
+          apply_id: row.apply_id,
+        };
+        emit({
+          ...base,
+          event: receipt.kind === "failed" ? "apply-failed" : "applied",
+          application: state,
+          commit: receipt,
+        });
+        if (receipt.kind !== "failed") emit({ ...base, event: "fulfilled" });
+        return receipt;
+      });
     },
     store: openStore,
   };

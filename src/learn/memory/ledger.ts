@@ -100,6 +100,9 @@ export interface MemoryState {
   last_nightly_attempt?: number;
   nightly_failures?: number;
   last_weekly?: number;
+  /** A weekly run whose merge pass got no usable reply: it backs off like nightly. */
+  last_weekly_attempt?: number;
+  weekly_failures?: number;
   muted?: boolean;
 }
 
