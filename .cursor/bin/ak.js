@@ -24613,9 +24613,10 @@ function classifyAttempt(facts) {
   return "unknown";
 }
 function retryAfterMs(text, now) {
-  const seconds = /retry[- ]after[:\s]+(\d{1,6})\s*(?:s|sec|seconds)?\b/i.exec(text);
-  if (seconds !== null)
-    return now + Number(seconds[1]) * 1000;
+  const after = /retry[- ]after[:\s]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
+  const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
+  if (after !== null && unit !== undefined)
+    return now + Number(after[1]) * unit;
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
   const stamp = iso?.[1];
   if (stamp !== undefined) {
@@ -24646,7 +24647,7 @@ function nextRetryAt(cause, failures, now, text, random, requestHoldHours) {
 function bindingCause(cause) {
   return POLICY_DEFAULTS[cause].scope === "binding";
 }
-var MINUTE = 60000, HOUR, POLICY_DEFAULTS, JITTER = 0.2, AUTH, QUOTA, TRANSIENT, SETUP2, EX_TEMPFAIL = 75;
+var MINUTE = 60000, HOUR, POLICY_DEFAULTS, JITTER = 0.2, AUTH, QUOTA, TRANSIENT, SETUP2, EX_TEMPFAIL = 75, RETRY_UNIT_MS;
 var init_policy = __esm(() => {
   HOUR = 60 * MINUTE;
   POLICY_DEFAULTS = {
@@ -24664,6 +24665,11 @@ var init_policy = __esm(() => {
   QUOTA = /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|daily cap|429)\b/i;
   TRANSIENT = /\b(?:overload(?:ed)?|service unavailable|temporarily unavailable|502|503|504|529|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT|socket hang up)\b/i;
   SETUP2 = /\b(?:ENOENT|EACCES|command not found|no such file)\b/i;
+  RETRY_UNIT_MS = new Map([
+    ...["", "s", "sec", "secs", "second", "seconds"].map((unit) => [unit, 1000]),
+    ...["m", "min", "mins", "minute", "minutes"].map((unit) => [unit, 60000]),
+    ...["h", "hr", "hrs", "hour", "hours"].map((unit) => [unit, 3600000])
+  ]);
 });
 
 // src/learn/core/config.ts
@@ -25681,12 +25687,14 @@ class WorkStore {
       const changed = this.db.query("UPDATE claims SET dispatched = 1 WHERE fingerprint = ?1 AND fence = ?2 AND state = 'active'").run(fingerprint, fence).changes;
       if (changed === 0)
         return false;
-      this.db.query("UPDATE requests SET state = 'dispatched', attempts = attempts + 1, last_triggered_at = MAX(last_triggered_at, ?2) WHERE logical_request_id = ?1").run(requestId, now);
-      return true;
+      if (this.markDispatchedUnclaimed(requestId, now))
+        return true;
+      this.release(fingerprint, fence);
+      return false;
     });
   }
   markDispatchedUnclaimed(requestId, now) {
-    this.db.query("UPDATE requests SET state = 'dispatched', attempts = attempts + 1, last_triggered_at = MAX(last_triggered_at, ?2) WHERE logical_request_id = ?1").run(requestId, now);
+    return this.db.query(`UPDATE requests SET state = 'dispatched', attempts = attempts + 1, last_triggered_at = MAX(last_triggered_at, ?2) WHERE logical_request_id = ?1 AND state NOT IN ${CLOSED}`).run(requestId, now).changes > 0;
   }
   release(fingerprint, fence) {
     return this.db.query("UPDATE claims SET state = 'released' WHERE fingerprint = ?1 AND fence = ?2 AND state = 'active'").run(fingerprint, fence).changes > 0;
@@ -26130,6 +26138,10 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       bindings: bindingRevision
     });
     const stale = () => {
+      guarded((db2) => {
+        if (fence !== null)
+          db2.release(fingerprint, fence);
+      }, undefined);
       emit({ ...base, event: "rejected", logical_request_id: requestId, cause: "unknown", application: "stale" });
       return null;
     };
@@ -26492,10 +26504,10 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
           scope: "claim",
           first_enqueued_at: firstEnqueued
         });
-      work.markDispatched(fingerprint, fence, requestId, at);
-    } else {
-      work.markDispatchedUnclaimed(requestId, at);
-    }
+      if (!work.markDispatched(fingerprint, fence, requestId, at))
+        return deferred("coalesced", "claim", null, null);
+    } else if (!work.markDispatchedUnclaimed(requestId, at))
+      return deferred("coalesced", "request", null, null);
     emit({ ...base, event: "dispatched", logical_request_id: requestId });
     const sent = send(prompt, context, { eligible: (index) => eligible.has(index), link });
     recordHolds(work, sent, requestKey, now());
@@ -30224,7 +30236,6 @@ function repeatRate(tally) {
 }
 function maintain(ctx, ledger, project) {
   const work = workOf(ctx);
-  work.reconcile(ledger);
   const processed = readJson(ledger.path(PROCESSED_FILE), {});
   const pending = loadEvents(ledger).filter((event) => !(event.hash in processed));
   if (pending.length === 0) {
@@ -30630,6 +30641,8 @@ function locked(args, ctx, body) {
     return 0;
   }
   try {
+    if (!ctx.config.dryRun)
+      workOf(ctx).reconcile(ledger);
     const code = body(ledger, root);
     if (ctx.config.dryRun)
       ctx.span?.status("dry-run");
@@ -34162,13 +34175,14 @@ function buildReviewEvents(project, events, valid, runId, sessions) {
   }
   return out;
 }
-function deliverReviewEvents(review, memory, events) {
+function deliverReviewEvents(review, memory, events, work) {
   const release = review.tryLock();
   if (release === null) {
     appendJsonl(memory.path(PENDING_REVIEW_FILE), events, memory.dir);
     return { forwarded: 0, parked: events.length };
   }
   try {
+    work.reconcile(review);
     const pendingPath = memory.path(PENDING_REVIEW_FILE);
     const atHead = committedLines(memory, PENDING_REVIEW_FILE);
     const committed2 = readJsonl(pendingPath).filter((row) => atHead.has(JSON.stringify(row)));
@@ -34258,7 +34272,7 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
   const work = workOf(ctx);
   work.reconcile(ledger);
   if (review !== null && !ctx.config.dryRun && existsSync27(ledger.path(PENDING_REVIEW_FILE)))
-    deliverReviewEvents(review, ledger, []);
+    deliverReviewEvents(review, ledger, [], work);
   const all = loadEpisodes(ledger);
   const pending = unconsolidatedEpisodes(ledger);
   if (pending.length === 0)
@@ -34377,7 +34391,7 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
   }
   let forwarded = 0;
   if (review !== null) {
-    forwarded = deliverReviewEvents(review, ledger, []).forwarded;
+    forwarded = deliverReviewEvents(review, ledger, [], work).forwarded;
     ledger.commit(`learn memory: +${forwarded} review events delivered`);
   }
   const similar = summary.similar.map(({ id, candidates }) => `; similar ${similarLine(id, candidates)}`).join("");
@@ -34488,7 +34502,7 @@ function compactEvidence(text3, today) {
   return [...lines.slice(0, start), ...out, ...lines.slice(end)].join(`
 `);
 }
-function compactReviewLedger(review, today = todayLocal()) {
+function compactReviewLedger(review, work, today = todayLocal()) {
   const dir = review.path("patterns");
   if (!existsSync28(dir))
     return 0;
@@ -34496,6 +34510,7 @@ function compactReviewLedger(review, today = todayLocal()) {
   if (release === null)
     return -1;
   try {
+    work.reconcile(review);
     let changed = 0;
     for (const name of readdirSync8(dir).filter((file) => /^rp-.*\.md$/.test(file)).sort()) {
       const path = join33(dir, name);
@@ -34631,7 +34646,7 @@ function deep(ctx, ledger, root, review, trigger = "tick") {
     else
       merge = reply;
   }
-  const compacted = review === null ? 0 : compactReviewLedger(review);
+  const compacted = review === null ? 0 : compactReviewLedger(review, work);
   const stale = decayLessons(ledger);
   if (merge !== null)
     pairs = applyPairs(ledger, merge, todayLocal(), lessonObsSessions(ctx, ledger));
@@ -36464,6 +36479,7 @@ function skillLearnRun(ctx, root) {
       return;
     }
     try {
+      workOf(inner).reconcile(ledger);
       const registry = loadRegistry(ledger);
       const changed = measureUses(inner, ledger, registry);
       if (changed > 0) {
@@ -36484,6 +36500,9 @@ function skillLearnRun(ctx, root) {
 }
 function promoteCandidate(ctx, root, id) {
   const ledger = skillsLedger(ctx, root);
+  return underLock(ctx, ledger, () => promote(ctx, ledger, id));
+}
+function promote(ctx, ledger, id) {
   const registry = loadRegistry(ledger);
   const info = registry.candidates[id];
   const path = ledger.path("candidates", `${id}.md`);
@@ -36506,6 +36525,9 @@ function promoteCandidate(ctx, root, id) {
 }
 function rejectCandidate(ctx, root, id) {
   const ledger = skillsLedger(ctx, root);
+  return underLock(ctx, ledger, () => reject(ctx, ledger, id));
+}
+function reject(ctx, ledger, id) {
   const registry = loadRegistry(ledger);
   const info = registry.candidates[id];
   if (info === undefined)
@@ -36519,6 +36541,19 @@ function rejectCandidate(ctx, root, id) {
   saveRegistry(ledger, registry);
   ledger.commit(`reject ${id} ${info.name}`);
   return true;
+}
+function underLock(ctx, ledger, body) {
+  if (ctx.config.dryRun)
+    return body();
+  const release = ledger.tryLock();
+  if (release === null)
+    throw new Error("another run holds the skills ledger lock");
+  try {
+    workOf(ctx).reconcile(ledger);
+    return body();
+  } finally {
+    release();
+  }
 }
 var EMPTY_REGISTRY, DEFAULT_DAYS = 14, MIN_SESSIONS = 3, DEBOUNCE_MS, SESSIONS_CHAR_CAP = 120000, MIN_QUOTE_CHARS = 20, MIN_QUOTE_WORDS = 4, JUDGE_MARK = "## Output contract (enforced by the runtime)", SKILL_SCOUT_CONTRACT, SCOUT_GATES = "skill-scout@1";
 var init_learn = __esm(() => {
@@ -36583,6 +36618,14 @@ function noCandidate(ctx, verb, root, id) {
   const ids = Object.keys(loadRegistry(skillsLedger(ctx, root)).candidates);
   ctx.io.err(`ak learn skills ${verb}: ${ids.includes(id) ? `candidate ${id} has no draft on file` : unknownSelector("candidate", id, ids)}`);
   return 1;
+}
+function handLocked(ctx, body) {
+  try {
+    return body();
+  } catch (error2) {
+    ctx.io.err(`ak learn skills: ${error2 instanceof Error ? error2.message : String(error2)}`);
+    return;
+  }
 }
 function needId(args, ctx) {
   const id = flag(args, "id") ?? args.positional[0];
@@ -36669,7 +36712,9 @@ var init_cli3 = __esm(() => {
           const id = needId(args, ctx);
           if (root === null || id === null)
             return 2;
-          const text3 = promoteCandidate(ctx, root, id);
+          const text3 = handLocked(ctx, () => promoteCandidate(ctx, root, id));
+          if (text3 === undefined)
+            return 1;
           if (text3 === null)
             return noCandidate(ctx, "promote", root, id);
           ctx.io.out(text3);
@@ -36683,7 +36728,10 @@ var init_cli3 = __esm(() => {
           const id = needId(args, ctx);
           if (root === null || id === null)
             return 2;
-          if (!rejectCandidate(ctx, root, id))
+          const rejected = handLocked(ctx, () => rejectCandidate(ctx, root, id));
+          if (rejected === undefined)
+            return 1;
+          if (!rejected)
             return noCandidate(ctx, "reject", root, id);
           ctx.io.out(`rejected ${id}`);
           return 0;
@@ -37976,7 +38024,7 @@ function taskOutcomes(config) {
       bad += 1;
       continue;
     }
-    const unit = sessionKey(config, `task:${row.task_id}`);
+    const unit = sessionKey(config, `task:${row.task_id.trim()}`);
     if (unit === null)
       continue;
     valid += 1;
@@ -38288,7 +38336,7 @@ function exportReplayInput(config, projectDigest, since, now) {
     const key = `${row.run_id ?? "-"}\x00${row.prompt_sha256}`;
     let chain = row.invocation_id ?? open.get(key);
     if (row.invocation_id === undefined || row.invocation_id === null) {
-      if (chain === undefined || row.attempt === 1 && row.judge_index === 0)
+      if (chain === undefined || row.attempt === 1)
         chain = digest(row.call_id).slice(0, 16);
       open.set(key, chain);
     }
@@ -38959,7 +39007,7 @@ function exportReplay(args, ctx) {
   const out = flag(args, "out");
   const days = daysOf(args);
   if (bad !== null || out === undefined || days === null) {
-    ctx.io.err(`ak learn stats replay-export: ${bad ?? "--out is required"}; usage: ak learn ${EXPORT_USAGE}`);
+    ctx.io.err(`ak learn stats replay-export: ${bad ?? (days === null ? "--days wants a whole number of days" : "--out is required")}; usage: ak learn ${EXPORT_USAGE}`);
     return 2;
   }
   const now = Date.now();
@@ -41629,11 +41677,12 @@ function saveImpact(ledger, entries) {
   mkdirSync25(dirname19(ledger.path(IMPACT_PAGE)), { recursive: true });
   writeGated(ledger.dir, ledger.path(IMPACT_PAGE), renderImpactPage(entries));
 }
-function recordRun(ledger, run2, scores, aggregate2, advice) {
+function recordRun(ledger, run2, scores, aggregate2, advice, work2) {
   const release = ledger.tryLock();
   if (release === null)
     return null;
   try {
+    work2.reconcile(ledger);
     const rows2 = scores.map((score2) => ({
       key: score2.key,
       host: score2.host,
@@ -41663,11 +41712,12 @@ function recordRun(ledger, run2, scores, aggregate2, advice) {
     release();
   }
 }
-function decide2(ledger, id, status2, reason) {
+function decide2(ledger, id, status2, reason, work2) {
   const release = ledger.tryLock();
   if (release === null)
     return "locked";
   try {
+    work2.reconcile(ledger);
     const impact = loadImpact(ledger.dir);
     const entry = impact.find((item) => item.id === id);
     if (entry === undefined)
@@ -41853,11 +41903,12 @@ import { dirname as dirname20, isAbsolute as isAbsolute15, join as join52, relat
 function loadRewrites(ledger) {
   return readJson(ledger.path(REWRITES_FILE), []);
 }
-function updateRewrites(ledger, message, change) {
+function updateRewrites(ledger, work2, message, change) {
   const release = ledger.tryLock();
   if (release === null)
     return false;
   try {
+    work2.reconcile(ledger);
     const entries = loadRewrites(ledger);
     change(entries);
     mkdirSync26(dirname20(ledger.path(REWRITES_FILE)), { recursive: true });
@@ -41883,8 +41934,8 @@ function reconcile(ctx, repo, ledger) {
     const status2 = seen.state === "MERGED" ? "merged" : seen.state === "CLOSED" ? "closed" : "open";
     if (status2 === entry.status && seen.url === entry.pr)
       continue;
-    const decision = status2 === "merged" ? decide2(ledger, entry.proposal, "accepted", `pull request merged: ${seen.url}`) : status2 === "closed" ? decide2(ledger, entry.proposal, "rejected", `pull request closed unmerged: ${seen.url}`) : "ok";
-    const saved = decision !== "locked" && updateRewrites(ledger, `doctor: ${entry.proposal} ${status2}`, (entries) => {
+    const decision = status2 === "merged" ? decide2(ledger, entry.proposal, "accepted", `pull request merged: ${seen.url}`, workOf(ctx)) : status2 === "closed" ? decide2(ledger, entry.proposal, "rejected", `pull request closed unmerged: ${seen.url}`, workOf(ctx)) : "ok";
+    const saved = decision !== "locked" && updateRewrites(ledger, workOf(ctx), `doctor: ${entry.proposal} ${status2}`, (entries) => {
       const row = entries.find((item) => item.branch === entry.branch);
       if (row === undefined)
         return;
@@ -42033,11 +42084,11 @@ ${body}`
     pr: null,
     at: nowIso()
   };
-  if (!updateRewrites(ledger, `doctor: rewrite ${suggestion.id}`, (entries) => entries.push(entry)))
+  if (!updateRewrites(ledger, workOf(ctx), `doctor: rewrite ${suggestion.id}`, (entries) => entries.push(entry)))
     return skip2("the skills ledger is locked");
   const refused2 = pushBranch(target, ctx.env, branch, commit);
   if (refused2 !== null) {
-    const forgotten = updateRewrites(ledger, `doctor: rewrite ${suggestion.id} not pushed`, (entries) => {
+    const forgotten = updateRewrites(ledger, workOf(ctx), `doctor: rewrite ${suggestion.id} not pushed`, (entries) => {
       const index = entries.findIndex((item) => item.branch === branch);
       if (index !== -1)
         entries.splice(index, 1);
@@ -42166,6 +42217,7 @@ function scheduleLoop(args, ctx, outputRefusal, depsFor = defaultDeps) {
 var REWRITES_FILE = "doctor/rewrites.json", DEFAULT_MAX_PRS = 3, SKILL_REF, LOOP_FLAGS = "--out DIR --repo P [--publish] [--max-prs N] [--host claude,codex,grok] [--days N] [--max-sessions N] [--per-skill N] [--no-skill N] [--global-skills] [--claude-home P] [--codex-home P] [--grok-home P] [--skills-dir P]", LOOP_USAGE, SCHEDULE_USAGE = `ak learn doctor schedule --out DIR --repo P [--publish] [--max-prs N] [--load]`;
 var init_loop = __esm(() => {
   init_context();
+  init_executor();
   init_paths();
   init_store();
   init_schedule();
@@ -42453,7 +42505,7 @@ function runCommand(args, ctx) {
   let decideRepo = null;
   if (record && ledgerRoot !== undefined) {
     const recorded = skillsLedger(ctx, ledgerRoot);
-    const sha2 = recordRun(recorded, runId, scores, summary, advice);
+    const sha2 = recordRun(recorded, runId, scores, summary, advice, workOf(ctx));
     if (sha2 === null)
       ctx.io.err(`ak learn doctor run: run ${runId} was not recorded: ${recorded.dir} is locked or its commit failed`);
     else {
@@ -42527,7 +42579,7 @@ function decideCommand(status2) {
       ctx.io.out(`dry run: ${id} was not ${status2}; the skills ledger was not written`);
       return 0;
     }
-    const result2 = decide2(ledger, id, status2, flag(args, "reason"));
+    const result2 = decide2(ledger, id, status2, flag(args, "reason"), workOf(ctx));
     if (result2 === "unknown")
       ctx.io.err(`ak learn doctor ${verb}: no proposal ${id}`);
     else if (result2 === "decided")
@@ -42575,6 +42627,7 @@ function checkedVerb(usage3, command) {
 var RUN_FILE = "run.json", DEFAULT_TITLE = "Skill health report", COLLECT_FLAGS = "--out DIR [--repo P[:P\u2026] | --all] [--host claude,codex,grok] [--days N] [--max-sessions N] [--per-skill N] [--no-skill N] [--global-skills] [--claude-home P] [--codex-home P] [--grok-home P] [--skills-dir P]", MAX_LINK_HOPS = 40, doctorArea;
 var init_cli5 = __esm(() => {
   init_context();
+  init_executor();
   init_ledger();
   init_paths();
   init_proc();
@@ -62262,10 +62315,10 @@ async function collectDetached(child, live, timeoutMs, what) {
   let timer;
   const pending = [output];
   if (timeoutMs !== undefined)
-    pending.push(new Promise((_, reject) => {
+    pending.push(new Promise((_, reject2) => {
       timer = setTimeout(() => {
         killGroup(child.pid);
-        reject(new Error(`${what} timed out after ${timeoutMs}ms`));
+        reject2(new Error(`${what} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
     }));
   try {
