@@ -87,3 +87,43 @@ export function normalizeUsage(envelope: JsonObject): AttemptUsage {
     models: [fromSnake(model, usage, envelope.total_cost_usd)],
   };
 }
+
+type Bucket = "input_uncached" | "cache_read" | "cache_write" | "output" | "reported_cost_usd";
+const BUCKETS: readonly Bucket[] = ["input_uncached", "cache_read", "cache_write", "output", "reported_cost_usd"];
+
+/** One bucket's total over attempts: unknown attempts are counted apart, never read as zero. */
+export interface UsageTotal {
+  /** Sum over attempts whose bucket was known. */
+  known: number;
+  /** Attempts whose bucket was known. */
+  known_attempts: number;
+  /** Attempts whose bucket was unknown, including attempts that reported no usage at all. */
+  unknown_attempts: number;
+}
+
+/**
+ * Totals per bucket over attempts. Each attempt is one process aggregate, counted once; an attempt
+ * with any unknown per-key bucket counts as unknown for that bucket rather than as a partial sum.
+ */
+export function usageTotals(attempts: readonly AttemptUsage[]): Record<Bucket, UsageTotal> {
+  const out: Record<Bucket, UsageTotal> = {
+    input_uncached: { known: 0, known_attempts: 0, unknown_attempts: 0 },
+    cache_read: { known: 0, known_attempts: 0, unknown_attempts: 0 },
+    cache_write: { known: 0, known_attempts: 0, unknown_attempts: 0 },
+    output: { known: 0, known_attempts: 0, unknown_attempts: 0 },
+    reported_cost_usd: { known: 0, known_attempts: 0, unknown_attempts: 0 },
+  };
+  for (const attempt of attempts) {
+    for (const key of BUCKETS) {
+      const amounts = attempt.models.map((row) => row[key]);
+      if (amounts.length === 0 || amounts.some((amount) => amount.state !== "known")) {
+        out[key].unknown_attempts += 1;
+        continue;
+      }
+      out[key].known += amounts.reduce((sum, amount) => sum + (amount.value ?? 0), 0);
+      out[key].known_attempts += 1;
+    }
+  }
+  for (const key of BUCKETS) out[key].known = Number(out[key].known.toFixed(6));
+  return out;
+}

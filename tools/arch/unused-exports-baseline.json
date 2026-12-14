@@ -79,13 +79,7 @@
   "src/learn/cli.ts": ["RunLearnOptions", "learnUsage"],
   "src/learn/core/context.ts": ["LEARN_VALUE_FLAGS"],
   "src/learn/core/distill.ts": ["DistillOutcome", "DistillTraceSummary"],
-  "src/learn/core/judge.ts": [
-    "CommandJudgeOptions",
-    "JudgeOutcome",
-    "JudgeStatsRow",
-    "JudgeTraceSummary",
-    "subscriptionCommand"
-  ],
+  "src/learn/core/judge.ts": ["CommandJudgeOptions", "JudgeStatsRow", "JudgeTraceSummary", "subscriptionCommand"],
   "src/learn/core/pages.ts": ["PageValue"],
   "src/learn/core/roles.ts": ["PromptSection", "loadRole"],
   "src/learn/core/secrets.ts": ["Scrubbed", "addCounts", "redactionMarker"],

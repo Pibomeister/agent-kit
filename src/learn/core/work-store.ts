@@ -19,7 +19,7 @@ import { join } from "node:path";
 import type { DecisionKind, FailureCause, HoldScope } from "./work.ts";
 import { newId } from "./work.ts";
 
-const WORK_STORE_FILE = "work.sqlite";
+export const WORK_STORE_FILE = "work.sqlite";
 const STORE_VERSION = 1;
 const BUSY_MS = 5_000;
 const RETENTION_DAYS = 30;
