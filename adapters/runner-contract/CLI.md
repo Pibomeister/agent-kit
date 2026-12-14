@@ -63,9 +63,11 @@ violations of [seat independence](CONTRACT.md#3-seat-independence) with
 Each launcher receives a frozen card on stdin and returns JSON with `choice` and
 `rationale`. The optional private council config (ADR-0015) names the blind veto seat as
 `{"veto":{"seat":"...","chain":[{"actor":"...","lineage":["..."],"command":["..."],"requested":"..."}]}}`.
-A launcher may also name opaque `family` and `runner` strings. `ak council run` requires both, reads
-quota-axi before it seats anyone, and refuses before launch when fewer than three distinct families have
-spare quota, naming the missing seats. `serve` does not read quota and does not require those strings.
+Preflight covers only the `council run` subcommand of `ak`. Each launcher must name its `family` and
+`runner`. The command reads quota-axi and names missing seats if it cannot assign three distinct
+families with spare quota.
+A charter council dispatched by `serve` reads no quota and checks no family distinctness, even with
+blind veto enabled. It requires neither field. Charter preflight is separate follow-up work.
 The outbound cap, launcher timeout and deny-list are fixed and no configuration changes them. Only its owner may read or write
 it. `serve` refuses a council config that names a `pair`, a chain that repeats an actor, or a veto
 lineage shared with either seat launcher. A veto launcher may add `model_served` to its answer.

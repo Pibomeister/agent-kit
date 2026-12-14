@@ -69,10 +69,14 @@ checkpoint, ticket, merge or deploy.
 Before any launcher starts, `ak council run` reads quota-axi. A depleted window, finite credit
 balance or known effective limit blocks the runner even when another limit shows spare quota.
 The run takes the first complete assignment of three distinct families with spare quota in roster
-order. Each family stays with one seat, including substitutes. The first seat to list an unused
-eligible family keeps it for substitution. If no complete assignment exists, the run refuses before launch and names
-the missing seats. Family and runner are opaque roster strings. The runner's veto dispatch does not
-read quota: the charter pair is not selected from this roster.
+order. If no complete assignment exists, the run refuses before launch and names the missing seats.
+Each primary may use an ordered substitute that leaves a distinct family available for each remaining
+seat. After both primaries approve, the veto tries eligible launchers in roster order, excluding
+only the families that answered the two primary seats. Family and runner are opaque roster strings.
+
+This preflight covers only `ak council run`. A charter council dispatched by `serve` reads no quota
+and checks no family distinctness, even with blind veto enabled. Charter preflight is separate
+follow-up work.
 
 ## Not built
 

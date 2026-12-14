@@ -1,7 +1,7 @@
 /**
  * Quota preflight for `ak council run`. Before any seat is launched, the
  * command reads quota-axi and finds the first complete assignment in roster
- * order. Each family can serve only one seat, including substitutes.
+ * order. Only a family that answers a seat is excluded from later seats.
  * Family and runner are opaque strings from the roster. The quota command
  * has 30 seconds to exit and close both output streams.
  *
@@ -12,22 +12,12 @@
  * and a reading that is not fresh are not spare quota.
  */
 
-import { readFileSync } from "node:fs";
-
 import Ajv2020 from "ajv/dist/2020.js";
 
 import type { CouncilLauncher, CouncilSeat } from "./config.ts";
 import { collectDetached, watchCouncilSignals } from "./seat.ts";
 
-export const QUOTA_ARGV = ["quota-axi", "--json", "--no-credential-refresh"] as const;
-
-export interface QuotaChild {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}
-
-export type QuotaSpawn = (argv: readonly string[], env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<QuotaChild>;
+const QUOTA_ARGV = ["quota-axi", "--json", "--no-credential-refresh"] as const;
 
 /** The fields this preflight reads from one quota-axi provider row. */
 export interface QuotaProvider {
@@ -55,9 +45,7 @@ export interface MissingSeat {
   reason: "no spare quota" | "family already seated";
 }
 
-export type SeatSelection =
-  | { ok: true; seats: [CouncilSeat, CouncilSeat, CouncilSeat] }
-  | { ok: false; missing: MissingSeat[] };
+export type SeatSelection = { ok: true; seats: StandaloneRoster } | { ok: false; missing: MissingSeat[] };
 
 const loose = { type: "object", additionalProperties: true } as const;
 
@@ -105,7 +93,7 @@ const isQuotaReport = new Ajv2020({ strict: false }).compile<QuotaReport>({
 });
 
 /** Parses quota-axi JSON. A document that is not that shape is an error. */
-export function parseQuotaReport(text: string): QuotaReport {
+function parseQuotaReport(text: string): QuotaReport {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -173,12 +161,29 @@ export function assertStandaloneRoster(
   }
 }
 
+function familiesOf({ chain }: StandaloneSeat): string[] {
+  return [...new Set(chain.map((item) => item.family))];
+}
+
+export function availableSeat(
+  seat: StandaloneSeat,
+  remaining: StandaloneSeat[],
+  used: ReadonlySet<string>,
+): StandaloneSeat {
+  const later = remaining.map((item) => familiesOf(item).filter((family) => !used.has(family)));
+  const chain = seat.chain.filter(({ family }) => {
+    if (used.has(family)) return false;
+    return later.length === 0 || assignFamilies([[family], ...later]).size === later.length + 1;
+  });
+  return { seat: seat.seat, chain };
+}
+
 export function selectCouncilSeats(seats: StandaloneRoster, report: QuotaReport): SeatSelection {
-  function eligibleChain(seat: StandaloneSeat) {
-    return seat.chain.filter((item) => runnerHasSpareQuota(report, item.runner));
+  function eligible({ seat, chain }: StandaloneSeat): StandaloneSeat {
+    return { seat, chain: chain.filter((item) => runnerHasSpareQuota(report, item.runner)) };
   }
-  const eligible = [eligibleChain(seats[0]), eligibleChain(seats[1]), eligibleChain(seats[2])] as const;
-  const families = eligible.map((chain) => [...new Set(chain.map((item) => item.family))]);
+  const candidates = [eligible(seats[0]), eligible(seats[1]), eligible(seats[2])] as const;
+  const families = candidates.map(familiesOf);
   const owners = assignFamilies(families);
   if (owners.size < seats.length) {
     const filled = new Set(owners.values());
@@ -189,40 +194,19 @@ export function selectCouncilSeats(seats: StandaloneRoster, report: QuotaReport)
     }
     return { ok: false, missing };
   }
-  function selected(index: 0 | 1 | 2): CouncilSeat {
-    const chain = eligible[index].filter(({ family }) => {
-      if (!owners.has(family)) owners.set(family, index);
-      return owners.get(family) === index;
-    });
-    return { seat: seats[index].seat, chain };
-  }
-  return { ok: true, seats: [selected(0), selected(1), selected(2)] };
+  const [a, b, veto] = candidates;
+  return { ok: true, seats: [availableSeat(a, [b, veto], new Set()), b, veto] };
 }
 
-async function spawnQuotaAxi(argv: readonly string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<QuotaChild> {
+export async function readQuotaAxi(env: NodeJS.ProcessEnv = process.env, timeoutMs = 30_000): Promise<QuotaReport> {
   const live = new Set<number>();
   const unwatch = watchCouncilSignals(live);
   try {
-    const child = Bun.spawn([...argv], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
+    const child = Bun.spawn([...QUOTA_ARGV], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
     const { exitCode, stdout, stderr } = await collectDetached(child, live, timeoutMs, "quota-axi");
-    return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
+    if (exitCode !== 0) throw new Error(`quota-axi exited ${exitCode}: ${stderr.toString().trim().slice(0, 300)}`);
+    return parseQuotaReport(stdout.toString());
   } finally {
     unwatch();
   }
-}
-
-/**
- * The current quota-axi JSON. `AK_COUNCIL_QUOTA_FILE` supplies that JSON for
- * a test and does not spawn quota-axi. Production leaves the variable unset.
- */
-export async function readQuotaAxi(
-  env: NodeJS.ProcessEnv = process.env,
-  spawn: QuotaSpawn = spawnQuotaAxi,
-  timeoutMs = 30_000,
-): Promise<QuotaReport> {
-  const file = env.AK_COUNCIL_QUOTA_FILE;
-  if (file !== undefined && file.length > 0) return parseQuotaReport(readFileSync(file, "utf8"));
-  const child = await spawn(QUOTA_ARGV, env, timeoutMs);
-  if (child.exitCode !== 0) throw new Error(`quota-axi exited ${child.exitCode}: ${child.stderr.trim().slice(0, 300)}`);
-  return parseQuotaReport(child.stdout);
 }

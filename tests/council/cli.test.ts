@@ -97,15 +97,21 @@ function spareReport(runners = ["runner-a", "runner-b", "runner-v"]): QuotaRepor
   };
 }
 
+function quotaPath(quota: QuotaReport | Error): string {
+  const dir = processScratch("ak-council-quota-");
+  const body =
+    quota instanceof Error ? `echo ${shQuote(quota.message)} >&2\nexit 1` : `echo ${shQuote(JSON.stringify(quota))}`;
+  writeFileSync(join(dir, "quota-axi"), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  return dir;
+}
+
 async function run(argv: string[], quota: QuotaReport | Error = spareReport()) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCouncil(
     argv,
     { out: (line) => out.push(line), err: (line) => err.push(line) },
-    {
-      readQuota: () => (quota instanceof Error ? Promise.reject(quota) : Promise.resolve(quota)),
-    },
+    { PATH: quotaPath(quota) },
   );
   return { code, out, err };
 }
@@ -487,11 +493,9 @@ describe("ak council run", () => {
         },
       ]);
       writeFileSync(s.config, JSON.stringify(hung), { mode: 0o600 });
-      const quotaFile = join(s.dir, "quota.json");
-      writeFileSync(quotaFile, JSON.stringify(spareReport()));
       const child = Bun.spawn(["bun", "src/cli.ts", "council", "run", "--card", s.card, "--council-config", s.config], {
         cwd: join(import.meta.dir, "..", ".."),
-        env: { ...process.env, AK_COUNCIL_QUOTA_FILE: quotaFile },
+        env: { ...process.env, PATH: `${quotaPath(spareReport())}:${process.env.PATH}` },
         stdout: "ignore",
         stderr: "ignore",
       });
@@ -541,6 +545,81 @@ describe("ak council run", () => {
     });
   }
 
+  test("three spare families cannot fill two primaries that both require the same family", async () => {
+    const s = setup();
+    const conflict = updated(record(s.config), ["pair", 1, "chain", 0, "family"], () => "family-a");
+    writeFileSync(s.config, JSON.stringify(conflict));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(2);
+    expect(result.err).toEqual([
+      "ak council: no distinct three-seat assignment with spare quota; missing seats: primary-b (family already seated)",
+    ]);
+    expect(existsSync(s.log)).toBe(false);
+    expect(existsSync(s.out)).toBe(false);
+  });
+
+  test("a failed second primary can use the first primary's unused substitute family", async () => {
+    const s = setup();
+    const backup = (actor: string) => ({
+      actor,
+      lineage: [actor],
+      command: ["bun", "-e", answer("yes", s.log), actor],
+      family: "shared",
+      runner: "runner-b",
+    });
+    const append = (actor: string) => (chain: JsonValue | undefined) => {
+      if (!Array.isArray(chain)) throw new Error("expected a primary chain");
+      return [...chain, backup(actor)];
+    };
+    const first = updated(record(s.config), ["pair", 0, "chain"], append("a1"));
+    const second = updated(first, ["pair", 1, "chain"], append("b1"));
+    const roster = updated(second, ["pair", 1, "chain", 0, "command"], () => ["bun", "-e", "process.exit(4)"]);
+    writeFileSync(s.config, JSON.stringify(roster));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(0);
+    expect(record(s.out)).toMatchObject({
+      outcome: "approve",
+      seats: [{ actor: "a" }, { actor: "b1", attempts: [{ actor: "b" }, { actor: "b1" }] }, { actor: "v1" }],
+    });
+  });
+
+  for (const primary of [0, 1]) {
+    for (const fails of [false, true]) {
+      test(`veto skips only the family that answered primary ${primary} when its holder fails: ${fails}`, async () => {
+        const s = setup();
+        const holder = primary === 0 ? "a" : "b";
+        const candidate = (actor: string, family: string, fail = false) => ({
+          actor,
+          lineage: [actor],
+          family,
+          runner: "runner-v",
+          command: fail ? ["bun", "-e", "process.exit(4)"] : ["bun", "-e", answer("yes", s.log), actor],
+        });
+        const pair = updated(record(s.config), ["pair", primary, "chain"], () => [
+          candidate(holder, "holder", fails),
+          candidate("sub", "shared"),
+        ]);
+        const roster = updated(pair, ["veto", "chain"], () => [
+          candidate("v0", "independent", true),
+          candidate("v1", "shared"),
+          candidate("v2", "holder"),
+        ]);
+        writeFileSync(s.config, JSON.stringify(roster));
+        const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+        expect(result.code).toBe(0);
+        const veto = fails ? "v2" : "v1";
+        expect(record(s.out)).toMatchObject({
+          outcome: "approve",
+          seats: [
+            { role: "primary" },
+            { role: "primary" },
+            { actor: veto, attempts: [{ actor: "v0" }, { actor: veto }] },
+          ],
+        });
+      });
+    }
+  }
+
   test("fewer than 3 families with spare quota refuses before any seat starts and names the missing seat", async () => {
     const s = setup();
     const dry = spareReport();
@@ -556,7 +635,7 @@ describe("ak council run", () => {
     const s = setup();
     const result = await run(
       ["run", "--card", s.card, "--council-config", s.config, "--out", s.out],
-      new Error("quota-axi exited 1: down"),
+      new Error("down"),
     );
     expect(result.code).toBe(2);
     expect(result.err.join("\n")).toContain(

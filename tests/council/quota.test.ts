@@ -130,7 +130,7 @@ describe("selectCouncilSeats", () => {
     expect(selected.seats.map(({ chain }) => chain.map(({ actor }) => actor))).toEqual([["a1"], ["b"], ["v"]]);
   });
 
-  test("keeps ordered substitutes across families without sharing one between seats", () => {
+  test("keeps shared substitutes in roster order until the preceding seats answer", () => {
     const seats = [
       seat("primary-a", [launcher("a", "A", "r"), launcher("a1", "D", "r"), launcher("a2", "B", "r")]),
       seat("primary-b", [launcher("b", "B", "r"), launcher("b1", "D", "r"), launcher("b2", "E", "r")]),
@@ -140,9 +140,9 @@ describe("selectCouncilSeats", () => {
     expect(selected.ok).toBe(true);
     if (!selected.ok) return;
     expect(selected.seats.map(({ chain }) => chain.map(({ actor }) => actor))).toEqual([
-      ["a", "a1"],
-      ["b", "b2"],
-      ["v", "v1"],
+      ["a", "a1", "a2"],
+      ["b", "b1", "b2"],
+      ["v", "v1", "v2"],
     ]);
   });
 
@@ -207,7 +207,7 @@ describe("readQuotaAxi", () => {
       const dir = processScratch("ak-council-quota-");
       writeFileSync(join(dir, "quota-axi"), `#!/bin/sh\necho '{"providers":[]}'\n${command}\n`, { mode: 0o700 });
       const env = { PATH: `${dir}:${process.env.PATH}` };
-      await expect(readQuotaAxi(env, undefined, 500)).rejects.toThrow("quota-axi timed out after 500ms");
+      await expect(readQuotaAxi(env, 500)).rejects.toThrow("quota-axi timed out after 500ms");
     });
   }
 
@@ -217,36 +217,19 @@ describe("readQuotaAxi", () => {
     expect(await readQuotaAxi({ PATH: dir })).toEqual({ providers: [] });
   });
 
-  test("reads a quota file without spawning quota-axi", async () => {
+  test("requests JSON without credential refresh", async () => {
     const dir = processScratch("ak-council-quota-");
-    const file = join(dir, "quota.json");
-    writeFileSync(file, JSON.stringify(report([fresh("runner-a", 5)])));
-    let spawned = false;
-    const value = await readQuotaAxi({ AK_COUNCIL_QUOTA_FILE: file }, () => {
-      spawned = true;
-      return Promise.resolve({ exitCode: 0, stdout: "{}", stderr: "" });
-    });
-    expect(spawned).toBe(false);
-    expect(value).toMatchObject({ providers: [{ provider: "runner-a" }] });
-  });
-
-  test("spawns quota-axi for JSON and does not refresh credentials", async () => {
-    const seen: string[][] = [];
-    const value = await readQuotaAxi({}, (argv) => {
-      seen.push([...argv]);
-      return Promise.resolve({ exitCode: 0, stdout: JSON.stringify(report([fresh("runner-a", 5)])), stderr: "" });
-    });
-    expect(seen).toEqual([["quota-axi", "--json", "--no-credential-refresh"]]);
-    expect(value).toMatchObject({ providers: [{ provider: "runner-a" }] });
+    const script = `#!/bin/sh
+[ "$*" = "--json --no-credential-refresh" ] || exit 2
+echo '{"providers":[{"provider":"runner-a"}]}'
+`;
+    writeFileSync(join(dir, "quota-axi"), script, { mode: 0o700 });
+    expect(await readQuotaAxi({ PATH: dir })).toEqual({ providers: [{ provider: "runner-a" }] });
   });
 
   test("a quota-axi failure is an error and does not parse stdout", async () => {
-    let caught: Error | undefined;
-    try {
-      await readQuotaAxi({}, () => Promise.resolve({ exitCode: 1, stdout: "{}", stderr: "unavailable" }));
-    } catch (cause) {
-      if (cause instanceof Error) caught = cause;
-    }
-    expect(caught?.message).toContain("quota-axi exited 1");
+    const dir = processScratch("ak-council-quota-");
+    writeFileSync(join(dir, "quota-axi"), "#!/bin/sh\necho unavailable >&2\nexit 1\n", { mode: 0o700 });
+    await expect(readQuotaAxi({ PATH: dir })).rejects.toThrow("quota-axi exited 1: unavailable");
   });
 });

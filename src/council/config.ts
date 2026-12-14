@@ -11,8 +11,10 @@
  *
  * `family` and `runner` are opaque roster strings. `ak council run` requires
  * both before it seats anyone: `runner` is matched to a quota-axi row, and
- * `family` must be distinct across the three seated launchers. The runner's
- * veto dispatch does not read them.
+ * `family` must be distinct across the three seated launchers. This preflight
+ * covers only `ak council run`. A charter council dispatched by `serve` reads
+ * no quota and checks no family distinctness, even with blind veto enabled.
+ * Charter preflight is separate follow-up work.
  */
 
 import { readFileSync, realpathSync, statSync } from "node:fs";

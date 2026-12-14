@@ -13,9 +13,8 @@
  * read; it approves no checkpoint, ticket, merge or deploy.
  *
  * The command requires family and runner on every launcher, including
- * substitutes. It then reads quota-axi and seats three
- * distinct roster families that have spare quota. Fewer than three refuses
- * the run and names the missing seats.
+ * substitutes. It reads quota-axi and refuses before launch if it cannot
+ * assign three distinct families with spare quota, naming the missing seats.
  */
 
 import { createHash } from "node:crypto";
@@ -27,7 +26,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import { DEFAULT_TIMEOUT_MS, readCouncilConfig, rosterProblems, type CouncilSeat } from "./config.ts";
 import { checkOutbound, describeRefusals, type OutboundItem } from "./outbound.ts";
-import { assertStandaloneRoster, readQuotaAxi, selectCouncilSeats, type QuotaReport } from "./quota.ts";
+import { assertStandaloneRoster, availableSeat, readQuotaAxi, selectCouncilSeats, type QuotaReport } from "./quota.ts";
 import { councilOutcome, type CouncilResult } from "./rule.ts";
 import {
   collectDetached,
@@ -163,11 +162,7 @@ function parseArgs(argv: readonly string[]): Parsed {
   return { ok: true, args: { card, config, context, out } };
 }
 
-async function run(
-  args: RunArgs,
-  io: Io,
-  readQuota: (env: NodeJS.ProcessEnv) => Promise<QuotaReport>,
-): Promise<number> {
+async function run(args: RunArgs, io: Io, env: NodeJS.ProcessEnv): Promise<number> {
   const config = readCouncilConfig(args.config);
   const pair = config.pair;
   if (pair === undefined) throw new Error("a standalone council needs a pair in its council configuration");
@@ -182,22 +177,20 @@ async function run(
   if (!isCouncilCard(cardValue)) throw new Error(`invalid card: ${JSON.stringify(isCouncilCard.errors)}`);
   const card = cardValue;
   if (!card.options.includes(card.approve)) throw new Error("the card's approving option is not one of its options");
-  let seated: [CouncilSeat, CouncilSeat, CouncilSeat];
+  let quota: QuotaReport;
   try {
-    const quota = await readQuota(process.env);
-    const selected = selectCouncilSeats(offered, quota);
-    if (!selected.ok) {
-      const names = selected.missing.map((item) => `${item.seat} (${item.reason})`).join(", ");
-      throw new Error(`fewer than 3 families have spare quota; missing seats: ${names}`);
-    }
-    seated = selected.seats;
+    quota = await readQuotaAxi(env);
   } catch (cause) {
-    if (cause instanceof Error && cause.message.startsWith("fewer than 3 families have spare quota")) throw cause;
     const names = offered.map((item) => item.seat).join(", ");
     const message = cause instanceof Error ? cause.message : String(cause);
     throw new Error(`quota preflight failed: ${message}; missing seats: ${names}`, { cause });
   }
-  const [seatedA, seatedB, seatedVeto] = seated;
+  const selected = selectCouncilSeats(offered, quota);
+  if (!selected.ok) {
+    const names = selected.missing.map((item) => `${item.seat} (${item.reason})`).join(", ");
+    throw new Error(`no distinct three-seat assignment with spare quota; missing seats: ${names}`);
+  }
+  const [seatedA, primaryCandidates, vetoCandidates] = selected.seats;
 
   const context = args.context.map((path) => ({ path, name: basename(path), text: readFileSync(path, "utf8") }));
   const items: OutboundItem[] = [
@@ -219,15 +212,26 @@ async function run(
     const unwatch = watchCouncilSignals(live, cleanup);
     try {
       const spawn = spawner(scratch, live);
-      const seatedPair = [seatedA, seatedB];
-      const results = await Promise.all(
-        seatedPair.map((seat) => launchSeat(seat, payload, card.options, spawn, card.approve)),
+      const used = new Set<string>();
+      const launch = async (seat: CouncilSeat) => {
+        const result = await launchSeat(seat, payload, card.options, spawn, card.approve);
+        if (result.ok && result.launcher.family !== undefined) used.add(result.launcher.family);
+        return result;
+      };
+      const firstFamilies = new Set(seatedA.chain.map((item) => item.family));
+      const overlap = [...primaryCandidates.chain, ...vetoCandidates.chain].some((item) =>
+        firstFamilies.has(item.family),
       );
-      seats.push(...seatedPair.map((seat, i) => seatEntry("primary", seat, results[i] ?? { ok: false, attempts: [] })));
+      const first = launch(seatedA);
+      if (overlap) await first;
+      const seatedB = availableSeat(primaryCandidates, [vetoCandidates], used);
+      const [a, b] = await Promise.all([first, launch(seatedB)]);
+      seats.push(seatEntry("primary", seatedA, a), seatEntry("primary", seatedB, b));
       const choices = seats.map((entry) => entry.choice);
       let veto: string | null | undefined;
       if (choices.every((choice) => choice === card.approve)) {
-        const result = await launchSeat(seatedVeto, payload, card.options, spawn, card.approve);
+        const seatedVeto = availableSeat(vetoCandidates, [], used);
+        const result = await launch(seatedVeto);
         const entry = seatEntry("veto", seatedVeto, result);
         seats.push(entry);
         veto = entry.choice;
@@ -277,7 +281,7 @@ async function run(
 export async function runCouncil(
   argv: readonly string[],
   io: Io,
-  deps: { readQuota?: (env: NodeJS.ProcessEnv) => Promise<QuotaReport> } = {},
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
   if (argv[0] !== "run") {
     io.err(USAGE);
@@ -290,7 +294,7 @@ export async function runCouncil(
     return 2;
   }
   try {
-    return await run(parsed.args, io, deps.readQuota ?? readQuotaAxi);
+    return await run(parsed.args, io, env);
   } catch (cause) {
     io.err(`ak council: ${cause instanceof Error ? cause.message : String(cause)}`);
     return 2;

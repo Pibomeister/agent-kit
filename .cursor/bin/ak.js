@@ -38975,7 +38975,7 @@ init_common_schema();
 var import_ajv20 = __toESM(require_ajv(), 1);
 var import__202020 = __toESM(require_2020(), 1);
 import { spawnSync as spawnSync15 } from "child_process";
-import { existsSync as existsSync58, readFileSync as readFileSync61, realpathSync as realpathSync29 } from "fs";
+import { existsSync as existsSync58, readFileSync as readFileSync60, realpathSync as realpathSync29 } from "fs";
 import { homedir as homedir8 } from "os";
 import { basename as basename31, isAbsolute as isAbsolute26, join as join79, relative as relative22 } from "path";
 // schemas/tracker-binding.schema.json
@@ -58615,6 +58615,25 @@ function killGroup(pid, signal = "SIGKILL") {
     process.kill(-pid, signal);
   } catch {}
 }
+function watchCouncilSignals(live, cleanup) {
+  const stopOn = (code) => () => {
+    for (const pid of live)
+      killGroup(pid);
+    cleanup?.();
+    process.exit(code);
+  };
+  const stops = [
+    ["SIGHUP", stopOn(129)],
+    ["SIGINT", stopOn(130)],
+    ["SIGTERM", stopOn(143)]
+  ];
+  for (const [signal, stop] of stops)
+    process.once(signal, stop);
+  return () => {
+    for (const [signal, stop] of stops)
+      process.off(signal, stop);
+  };
+}
 async function collectDetached(child, live, timeoutMs, what) {
   live.add(child.pid);
   const output = Promise.all([
@@ -60143,13 +60162,12 @@ async function runRunner(argv, io) {
 // src/council/cli.ts
 var import__202015 = __toESM(require_2020(), 1);
 import { createHash as createHash20 } from "crypto";
-import { mkdtempSync as mkdtempSync7, readFileSync as readFileSync47, rmSync as rmSync20, writeFileSync as writeFileSync22 } from "fs";
+import { mkdtempSync as mkdtempSync7, readFileSync as readFileSync46, rmSync as rmSync20, writeFileSync as writeFileSync22 } from "fs";
 import { tmpdir as tmpdir5 } from "os";
 import { basename as basename27, join as join59 } from "path";
 
 // src/council/quota.ts
 var import__202014 = __toESM(require_2020(), 1);
-import { readFileSync as readFileSync46 } from "fs";
 var QUOTA_ARGV = ["quota-axi", "--json", "--no-credential-refresh"];
 var loose = { type: "object", additionalProperties: true };
 var isQuotaReport = new import__202014.default({ strict: false }).compile({
@@ -60205,91 +60223,93 @@ function parseQuotaReport(text5) {
     throw new Error("quota-axi returned invalid JSON");
   return value;
 }
-function exhausted(row) {
-  return row.quotaSemantics?.effectiveAvailability?.some((item) => item.runway?.status === "exhausted_now") ?? false;
-}
-function positive(row) {
-  if (row.credits?.unlimited === true)
-    return true;
-  const remaining = row.credits?.remaining;
-  if (remaining !== undefined && remaining > 0)
-    return true;
-  if (row.windows?.some((window) => window.percentRemaining !== undefined && window.percentRemaining > 0))
-    return true;
-  return row.quotaSemantics?.effectiveAvailability?.some((item) => item.status === "known" && item.effectivePercentRemaining !== undefined && item.effectivePercentRemaining > 0) ?? false;
-}
-function blocked(row) {
-  if (row.state?.status !== "fresh")
-    return true;
-  if (exhausted(row))
-    return true;
-  const remaining = row.credits?.remaining;
-  return row.credits?.unlimited !== true && remaining !== undefined && remaining <= 0;
+function hasAllowance(row) {
+  if (row.notSetUp === true || row.state?.status !== "fresh")
+    return false;
+  const effective = row.quotaSemantics?.effectiveAvailability ?? [];
+  if (effective.some((item) => item.runway?.status === "exhausted_now"))
+    return false;
+  const unlimited = row.credits?.unlimited === true;
+  const limits = [
+    unlimited ? undefined : row.credits?.remaining,
+    ...(row.windows ?? []).map((window) => window.percentRemaining),
+    ...effective.filter((item) => item.status === "known").map((item) => item.effectivePercentRemaining)
+  ].filter((limit) => limit !== undefined);
+  return (unlimited || limits.length > 0) && limits.every((limit) => limit > 0);
 }
 function runnerHasSpareQuota(report, runner) {
-  const rows2 = report.providers.filter((row) => row.provider === runner && row.notSetUp !== true);
-  return rows2.length > 0 && rows2.every((row) => !blocked(row) && positive(row));
+  const rows2 = report.providers.filter((row) => row.provider === runner);
+  return rows2.length > 0 && rows2.every(hasAllowance);
 }
-function declared(launcher2) {
-  const family = launcher2.family;
-  const runner = launcher2.runner;
-  if (family === undefined || family.length === 0)
-    return;
-  if (runner === undefined || runner.length === 0)
-    return;
-  return { family, runner };
+function assignFamilies(chains, index = 0, owners = new Map) {
+  const families = chains[index];
+  if (families === undefined)
+    return owners;
+  let best = owners;
+  for (const family of families) {
+    if (owners.has(family))
+      continue;
+    const match = assignFamilies(chains, index + 1, new Map(owners).set(family, index));
+    if (match.size === chains.length)
+      return match;
+    if (match.size > best.size)
+      best = match;
+  }
+  const skipped2 = assignFamilies(chains, index + 1, owners);
+  return skipped2.size > best.size ? skipped2 : best;
+}
+function assertStandaloneRoster(seats) {
+  for (const { seat: seat2, chain } of seats) {
+    for (const launcher2 of chain) {
+      const missing2 = ["family", "runner"].filter((field3) => !launcher2[field3]);
+      if (missing2.length > 0)
+        throw new Error(`invalid council configuration: seat ${seat2} launcher ${launcher2.actor} missing ${missing2.join(" and ")}`);
+    }
+  }
+}
+function familiesOf({ chain }) {
+  return [...new Set(chain.map((item) => item.family))];
+}
+function availableSeat(seat2, remaining, used) {
+  const later = remaining.map((item) => familiesOf(item).filter((family) => !used.has(family)));
+  const chain = seat2.chain.filter(({ family }) => {
+    if (used.has(family))
+      return false;
+    return later.length === 0 || assignFamilies([[family], ...later]).size === later.length + 1;
+  });
+  return { seat: seat2.seat, chain };
 }
 function selectCouncilSeats(seats, report) {
-  const used = new Set;
-  const missing2 = [];
-  const chosen = [];
-  for (const seat2 of seats) {
-    let family;
-    let sawTaken = false;
-    const chain = [];
-    for (const launcher2 of seat2.chain) {
-      const name = declared(launcher2);
-      if (name === undefined || !runnerHasSpareQuota(report, name.runner))
-        continue;
-      if (family === undefined) {
-        if (used.has(name.family)) {
-          sawTaken = true;
-          continue;
-        }
-        family = name.family;
-        used.add(family);
-      } else if (name.family !== family)
-        continue;
-      chain.push(launcher2);
-    }
-    if (family === undefined || chain.length === 0) {
-      missing2.push({ seat: seat2.seat, reason: sawTaken ? "family already seated" : "no spare quota" });
-      continue;
-    }
-    chosen.push({ seat: seat2.seat, chain });
+  function eligible({ seat: seat2, chain }) {
+    return { seat: seat2, chain: chain.filter((item) => runnerHasSpareQuota(report, item.runner)) };
   }
-  const [first, second, third] = chosen;
-  if (missing2.length > 0 || first === undefined || second === undefined || third === undefined)
+  const candidates = [eligible(seats[0]), eligible(seats[1]), eligible(seats[2])];
+  const families = candidates.map(familiesOf);
+  const owners = assignFamilies(families);
+  if (owners.size < seats.length) {
+    const filled = new Set(owners.values());
+    const missing2 = [];
+    for (const [index, { seat: seat2 }] of seats.entries()) {
+      if (!filled.has(index))
+        missing2.push({ seat: seat2, reason: families[index]?.length === 0 ? "no spare quota" : "family already seated" });
+    }
     return { ok: false, missing: missing2 };
-  return { ok: true, seats: [first, second, third] };
+  }
+  const [a, b, veto] = candidates;
+  return { ok: true, seats: [availableSeat(a, [b, veto], new Set), b, veto] };
 }
-async function spawnQuotaAxi(argv, env) {
-  const child = Bun.spawn([...argv], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited
-  ]);
-  return { exitCode, stdout, stderr };
-}
-async function readQuotaAxi(env = process.env, spawn2 = spawnQuotaAxi) {
-  const file = env.AK_COUNCIL_QUOTA_FILE;
-  if (file !== undefined && file.length > 0)
-    return parseQuotaReport(readFileSync46(file, "utf8"));
-  const child = await spawn2(QUOTA_ARGV, env);
-  if (child.exitCode !== 0)
-    throw new Error(`quota-axi exited ${child.exitCode}: ${child.stderr.trim().slice(0, 300)}`);
-  return parseQuotaReport(child.stdout);
+async function readQuotaAxi(env = process.env, timeoutMs = 30000) {
+  const live = new Set;
+  const unwatch = watchCouncilSignals(live);
+  try {
+    const child = Bun.spawn([...QUOTA_ARGV], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
+    const { exitCode, stdout, stderr } = await collectDetached(child, live, timeoutMs, "quota-axi");
+    if (exitCode !== 0)
+      throw new Error(`quota-axi exited ${exitCode}: ${stderr.toString().trim().slice(0, 300)}`);
+    return parseQuotaReport(stdout.toString());
+  } finally {
+    unwatch();
+  }
 }
 
 // src/council/cli.ts
@@ -60374,7 +60394,7 @@ function parseArgs2(argv) {
     return { ok: false, error: "--card and --council-config are required" };
   return { ok: true, args: { card: card2, config, context, out } };
 }
-async function run2(args, io, readQuota) {
+async function run2(args, io, env) {
   const config = readCouncilConfig(args.config);
   const pair = config.pair;
   if (pair === undefined)
@@ -60385,31 +60405,29 @@ async function run2(args, io, readQuota) {
   const [primaryA, primaryB] = pair;
   if (primaryA === undefined || primaryB === undefined)
     throw new Error("a standalone council needs a pair in its council configuration");
-  const cardValue = JSON.parse(readFileSync47(args.card, "utf8"));
+  const offered = [primaryA, primaryB, config.veto];
+  assertStandaloneRoster(offered);
+  const cardValue = JSON.parse(readFileSync46(args.card, "utf8"));
   if (!isCouncilCard(cardValue))
     throw new Error(`invalid card: ${JSON.stringify(isCouncilCard.errors)}`);
   const card2 = cardValue;
   if (!card2.options.includes(card2.approve))
     throw new Error("the card's approving option is not one of its options");
-  const offered = [primaryA, primaryB, config.veto];
-  let seated;
+  let quota;
   try {
-    const quota = await readQuota(process.env);
-    const selected = selectCouncilSeats(offered, quota);
-    if (!selected.ok) {
-      const names = selected.missing.map((item) => `${item.seat} (${item.reason})`).join(", ");
-      throw new Error(`fewer than 3 families have spare quota; missing seats: ${names}`);
-    }
-    seated = selected.seats;
+    quota = await readQuotaAxi(env);
   } catch (cause) {
-    if (cause instanceof Error && cause.message.startsWith("fewer than 3 families have spare quota"))
-      throw cause;
     const names = offered.map((item) => item.seat).join(", ");
     const message = cause instanceof Error ? cause.message : String(cause);
     throw new Error(`quota preflight failed: ${message}; missing seats: ${names}`, { cause });
   }
-  const [seatedA, seatedB, seatedVeto] = seated;
-  const context = args.context.map((path) => ({ path, name: basename27(path), text: readFileSync47(path, "utf8") }));
+  const selected = selectCouncilSeats(offered, quota);
+  if (!selected.ok) {
+    const names = selected.missing.map((item) => `${item.seat} (${item.reason})`).join(", ");
+    throw new Error(`no distinct three-seat assignment with spare quota; missing seats: ${names}`);
+  }
+  const [seatedA, primaryCandidates, vetoCandidates] = selected.seats;
+  const context = args.context.map((path) => ({ path, name: basename27(path), text: readFileSync46(path, "utf8") }));
   const items2 = [
     { label: "card", text: JSON.stringify(card2) },
     ...context.map((entry) => ({ label: entry.name, path: entry.path, text: `${entry.name}
@@ -60426,37 +60444,38 @@ ${entry.text}` }))
   if (refusals.length === 0) {
     const scratch = mkdtempSync7(join59(tmpdir5(), "ak-council-"));
     const live = new Set;
-    const stopOn = (code) => () => {
-      for (const pid of live)
-        killGroup(pid);
-      rmSync20(scratch, { recursive: true, force: true });
-      process.exit(code);
-    };
-    const stops = [
-      ["SIGHUP", stopOn(129)],
-      ["SIGINT", stopOn(130)],
-      ["SIGTERM", stopOn(143)]
-    ];
-    for (const [signal, stop] of stops)
-      process.once(signal, stop);
+    const cleanup = () => rmSync20(scratch, { recursive: true, force: true });
+    const unwatch = watchCouncilSignals(live, cleanup);
     try {
       const spawn2 = spawner(scratch, live);
-      const seatedPair = [seatedA, seatedB];
-      const results = await Promise.all(seatedPair.map((seat2) => launchSeat(seat2, payload, card2.options, spawn2, card2.approve)));
-      seats.push(...seatedPair.map((seat2, i) => seatEntry("primary", seat2, results[i] ?? { ok: false, attempts: [] })));
+      const used = new Set;
+      const launch = async (seat2) => {
+        const result2 = await launchSeat(seat2, payload, card2.options, spawn2, card2.approve);
+        if (result2.ok && result2.launcher.family !== undefined)
+          used.add(result2.launcher.family);
+        return result2;
+      };
+      const firstFamilies = new Set(seatedA.chain.map((item) => item.family));
+      const overlap = [...primaryCandidates.chain, ...vetoCandidates.chain].some((item) => firstFamilies.has(item.family));
+      const first = launch(seatedA);
+      if (overlap)
+        await first;
+      const seatedB = availableSeat(primaryCandidates, [vetoCandidates], used);
+      const [a, b] = await Promise.all([first, launch(seatedB)]);
+      seats.push(seatEntry("primary", seatedA, a), seatEntry("primary", seatedB, b));
       const choices = seats.map((entry) => entry.choice);
       let veto;
       if (choices.every((choice) => choice === card2.approve)) {
-        const result2 = await launchSeat(seatedVeto, payload, card2.options, spawn2, card2.approve);
+        const seatedVeto = availableSeat(vetoCandidates, [], used);
+        const result2 = await launch(seatedVeto);
         const entry = seatEntry("veto", seatedVeto, result2);
         seats.push(entry);
         veto = entry.choice;
       }
       decided = councilOutcome(card2.approve, choices, veto);
     } finally {
-      for (const [signal, stop] of stops)
-        process.off(signal, stop);
-      rmSync20(scratch, { recursive: true, force: true });
+      unwatch();
+      cleanup();
     }
   }
   const disclosed = decided === null ? { card: { id: card2.id } } : {
@@ -60493,7 +60512,7 @@ ${entry.text}` }))
   }
   return record.outcome === "approve" || record.outcome === "decline" ? 0 : 1;
 }
-async function runCouncil(argv, io, deps = {}) {
+async function runCouncil(argv, io, env = process.env) {
   if (argv[0] !== "run") {
     io.err(USAGE5);
     return 2;
@@ -60505,7 +60524,7 @@ async function runCouncil(argv, io, deps = {}) {
     return 2;
   }
   try {
-    return await run2(parsed.args, io, deps.readQuota ?? readQuotaAxi);
+    return await run2(parsed.args, io, env);
   } catch (cause) {
     io.err(`ak council: ${cause instanceof Error ? cause.message : String(cause)}`);
     return 2;
@@ -60514,23 +60533,23 @@ async function runCouncil(argv, io, deps = {}) {
 
 // src/firstmate/cli.ts
 var import_ajv16 = __toESM(require_ajv(), 1);
-import { existsSync as existsSync56, readFileSync as readFileSync55 } from "fs";
+import { existsSync as existsSync56, readFileSync as readFileSync54 } from "fs";
 import { basename as basename30, join as join71, resolve as resolve28 } from "path";
 
 // src/firstmate/audit.ts
 import { createHash as createHash23 } from "crypto";
-import { existsSync as existsSync49, readFileSync as readFileSync50, realpathSync as realpathSync25 } from "fs";
+import { existsSync as existsSync49, readFileSync as readFileSync49, realpathSync as realpathSync25 } from "fs";
 import { join as join62 } from "path";
 
 // src/firstmate/grant.ts
 init_fs();
 import { createHash as createHash22 } from "crypto";
-import { existsSync as existsSync48, mkdirSync as mkdirSync32, readFileSync as readFileSync49, realpathSync as realpathSync24, renameSync as renameSync10, statSync as statSync26, writeFileSync as writeFileSync23 } from "fs";
+import { existsSync as existsSync48, mkdirSync as mkdirSync32, readFileSync as readFileSync48, realpathSync as realpathSync24, renameSync as renameSync10, statSync as statSync26, writeFileSync as writeFileSync23 } from "fs";
 import { dirname as dirname30, join as join61, resolve as resolve24 } from "path";
 
 // src/firstmate/pin.ts
 import { createHash as createHash21 } from "crypto";
-import { cpSync, existsSync as existsSync47, mkdirSync as mkdirSync31, readdirSync as readdirSync16, readFileSync as readFileSync48, renameSync as renameSync9, rmSync as rmSync21, statSync as statSync25 } from "fs";
+import { cpSync, existsSync as existsSync47, mkdirSync as mkdirSync31, readdirSync as readdirSync16, readFileSync as readFileSync47, renameSync as renameSync9, rmSync as rmSync21, statSync as statSync25 } from "fs";
 import { join as join60, relative as relative19 } from "path";
 function files2(dir, root = dir) {
   const out = [];
@@ -60546,7 +60565,7 @@ function files2(dir, root = dir) {
 function treeHash2(dir) {
   const outer = createHash21("sha256");
   for (const rel of files2(dir).sort()) {
-    const inner = createHash21("sha256").update(readFileSync48(join60(dir, rel))).digest("hex");
+    const inner = createHash21("sha256").update(readFileSync47(join60(dir, rel))).digest("hex");
     outer.update(`${rel}\x00${inner}
 `);
   }
@@ -60639,7 +60658,7 @@ function grant2(args, akRoot, ledgerDir) {
   const path = resolve24(args.binding);
   if (!existsSync48(path))
     return no(`binding ${path} does not exist`);
-  const bytes = readFileSync49(path);
+  const bytes = readFileSync48(path);
   let parsed;
   try {
     parsed = JSON.parse(bytes.toString("utf8"));
@@ -60657,7 +60676,7 @@ function grant2(args, akRoot, ledgerDir) {
     return no(`binding ${path} names run ${binding.run_id}, which ak firstmate bind never registered in ${ledgerDir}`);
   let record;
   try {
-    record = JSON.parse(readFileSync49(entry, "utf8"));
+    record = JSON.parse(readFileSync48(entry, "utf8"));
   } catch {
     return no(`ledger record ${entry} is unreadable`);
   }
@@ -60720,11 +60739,11 @@ function auditRun(a) {
   const entry = join62(a.ledgerDir, `${b.run_id}.json`);
   let ledger;
   try {
-    ledger = JSON.parse(readFileSync50(entry, "utf8"));
+    ledger = JSON.parse(readFileSync49(entry, "utf8"));
   } catch {
     refusals.push(`refused: no ledger record for run ${b.run_id} in ${a.ledgerDir}`);
   }
-  const bytes = readFileSync50(a.bindingPath);
+  const bytes = readFileSync49(a.bindingPath);
   const sha2 = `sha256:${createHash23("sha256").update(bytes).digest("hex")}`;
   const at = realpathSync25(a.bindingPath);
   if (ledger !== undefined) {
@@ -60757,7 +60776,7 @@ function auditRun(a) {
     }
     let g;
     try {
-      g = JSON.parse(readFileSync50(path, "utf8"));
+      g = JSON.parse(readFileSync49(path, "utf8"));
     } catch {
       refusals.push(`refused: grant record ${path} is unreadable`);
       continue;
@@ -60783,7 +60802,7 @@ import {
   existsSync as existsSync52,
   mkdirSync as mkdirSync34,
   readdirSync as readdirSync17,
-  readFileSync as readFileSync52,
+  readFileSync as readFileSync51,
   realpathSync as realpathSync26,
   renameSync as renameSync11,
   statSync as statSync28,
@@ -60841,7 +60860,7 @@ function defaultLedgerDir() {
 }
 
 // src/firstmate/envfile.ts
-import { existsSync as existsSync50, readFileSync as readFileSync51 } from "fs";
+import { existsSync as existsSync50, readFileSync as readFileSync50 } from "fs";
 import { join as join64 } from "path";
 function parseEnv(text5) {
   const out = new Map;
@@ -60862,7 +60881,7 @@ function readHomeEnv(fmHome) {
   for (const rel of [ENV_FILE, EVIDENCE_FILE]) {
     const file = join64(fmHome, rel);
     if (existsSync50(file))
-      for (const [k, v] of parseEnv(readFileSync51(file, "utf8")))
+      for (const [k, v] of parseEnv(readFileSync50(file, "utf8")))
         out.set(k, v);
   }
   return out;
@@ -61122,7 +61141,7 @@ function kebab2(text5) {
   return k === "" ? "project" : k;
 }
 function packageVersion(akRoot) {
-  const catalog = $parse(readFileSync52(join67(akRoot, "catalog.yaml"), "utf8"));
+  const catalog = $parse(readFileSync51(join67(akRoot, "catalog.yaml"), "utf8"));
   return catalog.package?.version ?? "unversioned";
 }
 function childRoles(akRoot) {
@@ -61163,7 +61182,7 @@ function bind(args, opts) {
   }
   let charter = null;
   if (args.charter !== undefined) {
-    const bytes = readFileSync52(args.charter);
+    const bytes = readFileSync51(args.charter);
     charter = { ref: resolve26(args.charter), hash: `sha256:${createHash24("sha256").update(bytes).digest("hex")}` };
   }
   const action = store.store === "mock" || args.dryRun === true ? "dry-run" : "publish";
@@ -61208,7 +61227,7 @@ function bind(args, opts) {
   const invalid = validateBinding(opts.akRoot, binding);
   if (invalid.length > 0)
     return refused2(invalid.map((e2) => `binding does not validate: ${e2}`), checked.checks);
-  const template = readFileSync52(join67(opts.akRoot, "adapters/firstmate/WORKER.md"), "utf8");
+  const template = readFileSync51(join67(opts.akRoot, "adapters/firstmate/WORKER.md"), "utf8");
   const markdown = render3(template, {
     task_id: binding.task_id,
     run_id: binding.run_id,
@@ -61255,7 +61274,7 @@ function bind(args, opts) {
 }
 
 // src/firstmate/install.ts
-import { existsSync as existsSync53, mkdirSync as mkdirSync35, readdirSync as readdirSync18, readFileSync as readFileSync53, rmdirSync as rmdirSync2, rmSync as rmSync23, writeFileSync as writeFileSync25 } from "fs";
+import { existsSync as existsSync53, mkdirSync as mkdirSync35, readdirSync as readdirSync18, readFileSync as readFileSync52, rmdirSync as rmdirSync2, rmSync as rmSync23, writeFileSync as writeFileSync25 } from "fs";
 import { dirname as dirname32, join as join68, resolve as resolve27 } from "path";
 function envText(home, akRoot) {
   const lines = [
@@ -61292,7 +61311,7 @@ function settingsText(akRoot) {
 `;
 }
 function ours(file, kind2) {
-  const text5 = readFileSync53(file, "utf8");
+  const text5 = readFileSync52(file, "utf8");
   if (kind2 === "env")
     return text5.startsWith(`${ENV_HEADER}
 `);
@@ -61488,7 +61507,7 @@ judgments before calling decide; do not poll for them.
 // src/firstmate/seat.ts
 var import__202018 = __toESM(require_2020(), 1);
 import { createHash as createHash25 } from "crypto";
-import { existsSync as existsSync55, readFileSync as readFileSync54, readdirSync as readdirSync19, realpathSync as realpathSync27, writeFileSync as writeFileSync26 } from "fs";
+import { existsSync as existsSync55, readFileSync as readFileSync53, readdirSync as readdirSync19, realpathSync as realpathSync27, writeFileSync as writeFileSync26 } from "fs";
 import { basename as basename29, dirname as dirname33, isAbsolute as isAbsolute24, join as join70, relative as relative20 } from "path";
 var ajv8 = new import__202018.default({ strict: false });
 var seatPacket = ajv8.compile({
@@ -61537,7 +61556,7 @@ function privateFile(home, path) {
   return at;
 }
 function packetFrom(home, path) {
-  const value = JSON.parse(readFileSync54(privateFile(home, path), "utf8"));
+  const value = JSON.parse(readFileSync53(privateFile(home, path), "utf8"));
   if (!seatPacket(value))
     throw new Error(`invalid frozen seat packet: ${JSON.stringify(seatPacket.errors)}`);
   if (!ID2.test(value.run) || !ID2.test(value.card.id) || !value.card.options.includes(value.card.approve) || value.card.evidence.some((item) => item.hash === null))
@@ -61545,7 +61564,7 @@ function packetFrom(home, path) {
   return value;
 }
 function scoutWorktree(home, taskId) {
-  const meta = readFileSync54(privateFile(home, join70(home, "state", `${taskId}.meta`)), "utf8");
+  const meta = readFileSync53(privateFile(home, join70(home, "state", `${taskId}.meta`)), "utf8");
   const field3 = (key) => meta.split(`
 `).find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1);
   if (field3("endpoint_task_id") !== taskId || field3("kind") !== "scout" || !field3("worktree"))
@@ -61569,7 +61588,7 @@ function evidenceText2(home, directory, packet) {
     if (matches2.length !== 1)
       throw new Error(`evidence ${evidence.id} needs exactly one private file`);
     const file = privateFile(home, join70(at, matches2[0] ?? ""));
-    const bytes = readFileSync54(file);
+    const bytes = readFileSync53(file);
     const hash = `sha256:${createHash25("sha256").update(bytes).digest("hex")}`;
     if (hash !== evidence.hash)
       throw new Error(`evidence ${evidence.id} does not match its runner hash`);
@@ -61584,7 +61603,7 @@ function launchSeat2(args) {
     throw new Error("seat task id must be lowercase kebab case");
   const home = realpathSync27(args.fmHome);
   const packet = packetFrom(home, args.packetPath);
-  const intent = readFileSync54(privateFile(home, args.captainIntentFile), "utf8").trim();
+  const intent = readFileSync53(privateFile(home, args.captainIntentFile), "utf8").trim();
   if (!intent)
     throw new Error("seat task needs the captain's intent");
   const evidence = evidenceText2(home, args.evidenceDir, packet);
@@ -61594,7 +61613,7 @@ function launchSeat2(args) {
   const title = `runner seat judging ${packet.card.id} in ${packet.run}`;
   runCommand3(home, [join70(home, "bin", "fm-tasks-axi.sh"), "add", args.taskId, "--title", title]);
   runCommand3(home, [join70(home, "bin", "fm-brief.sh"), args.taskId, args.projectName, "--scout"]);
-  const scaffold = readFileSync54(brief, "utf8");
+  const scaffold = readFileSync53(brief, "utf8");
   if (scaffold.split("{TASK}").length !== 2 || scaffold.split("{FIRSTMATE_SPEC}").length !== 2)
     throw new Error("Firstmate scout brief has an unexpected shape");
   const spec = `Judge this frozen runner checkpoint independently. You are a separate Firstmate
@@ -61642,7 +61661,7 @@ function judgeSeat(args) {
   const packet = packetFrom(home, args.packetPath);
   scoutWorktree(home, args.taskId);
   const report = privateFile(home, join70(home, "data", args.taskId, "report.md"));
-  const last = readFileSync54(report, "utf8").trim().split(`
+  const last = readFileSync53(report, "utf8").trim().split(`
 `).at(-1) ?? "";
   const value = JSON.parse(last);
   if (!seatAnswer(value) || !packet.card.options.includes(value.choice))
@@ -61660,7 +61679,7 @@ function judgeSeat(args) {
     input_dispatches: [],
     lineage: [args.actor]
   };
-  if (existsSync55(request) && readFileSync54(request, "utf8") !== JSON.stringify(body))
+  if (existsSync55(request) && readFileSync53(request, "utf8") !== JSON.stringify(body))
     throw new Error("seat judgment changed after its first submission");
   if (!existsSync55(request))
     writeFileSync26(request, JSON.stringify(body), { flag: "wx", mode: 384 });
@@ -61817,7 +61836,7 @@ function recordedHost(bundleDir) {
   for (const path of new Set(HOSTS2.map((h) => BUILD_RECORD[h]))) {
     let record;
     try {
-      record = JSON.parse(readFileSync55(join71(bundleDir, path), "utf8"));
+      record = JSON.parse(readFileSync54(join71(bundleDir, path), "utf8"));
     } catch {
       continue;
     }
@@ -62053,7 +62072,7 @@ function runFirstmateInternal(argv, io, ledgerDir) {
       }
       let binding;
       try {
-        binding = JSON.parse(readFileSync55(file, "utf8"));
+        binding = JSON.parse(readFileSync54(file, "utf8"));
       } catch (e2) {
         io.err(`ak firstmate status: ${file} is not JSON: ${e2.message}`);
         return 1;
@@ -62128,7 +62147,7 @@ function runFirstmateInternal(argv, io, ledgerDir) {
 
 // src/review/cli.ts
 var import__202019 = __toESM(require_2020(), 1);
-import { existsSync as existsSync57, readFileSync as readFileSync56, writeFileSync as writeFileSync27 } from "fs";
+import { existsSync as existsSync57, readFileSync as readFileSync55, writeFileSync as writeFileSync27 } from "fs";
 
 // src/review/delta.ts
 import { spawnSync as spawnSync13 } from "child_process";
@@ -62997,7 +63016,7 @@ function add(flags, io) {
   const cap = maxRounds(flags, DEFAULT_POLICY);
   const snapshot = flags.one.get("--snapshot");
   const repo = flags.one.get("--repo") ?? process.cwd();
-  const text5 = source === "-" ? (io.stdin ?? (() => readFileSync56(0, "utf8")))() : readFileSync56(source, "utf8");
+  const text5 = source === "-" ? (io.stdin ?? (() => readFileSync55(0, "utf8")))() : readFileSync55(source, "utf8");
   const before = readLedger(path);
   const options2 = { policy: DEFAULT_POLICY };
   if (snapshot !== undefined)
@@ -63122,7 +63141,7 @@ function readBaseline(path, reviewed) {
     throw new UsageError(`--previous ${path} does not exist`);
   let value;
   try {
-    value = JSON.parse(readFileSync56(path, "utf8"));
+    value = JSON.parse(readFileSync55(path, "utf8"));
   } catch {
     throw new Error(`--previous ${path} is not JSON`);
   }
@@ -63139,7 +63158,7 @@ function fileDigest(flags, name) {
     return null;
   if (!existsSync57(path))
     throw new UsageError(`${name} ${path} does not exist`);
-  return sha256(readFileSync56(path));
+  return sha256(readFileSync55(path));
 }
 function requireAgain(flags, name, held) {
   if (held !== null && flags.one.get(name) === undefined)
@@ -63257,14 +63276,14 @@ function runReview(argv, io) {
 }
 
 // src/semantic-lint/key.ts
-import { lstatSync as lstatSync12, readFileSync as readFileSync57 } from "fs";
+import { lstatSync as lstatSync12, readFileSync as readFileSync56 } from "fs";
 function readKeyFile(path) {
   const stat = lstatSync12(path, { throwIfNoEntry: false });
   if (stat === undefined)
     return null;
   if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 511) !== 384 || process.getuid !== undefined && stat.uid !== process.getuid())
     throw new Error("auth");
-  const lines = readFileSync57(path, "utf8").split(`
+  const lines = readFileSync56(path, "utf8").split(`
 `);
   for (const line of lines) {
     const match = /^(?:TYPESAFE_API_KEY|TYPESAFEAI_API_KEY)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#'"`$]+))\s*$/.exec(line.trim());
@@ -63469,7 +63488,7 @@ async function askBatch(input, options2) {
 init_trace();
 var import_ajv18 = __toESM(require_ajv(), 1);
 import { createHash as createHash27, randomBytes as randomBytes6 } from "crypto";
-import { mkdirSync as mkdirSync37, readdirSync as readdirSync20, readFileSync as readFileSync58, renameSync as renameSync12, statSync as statSync30, writeFileSync as writeFileSync29 } from "fs";
+import { mkdirSync as mkdirSync37, readdirSync as readdirSync20, readFileSync as readFileSync57, renameSync as renameSync12, statSync as statSync30, writeFileSync as writeFileSync29 } from "fs";
 import { join as join74 } from "path";
 var CLAIM_VERSION = 1;
 var STALE_MS2 = 120000;
@@ -63496,7 +63515,7 @@ function taken(cause) {
   return cause instanceof Error && "code" in cause && cause.code === "EEXIST";
 }
 function current(path) {
-  const text5 = readFileSync58(path, "utf8");
+  const text5 = readFileSync57(path, "utf8");
   try {
     const raw = JSON.parse(text5);
     if (isRecord(raw))
@@ -63554,7 +63573,7 @@ function settleClaim(claim4, state, trace2, now = Date.now) {
 
 // src/semantic-lint/input.ts
 init_proc();
-import { lstatSync as lstatSync13, readFileSync as readFileSync59, realpathSync as realpathSync28 } from "fs";
+import { lstatSync as lstatSync13, readFileSync as readFileSync58, realpathSync as realpathSync28 } from "fs";
 import { isAbsolute as isAbsolute25, join as join75, relative as relative21, resolve as resolve29 } from "path";
 var EXCLUDED_PATH = /(?:^|\/)(?:\.[^/]+|node_modules|dist|provenance|research|fixtures?|vendor|coverage|logs?|private|secrets?)(?:\/|$)|(?:^|[/. _-])(?:credentials?|secrets?|tokens?|id_rsa|id_ed25519)(?:[/. _-]|$)|\.(?:env|pem|key|p12|pfx|lock)$/i;
 var SECRET_CONTENT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:^|[^A-Za-z0-9_$])["']?[A-Za-z0-9_$-]*(?:api[_-]?key|access[_-]?(?:token|key)|client[_-]?secret|secret|private[_-]?key|token|password|authorization)[A-Za-z0-9_$-]*["']?\s*[=:]\s*["']?[^\s"']{4,}|\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{35}|AKIA[A-Z0-9]{16})|:\/\/[^/\s:@]+:[^/\s@]+@/i;
@@ -63599,7 +63618,7 @@ function collectInput(cwd) {
         else if (input.files.length >= 32 || stat.size > 16384 || bytes + stat.size + Buffer.byteLength(path) + 64 > 49152)
           reason2 = "size-limit";
         else {
-          const content = readFileSync59(join75(root, path), "utf8");
+          const content = readFileSync58(join75(root, path), "utf8");
           if (binary(content))
             reason2 = "binary";
           else if (SECRET_CONTENT.test(content))
@@ -63733,7 +63752,7 @@ var isCommand = ajv11.compile({ type: "string" });
 if (false) {}
 
 // src/maintenance/host-probe-version.ts
-import { readdirSync as readdirSync21, readFileSync as readFileSync60 } from "fs";
+import { readdirSync as readdirSync21, readFileSync as readFileSync59 } from "fs";
 import { join as join78 } from "path";
 
 // src/review-isolation-probe/host-cli.ts
@@ -63892,7 +63911,7 @@ function readLatestProbedHostVersion(factsRoot, host) {
   for (const date of dates.toSorted().toReversed()) {
     const path = join78(factsRoot, date, `review-isolation-${host}.md`);
     try {
-      const version2 = parseProbedHostVersion(readFileSync60(path, "utf8"));
+      const version2 = parseProbedHostVersion(readFileSync59(path, "utf8"));
       if (version2 !== null)
         return { date, version: version2, path };
     } catch {
@@ -64083,7 +64102,7 @@ function isCodexSource(source, ref) {
 function codexSourceConfigured() {
   const file = join79(process.env.CODEX_HOME ?? join79(homedir8(), ".codex"), "config.toml");
   try {
-    const value = Bun.TOML.parse(readFileSync61(file, "utf8"));
+    const value = Bun.TOML.parse(readFileSync60(file, "utf8"));
     if (!validCodexConfig(value))
       return false;
     const source = value.marketplaces?.["agent-kit"];
@@ -64125,7 +64144,7 @@ function checkProjectEnablement(project) {
   const file = join79(top.ok ? top.output : project, ".claude", "settings.json");
   let settings;
   try {
-    settings = parseJson4(readFileSync61(file, "utf8"), validSettings);
+    settings = parseJson4(readFileSync60(file, "utf8"), validSettings);
   } catch {
     return finding("WARN", "project enablement", "no readable .claude/settings.json", `Set enabledPlugins["${ID3}"] to true in ${file}.`);
   }
@@ -64211,7 +64230,7 @@ async function manifest(host, root = ROOT, timeoutMs = FETCH_TIMEOUT_MS) {
   const suffix = `dist/${host}/.${host === "codex" ? "codex" : "claude"}-plugin/plugin.json`;
   try {
     if (isAbsolute26(root)) {
-      const value = parseJson4(readFileSync61(join79(root, suffix), "utf8"), validManifest);
+      const value = parseJson4(readFileSync60(join79(root, suffix), "utf8"), validManifest);
       return { value, failure: value ? undefined : { reason: "invalid" } };
     } else {
       const response = await fetch(`${root}/${suffix}`, { signal: AbortSignal.timeout(timeoutMs) });
@@ -64309,8 +64328,8 @@ async function maintenanceCommandNotice() {
   if (!path || basename31(path) !== "ak")
     return null;
   try {
-    const current2 = readFileSync61(path, "utf8");
-    const published = isAbsolute26(ROOT) ? readFileSync61(join79(ROOT, "dist/claude-code/bin/ak"), "utf8") : await (async () => {
+    const current2 = readFileSync60(path, "utf8");
+    const published = isAbsolute26(ROOT) ? readFileSync60(join79(ROOT, "dist/claude-code/bin/ak"), "utf8") : await (async () => {
       const response = await fetch(`${ROOT}/dist/claude-code/bin/ak`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
       });
