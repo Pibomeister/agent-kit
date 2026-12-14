@@ -17,6 +17,9 @@ interface OutcomeRow {
   host: string;
   /** How the arm was drawn (`holdout.ts`): `fallback` marks a host payload that named no session. */
   sid_basis: ArmAssignment["basis"];
+  /** The holdout experiment (`holdout@N`) and the salted unit whose persistent arm this is; null outside the cohort. */
+  experiment: string;
+  unit: string | null;
   config_dir_id: string;
   /** The checkout the session started in; differs from the ledger's root for a second clone. */
   root_key: string;

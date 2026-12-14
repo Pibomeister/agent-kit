@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { LearnConfig } from "./core/config.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "./core/context.ts";
 import { flag } from "./core/context.ts";
+import { cohortReport, renderCohort } from "./cohort.ts";
 import { judgeRows } from "./core/judge.ts";
 import { mainRepoRoot } from "./core/paths.ts";
 import { projectKey, spanRows, type SpanRow } from "./core/trace.ts";
@@ -339,6 +340,21 @@ function replay(args: LearnArgs, ctx: LearnContext): number {
   return report.self_check ? 0 : 1;
 }
 
+const COHORT_USAGE =
+  "stats cohort [--json]   holdout units per arm joined with exposures and runner task outcomes, with missingness";
+
+function cohort(args: LearnArgs, ctx: LearnContext): number {
+  const bad = badFlags(args, ["json"], []);
+  if (bad !== null) {
+    ctx.io.err(`ak learn stats cohort: ${bad}; usage: ak learn ${COHORT_USAGE}`);
+    return 2;
+  }
+  const report = cohortReport(ctx.config, ctx.env);
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(report, null, 2));
+  else for (const line of renderCohort(report)) ctx.io.out(line);
+  return 0;
+}
+
 function exportReplay(args: LearnArgs, ctx: LearnContext): number {
   const bad = badFlags(args, ["out", "days"], ["out", "days"]);
   const out = flag(args, "out");
@@ -370,5 +386,6 @@ export const statsArea: LearnArea = {
     work: { usage: WORK_USAGE, run: work },
     replay: { usage: REPLAY_USAGE, run: replay },
     "replay-export": { usage: EXPORT_USAGE, run: exportReplay },
+    cohort: { usage: COHORT_USAGE, run: cohort },
   },
 };

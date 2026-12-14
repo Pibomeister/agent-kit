@@ -20,7 +20,7 @@ import { tokens } from "./core/store.ts";
 import { sessionKey, span } from "./core/trace.ts";
 import { codexBudget, type FitReport, serializedChars } from "./memory/capped-block.ts";
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
-import { type Arm, type ArmAssignment, assignArm, fallbackKey } from "./memory/holdout.ts";
+import { type Arm, type UnitAssignment, assignUnit, fallbackKey } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
 import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
 import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
@@ -146,16 +146,20 @@ function recordDelivery(ctx: LearnContext, block: string, ledger: string | null,
     );
 }
 
-/** The session's holdout arm, drawn before the block is built (`memory/holdout.ts`). */
-function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefined): ArmAssignment {
-  return assignArm(ctx.config, ctx.env, hostSessionId, fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd));
+/**
+ * The session's holdout arm, drawn before the block is built: the arm its unit already holds, or a
+ * new draw recorded for it (`memory/holdout.ts`). A runner names the unit with `AK_LEARN_TASK_ID`.
+ */
+function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefined): UnitAssignment {
+  const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, ctx.env.AK_LEARN_TASK_ID);
 }
 
 /** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
 function recordArm(
   ctx: LearnContext,
   host: string,
-  assignment: ArmAssignment,
+  assignment: UnitAssignment,
   built: { block: string; root: string | null; found: string | null },
 ): void {
   ctx.span?.attr("arm", assignment.arm);
@@ -168,6 +172,8 @@ function recordArm(
     sid: sessionKey(ctx.config, assignment.key),
     host,
     sid_basis: assignment.basis,
+    experiment: assignment.experiment,
+    unit: assignment.unit,
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),
     ledger_id: id,
