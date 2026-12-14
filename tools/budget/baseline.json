@@ -88,8 +88,8 @@
     },
     "bundle/claude-code:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/claude-code:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
@@ -98,7 +98,7 @@
     },
     "bundle/claude-code:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/claude-code:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -133,8 +133,8 @@
     },
     "bundle/claude-code:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15182,
+      "tokens": 3793
     },
     "bundle/claude-code:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -503,8 +503,8 @@
     },
     "bundle/claude-code:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/claude-code:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -818,18 +818,18 @@
     },
     "bundle/claude-code:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26712,
-      "tokens": 6671
+      "bytes": 26739,
+      "tokens": 6678
     },
     "bundle/claude-code:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8900,
+      "tokens": 2224
     },
     "bundle/claude-code:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/claude-code:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -1023,8 +1023,8 @@
     },
     "bundle/codex:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/codex:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
@@ -1033,7 +1033,7 @@
     },
     "bundle/codex:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/codex:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -1068,8 +1068,8 @@
     },
     "bundle/codex:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15182,
+      "tokens": 3793
     },
     "bundle/codex:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -1438,8 +1438,8 @@
     },
     "bundle/codex:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/codex:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -1753,18 +1753,18 @@
     },
     "bundle/codex:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26759,
-      "tokens": 6683
+      "bytes": 26786,
+      "tokens": 6690
     },
     "bundle/codex:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8900,
+      "tokens": 2224
     },
     "bundle/codex:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/codex:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -1958,8 +1958,8 @@
     },
     "bundle/cursor:.cursor/references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/cursor:.cursor/references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
@@ -1968,7 +1968,7 @@
     },
     "bundle/cursor:.cursor/references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/cursor:.cursor/references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -2003,8 +2003,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15182,
+      "tokens": 3793
     },
     "bundle/cursor:.cursor/references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -2373,8 +2373,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/cursor:.cursor/references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -2683,18 +2683,18 @@
     },
     "bundle/cursor:.cursor/skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26748,
-      "tokens": 6680
+      "bytes": 26775,
+      "tokens": 6687
     },
     "bundle/cursor:.cursor/skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8900,
+      "tokens": 2224
     },
     "bundle/cursor:.cursor/skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/cursor:.cursor/skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -2893,8 +2893,8 @@
     },
     "bundle/droid:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/droid:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
@@ -2903,7 +2903,7 @@
     },
     "bundle/droid:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/droid:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -2938,8 +2938,8 @@
     },
     "bundle/droid:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15182,
+      "tokens": 3793
     },
     "bundle/droid:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -3308,8 +3308,8 @@
     },
     "bundle/droid:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/droid:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -3623,18 +3623,18 @@
     },
     "bundle/droid:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26757,
-      "tokens": 6682
+      "bytes": 26784,
+      "tokens": 6689
     },
     "bundle/droid:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8900,
+      "tokens": 2224
     },
     "bundle/droid:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/droid:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -3828,8 +3828,8 @@
     },
     "bundle/grok:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/grok:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
@@ -3838,7 +3838,7 @@
     },
     "bundle/grok:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/grok:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -3873,8 +3873,8 @@
     },
     "bundle/grok:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15182,
+      "tokens": 3793
     },
     "bundle/grok:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -4243,8 +4243,8 @@
     },
     "bundle/grok:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/grok:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -4558,18 +4558,18 @@
     },
     "bundle/grok:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26712,
-      "tokens": 6671
+      "bytes": 26739,
+      "tokens": 6678
     },
     "bundle/grok:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8900,
+      "tokens": 2224
     },
     "bundle/grok:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/grok:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -4763,8 +4763,8 @@
     },
     "bundle/kimi:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/kimi:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
@@ -4773,7 +4773,7 @@
     },
     "bundle/kimi:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/kimi:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -4808,8 +4808,8 @@
     },
     "bundle/kimi:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15182,
+      "tokens": 3793
     },
     "bundle/kimi:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -5178,8 +5178,8 @@
     },
     "bundle/kimi:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/kimi:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -5493,18 +5493,18 @@
     },
     "bundle/kimi:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26759,
-      "tokens": 6683
+      "bytes": 26786,
+      "tokens": 6690
     },
     "bundle/kimi:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 8900,
+      "tokens": 2224
     },
     "bundle/kimi:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/kimi:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
