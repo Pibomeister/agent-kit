@@ -360,7 +360,9 @@ function exportReplay(args: LearnArgs, ctx: LearnContext): number {
   const out = flag(args, "out");
   const days = daysOf(args);
   if (bad !== null || out === undefined || days === null) {
-    ctx.io.err(`ak learn stats replay-export: ${bad ?? "--out is required"}; usage: ak learn ${EXPORT_USAGE}`);
+    ctx.io.err(
+      `ak learn stats replay-export: ${bad ?? (days === null ? "--days wants a whole number of days" : "--out is required")}; usage: ak learn ${EXPORT_USAGE}`,
+    );
     return 2;
   }
   const now = Date.now();

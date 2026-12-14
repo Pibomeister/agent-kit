@@ -499,8 +499,8 @@ function retryHint(text: string): string {
 
 /**
  * Sanitized replay input from the retained judge trace. Attempts of one executor invocation share
- * its id. Older rows are chained by run and prompt, and a new chain starts at a first attempt on
- * the primary binding.
+ * its id. Older rows are chained by run and prompt, and a new chain starts at a chain's first
+ * attempt, whichever binding it ran on.
  */
 export function exportReplayInput(
   config: LearnConfig,
@@ -518,7 +518,7 @@ export function exportReplayInput(
     const key = `${row.run_id ?? "-"}\0${row.prompt_sha256}`;
     let chain = row.invocation_id ?? open.get(key);
     if (row.invocation_id === undefined || row.invocation_id === null) {
-      if (chain === undefined || (row.attempt === 1 && row.judge_index === 0)) chain = digest(row.call_id).slice(0, 16);
+      if (chain === undefined || row.attempt === 1) chain = digest(row.call_id).slice(0, 16);
       open.set(key, chain);
     }
     const text = `${row.stderr_tail}\n${row.error_reason ?? ""}`;

@@ -267,7 +267,7 @@ describe("replay", () => {
         stderr_tail: `daily cap 24 reached ${secret}`,
         error_reason: secret,
       }),
-      call("x2", T0 + 1000, { attempt: 1, judge_index: 1 }),
+      call("x2", T0 + 1000, { attempt: 2, judge_index: 1 }),
     ];
     writeFileSync(join(config.runtimeDir, "judge-calls.jsonl"), lines(rows));
     const exported = exportReplayInput(config, (project) => `d-${project.length}`, T0 - 1, T0 + MIN);
@@ -281,5 +281,19 @@ describe("replay", () => {
     // Both attempts belong to one chain: the second is a fallback, not a new trigger.
     expect(new Set(exported.attempts.map((attempt) => attempt.chain)).size).toBe(1);
     expect(parseReplayInput(text)).toMatchObject({ input: { kind: "retained" } });
+  });
+
+  test("export starts a chain at every first attempt, even one whose primary binding was passed over", () => {
+    const config = runtime();
+    const rows = [
+      call("a1", T0, {}),
+      call("b1", T0 + 1000, { attempt: 1, judge_index: 1 }),
+      call("b2", T0 + 2000, { attempt: 2, judge_index: 2 }),
+    ];
+    writeFileSync(join(config.runtimeDir, "judge-calls.jsonl"), lines(rows));
+    const exported = exportReplayInput(config, (project) => project, T0 - 1, T0 + MIN);
+    const [a1, b1, b2] = exported.attempts.map((attempt) => attempt.chain);
+    expect(b1).not.toBe(a1);
+    expect(b2).toBe(b1);
   });
 });

@@ -322,4 +322,25 @@ describe("ak learn stats cohort", () => {
     ).toBe(2);
     expect(existsSync(join(ctx.config.runtimeDir, ASSIGNMENTS_FILE))).toBe(true);
   });
+
+  test("an outcome row's task id is matched as the unit's task id is, around its whitespace", async () => {
+    const { ctx } = seeded();
+    const task = taskIn(ctx, "control");
+    await start(ctx, "t-1", ` ${task} `);
+    taskOutcome(ctx, { task_id: `${task}\n`, status: "completed" });
+    const report = cohortReport(ctx.config, ctx.env);
+    expect(report.arms.control.completed).toBe(1);
+    expect(report.arms.control.missing).toBe(0);
+    expect(report.task_outcome_rows).toMatchObject({ valid: 1, unmatched: 0 });
+  });
+
+  test("replay-export names a bad --days rather than a missing --out", async () => {
+    const { ctx } = seeded();
+    const err: string[] = [];
+    const io = { out: () => undefined, err: (line: string) => err.push(line) };
+    const argv = ["stats", "replay-export", "--out", join(scratch(), "x.json"), "--days", "0"];
+    expect(await runLearn(argv, { cwd: ctx.cwd, io, env: ctx.env, judge: ctx.judge })).toBe(2);
+    expect(err.join("\n")).toContain("--days wants a whole number of days");
+    expect(err.join("\n")).not.toContain("--out is required");
+  });
 });

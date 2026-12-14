@@ -787,10 +787,8 @@ export function workRuntime(
           scope: "claim",
           first_enqueued_at: firstEnqueued,
         });
-      work.markDispatched(fingerprint, fence, requestId, at);
-    } else {
-      work.markDispatchedUnclaimed(requestId, at);
-    }
+      if (!work.markDispatched(fingerprint, fence, requestId, at)) return deferred("coalesced", "claim", null, null);
+    } else if (!work.markDispatchedUnclaimed(requestId, at)) return deferred("coalesced", "request", null, null);
     emit({ ...base, event: "dispatched", logical_request_id: requestId });
     const sent = send(prompt, context, { eligible: (index) => eligible.has(index), link });
     recordHolds(work, sent, requestKey, now());

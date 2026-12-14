@@ -181,7 +181,7 @@ function taskOutcomes(config: LearnConfig): TaskOutcomes {
       bad += 1;
       continue;
     }
-    const unit = sessionKey(config, `task:${row.task_id}`);
+    const unit = sessionKey(config, `task:${row.task_id.trim()}`);
     if (unit === null) continue;
     valid += 1;
     byUnit.set(unit, row);

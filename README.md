@@ -110,7 +110,8 @@ call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` re
 suppression. The breaker never switches to another judge command.
 
 A session start draws a holdout arm from the install salt and the host's session id. A share of
-sessions, `AK_LEARN_HOLDOUT_PERCENT` (default 20; 0 shows everyone the memory), is the control arm:
+sessions, `AK_LEARN_HOLDOUT_PERCENT` (default 20; 0 assigns no new session to control, while a
+session already drawn keeps its arm until `AK_LEARN_HOLDOUT_VERSION` names a new experiment), is the control arm:
 it gets the guardrails and the skill roster, with no working memory and no lessons. A resume or a
 compaction keeps the session's arm. Each start appends one row of ids and counts to the memory
 ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.

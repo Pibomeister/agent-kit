@@ -100,10 +100,20 @@ export function classifyAttempt(facts: AttemptFacts): FailureCause {
   return "unknown";
 }
 
-/** `retry after 120 s`, `retry-after: 120`, or an ISO reset time, from a quota message; null when absent. */
+const RETRY_UNIT_MS = new Map<string, number>([
+  ...["", "s", "sec", "secs", "second", "seconds"].map((unit) => [unit, 1000] as const),
+  ...["m", "min", "mins", "minute", "minutes"].map((unit) => [unit, 60_000] as const),
+  ...["h", "hr", "hrs", "hour", "hours"].map((unit) => [unit, 3_600_000] as const),
+]);
+
+/**
+ * `retry after 120 s`, `retry after 5 minutes`, `retry-after: 120`, or an ISO reset time, from a quota
+ * message; null when absent. A bare number is seconds; a unit not listed is not read as one.
+ */
 function retryAfterMs(text: string, now: number): number | null {
-  const seconds = /retry[- ]after[:\s]+(\d{1,6})\s*(?:s|sec|seconds)?\b/i.exec(text);
-  if (seconds !== null) return now + Number(seconds[1]) * 1000;
+  const after = /retry[- ]after[:\s]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
+  const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
+  if (after !== null && unit !== undefined) return now + Number(after[1]) * unit;
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
   const stamp = iso?.[1];
   if (stamp !== undefined) {

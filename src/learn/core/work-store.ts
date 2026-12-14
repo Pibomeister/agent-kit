@@ -445,22 +445,24 @@ export class WorkStore {
         .query("UPDATE claims SET dispatched = 1 WHERE fingerprint = ?1 AND fence = ?2 AND state = 'active'")
         .run(fingerprint, fence).changes;
       if (changed === 0) return false;
-      this.db
-        .query(
-          "UPDATE requests SET state = 'dispatched', attempts = attempts + 1, last_triggered_at = MAX(last_triggered_at, ?2) WHERE logical_request_id = ?1",
-        )
-        .run(requestId, now);
-      return true;
+      if (this.markDispatchedUnclaimed(requestId, now)) return true;
+      this.release(fingerprint, fence);
+      return false;
     });
   }
 
-  /** Dispatch without a claim (coalescing off): count the attempt chain against the request. */
-  markDispatchedUnclaimed(requestId: string, now: number): void {
-    this.db
-      .query(
-        "UPDATE requests SET state = 'dispatched', attempts = attempts + 1, last_triggered_at = MAX(last_triggered_at, ?2) WHERE logical_request_id = ?1",
-      )
-      .run(requestId, now);
+  /**
+   * Dispatch without a claim (coalescing off): count the attempt chain against the request. False when
+   * the request closed since it was enqueued, so it is not dispatched.
+   */
+  markDispatchedUnclaimed(requestId: string, now: number): boolean {
+    return (
+      this.db
+        .query(
+          `UPDATE requests SET state = 'dispatched', attempts = attempts + 1, last_triggered_at = MAX(last_triggered_at, ?2) WHERE logical_request_id = ?1 AND state NOT IN ${CLOSED}`,
+        )
+        .run(requestId, now).changes > 0
+    );
   }
 
   /** Release a claim this owner holds at `fence`. A claim already taken over is left alone. */

@@ -21,6 +21,7 @@ import {
 } from "../../src/learn/core/executor.ts";
 import type { AttemptRecord, JudgeCallContext, SendFn, SentJudge } from "../../src/learn/core/judge.ts";
 import { EVENTS_FILE, Ledger } from "../../src/learn/core/ledger.ts";
+import { nextRetryAt } from "../../src/learn/core/policy.ts";
 import { SECRET_REDACTIONS_FILE } from "../../src/learn/core/store.ts";
 import { WorkStore, type Owner } from "../../src/learn/core/work-store.ts";
 import { type FailureCause, type JsonObject, type WorkEvent, workFingerprint } from "../../src/learn/core/work.ts";
@@ -420,6 +421,35 @@ describe("acceptance and application", () => {
 });
 
 describe("failure policy", () => {
+  test("a quota retry hint is read in its stated unit, and an unknown unit is not read as seconds", () => {
+    const at = (text: string) => nextRetryAt("quota", 1, T0, text, () => 0.5, 0) - T0;
+    expect(at("retry-after: 120")).toBe(120_000);
+    expect(at("retry after 30 s")).toBe(30_000);
+    expect(at("Please retry after 5 minutes")).toBe(5 * 60_000);
+    expect(at("retry-after: 2 hours")).toBe(2 * 3_600_000);
+    // An unknown unit falls back to the quota backoff (15 minutes at the first failure).
+    expect(at("retry after 3 days")).toBe(15 * 60_000);
+  });
+
+  test("a request superseded between its enqueue and its dispatch is not dispatched again", () => {
+    const store = WorkStore.open(config({ AK_LEARN_JUDGE_COALESCE: "1" }).runtimeDir);
+    const at = T0;
+    const first = store.enqueue(
+      { fingerprint: "f1", role: "reflector", project: "shop", ledgerScope: "a", lineage: "l" },
+      at,
+    ).request.logical_request_id;
+    store.enqueue({ fingerprint: "f2", role: "reflector", project: "shop", ledgerScope: "a", lineage: "l" }, at + 1);
+    expect(store.request(first)?.state).toBe("superseded");
+    const owner: Owner = { id: "owner", pid: process.pid, pidStart: null, host: hostname() };
+    const claimed = store.claim("f1", first, owner, at + 3_600_000, at + 2);
+    expect(claimed.kind).toBe("owner");
+    expect(store.markDispatched("f1", claimed.kind === "owner" ? claimed.fence : -1, first, at + 2)).toBe(false);
+    expect(store.request(first)?.state).toBe("superseded");
+    expect(store.fenceCurrent("f1", claimed.kind === "owner" ? claimed.fence : -1)).toBe(false);
+    expect(store.markDispatchedUnclaimed(first, at + 3)).toBe(false);
+    expect(store.request(first)?.state).toBe("superseded");
+  });
+
   test("an auth failure holds the binding for every prompt; another configured binding stays eligible", () => {
     const cfg = config({ AK_LEARN_JUDGE_FALLBACKS: '["fallback-judge"]' });
     const time = clock();
