@@ -7,7 +7,8 @@
  * HOME is left alone: Bun reads it once at startup, so `homedir()` and a config
  * built from an env without `CLAUDE_CONFIG_DIR` (`loadConfig({})`) still name
  * the operator's real directories, so a test that writes a judge call or a span
- * passes a config built from the environment, never `loadConfig({})`.
+ * passes a config built from the environment, never `loadConfig({})`
+ * (enforced by `tests/preload-isolation.test.ts`).
  * It also makes every test that reaches no assertion fail (see the end of this file).
  * The git-spawn import is first so its retry wraps `spawnSync` before a test file binds it.
  */

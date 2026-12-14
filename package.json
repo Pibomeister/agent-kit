@@ -1,6 +1,6 @@
 {
   "name": "agent-kit",
-  "version": "0.1.157",
+  "version": "0.1.158",
   "private": true,
   "description": "One engineering lifecycle amalgamated from twelve donors (ten MIT, two Apache-2.0): seven super skills, packs, protocols and roles, installable as a Claude Code plugin under /ak:.",
   "license": "MIT",
@@ -21,6 +21,7 @@
     "budget:baseline": "bun tools/budget/ratchet.ts --update",
     "arch": "bun tools/arch/check.ts",
     "arch:baseline": "bun tools/arch/check.ts --update",
+    "formal": "bun test --timeout=30000 tests/evidence/admission-model.test.ts",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check ."
   },
