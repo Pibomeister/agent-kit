@@ -216,8 +216,8 @@ describe("ak council run", () => {
     ]);
   });
 
-  test("garbage, empty, and exit-0-without-verdict transcripts refuse and the seats escalate", async () => {
-    for (const body of ["{{{ not json and not a verdict", "", "Looks fine. Ship it."]) {
+  for (const body of ["{{{ not json and not a verdict", "", "Looks fine. Ship it."]) {
+    test(`seats escalate for a transcript without a verdict: ${JSON.stringify(body)}`, async () => {
       const { result, out } = await runTranscriptCouncil(body);
       expect(result.code).toBe(1);
       expect(record(out)).toMatchObject({
@@ -229,8 +229,8 @@ describe("ak council run", () => {
           { seat: "primary-b", choice: null },
         ],
       });
-    }
-  });
+    });
+  }
 
   test("a valid final VERDICT: WORTHY from every seat escalates rather than approving", async () => {
     const { result, out } = await runTranscriptCouncil(worthyTranscript);
@@ -256,8 +256,8 @@ describe("ak council run", () => {
     expect(record(out)).toMatchObject({ outcome: "decline", choice: "REJECT" });
   });
 
-  test("mixed JSON-plus-VERDICT stdout from every seat escalates rather than approving", async () => {
-    for (const [name, body] of MIXED_JSON_PLUS_VERDICT) {
+  for (const [name, body] of MIXED_JSON_PLUS_VERDICT) {
+    test(`mixed JSON-plus-VERDICT stdout from every seat escalates: ${name}`, async () => {
       const { result, out } = await runTranscriptCouncil(body);
       expect(result.code, name).toBe(1);
       expect(record(out), name).toMatchObject({
@@ -269,8 +269,8 @@ describe("ak council run", () => {
           { seat: "primary-b", choice: null },
         ],
       });
-    }
-  });
+    });
+  }
 
   test("a 3-seat council with a prefixed JSON REJECT then VERDICT: WORTHY escalates", async () => {
     const body = 'INFO: {"choice":"REJECT","rationale":"x"}\nVERDICT: WORTHY\n';
@@ -315,8 +315,8 @@ describe("ak council run", () => {
     });
   });
 
-  test("mixed stdout ending VERDICT: REJECT declines as REJECT", async () => {
-    for (const [name, body] of MIXED_ENDING_REJECT) {
+  for (const [name, body] of MIXED_ENDING_REJECT) {
+    test(`mixed stdout ending VERDICT: REJECT declines as REJECT: ${name}`, async () => {
       const { result, out } = await runTranscriptCouncil(body);
       expect(result.code, name).toBe(0);
       expect(record(out), name).toMatchObject({
@@ -327,8 +327,8 @@ describe("ak council run", () => {
           { seat: "primary-b", choice: "REJECT" },
         ],
       });
-    }
-  });
+    });
+  }
 
   test("a transcript WORTHY when REJECT is the card approve option escalates", async () => {
     const { result, out } = await runTranscriptCouncil(worthyTranscript, {

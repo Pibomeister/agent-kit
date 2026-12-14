@@ -40,12 +40,12 @@ export interface QuotaReport {
   providers: QuotaProvider[];
 }
 
-export interface MissingSeat {
+interface MissingSeat {
   seat: string;
   reason: "no spare quota" | "family already seated";
 }
 
-export type SeatSelection = { ok: true; seats: StandaloneRoster } | { ok: false; missing: MissingSeat[] };
+type SeatSelection = { ok: true; seats: StandaloneRoster } | { ok: false; missing: MissingSeat[] };
 
 const loose = { type: "object", additionalProperties: true } as const;
 

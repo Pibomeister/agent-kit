@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { rejects } from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -208,7 +207,8 @@ describe("readQuotaAxi", () => {
       const dir = processScratch("ak-council-quota-");
       writeFileSync(join(dir, "quota-axi"), `#!/bin/sh\necho '{"providers":[]}'\n${command}\n`, { mode: 0o700 });
       const env = { PATH: `${dir}:${process.env.PATH}` };
-      await rejects(readQuotaAxi(env, 500), /quota-axi timed out after 500ms/);
+      const result = await readQuotaAxi(env, 500).catch((error: Error) => error);
+      expect(result).toEqual(new Error("quota-axi timed out after 500ms"));
     });
   }
 
@@ -231,6 +231,7 @@ echo '{"providers":[{"provider":"runner-a"}]}'
   test("a quota-axi failure is an error and does not parse stdout", async () => {
     const dir = processScratch("ak-council-quota-");
     writeFileSync(join(dir, "quota-axi"), "#!/bin/sh\necho unavailable >&2\nexit 1\n", { mode: 0o700 });
-    await rejects(readQuotaAxi({ PATH: dir }), /quota-axi exited 1: unavailable/);
+    const result = await readQuotaAxi({ PATH: dir }).catch((error: Error) => error);
+    expect(result).toEqual(new Error("quota-axi exited 1: unavailable"));
   });
 });
