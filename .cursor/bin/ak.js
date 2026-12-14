@@ -25857,7 +25857,11 @@ class WorkStore {
     return this.db.query("SELECT * FROM requests WHERE state NOT IN ('fulfilled', 'superseded', 'returned') ORDER BY first_enqueued_at").all();
   }
   unsettledApplications(before) {
-    return this.db.query("SELECT COUNT(*) AS n FROM applications WHERE state IN ('prepared', 'failed') AND updated_at < ?1").get(before)?.n ?? 0;
+    return this.db.query(`SELECT COUNT(*) AS n FROM applications
+             LEFT JOIN results ON results.result_id = applications.result_id
+             LEFT JOIN requests ON requests.logical_request_id = COALESCE(applications.request_id, results.logical_request_id)
+           WHERE applications.updated_at < ?1 AND (applications.state = 'prepared'
+             OR (applications.state = 'failed' AND (requests.state IS NULL OR requests.state NOT IN ${CLOSED})))`).get(before)?.n ?? 0;
   }
   summary() {
     const open = this.pending();
@@ -26383,6 +26387,11 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         call_ids: []
       });
     };
+    const releaseClaim = () => {
+      const held = fence;
+      if (held !== null)
+        guarded((w) => w.release(fingerprint, held), false);
+    };
     const fromSent = (sent2) => {
       const callIds = sent2.attempts.map((attempt) => attempt.call_id);
       for (const attempt of sent2.attempts) {
@@ -26404,6 +26413,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
             const next2 = openRequestHold(w, requestKey, "missing-evidence", declared.why, now());
             w.defer(requestId, "deferred", "missing-evidence", declared.why, next2, "evidence-change", now());
           }, undefined);
+        releaseClaim();
         emit({ ...base, event: "unavailable", logical_request_id: requestId });
         return finish2({
           kind: "unavailable",
@@ -26415,8 +26425,10 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       }
       const reply = jsonObject(sent2.reply);
       if (reply !== null) {
-        if (!migrated)
+        if (!migrated) {
           guarded((w) => w.markReturned(requestId), undefined);
+          releaseClaim();
+        }
         return finish2({ kind: "candidate", logical_request_id: requestId, call_ids: callIds, reply });
       }
       const malformed = sent2.reply !== null;
@@ -26425,9 +26437,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       const next = guarded((w) => bindingCause(cause2) ? bindingRetry(w, sent2) : openRequestHold(w, requestKey, cause2, failure2, now()), null);
       const dependency = bindingCause(cause2) ? BINDING_DEPENDENCY : null;
       guarded((w) => w.defer(requestId, "deferred", cause2, failure2, next, dependency, now()), undefined);
-      const held = fence;
-      if (held !== null)
-        guarded((w) => w.release(fingerprint, held), false);
+      releaseClaim();
       emit({ ...base, event: "failed", logical_request_id: requestId, cause: cause2, next_retry_at: iso(next) });
       return finish2({
         kind: "failed",
@@ -27878,6 +27888,14 @@ function recordResolvedWorktree(config, worktree, root) {
     return;
   writeJson(worktreesPath(config), { ...worktrees, [worktree]: root });
 }
+function forgetWorktree(config, worktree) {
+  if (config.dryRun)
+    return;
+  const worktrees = readWorktrees(config);
+  if (worktrees[worktree] === undefined)
+    return;
+  writeJson(worktreesPath(config), Object.fromEntries(Object.entries(worktrees).filter(([path]) => path !== worktree)));
+}
 function ineligible(root) {
   if (`${root}${sep7}`.includes(`${sep7}.no-mistakes${sep7}repos${sep7}`) || `${root}${sep7}`.includes(`${sep7}.no-mistakes${sep7}worktrees${sep7}`))
     return "managed by no-mistakes";
@@ -27986,23 +28004,17 @@ function registerSession(config, root, at = nowMs(), identify = repoIdentity) {
       ...registerRoot(config, resolved, at, own.identity === undefined ? identify(resolved) : null),
       ledgerRoot: resolved
     };
-  const recorded = readWorktrees(config)[resolved];
-  const known2 = Object.values(current).find((entry) => entry.root === recorded);
-  if (known2 !== undefined && !absent2(known2.root)) {
-    const { registry, warnings } = registryHygiene(current);
-    return { registry, warnings, refusal: null, ledgerRoot: known2.root };
-  }
   const identity3 = identify(resolved);
-  if (identity3 !== null) {
-    const cleaned = clean(current);
-    const primary = primaryFor(cleaned.held, resolved, identity3, identify);
-    if (primary !== null) {
-      const registry = save(config, JSON.stringify(current), cleaned.held);
-      recordResolvedWorktree(config, resolved, primary.root);
-      return { registry, warnings: cleaned.warnings, refusal: null, ledgerRoot: primary.root };
-    }
+  const cleaned = clean(current);
+  const primary = identity3 === null ? null : primaryFor(cleaned.held, resolved, identity3, identify);
+  const registry = save(config, JSON.stringify(current), cleaned.held);
+  if (primary !== null) {
+    recordResolvedWorktree(config, resolved, primary.root);
+    return { registry, warnings: cleaned.warnings, refusal: null, ledgerRoot: primary.root };
   }
-  return { ...registerRoot(config, resolved, at, identity3), ledgerRoot: resolved };
+  forgetWorktree(config, resolved);
+  const registered = registerRoot(config, resolved, at, identity3);
+  return { ...registered, warnings: [...new Set([...cleaned.warnings, ...registered.warnings])], ledgerRoot: resolved };
 }
 function logRegistryWarnings(config, warnings) {
   if (config.dryRun || warnings.length === 0)
@@ -38271,12 +38283,13 @@ function workAccounting(config, now, days) {
   }
   const waits = [...fulfilledAt].flatMap(([id, at]) => {
     const start = firstEnqueued.get(id);
-    return start === undefined ? [] : [Math.max(0, at - start)];
+    return start === undefined || !eligible.has(id) ? [] : [Math.max(0, at - start)];
   }).toSorted((a, b) => a - b);
   const fulfilled = [...eligible].filter((id) => fulfilledAt.has(id)).length;
   const usages = windowCalls.map(attemptUsage);
   const providerKnown = usages.filter((usage3) => usage3.provider_requests !== null);
   const linked = windowCalls.filter((row) => row.logical_request_id !== undefined && row.logical_request_id !== null);
+  const linkedEligible = linked.filter((row) => eligible.has(row.logical_request_id ?? ""));
   const pending = pendingWork(config);
   return {
     window: { days, since: new Date(since).toISOString(), until: new Date(now).toISOString() },
@@ -38309,8 +38322,8 @@ function workAccounting(config, now, days) {
     },
     attempts: {
       processes: windowCalls.length,
-      per_eligible_request: ratio(linked.length, eligible.size),
-      per_fulfilled_request: ratio(linked.length, fulfilled),
+      per_eligible_request: ratio(linkedEligible.length, eligible.size),
+      per_fulfilled_request: ratio(linkedEligible.length, fulfilled),
       provider_requests: {
         known: providerKnown.reduce((sum, usage3) => sum + (usage3.provider_requests ?? 0), 0),
         known_attempts: providerKnown.length,
@@ -40891,7 +40904,7 @@ function healthCommand(args, ctx) {
   ctx.io.out(`status: ${state}`);
   return args.flags.has("strict") && problems.length > 0 ? 1 : 0;
 }
-var HEALTH_USAGE = "ak learn doctor health [--strict]";
+var HEALTH_USAGE = "ak learn doctor health [--strict] [--help]";
 var init_health2 = __esm(() => {
   init_health();
 });
@@ -42645,6 +42658,12 @@ function checkedVerb(usage3, command) {
     }
   };
 }
+function doctorHelp(ctx) {
+  ctx.io.out(`ak learn doctor \u2014 ${doctorArea.summary}`);
+  for (const entry of Object.values(doctorArea.verbs))
+    ctx.io.out(`  ${entry.usage}`);
+  return 0;
+}
 var RUN_FILE = "run.json", DEFAULT_TITLE = "Skill health report", COLLECT_FLAGS = "--out DIR [--repo P[:P\u2026] | --all] [--host claude,codex,grok] [--days N] [--max-sessions N] [--per-skill N] [--no-skill N] [--global-skills] [--claude-home P] [--codex-home P] [--grok-home P] [--skills-dir P]", MAX_LINK_HOPS = 40, doctorArea;
 var init_cli5 = __esm(() => {
   init_context();
@@ -42667,7 +42686,7 @@ var init_cli5 = __esm(() => {
     summary: "report runtime health, score recent sessions, propose gated skill edits, render a local report",
     default: "health",
     verbs: {
-      health: checkedVerb(HEALTH_USAGE, healthCommand),
+      health: checkedVerb(HEALTH_USAGE, (args, ctx) => args.flags.has("help") ? doctorHelp(ctx) : healthCommand(args, ctx)),
       run: checkedVerb(`ak learn doctor run ${COLLECT_FLAGS} [--report FILE] [--title T] [--record]`, runCommand),
       collect: checkedVerb(`ak learn doctor collect ${COLLECT_FLAGS}`, collectCommand),
       render: checkedVerb("ak learn doctor render --out DIR [--report FILE]", renderCommand),
