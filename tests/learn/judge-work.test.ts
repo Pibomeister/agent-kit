@@ -420,15 +420,17 @@ describe("acceptance and application", () => {
   });
 });
 
+/** The first quota retry's delay after T0 for a reply carrying `text`. */
+const quotaDelay = (text: string) => nextRetryAt("quota", 1, T0, text, () => 0.5, 0) - T0;
+
 describe("failure policy", () => {
   test("a quota retry hint is read in its stated unit, and an unknown unit is not read as seconds", () => {
-    const at = (text: string) => nextRetryAt("quota", 1, T0, text, () => 0.5, 0) - T0;
-    expect(at("retry-after: 120")).toBe(120_000);
-    expect(at("retry after 30 s")).toBe(30_000);
-    expect(at("Please retry after 5 minutes")).toBe(5 * 60_000);
-    expect(at("retry-after: 2 hours")).toBe(2 * 3_600_000);
+    expect(quotaDelay("retry-after: 120")).toBe(120_000);
+    expect(quotaDelay("retry after 30 s")).toBe(30_000);
+    expect(quotaDelay("Please retry after 5 minutes")).toBe(5 * 60_000);
+    expect(quotaDelay("retry-after: 2 hours")).toBe(2 * 3_600_000);
     // An unknown unit falls back to the quota backoff (15 minutes at the first failure).
-    expect(at("retry after 3 days")).toBe(15 * 60_000);
+    expect(quotaDelay("retry after 3 days")).toBe(15 * 60_000);
   });
 
   test("a request superseded between its enqueue and its dispatch is not dispatched again", () => {

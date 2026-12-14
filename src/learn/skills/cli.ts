@@ -61,7 +61,7 @@ function handLocked<T>(ctx: LearnContext, body: () => T): T | undefined {
   try {
     return body();
   } catch (error) {
-    ctx.io.err(`ak learn skills: ${(error as Error).message}`);
+    ctx.io.err(`ak learn skills: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }
 }
