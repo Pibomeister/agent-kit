@@ -237,19 +237,10 @@ export function registerRoot(
   const cleaned = clean(current);
   const resolved = resolve(root);
   const reason = ineligible(resolved);
-  const refusal =
-    reason === null
-      ? admit(cleaned, {
-          root: resolved,
-          mem_project: basename(resolved),
-          last_seen: at,
-          ...(identity === undefined
-            ? {}
-            : identity === null
-              ? { identity: undefined, root_commit: undefined }
-              : identityFields(identity)),
-        })
-      : ineligibleWarning(resolved, reason);
+  const entry: RegistryEntry = { root: resolved, mem_project: basename(resolved), last_seen: at };
+  if (identity === null) Object.assign(entry, { identity: undefined, root_commit: undefined });
+  else if (identity !== undefined) Object.assign(entry, identityFields(identity));
+  const refusal = reason === null ? admit(cleaned, entry) : ineligibleWarning(resolved, reason);
   const { held, warnings } = cleaned;
   if (refusal !== null && !warnings.includes(refusal)) warnings.push(refusal);
   return { registry: save(config, JSON.stringify(current), held), warnings, refusal };
