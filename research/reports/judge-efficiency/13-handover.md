@@ -1,7 +1,7 @@
 # Judge efficiency and learning reliability — handover and completion declaration
 
 Mission brief of 2026-12-13, Orca tasks `task_1b0a1a40044b` (stage 1) and `task_c3062c909b2e`
-(stage 2), and review fix rounds 1, 2 and 3. Branch `ak-eff/integration`, published as draft PR #333
+(stage 2), and review fix rounds 1 to 4. Branch `ak-eff/integration`, published as draft PR #333
 for review: not merged and not deployed. No paid or live judge call was made; every judge in the
 tests is scripted or a local shell wrapper.
 
@@ -12,7 +12,7 @@ tests is scripted or a local shell wrapper.
 | 1 | Implementation map | §2 below |
 | 2 | Baseline manifest | `00-baseline-manifest.md` |
 | 3 | Architecture decision | `docs/decisions/0019-judge-work-identity-and-application.md`, with amendments |
-| 4 | Verification receipts at the exact revision | `receipts/16-review-round3-gates.md` (current: the round-3 code commit it names, and the gate and CI commits after it are in the worker's report); `receipts/15-review-round2-gates.md` pins `5db7564f` only; earlier rounds in `receipts/14-review-round1-gates.md` and `receipts/13-final-gates.md`; stage-1 baseline in `receipts/00-baseline-gates.md` |
+| 4 | Verification receipts at the exact revision | `receipts/17-review-round4-gates.md` (current: the round-4 code commit it names); `receipts/16-review-round3-gates.md` pins `574a3f59` only, and the fourth review measured the gate commits after it at `f02eea6b` (§9); `receipts/15-review-round2-gates.md` pins `5db7564f` only; earlier rounds in `receipts/14-review-round1-gates.md` and `receipts/13-final-gates.md`; stage-1 baseline in `receipts/00-baseline-gates.md` |
 | 5 | Replay packet | `05-replay-and-accounting.md` |
 | 6 | Accounting report | `05-replay-and-accounting.md` |
 | 7 | Canary packet with rollback demonstration | `10-canary-runbook.md` |
@@ -22,7 +22,7 @@ tests is scripted or a local shell wrapper.
 | — | Role migration matrix | `02-role-migration.md` |
 | — | Policy, ownership, reuse, delivery and health contracts | `03-policy-and-operations.md` |
 | — | Runner contract and capability matrix | `09-runner-contract.md` |
-| — | Mutation probe, M1–M65 | `research/probes/judge-efficiency-mutations.sh` |
+| — | Mutation probe, M1–M71 | `research/probes/judge-efficiency-mutations.sh` |
 
 ## 2. Implementation map
 
@@ -46,7 +46,8 @@ Base: `4700c815`, which is PR #330's head with `origin/main` (`7fded111`) merged
 | Second review, fix round 2 (§7) | `5db7564f`, `acf0e4ff` (receipt 15) | `core/executor.ts`, `core/work-store.ts`, `core/ledger.ts`, `memory/tick.ts`, `memory/consolidate.ts`, `memory/cli.ts`, `memory/holdout.ts` |
 | Gate fixes after round 2 | `659bb9c7`, `81e952fa`, `94fdac25`, `31c5b95d`, `af5feb21`, `4e2d9540` | reconcile before every locked commit (`review/cli.ts`, `skills/learn.ts`, `doctor/loop.ts`, `doctor/suggest.ts`, `memory/deep.ts`, `memory/consolidate.ts`), the dispatch guard, retry-after units, replay chains; `.cursor/` |
 | Third review, fix round 3 (§8) | the round-3 code commit named in receipt 16, then that receipt's commit | `review/propose.ts`, `core/ledger.ts`, `core/executor.ts`; tests in `judge-work`, `review-guardrails`, `skills-learn`, `doctor-loop`, `memory-deep` |
-| Gate fixes after round 3 | `118106a4`, `46676b8a`, `2ee9ceee`, `f9ab0064`, the commit that re-anchors M8, `00652904`, `be0ce745` | CHANGELOG 0.1.159 defaults; claim release on the `unavailable` and returned paths and closed requests' failed applications out of the unsettled count (`core/executor.ts`, `core/work-store.ts`); stale clone mappings (`memory/registry.ts`); `doctor --help`; stage C runs with coalescing unset (`10-canary-runbook.md`); a Codex block with no lessons no longer reports lessons omitted (`memory/capped-block.ts`); `.cursor/` |
+| Gate fixes after round 3 | `118106a4`, `46676b8a`, `2ee9ceee`, `f9ab0064`, the commit that re-anchors M8, `00652904`, `be0ce745` | CHANGELOG 0.1.159 defaults; claim release on the `unavailable` and returned paths and closed requests' failed applications out of the unsettled count (`core/executor.ts`, `core/work-store.ts`); stale clone mappings (`memory/registry.ts`); `doctor --help`; stage C runs with coalescing unset (`10-canary-runbook.md`); a Codex block with no lessons no longer reports lessons omitted (`memory/capped-block.ts`); attempts per request and fulfilment waits count only requests eligible in the window (`work-report.ts`); `.cursor/` |
+| Fourth review, fix round 4 (§9) | the round-4 code commit named in receipt 17, then that receipt's commit | `core/executor.ts` (refused legacy accept), `review/propose.ts` and `review/cli.ts` (verified raw-row commit); tests in `judge-work`, `review-guardrails`, `work-report` |
 
 All paths under `src/learn/` unless they name `tests/` or `docs/`.
 
@@ -79,7 +80,7 @@ paths that are not covered.
 | Health | Pending and unsettled alerts |
 | Holdout | Persistent units that survive any share, locked assignment, fail-closed lock and reads, unwritten assignments outside the cohort, and the cohort join with missingness reported |
 | Runner | Binding fixtures over real processes |
-| Rollback | Policy rollback on one runtime. Rollback revoke is now verified for both memory and review rollback: `memory rollback`, `review rollback --to` and `review rollback` of HEAD revoke, bump the generation and supersede pending work only after a verified commit, and a rejected commit exits 1 with HEAD and the tree unchanged |
+| Rollback | Policy rollback on one runtime. Rollback revoke is now verified for both memory and review rollback: `memory rollback`, `review rollback --to` and `review rollback` of HEAD revoke, bump the generation and supersede pending work only after a verified commit, and a rejected commit exits 1 with HEAD and the tree unchanged. `review rollback` of HEAD also verifies its raw-row commit: when git rejects it after a landed revert, the command exits 1, the raw files go back to HEAD and the revert's revocation stands |
 
 **Not verified.**
 
@@ -101,8 +102,8 @@ paths that are not covered.
 
 | Claim | Status | Basis |
 |---|---|---|
-| Implementation verified | **No. Round 3 is verified locally by its implementer, pending an independent re-review** | The `ec85a4ae` declaration was withdrawn after the review of `6745a0c0` (§6). The re-review of round 1 at `4f8cf144` found nine further defects (§7). The third review, at `4e2d9540`, confirmed all nine fixed on their probed paths and found five more, one high (§8); it declared implementation not verified. Round 3 is gated in `receipts/16-review-round3-gates.md`: full gates and M1–M65 at the commit named there, with `.donors/` copied in. The pre-existing grok case is the only test failure. The round-2 and round-3 regression tests restate the reviewers' probes; each fails on the head its review read (`4f8cf144`, `4e2d9540`) and passes now. Five of the second review's 23 runtime probes and its nightly and rollback probes, run unchanged, still fail at `4e2d9540`, on expectations the round-2 design changed; the third reviewer's restated versions pass. That is the implementer's evidence, not a closure, and §7 and §8 list what it does not cover |
-| Ready for canary | **No. Not until round 3 is independently re-reviewed and the owner decides stage A** | The packet, rollback and runbook exist. Canary scope excludes reuse (allowlist empty) and coalescing (`AK_LEARN_JUDGE_COALESCE` unset) until a reviewer has confirmed the round-3 fixes. Stages A (legacy) and B (shadow) take no claim and serve no reuse. Stage C's `AK_LEARN_JUDGE_COALESCE=1` waits on that review. The review rollback finding of §8 affects stage A's operator path, so stage A waits on the re-review too. Publication and deployment need the owner's go-ahead |
+| Implementation verified | **Yes, conditionally, by the fourth independent review at `f02eea6b`, for the scope this handover claims. Round 4 closes that review's findings 1–3 and 5 and is verified locally by its implementer only** | The `ec85a4ae` declaration was withdrawn after the review of `6745a0c0` (§6). The re-review of round 1 at `4f8cf144` found nine further defects (§7). The third review, at `4e2d9540`, confirmed all nine fixed on their probed paths and found five more, one high (§8). The fourth review, at `f02eea6b`, confirmed those five fixed and gave the label with its findings as caveats (§9). Round 4 is gated in `receipts/17-review-round4-gates.md`: full gates and M1–M71 at the commit named there. Round 3 is gated in `receipts/16-review-round3-gates.md`: full gates and M1–M65 at the commit named there, with `.donors/` copied in. The pre-existing grok case is the only test failure. The round-2 and round-3 regression tests restate the reviewers' probes; each fails on the head its review read (`4f8cf144`, `4e2d9540`) and passes now. Five of the second review's 23 runtime probes and its nightly and rollback probes, run unchanged, still fail at `4e2d9540`, on expectations the round-2 design changed; the third reviewer's restated versions pass. Round 4 itself has had no independent review; §7, §8 and §9 list what is not covered |
+| Ready for canary | **Code: yes for stages A, B and C with coalescing unset, by the fourth review. Not started: the owner decides stage A** | The packet, rollback and runbook exist. Canary scope excludes reuse (allowlist empty). Stages A (legacy) and B (shadow) take no claim and serve no reuse. Stage C runs with `AK_LEARN_JUDGE_COALESCE` unset, as the runbook says; the fourth review saw no code reason to keep coalescing off once the gate's claim release had a test, which round 4 adds (M69, M70), and turning it on is the owner's decision. The legacy accept fix of §9 sits on stage A's default path. Publication and deployment need the owner's go-ahead |
 | Efficacy measured | **No** | The deployed runtime predates the work store and holdout. Its retained window has 8 attempts, all successful, so a replay there avoids nothing. No runner reports task outcomes. Efficacy needs canary stages A–C and a runner for stage D |
 
 ## 5. Publication bundle
@@ -206,17 +207,42 @@ mutations are the evidence.
 **What remains after round 3, stated rather than closed.**
 
 - Round 3 has not been reviewed by anyone independent of the fix.
-- Under `legacy`, the prepared-record write on accept runs through the store guard, which swallows a
-  store error outside `enforce`. A legacy accept whose store write fails leaves its effects with no
-  prepared row, so no reconcile rolls them back if the process stops before `apply`.
-- The HEAD check in `Ledger.revert` has no control: in every case the tests can produce, git refuses
-  a revert with a non-zero exit, which the earlier check already caught.
-- `review rollback` of HEAD commits its raw-file restore (`keepRaw`) after the revert without
-  checking that commit. The revert has landed and is what revocation depends on; if that commit
-  fails, the kept raw bytes stay uncommitted in the working tree and the next commit carries them.
+- Under `legacy`, a store error on the prepared-record write was swallowed. Fixed in round 4 (§9).
+- This section said the HEAD check in `Ledger.revert` could not be controlled. That was wrong: a
+  `post-commit` hook that drops the commit makes `git revert` exit 0 with HEAD unmoved. Round 4 adds
+  that test and M66 (§9).
+- The unchecked raw-row commit (`keepRaw`) after a review rollback of HEAD. Fixed in round 4 (§9).
 - Applications recorded before round 3 keep their ids. A pending cross-request reuse prepared under
   the old shared id is reconciled from that row, as before.
 - M23 now fails 4 targeted tests rather than 3.
 - The gate's claim-release fix (`46676b8a`) rewrote the line M8 targets, so M8 stopped applying at
   `f9ab0064`. The commit after it re-anchors M8 and changes nothing else; M8 fails 1 test on
   `f9ab0064`'s source, and M1–M7 and M9–M65 fail at least one there.
+
+## 9. Fourth independent review (fix round 4 of 4)
+
+The review of round 3 and the gate's commits, at `f02eea6b` (outside this repository), confirmed
+the five round-3 findings fixed, all gates passing and M1–M65 killed. It gave "implementation
+verified" conditionally, with its findings as caveats, and found the code ready for canary stages A
+to C with coalescing unset; efficacy is unmeasured. Each fix below has a test that fails on
+`f02eea6b`'s `src/` and passes on round 4, and a mutation the test kills. Finding 3 asked for
+controls: its tests pass on both heads, and their mutations are the evidence.
+
+| # | Finding at `f02eea6b` | Round 4 | Tests | Mutations |
+|---|---|---|---|---|
+| 1 | Under `legacy`, an accept whose prepared-record write failed still returned a result id, so the role's effects escaped reconcile | An accepted result whose prepared record cannot be written is refused in every mode: `accept` returns null, and the role writes nothing | `judge-work` "a legacy accept whose prepared record cannot be written is refused…", control "…with a working store the legacy accept proceeds…" | M45 (re-anchored), M67 |
+| 2 | `review rollback` of HEAD exited 0 when git rejected its raw-row commit, and the next commit carried the rows | The raw-row commit is verified. A rejected one puts the raw files back to HEAD; the command reports `reverted '…'; keeping the raw rows failed: …` and exits 1. The revert landed, so its revocation stands | `review-guardrails` "a rejected raw-row commit after a landed revert exits 1…", control "…the raw rows are kept in a rollback commit…" | M68 |
+| 3 | No failing test for the claim release on the `unavailable` and returned paths, the work-report eligibility change, or the `Ledger.revert` HEAD check | Tests adopted from the reviewer's probes C1, C2 and H1, and one for the work report | `judge-work` "an unmigrated reply … releases its claim…", "a role-unavailable judgment … releases its claim"; `work-report` "attempts and waits count only requests eligible in the window…"; `review-guardrails` "a revert git reports done but that leaves HEAD where it was…" | M66, M69, M70, M71 |
+| 4 | The clone-mapping fix identifies the path with git on every session start and drops a mapping it cannot confirm | Not changed: an owner decision. The trade buys the fix for a cross-repository lesson leak with two to three git spawns per start in a mapped clone; a clone whose git calls fail on one start uses fresh ledgers for that start and is re-mapped on the next | — | — |
+| 5 | Receipt 16 and the map trailed the head; §8 wrongly said the revert check could not be controlled; §3 overstated the review rollback | Receipt 17 at the round-4 code commit; §1, §2 (work report, round 4), §3, §4 and §8 corrected | — | — |
+
+**What remains after round 4, stated rather than closed.**
+
+- Round 4 has had no independent review. The coordinator runs no further fix round; what follows goes
+  to the owner.
+- Finding 4 is the owner's decision.
+- A refused legacy accept leaves its result row accepted with no application. The request stays open
+  and is judged again, or, for a role on the reuse allowlist, reuses that result under a prepared row
+  of its own.
+- Commits that carry no judged effect stay unchecked (the fourth review lists them); a failure leaves
+  their bytes for the next commit under that commit's message, with no false revoke or delivery.

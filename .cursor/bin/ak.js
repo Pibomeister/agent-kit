@@ -26228,8 +26228,11 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
           if (stored === null)
             return stale();
           acceptedHead = head;
-          if (stored !== undefined)
-            guarded((db2) => record(db2, stored.result_id, "prepared", null), undefined);
+          if (stored !== undefined && !guarded((db2) => {
+            record(db2, stored.result_id, "prepared", null);
+            return true;
+          }, false))
+            return stale();
           resultId = stored?.result_id ?? `unrecorded-${newId()}`;
           preTree = tree;
           guarded((db2) => db2.clearHold(requestKey), undefined);
@@ -30560,8 +30563,8 @@ function rollback(ledger, to) {
     const raw = RAW_FILES.map((file) => [file, rawSnapshot(ledger, file)]);
     if (!ledger.revert(head))
       return `revert of '${subject}' failed; nothing was changed`;
-    keepRaw(ledger, raw);
-    return `reverted '${subject}'`;
+    const kept = keepRaw(ledger, raw);
+    return kept === null ? `reverted '${subject}'` : `reverted '${subject}'${KEEP_RAW_FAILED}: ${kept}`;
   }
   const sha = ledger.git(["rev-parse", "--verify", "--quiet", `${to}^{commit}`]).stdout.trim();
   if (sha === "")
@@ -30615,13 +30618,20 @@ function keepRaw(ledger, raw) {
     writeFileSync10(ledger.path(file), bytes);
     restored.push(file);
   }
-  if (restored.length > 0)
-    ledger.commit(`rollback: keep ${restored.join(", ")} append-only`);
+  if (restored.length === 0)
+    return null;
+  const receipt = ledger.commitReceipt(`rollback: keep ${restored.join(", ")} append-only`);
+  if (receipt.kind === "committed")
+    return null;
+  ledger.git(["reset", "-q", "--", ...restored]);
+  restorePaths(ledger, "HEAD", restored);
+  const why = receipt.kind === "failed" ? `${receipt.stage}: ${receipt.reason}` : "nothing was staged";
+  return `commit ${why}; ${restored.join(", ")} left as the revert has them, the rows are in the reverted commit`;
 }
 function pendingPromotions(ledger) {
   return readText(ledger.path("pending-team-promotions.md"));
 }
-var ROLLBACK_PATHS, RAW_FILES;
+var ROLLBACK_PATHS, RAW_FILES, KEEP_RAW_FAILED = "; keeping the raw rows failed";
 var init_propose = __esm(() => {
   init_paths();
   init_proc();
@@ -30830,6 +30840,8 @@ var init_cli = __esm(() => {
           if (message.startsWith("reverted"))
             workOf(ctx).revoke(ledger.dir);
           ctx.io.out(message);
+          if (message.includes(KEEP_RAW_FAILED))
+            return 1;
           return message.startsWith("reverted") || message === "nothing to roll back" ? 0 : 1;
         })
       },

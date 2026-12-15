@@ -4,7 +4,7 @@
  * brief requires; the controls beside them show the same assertion failing when the guarded
  * behavior is absent.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import Ajv from "ajv";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -1340,4 +1340,73 @@ describe("reuse records and dispatch guards (re-review round 3)", () => {
       expect(kinds).not.toContain("dispatched");
       expect(kinds).toContain("unavailable");
     });
+});
+
+interface LegacyCrash {
+  accepted: boolean;
+  receipts: string[];
+  head: string;
+}
+
+/** A legacy accept, then a stopped process, a restart's reconcile and an unrelated commit. */
+function legacyCrash(failRecord: boolean): LegacyCrash {
+  const cfg = config({ AK_LEARN_JUDGE_POLICY: "legacy" });
+  const src = scripted(cfg, [{ memory: "new" }]);
+  const runtime = workRuntime(cfg, src.send, undefined, deps(clock()));
+  const book = ledger();
+  const spy = spyOn(WorkStore.prototype, "recordApplication");
+  if (failRecord)
+    spy.mockImplementation(() => {
+      throw new Error("SQLITE_BUSY: injected");
+    });
+  let accepted: string | null;
+  try {
+    accepted = runtime.begin("prompt", CONTEXT, HEAD(book)).accept("change");
+  } finally {
+    spy.mockRestore();
+  }
+  // A role writes its effects only after an accepted result.
+  if (accepted !== null) writeFileSync(book.path("memory.md"), "uncommitted effect\n");
+  storeOf(runtime).close();
+  const restart = workRuntime(cfg, src.send, undefined, deps(clock()));
+  const receipts = restart.reconcile(book).map((receipt) => receipt.kind);
+  writeFileSync(book.path("next.md"), "unrelated\n");
+  expect(book.commit("unrelated")).not.toBeNull();
+  return { accepted: accepted !== null, receipts, head: book.git(["show", "HEAD:memory.md"]).stdout };
+}
+
+function ownerNamed(id: string): Owner {
+  return { id, pid: process.pid, pidStart: null, host: hostname() };
+}
+
+describe("legacy acceptance and claim release (re-review round 4)", () => {
+  test("a legacy accept whose prepared record cannot be written is refused, so no effect rides a later commit", () => {
+    expect(legacyCrash(true)).toEqual({ accepted: false, receipts: [], head: "start\n" });
+  });
+
+  test("control: with a working store the legacy accept proceeds and the stopped effect is rolled back", () => {
+    expect(legacyCrash(false)).toEqual({ accepted: true, receipts: ["failed"], head: "start\n" });
+  });
+
+  test("an unmigrated reply under enforce and coalescing releases its claim for the next owner", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+    const src = scripted(cfg, [{ memory: "x" }]);
+    const time = clock();
+    expect(
+      workRuntime(cfg, src.send, undefined, deps(time, ownerNamed("A"))).judgeFn("same prompt", CONTEXT),
+    ).not.toBeNull();
+    time.advance(1000);
+    const reply = workRuntime(cfg, src.send, undefined, deps(time, ownerNamed("B"))).judgeFn("same prompt", CONTEXT);
+    expect({ calls: src.calls.length, replied: reply !== null }).toEqual({ calls: 2, replied: true });
+  });
+
+  test("a role-unavailable judgment under enforce and coalescing releases its claim", () => {
+    const cfg = config({ AK_LEARN_JUDGE_COALESCE: "1" });
+    const time = clock();
+    const runtime = workRuntime(cfg, scripted(cfg, ["role-unavailable"]).send, undefined, deps(time, ownerNamed("A")));
+    expect(runtime.begin("same prompt", CONTEXT, META("scope-c")).execution.kind).toBe("unavailable");
+    const store = storeOf(runtime);
+    const request = item(store.pending());
+    expect(store.claimHeld(request.fingerprint, "B", time.now())).toBeNull();
+  });
 });

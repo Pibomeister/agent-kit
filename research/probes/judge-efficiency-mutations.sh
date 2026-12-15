@@ -75,7 +75,7 @@ run M44-capped-guardrails-unreported src/learn/memory/capped-block.ts 's/const c
 K=tests/learn/memory-consolidate.test.ts
 P=tests/learn/memory-tick.test.ts
 L=tests/learn/memory-cli.test.ts
-run M45-accept-not-prepared src/learn/core/executor.ts 's/if \(stored !== undefined\) guarded\(\(db\) => record\(db, stored\.result_id, "prepared", null\), undefined\);//' $W
+run M45-accept-not-prepared src/learn/core/executor.ts 's/              record\(db, stored\.result_id, "prepared", null\);\n//' $W
 run M46-tick-reconciles-after-episodes src/learn/memory/tick.ts 's/if \(!dryRun\) workOf\(ctx\)\.reconcile\(ledger\);\n    const out: string\[\] = \[\];/const out: string[] = [];/' $P
 run M47-moved-head-effects-left src/learn/core/executor.ts 's/const target = ledger\.rollbackTarget\(preTree, acceptedHead\);/if (ledger.head() !== acceptedHead) return "effects left as found over the moved HEAD";\n      const target = ledger.rollbackTarget(preTree, acceptedHead);/' $W
 run M48-rollback-reverts-later-commits src/learn/core/ledger.ts 's/if \(now === head\) return tree;/if (now !== null) return tree;/' $W
@@ -101,3 +101,11 @@ run M62-closed-reported-coalesced src/learn/core/executor.ts 's/return closedBef
 run M63-skills-uses-no-reconcile src/learn/skills/learn.ts 's/      workOf\(inner\)\.reconcile\(ledger\);\n//' $S
 run M64-doctor-rewrites-no-reconcile src/learn/doctor/loop.ts 's/    work\.reconcile\(ledger\);\n//' $D
 run M65-compact-no-review-reconcile src/learn/memory/deep.ts 's/    work\.reconcile\(review\);\n//' $E
+# Re-review round 4: the legacy prepared write, the keepRaw commit, and controls for the gate's changes.
+T=tests/learn/work-report.test.ts
+run M66-revert-trusts-exit-code src/learn/core/ledger.ts 's/if \(result\.code === 0 && this\.head\(\) !== before\) return true;/if (result.code === 0) return true;/' $V
+run M67-legacy-prepared-write-ignored src/learn/core/executor.ts 's/            return stale\(\);\n          \/\/ Without a store/            undefined;\n          \/\/ Without a store/' $W
+run M68-keep-raw-commit-unchecked src/learn/review/cli.ts 's/if \(message\.includes\(KEEP_RAW_FAILED\)\) return 1;//' $V
+run M69-unavailable-keeps-claim src/learn/core/executor.ts 's/        releaseClaim\(\);\n        emit\(\{ \.\.\.base, event: "unavailable"/        emit({ ...base, event: "unavailable"/' $W
+run M70-returned-keeps-claim src/learn/core/executor.ts 's/          guarded\(\(w\) => w\.markReturned\(requestId\), undefined\);\n          releaseClaim\(\);/          guarded((w) => w.markReturned(requestId), undefined);/' $W
+run M71-attempts-count-ineligible src/learn/work-report.ts 's/ratio\(linkedEligible\.length, eligible\.size\)/ratio(linked.length, eligible.size)/; s/ratio\(linkedEligible\.length, fulfilled\)/ratio(linked.length, fulfilled)/; s/start === undefined \|\| !eligible\.has\(id\)/start === undefined/' $T

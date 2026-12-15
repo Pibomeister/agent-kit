@@ -182,6 +182,29 @@ describe("work accounting", () => {
     expect(Bun.file(join(config.runtimeDir, WORK_STORE_FILE)).size).toBe(0);
   });
 
+  test("attempts and waits count only requests eligible in the window, not one enqueued before it", () => {
+    const config = runtime();
+    const now = T0 + 60 * MIN;
+    const before = now - 2 * 24 * 60 * MIN;
+    const events = [
+      event("enqueued", "R1", T0, { first_enqueued_at: iso(T0) }),
+      event("fulfilled", "R1", T0 + 10 * MIN),
+      // R0 was enqueued two days ago; only its retry, attempt and fulfilment fall in the window.
+      event("held", "R0", T0 + 1 * MIN, { cause: "transient", first_enqueued_at: iso(before) }),
+      event("fulfilled", "R0", T0 + 20 * MIN),
+    ];
+    writeFileSync(join(config.runtimeDir, WORK_EVENTS_FILE), lines(events));
+    const calls = [
+      call("c1", T0 + 1000, { logical_request_id: "R1", invocation_id: "i1" }),
+      call("c0", T0 + 15 * MIN, { logical_request_id: "R0", invocation_id: "i0" }),
+    ];
+    writeFileSync(join(config.runtimeDir, "judge-calls.jsonl"), lines(calls));
+    const report = workAccounting(config, now, 1);
+    expect(report.requests).toMatchObject({ eligible: 1, fulfilled: 1 });
+    expect(report.attempts).toMatchObject({ processes: 2, per_eligible_request: 1, per_fulfilled_request: 1 });
+    expect(report.fulfilment_ms).toEqual({ count: 1, p50: 600_000, p95: 600_000 });
+  });
+
   test("an empty runtime reports zero work and unknown ratios, never a division by zero", () => {
     const report = workAccounting(runtime(), T0, 30);
     expect(report.requests).toEqual({ eligible: 0, triggers: 0, fulfilled: 0, unresolved: 0 });

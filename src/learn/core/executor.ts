@@ -458,7 +458,16 @@ export function workRuntime(
           if (stored === null) return stale();
           acceptedHead = head;
           // Prepared from acceptance on: effects the role writes before `apply` are reconciled if it dies.
-          if (stored !== undefined) guarded((db) => record(db, stored.result_id, "prepared", null), undefined);
+          // An accepted result whose prepared record cannot be written is refused in every mode, so no
+          // effect is written that a reconcile could not find.
+          if (
+            stored !== undefined &&
+            !guarded((db) => {
+              record(db, stored.result_id, "prepared", null);
+              return true;
+            }, false)
+          )
+            return stale();
           // Without a store the decision is still the role's to apply; it just cannot be cached.
           resultId = stored?.result_id ?? `unrecorded-${newId()}`;
           preTree = tree;

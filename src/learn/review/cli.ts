@@ -18,7 +18,7 @@ import { unknownRepo } from "../memory/registry.ts";
 import { deferredNote, ingest, REVIEW_SOURCES, type IngestOptions } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
 import { maintain } from "./maintain.ts";
-import { pendingPromotions, promoteById, propose, retire, rollback } from "./propose.ts";
+import { KEEP_RAW_FAILED, pendingPromotions, promoteById, propose, retire, rollback } from "./propose.ts";
 
 /** `--repo PATH` is the project root, as in every other area; without it the root of `--cwd`. */
 function rootFor(args: LearnArgs, ctx: LearnContext): string | null {
@@ -224,6 +224,7 @@ export const reviewArea: LearnArea = {
           // Rolled-back effects must not come back from the result cache (ADR-0019).
           if (message.startsWith("reverted")) workOf(ctx).revoke(ledger.dir);
           ctx.io.out(message);
+          if (message.includes(KEEP_RAW_FAILED)) return 1;
           return message.startsWith("reverted") || message === "nothing to roll back" ? 0 : 1;
         }),
     },
