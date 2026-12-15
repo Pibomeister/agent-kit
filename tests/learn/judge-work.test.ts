@@ -6,6 +6,7 @@
  */
 import { describe, expect, spyOn, test } from "bun:test";
 import Ajv from "ajv";
+import { Database } from "bun:sqlite";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ import type { AttemptRecord, JudgeCallContext, SendFn, SentJudge } from "../../s
 import { EVENTS_FILE, Ledger } from "../../src/learn/core/ledger.ts";
 import { nextRetryAt } from "../../src/learn/core/policy.ts";
 import { SECRET_REDACTIONS_FILE } from "../../src/learn/core/store.ts";
-import { WorkStore, type Owner } from "../../src/learn/core/work-store.ts";
+import { WORK_STORE_FILE, WorkStore, type Owner } from "../../src/learn/core/work-store.ts";
 import { type FailureCause, type JsonObject, type WorkEvent, workFingerprint } from "../../src/learn/core/work.ts";
 import { scratch } from "./helpers.ts";
 
@@ -1461,5 +1462,54 @@ describe("legacy acceptance and claim release (re-review round 4)", () => {
     const store = storeOf(runtime);
     const request = item(store.pending());
     expect(store.claimHeld(request.fingerprint, "B", time.now())).toBeNull();
+  });
+});
+
+/** A current store turned back into a version-1 store that lacks `results.binding_revision`. */
+function olderStore(refuseVersionWrite: boolean): string {
+  const dir = scratch("ak-work-migrate-");
+  WorkStore.open(dir).close();
+  const raw = new Database(join(dir, WORK_STORE_FILE));
+  raw.exec("ALTER TABLE results DROP COLUMN binding_revision");
+  raw.exec("UPDATE meta SET value = '1' WHERE key = 'version'");
+  if (refuseVersionWrite)
+    raw.exec(
+      "CREATE TRIGGER refuse_version BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT, 'injected: version write refused'); END",
+    );
+  raw.close();
+  return dir;
+}
+
+interface MigrationState {
+  bindingRevision: boolean;
+  version: string | null;
+}
+
+function migrationState(dir: string): MigrationState {
+  const raw = new Database(join(dir, WORK_STORE_FILE));
+  try {
+    const columns = raw.query<{ name: string }, []>("PRAGMA table_info(results)").all();
+    const version = raw.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'version'").get();
+    return {
+      bindingRevision: columns.some((info) => info.name === "binding_revision"),
+      version: version?.value ?? null,
+    };
+  } finally {
+    raw.close();
+  }
+}
+
+describe("store migration (re-review round 5)", () => {
+  test("a migration that fails part way leaves the older store as it was, so a retry starts clean", () => {
+    const dir = olderStore(true);
+    expect(() => WorkStore.open(dir)).toThrow("injected: version write refused");
+    // The column added before the failure is rolled back with the version write.
+    expect(migrationState(dir)).toEqual({ bindingRevision: false, version: "1" });
+  });
+
+  test("control: the same older store migrates whole when nothing fails", () => {
+    const dir = olderStore(false);
+    WorkStore.open(dir).close();
+    expect(migrationState(dir)).toEqual({ bindingRevision: true, version: "2" });
   });
 });

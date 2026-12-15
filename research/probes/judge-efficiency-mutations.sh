@@ -109,3 +109,8 @@ run M68-keep-raw-commit-unchecked src/learn/review/cli.ts 's/if \(message\.inclu
 run M69-unavailable-keeps-claim src/learn/core/executor.ts 's/        releaseClaim\(\);\n        emit\(\{ \.\.\.base, event: "unavailable"/        emit({ ...base, event: "unavailable"/' $W
 run M70-returned-keeps-claim src/learn/core/executor.ts 's/          guarded\(\(w\) => w\.markReturned\(requestId\), undefined\);\n          releaseClaim\(\);/          guarded((w) => w.markReturned(requestId), undefined);/' $W
 run M71-attempts-count-ineligible src/learn/work-report.ts 's/ratio\(linkedEligible\.length, eligible\.size\)/ratio(linked.length, eligible.size)/; s/ratio\(linkedEligible\.length, fulfilled\)/ratio(linked.length, fulfilled)/; s/start === undefined \|\| !eligible\.has\(id\)/start === undefined/' $T
+# Re-review round 5: controls for the gate's round-4 changes that had none.
+run M72-migration-outside-transaction src/learn/core/work-store.ts 's/db\.transaction\(\(\) => \{\n        for \(const \[table, column\] of MIGRATED_COLUMNS\)/{\n        for (const [table, column] of MIGRATED_COLUMNS)/; s/\}\)\.immediate\(\);/}/' $W
+run M73-replay-unavailable-as-failure src/learn/work-report.ts 's/          if \(attempt\.outcome === "unavailable"\) \{\n            declared = \{ why: "unavailable", source: "role" \};\n            break;\n          \}\n//' $T
+run M74-self-check-ignores-unobserved src/learn/work-report.ts 's/ &&\n    legacy\.unobserved === observed\.unobserved;/;/' $T
+run M75-legacy-result-row-write-ignored src/learn/core/executor.ts 's/                  null,\n                \);\n          if \(stored === null\) return stale\(\);/                  undefined,\n                );\n          if (stored === null) return stale();/' $W

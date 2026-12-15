@@ -290,6 +290,69 @@ describe("replay", () => {
     expect(report.policies.enforce).toMatchObject({ unobserved: 0 });
   });
 
+  test("a declared unavailable is replayed as the live judge returns it, so a retry 45 minutes on stays held", () => {
+    const { input: fallback } = input("fallback.json");
+    const base = fallback.attempts[0];
+    if (base === undefined) throw new Error("fixture has attempts");
+    const at = (minutes: number) => iso(Date.parse(base.at) + minutes * MIN);
+    const prompt = "u".repeat(64);
+    // The role declares itself unavailable; the same prompt is triggered again 45 minutes later.
+    const declared = {
+      ...base,
+      chain: "u1",
+      at: at(600),
+      prompt_sha256: prompt,
+      judge_index: 0,
+      outcome: "unavailable" as const,
+      cause: null,
+      hint: "",
+    };
+    const retried = {
+      ...base,
+      chain: "u2",
+      at: at(645),
+      prompt_sha256: prompt,
+      judge_index: 0,
+      outcome: "ok" as const,
+      cause: null,
+      hint: "",
+    };
+    const extended = { ...fallback, attempts: [...fallback.attempts, declared, retried] };
+    const report = replayReport(extended, JSON.stringify(extended));
+    expect(report.self_check).toBe(true);
+    // Under enforce a declared unavailable holds the request for missing evidence, which outlasts the
+    // 45 minutes; read as an unknown failure, its 30-minute hold would have let the retry through.
+    expect(report.policies.enforce).toMatchObject({ held: 1, successes_forgone: 1 });
+  });
+
+  test("a history missing an attempt the live judge would have made fails the self-check", () => {
+    const { input: fallback } = input("fallback.json");
+    const base = fallback.attempts[0];
+    if (base === undefined) throw new Error("fixture has attempts");
+    // A timed-out primary with a fallback configured is followed by a fallback attempt; this history
+    // records none, so legacy replay needs an attempt history never made.
+    const timedOut = {
+      ...base,
+      chain: "t1",
+      at: iso(Date.parse(base.at) + 600 * MIN),
+      prompt_sha256: "t".repeat(64),
+      judge_index: 0,
+      outcome: "error" as const,
+      cause: "timeout" as const,
+      hint: "",
+      timed_out: true,
+    };
+    const extended = { ...fallback, attempts: [...fallback.attempts, timedOut] };
+    const report = replayReport(extended, JSON.stringify(extended));
+    expect(report.policies.legacy).toMatchObject({
+      dispatched: report.observed.dispatched,
+      attempts: report.observed.attempts,
+      replies: report.observed.replies,
+      unobserved: 1,
+    });
+    expect(report.self_check).toBe(false);
+  });
+
   test("control: a success inside an auth hold is counted as forgone, never as saved", () => {
     const { input: holds } = input("holds.json");
     const moved = holds.attempts.map((attempt) =>
