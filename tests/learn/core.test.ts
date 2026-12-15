@@ -50,7 +50,7 @@ describe("paths", () => {
 
 describe("config", () => {
   test("the default judge names no model and never passes --bare", () => {
-    const config = loadConfig({});
+    const config = loadConfig(process.env);
     expect(config.judgeCommand).toEqual(DEFAULT_JUDGE);
     expect(config.judgeCommand).not.toContain("--model");
     expect(config.judgeCommand).not.toContain("--bare");
@@ -73,7 +73,7 @@ describe("config", () => {
       "two words",
       "$HOME",
     ]);
-    expect(loadConfig({ AK_LEARN_JUDGE: "x -y" }).judgeCommand).toEqual(["x", "-y"]);
+    expect(loadConfig({ ...process.env, AK_LEARN_JUDGE: "x -y" }).judgeCommand).toEqual(["x", "-y"]);
     expect(() => splitCommand("a 'b")).toThrow();
   });
 });

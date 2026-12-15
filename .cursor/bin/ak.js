@@ -21899,7 +21899,7 @@ var init_review_schema = __esm(() => {
         ]
       },
       fix_cycles: {
-        description: "Plan 6.3: at most two fix/verify cycles. The third stops and the run returns an explicit blocked or replan result rather than looping (release scenario 18). 'allowed' cannot exceed two, so no configuration buys a third pass; only a human-authorized entry in 'extensions' does. 'merge-with-follow-ups' is the recommendation when only P3 findings remain, listed in 'follow_ups'; at the cap `ak review decide` parks with `captain-hold` for a human to merge. It never approves on its own. 'design-decision' is the result when two consecutive cycles reopened the same finding theme (ruling `two-fix-cycles-then-stop`).",
+        description: "Plan 6.3: at most two fix/verify cycles. The third stops and the run returns an explicit blocked or replan result rather than looping (release scenario 18). 'allowed' cannot exceed two, so no configuration buys a third pass; only a human-authorized entry in 'extensions' does. 'merge-with-follow-ups' is the recommendation when only P3 findings remain, listed in 'follow_ups'; at the cap `ak review decide` approves only with no blocking row and every deferred row filed as a follow-up. 'design-decision' is the result when two consecutive cycles reopened the same finding theme (ruling `two-fix-cycles-then-stop`).",
         type: "object",
         additionalProperties: false,
         required: ["allowed", "used"],
@@ -21916,7 +21916,7 @@ var init_review_schema = __esm(() => {
             items: { $ref: "common.schema.json#/$defs/artifact_ref" }
           },
           extensions: {
-            description: "One entry per cycle a human authorized after the cap decision. Each is reviewed as a delta, never a new full; a cycle above 'allowed' with no entry here is refused. At the cap, including after that extension round, `ak review decide` parks with `captain-hold` for a human. It never approves on its own. 'authorized_by' must be the reserved actor 'human'; the operator attests that, and the record does not prove it.",
+            description: "One entry per cycle a human authorized after the cap decision. Each is reviewed as a delta, never a new full; a cycle above 'allowed' with no entry here is refused. At the cap, including after that extension round, `ak review decide` approves only with no blocking row and every deferred row filed as a follow-up. 'authorized_by' must be the reserved actor 'human'; the operator attests that, and the record does not prove it.",
             type: "array",
             items: {
               type: "object",
@@ -38973,7 +38973,7 @@ var init_cli5 = __esm(() => {
 // src/maintenance/cli.ts
 init_common_schema();
 var import_ajv20 = __toESM(require_ajv(), 1);
-var import__202019 = __toESM(require_2020(), 1);
+var import__202020 = __toESM(require_2020(), 1);
 import { spawnSync as spawnSync15 } from "child_process";
 import { existsSync as existsSync58, readFileSync as readFileSync60, realpathSync as realpathSync29 } from "fs";
 import { homedir as homedir8 } from "os";
@@ -45839,10 +45839,6 @@ function decide3(events, policy, context) {
     ]);
   if (context.evidence_missing.length > 0)
     return result2("incomplete", "supply-evidence", [`missing at the head: ${context.evidence_missing.join(", ")}`]);
-  if (state.round >= state.max_rounds)
-    return result2("incomplete", "captain-hold", [
-      `round ${state.round} reached the ${state.max_rounds}-round cap: the change parks and is reported, never approved on its own`
-    ]);
   return result2("approved", "none", []);
 }
 
@@ -58427,7 +58423,9 @@ var launcher = {
     lineage: { type: "array", minItems: 1, items: nonEmpty },
     command: { type: "array", minItems: 1, items: nonEmpty },
     requested: nonEmpty,
-    env: { type: "array", items: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$" } }
+    env: { type: "array", items: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$" } },
+    family: nonEmpty,
+    runner: nonEmpty
   }
 };
 var seat = {
@@ -58635,6 +58633,25 @@ function killGroup(pid, signal = "SIGKILL") {
   try {
     process.kill(-pid, signal);
   } catch {}
+}
+function watchCouncilSignals(live, cleanup) {
+  const stopOn = (code) => () => {
+    for (const pid of live)
+      killGroup(pid);
+    cleanup?.();
+    process.exit(code);
+  };
+  const stops = [
+    ["SIGHUP", stopOn(129)],
+    ["SIGINT", stopOn(130)],
+    ["SIGTERM", stopOn(143)]
+  ];
+  for (const [signal, stop] of stops)
+    process.once(signal, stop);
+  return () => {
+    for (const [signal, stop] of stops)
+      process.off(signal, stop);
+  };
 }
 async function collectDetached(child, live, timeoutMs, what) {
   live.add(child.pid);
@@ -60162,13 +60179,161 @@ async function runRunner(argv, io) {
 }
 
 // src/council/cli.ts
-var import__202014 = __toESM(require_2020(), 1);
+var import__202015 = __toESM(require_2020(), 1);
 import { createHash as createHash20 } from "crypto";
 import { mkdtempSync as mkdtempSync7, readFileSync as readFileSync46, rmSync as rmSync20, writeFileSync as writeFileSync22 } from "fs";
 import { tmpdir as tmpdir5 } from "os";
 import { basename as basename27, join as join59 } from "path";
+
+// src/council/quota.ts
+var import__202014 = __toESM(require_2020(), 1);
+var QUOTA_ARGV = ["quota-axi", "--json", "--no-credential-refresh"];
+var loose = { type: "object", additionalProperties: true };
+var isQuotaReport = new import__202014.default({ strict: false }).compile({
+  ...loose,
+  required: ["providers"],
+  properties: {
+    providers: {
+      type: "array",
+      items: {
+        ...loose,
+        required: ["provider"],
+        properties: {
+          provider: { type: "string", minLength: 1 },
+          notSetUp: { type: "boolean" },
+          state: { ...loose, properties: { status: { type: "string" } } },
+          windows: {
+            type: "array",
+            items: { ...loose, properties: { percentRemaining: { type: "number" } } }
+          },
+          credits: {
+            ...loose,
+            properties: { remaining: { type: "number" }, unlimited: { type: "boolean" } }
+          },
+          quotaSemantics: {
+            ...loose,
+            properties: {
+              effectiveAvailability: {
+                type: "array",
+                items: {
+                  ...loose,
+                  properties: {
+                    status: { type: "string" },
+                    effectivePercentRemaining: { type: "number" },
+                    runway: { ...loose, properties: { status: { type: "string" } } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+function parseQuotaReport(text5) {
+  let value;
+  try {
+    value = JSON.parse(text5);
+  } catch (cause) {
+    throw new Error("quota-axi returned invalid JSON", { cause });
+  }
+  if (!isQuotaReport(value))
+    throw new Error("quota-axi returned invalid JSON");
+  return value;
+}
+function hasAllowance(row) {
+  if (row.notSetUp === true || row.state?.status !== "fresh")
+    return false;
+  const effective = row.quotaSemantics?.effectiveAvailability ?? [];
+  if (effective.some((item) => item.runway?.status === "exhausted_now"))
+    return false;
+  const unlimited = row.credits?.unlimited === true;
+  const limits = [
+    unlimited ? undefined : row.credits?.remaining,
+    ...(row.windows ?? []).map((window) => window.percentRemaining),
+    ...effective.filter((item) => item.status === "known").map((item) => item.effectivePercentRemaining)
+  ].filter((limit) => limit !== undefined);
+  return (unlimited || limits.length > 0) && limits.every((limit) => limit > 0);
+}
+function runnerHasSpareQuota(report, runner) {
+  const rows2 = report.providers.filter((row) => row.provider === runner);
+  return rows2.length > 0 && rows2.every(hasAllowance);
+}
+function assignFamilies(chains, index = 0, owners = new Map) {
+  const families = chains[index];
+  if (families === undefined)
+    return owners;
+  let best = owners;
+  for (const family of families) {
+    if (owners.has(family))
+      continue;
+    const match = assignFamilies(chains, index + 1, new Map(owners).set(family, index));
+    if (match.size === chains.length)
+      return match;
+    if (match.size > best.size)
+      best = match;
+  }
+  const skipped2 = assignFamilies(chains, index + 1, owners);
+  return skipped2.size > best.size ? skipped2 : best;
+}
+function assertStandaloneRoster(seats) {
+  for (const { seat: seat2, chain } of seats) {
+    for (const launcher2 of chain) {
+      const missing2 = ["family", "runner"].filter((field3) => !launcher2[field3]);
+      if (missing2.length > 0)
+        throw new Error(`invalid council configuration: seat ${seat2} launcher ${launcher2.actor} missing ${missing2.join(" and ")}`);
+    }
+  }
+}
+function familiesOf({ chain }) {
+  return [...new Set(chain.map((item) => item.family))];
+}
+function availableSeat(seat2, remaining, used) {
+  const later = remaining.map((item) => familiesOf(item).filter((family) => !used.has(family)));
+  const chain = seat2.chain.filter(({ family }) => {
+    if (used.has(family))
+      return false;
+    return later.length === 0 || assignFamilies([[family], ...later]).size === later.length + 1;
+  });
+  return { seat: seat2.seat, chain };
+}
+function selectCouncilSeats(seats, report) {
+  function eligible({ seat: seat2, chain }) {
+    return { seat: seat2, chain: chain.filter((item) => runnerHasSpareQuota(report, item.runner)) };
+  }
+  const candidates = [eligible(seats[0]), eligible(seats[1]), eligible(seats[2])];
+  const families = candidates.map(familiesOf);
+  const owners = assignFamilies(families);
+  if (owners.size < seats.length) {
+    const filled = new Set(owners.values());
+    const missing2 = [];
+    for (const [index, { seat: seat2 }] of seats.entries()) {
+      if (!filled.has(index))
+        missing2.push({ seat: seat2, reason: families[index]?.length === 0 ? "no spare quota" : "family already seated" });
+    }
+    return { ok: false, missing: missing2 };
+  }
+  const [a, b, veto] = candidates;
+  return { ok: true, seats: [availableSeat(a, [b, veto], new Set), b, veto] };
+}
+async function readQuotaAxi(env = process.env, timeoutMs = 30000) {
+  const live = new Set;
+  const unwatch = watchCouncilSignals(live);
+  try {
+    const child = Bun.spawn([...QUOTA_ARGV], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
+    const { exitCode, stdout, stderr } = await collectDetached(child, live, timeoutMs, "quota-axi");
+    if (exitCode !== 0)
+      throw new Error(`quota-axi exited ${exitCode}: ${stderr.toString().trim().slice(0, 300)}`);
+    return parseQuotaReport(stdout.toString());
+  } finally {
+    unwatch();
+  }
+}
+
+// src/council/cli.ts
 var USAGE5 = "usage: ak council run --card <card.json> --council-config <private roster> [--context <file>]... [--out <record.json>]";
-var isCouncilCard = new import__202014.default({ strict: false }).compile({
+var isCouncilCard = new import__202015.default({ strict: false }).compile({
   type: "object",
   additionalProperties: false,
   required: ["id", "question", "options", "approve"],
@@ -60248,7 +60413,7 @@ function parseArgs2(argv) {
     return { ok: false, error: "--card and --council-config are required" };
   return { ok: true, args: { card: card2, config, context, out } };
 }
-async function run2(args, io) {
+async function run2(args, io, env) {
   const config = readCouncilConfig(args.config);
   const pair = config.pair;
   if (pair === undefined)
@@ -60256,12 +60421,31 @@ async function run2(args, io) {
   const problems = rosterProblems([...pair, config.veto]);
   if (problems.length > 0)
     throw new Error(`invalid council configuration: ${problems.join("; ")}`);
+  const [primaryA, primaryB] = pair;
+  if (primaryA === undefined || primaryB === undefined)
+    throw new Error("a standalone council needs a pair in its council configuration");
+  const offered = [primaryA, primaryB, config.veto];
+  assertStandaloneRoster(offered);
   const cardValue = JSON.parse(readFileSync46(args.card, "utf8"));
   if (!isCouncilCard(cardValue))
     throw new Error(`invalid card: ${JSON.stringify(isCouncilCard.errors)}`);
   const card2 = cardValue;
   if (!card2.options.includes(card2.approve))
     throw new Error("the card's approving option is not one of its options");
+  let quota;
+  try {
+    quota = await readQuotaAxi(env);
+  } catch (cause) {
+    const names = offered.map((item) => item.seat).join(", ");
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`quota preflight failed: ${message}; missing seats: ${names}`, { cause });
+  }
+  const selected = selectCouncilSeats(offered, quota);
+  if (!selected.ok) {
+    const names = selected.missing.map((item) => `${item.seat} (${item.reason})`).join(", ");
+    throw new Error(`no distinct three-seat assignment with spare quota; missing seats: ${names}`);
+  }
+  const [seatedA, primaryCandidates, vetoCandidates] = selected.seats;
   const context = args.context.map((path) => ({ path, name: basename27(path), text: readFileSync46(path, "utf8") }));
   const items2 = [
     { label: "card", text: JSON.stringify(card2) },
@@ -60279,36 +60463,34 @@ ${entry.text}` }))
   if (refusals.length === 0) {
     const scratch = mkdtempSync7(join59(tmpdir5(), "ak-council-"));
     const live = new Set;
-    const stopOn = (code) => () => {
-      for (const pid of live)
-        killGroup(pid);
-      rmSync20(scratch, { recursive: true, force: true });
-      process.exit(code);
-    };
-    const stops = [
-      ["SIGHUP", stopOn(129)],
-      ["SIGINT", stopOn(130)],
-      ["SIGTERM", stopOn(143)]
-    ];
-    for (const [signal, stop] of stops)
-      process.once(signal, stop);
+    const cleanup = () => rmSync20(scratch, { recursive: true, force: true });
+    const unwatch = watchCouncilSignals(live, cleanup);
     try {
       const spawn2 = spawner(scratch, live);
-      const results = await Promise.all(pair.map((seat2) => launchSeat(seat2, payload, card2.options, spawn2, card2.approve)));
-      seats.push(...pair.map((seat2, i) => seatEntry("primary", seat2, results[i] ?? { ok: false, attempts: [] })));
+      const used = new Set;
+      const launch = async (seat2) => {
+        const result2 = await launchSeat(seat2, payload, card2.options, spawn2, card2.approve);
+        if (result2.ok && result2.launcher.family !== undefined)
+          used.add(result2.launcher.family);
+        return result2;
+      };
+      const a = await launch(seatedA);
+      const seatedB = availableSeat(primaryCandidates, [vetoCandidates], used);
+      const b = await launch(seatedB);
+      seats.push(seatEntry("primary", seatedA, a), seatEntry("primary", seatedB, b));
       const choices = seats.map((entry) => entry.choice);
       let veto;
       if (choices.every((choice) => choice === card2.approve)) {
-        const result2 = await launchSeat(config.veto, payload, card2.options, spawn2, card2.approve);
-        const entry = seatEntry("veto", config.veto, result2);
+        const seatedVeto = availableSeat(vetoCandidates, [], used);
+        const result2 = await launch(seatedVeto);
+        const entry = seatEntry("veto", seatedVeto, result2);
         seats.push(entry);
         veto = entry.choice;
       }
       decided = councilOutcome(card2.approve, choices, veto);
     } finally {
-      for (const [signal, stop] of stops)
-        process.off(signal, stop);
-      rmSync20(scratch, { recursive: true, force: true });
+      unwatch();
+      cleanup();
     }
   }
   const disclosed = decided === null ? { card: { id: card2.id } } : {
@@ -60345,7 +60527,7 @@ ${entry.text}` }))
   }
   return record.outcome === "approve" || record.outcome === "decline" ? 0 : 1;
 }
-async function runCouncil(argv, io) {
+async function runCouncil(argv, io, env = process.env) {
   if (argv[0] !== "run") {
     io.err(USAGE5);
     return 2;
@@ -60357,7 +60539,7 @@ async function runCouncil(argv, io) {
     return 2;
   }
   try {
-    return await run2(parsed.args, io);
+    return await run2(parsed.args, io, env);
   } catch (cause) {
     io.err(`ak council: ${cause instanceof Error ? cause.message : String(cause)}`);
     return 2;
@@ -60795,9 +60977,9 @@ function checkNoMistakesConfig(project) {
     return fail3(id, `${file} does not parse: ${e2.message}`);
   }
   const autoFix = doc?.auto_fix ?? {};
-  const loose = ["test", "lint", "ci"].filter((step2) => autoFix[step2] !== 0);
-  if (loose.length > 0) {
-    return fail3(id, `${file} must set auto_fix.${loose.join(", auto_fix.")} to 0, so a failing gate parks rather than committing a fix the lifecycle did not review (skills/super-ship/references/transport-no-mistakes.md)`);
+  const loose2 = ["test", "lint", "ci"].filter((step2) => autoFix[step2] !== 0);
+  if (loose2.length > 0) {
+    return fail3(id, `${file} must set auto_fix.${loose2.join(", auto_fix.")} to 0, so a failing gate parks rather than committing a fix the lifecycle did not review (skills/super-ship/references/transport-no-mistakes.md)`);
   }
   return pass(id, `${file} sets auto_fix.test, auto_fix.lint and auto_fix.ci to 0`);
 }
@@ -60873,14 +61055,14 @@ init_hosts();
 // src/packaging/licences.ts
 init_dist();
 init_fs();
-var import__202016 = __toESM(require_2020(), 1);
+var import__202017 = __toESM(require_2020(), 1);
 
 // src/validation/provenance.ts
 init_dist();
 init_layout();
 init_fs();
-var import__202015 = __toESM(require_2020(), 1);
-var isLocalSourceEntry = new import__202015.default({ strict: false }).compile({
+var import__202016 = __toESM(require_2020(), 1);
+var isLocalSourceEntry = new import__202016.default({ strict: false }).compile({
   type: "object",
   required: ["id", "working_copy", "sha256", "lines"],
   properties: {
@@ -60890,7 +61072,7 @@ var isLocalSourceEntry = new import__202015.default({ strict: false }).compile({
     lines: { type: "integer", minimum: 0 }
   }
 });
-var isDonorEntry = new import__202015.default({ strict: false }).compile({
+var isDonorEntry = new import__202016.default({ strict: false }).compile({
   type: "object",
   required: ["id"],
   properties: {
@@ -60909,7 +61091,7 @@ var GENERATED_HEADER = [
 `);
 
 // src/packaging/licences.ts
-var isLockDonors = new import__202016.default({ strict: false }).compile({
+var isLockDonors = new import__202017.default({ strict: false }).compile({
   type: "object",
   required: ["donors"],
   properties: {
@@ -60930,7 +61112,7 @@ var isLockDonors = new import__202016.default({ strict: false }).compile({
   },
   additionalProperties: true
 });
-var isAdaptationsDoc = new import__202016.default({ strict: false }).compile({
+var isAdaptationsDoc = new import__202017.default({ strict: false }).compile({
   type: "object",
   required: ["adaptations"],
   properties: {
@@ -61338,11 +61520,11 @@ judgments before calling decide; do not poll for them.
 }
 
 // src/firstmate/seat.ts
-var import__202017 = __toESM(require_2020(), 1);
+var import__202018 = __toESM(require_2020(), 1);
 import { createHash as createHash25 } from "crypto";
 import { existsSync as existsSync55, readFileSync as readFileSync53, readdirSync as readdirSync19, realpathSync as realpathSync27, writeFileSync as writeFileSync26 } from "fs";
 import { basename as basename29, dirname as dirname33, isAbsolute as isAbsolute24, join as join70, relative as relative20 } from "path";
-var ajv8 = new import__202017.default({ strict: false });
+var ajv8 = new import__202018.default({ strict: false });
 var seatPacket = ajv8.compile({
   type: "object",
   required: ["run", "charter_hash", "revision", "diff_hash", "card"],
@@ -61979,7 +62161,7 @@ function runFirstmateInternal(argv, io, ledgerDir) {
 }
 
 // src/review/cli.ts
-var import__202018 = __toESM(require_2020(), 1);
+var import__202019 = __toESM(require_2020(), 1);
 import { existsSync as existsSync57, readFileSync as readFileSync55, writeFileSync as writeFileSync27 } from "fs";
 
 // src/review/delta.ts
@@ -62704,7 +62886,7 @@ var scopeRecordValidator = null;
 var carryValidator = null;
 var newScopeValidator = null;
 function validateScopeRecord() {
-  scopeRecordValidator ??= new import__202018.default({ strict: false }).compile({
+  scopeRecordValidator ??= new import__202019.default({ strict: false }).compile({
     type: "object",
     required: ["schema"],
     properties: { schema: { const: "review-scope" } }
@@ -62712,7 +62894,7 @@ function validateScopeRecord() {
   return scopeRecordValidator;
 }
 function validateCarryScope() {
-  carryValidator ??= new import__202018.default({ strict: false }).compile({
+  carryValidator ??= new import__202019.default({ strict: false }).compile({
     type: "object",
     required: ["schema", "outcome", "head", "base", "previous", "delta", "event"],
     properties: {
@@ -62732,7 +62914,7 @@ function validateCarryScope() {
   return carryValidator;
 }
 function validateNewScope() {
-  newScopeValidator ??= new import__202018.default({ strict: false }).compile({
+  newScopeValidator ??= new import__202019.default({ strict: false }).compile({
     type: "object",
     required: [
       "schema",
@@ -62953,7 +63135,7 @@ function decideCommand2(flags, io) {
 }
 var baselineValidator = null;
 function validateBaseline() {
-  baselineValidator ??= new import__202018.default({ strict: false }).compile({
+  baselineValidator ??= new import__202019.default({ strict: false }).compile({
     type: "object",
     required: ["schema", "schema_version", "head", "base", "class", "intent", "criteria", "review_surface_changed"],
     properties: {
@@ -63865,7 +64047,7 @@ var validSettings = ajv12.compile({
   properties: { enabledPlugins: { type: "object", additionalProperties: { type: "boolean" } } },
   additionalProperties: true
 });
-var bindingAjv = new import__202019.default({ strict: false });
+var bindingAjv = new import__202020.default({ strict: false });
 bindingAjv.addSchema(common_schema_default);
 var validBinding2 = bindingAjv.compile(tracker_binding_schema_default);
 var validLinearis = bindingAjv.compile(linear_linearis_schema_default);
