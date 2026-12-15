@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import { cohortReport, TASK_OUTCOMES_FILE } from "../../src/learn/cohort.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
-import { ASSIGNMENTS_FILE, assignUnit, readAssignments } from "../../src/learn/memory/holdout.ts";
+import { ASSIGNMENTS_FILE, assignArm, assignUnit, readAssignments } from "../../src/learn/memory/holdout.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
@@ -40,6 +40,15 @@ function seeded(env: Record<string, string> = HOLDOUT): Seeded {
   );
   writeFileSync(reviewLedger(ctx.config, root).path("guardrails.md"), "# Guardrails\n\n- [rp-001] read the diff\n");
   return { ctx, ledger: ledger.dir };
+}
+
+/** A session id this config draws into the treated arm at `env`'s share, found without recording anything. */
+function treatedSession(ctx: TestContext, env: NodeJS.ProcessEnv): string {
+  const id = Array.from({ length: 200 }, (_, i) => `session-${i}`).find(
+    (key) => assignArm(ctx.config, env, key, "f").arm === "treated",
+  );
+  if (id === undefined) throw new Error("no treated draw in the fixture");
+  return id;
 }
 
 async function start(
@@ -131,15 +140,16 @@ describe("persistent holdout assignment (AK-EFF-07)", () => {
 
   test("an assignment log that cannot be read fails closed: withheld and outside the cohort", () => {
     const { ctx } = seeded();
-    const everyone = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "100" };
+    const small = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "1" };
+    const session = treatedSession(ctx, small);
     mkdirSync(join(ctx.config.runtimeDir, ASSIGNMENTS_FILE), { recursive: true });
-    expect(assignUnit(ctx.config, everyone, "unwritable", "f", undefined)).toMatchObject({
-      arm: "control",
-      unit: null,
-    });
-    // Control: with the file writable the same start is recorded as control.
+    expect(assignUnit(ctx.config, small, session, "f", undefined)).toMatchObject({ arm: "control", unit: null });
+    // Control: with the file writable the same start keeps its treated draw and is recorded.
     rmSync(join(ctx.config.runtimeDir, ASSIGNMENTS_FILE), { recursive: true });
-    expect(assignUnit(ctx.config, everyone, "unwritable", "f", undefined).arm).toBe("control");
+    expect(assignUnit(ctx.config, small, session, "f", undefined)).toMatchObject({
+      arm: "treated",
+      unit_basis: "session",
+    });
   });
 
   test.skipIf(process.platform === "win32")(
@@ -212,13 +222,15 @@ describe("persistent holdout assignment (AK-EFF-07)", () => {
 
   test("a held assignment lock fails closed instead of drawing an unrecorded arm", () => {
     const { ctx } = seeded();
-    const everyone = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "100" };
+    const small = { ...ctx.env, AK_LEARN_HOLDOUT_PERCENT: "1" };
+    const session = treatedSession(ctx, small);
     mkdirSync(ctx.config.runtimeDir, { recursive: true });
     writeFileSync(join(ctx.config.runtimeDir, `${ASSIGNMENTS_FILE}.lock`), String(process.pid));
-    expect(assignUnit(ctx.config, everyone, "locked", "f", undefined)).toMatchObject({ arm: "control", unit: null });
+    expect(assignUnit(ctx.config, small, session, "f", undefined)).toMatchObject({ arm: "control", unit: null });
     expect(readAssignments(ctx.config)).toHaveLength(0);
+    // Control: with the lock released the same start keeps its treated draw.
     rmSync(join(ctx.config.runtimeDir, `${ASSIGNMENTS_FILE}.lock`));
-    expect(assignUnit(ctx.config, everyone, "locked", "f", undefined).arm).toBe("control");
+    expect(assignUnit(ctx.config, small, session, "f", undefined).arm).toBe("treated");
   });
 
   test("a runner task is the unit: its sessions share one arm and one assignment row", () => {

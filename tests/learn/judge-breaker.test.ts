@@ -113,15 +113,28 @@ describe("judge circuit breaker", () => {
     expect(f.runs()).toBe(6);
   });
 
-  test("the breaker state survives a new process: a fresh judge from a fresh config still suppresses", () => {
+  test("the breaker state survives a new process: a judge in a second process still suppresses", async () => {
     const f = fixture(IS_ERROR);
     f.judge()("prompt", CONTEXT);
-    const again = commandJudge(
-      loadConfig({ CLAUDE_CONFIG_DIR: resolve(f.config.configDir), AK_LEARN_JUDGE: f.config.judgeCommand.join(" ") }),
-    );
-    expect(again("prompt", CONTEXT)).toBeNull();
     expect(f.runs()).toBe(2);
-  });
+    const dir = scratch();
+    const child = join(dir, "child.ts");
+    writeFileSync(
+      child,
+      [
+        `import { loadConfig } from ${JSON.stringify(resolve(import.meta.dir, "../../src/learn/core/config.ts"))};`,
+        `import { commandJudge } from ${JSON.stringify(resolve(import.meta.dir, "../../src/learn/core/judge.ts"))};`,
+        `const config = loadConfig({ CLAUDE_CONFIG_DIR: ${JSON.stringify(resolve(f.config.configDir))}, AK_LEARN_JUDGE: ${JSON.stringify(f.config.judgeCommand.join(" "))} });`,
+        `process.stdout.write(JSON.stringify(commandJudge(config)("prompt", ${JSON.stringify(CONTEXT)})));`,
+      ].join("\n"),
+    );
+    const proc = Bun.spawn(["bun", child], { stdout: "pipe", stderr: "pipe" });
+    expect(await proc.exited).toBe(0);
+    expect(await new Response(proc.stdout).text()).toBe("null");
+    // Oracle: the second process started no judge, and recorded its suppression in the shared file.
+    expect(f.runs()).toBe(2);
+    expect(breakerRows(f.config).map((row) => row.event)).toEqual(["failed", "suppressed"]);
+  }, 30_000);
 
   test("a suppression expires after the window", () => {
     const f = fixture(IS_ERROR);
@@ -165,12 +178,18 @@ describe("judge circuit breaker", () => {
     expect(existsSync(join(f.config.runtimeDir, BREAKER_FILE))).toBe(false);
   });
 
-  test("the breaker never changes which judge command runs", () => {
-    const f = fixture(IS_ERROR);
-    f.judge()("prompt", CONTEXT);
-    f.judge()("prompt", CONTEXT);
-    expect(new Set(f.rows().map((row) => row.judge_command_sha256)).size).toBe(1);
-    expect(f.rows().every((row) => row.judge_index === 0)).toBe(true);
+  test("an open breaker suppresses the call instead of switching to a fallback command", () => {
+    const fallbackDir = scratch();
+    const fallback = join(fallbackDir, "fallback.sh");
+    writeFileSync(fallback, `cat > /dev/null\necho x >> '${fallbackDir}/runs'\necho '{"memory":"m"}'\n`);
+    const f = fixture(IS_ERROR, { AK_LEARN_JUDGE_FALLBACKS: JSON.stringify([`sh ${fallback}`]) });
+    // A reported error is not a service failure, so the first call retries the primary and stops.
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    expect(f.runs()).toBe(2);
+    expect(existsSync(join(fallbackDir, "runs"))).toBe(false);
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    expect(breakerRows(f.config).map((row) => row.event)).toEqual(["failed", "suppressed"]);
   });
 
   test("concurrent writers past the compaction size leave only whole, parseable lines", async () => {

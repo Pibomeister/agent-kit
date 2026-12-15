@@ -13,8 +13,9 @@
  *
  * Policy (`policy.ts`): `legacy` and `shadow` dispatch through the caller-supplied legacy path (the
  * PR #330 breaker); `enforce` uses binding and request holds, optional coalescing and the role reuse
- * allowlist. In `legacy` and `shadow` a store error only loses telemetry. In `enforce` a store that
- * cannot be opened defers the request: ownership cannot be proven, so nothing is dispatched or written.
+ * allowlist. In `legacy` and `shadow` a store that cannot be opened only loses telemetry. In `enforce`
+ * it defers the request: ownership cannot be proven, so nothing is dispatched or written. In every
+ * mode a result row or prepared record that cannot be written refuses the judgment as stale.
  */
 import Ajv from "ajv";
 import { createHash } from "node:crypto";

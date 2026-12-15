@@ -50,7 +50,7 @@ Base: `4700c815`, which is PR #330's head with `origin/main` (`7fded111`) merged
 | Fourth review, fix round 4 (§9) | the round-4 code commit named in receipt 17, then that receipt's commit | `core/executor.ts` (refused legacy accept), `review/propose.ts` and `review/cli.ts` (verified raw-row commit); tests in `judge-work`, `review-guardrails`, `work-report` |
 | Gate fixes after round 4 | `fce08f3d`, `1a7b0921`, `9f383244` | a legacy accept whose result-row write throws is refused (`core/executor.ts`, ADR-0019); prune keeps a result an unsettled application refers to, and the store migration runs in one transaction (`core/work-store.ts`); a tick that throws records a failed tick in the health file (`memory/tick.ts`); session start re-identifies the recorded root and clears an identity it no longer has (`memory/registry.ts`); the auth class reads stderr and the host's own words, not a JSON reply's other fields (`core/judge.ts`); a Codex budget too small for the omission line falls back to `(omitted)` (`memory/capped-block.ts`); the replay stops on a declared `unavailable`, advances bindings only as history or the cause shows (not the live rule: §9, round-5 finding 1), and self-checks `unobserved` (`work-report.ts`); `ak learn review rollback` named correctly (`03-policy-and-operations.md`). Then `0044501b` (handover), `aed9dfb3` (lint) and `b524a665` (`.cursor/`). The auth class reads only stderr and the host's own words; `serviceUnavailable` still reads the whole reply (§9, round-5 finding 2) |
 | Round-5 tidy-up (§9) | the round-5 commit named in receipt 18, then that receipt's commit | tests and mutations only (`judge-work`, `work-report`, M72–M75); handover §§1, 2, 4 and 9; no `src/` change |
-| Merge with `main` (§9) | `0b177ca9` (gate merge), `132a8229`, then the handover commit named in receipt 19 and that receipt's commit | `package.json`, `catalog.yaml`, `.cursor/` and `CHANGELOG.md` from `main`, branch at `0.1.163`; `src/` changes from `main` only; seven gate findings recorded for the owner, none fixed |
+| Merge with `main` (§9) | `0b177ca9` (gate merge), `132a8229`, then the handover commit named in receipt 19 and that receipt's commit, then `f8f140fd` (second merge, PR #317) | `package.json`, `catalog.yaml`, `.cursor/` and `CHANGELOG.md` from `main`, branch at `0.1.163`; `src/` changes from `main` only; seven gate findings recorded for the owner, none fixed |
 
 All paths under `src/learn/` unless they name `tests/` or `docs/`.
 
@@ -283,9 +283,10 @@ docs and controls only, with no behaviour change, and has **not** approved canar
   CHANGELOG entry, so the earlier clash at `0.1.159` with PR #291 (`fm/ak-t4-rewrite-count-followup`,
   draft) is gone. If PR #291 or anything else reaches `main` at `0.1.163` or later first, this branch
   must take the next version and rename its CHANGELOG entry, or the publish gate refuses the bundle.
-  PR #291 itself still claims `0.1.159`, older than `main`'s `0.1.160`, and needs its own bump before
+  PR #291 itself still claims `0.1.159`, older than `main`'s `0.1.161`, and needs its own bump before
   it can merge. When this branch took `0.1.163`, open PRs #329 and #317 claimed `0.1.161` and #314 and
-  #301 claimed `0.1.162` (`gh pr list`, 2026-12-15).
+  #301 claimed `0.1.162` (`gh pr list`, 2026-12-15). #317 has since reached `main` as `0.1.161`
+  (`412df126`), merged here at `f8f140fd`.
 - **`AK_LEARN_MEMORY_TOKENS` for Codex delivery.** With the Codex budget on, session start fits the
   raw `memory.md` and every shown lesson into `AK_LEARN_CODEX_CHARS` (9,000 characters by default);
   only guardrails still pass the token cap. With `AK_LEARN_MEMORY_TOKENS=500`, a Codex session can
@@ -301,11 +302,15 @@ The gate merged `origin/main` (`0.1.160`) into this branch at `0b177ca9` with no
 side for `package.json`, `catalog.yaml`, `.cursor/catalog.yaml`, `.cursor/bin/ak.js` and
 `CHANGELOG.md`, then this branch's own entry as `## 0.1.163`. `src/` changes in that merge come from
 `main` only; this branch changed no `src/` file. `132a8229` restated the PR #291 version question.
+A second merge of `origin/main` at `f8f140fd` brought in PR #317 (`412df126`, `0.1.161`); this
+branch keeps `0.1.163`.
 
 The gate's review of the merged head then raised seven findings in code this branch had already
 shipped and started to change `src/` behaviour for them. The coordinator cancelled that run before it
 pushed (`01M9XTZZP36CPN5AD23XTRPS7E`), so none of those changes is in this PR: the independent reviews
 so far examined the code without them. Each is an open owner decision. Lines are at `0b177ca9`.
+The gate review of the second merge fixed G3 (the tests now have oracles that reject the wrong
+behaviour) and G5 (the executor header); the others stay open.
 
 | # | Finding | Where | Stages A–C impact |
 |---|---|---|---|

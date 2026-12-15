@@ -206,8 +206,11 @@ describe("session start for codex", () => {
         "\n",
       );
     writeFileSync(reviewLedger(ctx.config, root).path("guardrails.md"), `# Guardrails\n\n- [rp-001] check the diff\n`);
-    const uncapped = sessionStartBlock(ctx, "codex");
-    expect(sessionStartBlock(ctx, "codex", { budgetChars: 0 })).toBe(uncapped);
+    const uncapped = sessionStartBlock(ctx, "codex", { budgetChars: 0 });
+    // Oracle: the fixture overshoots the default budget, so a block that was fitted could not match these.
+    expect(serializedChars(uncapped)).toBeGreaterThan(CODEX_PAYLOAD_CHARS);
+    expect(uncapped).not.toContain("omitted to fit");
+    expect(uncapped).toBe(sessionStartBlock(ctx, "codex"));
     const capped = sessionStartBlock(ctx, "codex", { budgetChars: CODEX_PAYLOAD_CHARS });
     expect(serializedChars(capped)).toBeLessThanOrEqual(CODEX_PAYLOAD_CHARS);
     expect(ids(capped, /\[(ls-\d+)\]$/gm)).toHaveLength(8);
@@ -215,6 +218,8 @@ describe("session start for codex", () => {
     expect(capped).toMatch(
       /\(omitted to fit this host's 9000-character limit: part of the working memory, the skill roster list\)/,
     );
-    expect(sessionStartBlock(ctx)).toBe(sessionStartBlock(ctx, undefined, {}));
+    const other = sessionStartBlock(ctx);
+    expect(serializedChars(other)).toBeGreaterThan(CODEX_PAYLOAD_CHARS);
+    expect(other).not.toContain("omitted to fit");
   });
 });
