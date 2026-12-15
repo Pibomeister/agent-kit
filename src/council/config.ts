@@ -3,11 +3,13 @@
  * council seat and in what order substitutes are tried. Its schema is
  * committed and carries no values; the values stay on the operator's host.
  *
- * A seat's `chain` is ordered. The first launcher is the seat's holder and
- * each later one is a substitute, tried only when every earlier launcher
- * failed to start or returned no valid answer. A valid answer is never
- * replaced. `requested` is the operator's own label for what the launcher
- * asks for; the council records it and never routes on it.
+ * The chain gives preference order among eligible launchers. Standalone
+ * preflight can skip the holder without a launch attempt (ADR-0015).
+ * `requested` is the operator's label for what the launcher asks for.
+ * The council records it and never routes on it.
+ *
+ * The shared schema keeps `family` and `runner` optional for charter rosters.
+ * `assertStandaloneRoster` in quota.ts requires both for `ak council run`.
  */
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -26,6 +28,10 @@ export interface CouncilLauncher {
   requested?: string;
   /** Names of caller environment variables `ak council run` passes to this launcher, beyond the base set. */
   env?: string[];
+  /** Opaque family id. `ak council run` seats three distinct families. */
+  family?: string;
+  /** Opaque runner id matched to a quota-axi provider row. */
+  runner?: string;
 }
 
 export interface CouncilSeat {
@@ -57,6 +63,8 @@ const launcher = {
     command: { type: "array", minItems: 1, items: nonEmpty },
     requested: nonEmpty,
     env: { type: "array", items: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$" } },
+    family: nonEmpty,
+    runner: nonEmpty,
   },
 };
 const seat = {

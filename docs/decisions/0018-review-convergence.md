@@ -259,3 +259,14 @@ no row blocks.
 
 The repository's own `.no-mistakes.yaml` sets `review.max_fix_rounds: 3`, the same cap, for the
 delivery pipeline's Review. A no-mistakes version before v1.109.0 ignores the key.
+
+## Amendment of 2026-12-11: the cap auto-proceeds with zero errors
+
+**Authority:** item 94, a Phase 1 quick win from the 2026-12-10 verification gating and proof
+gathering report, approved by the owner.
+
+This amends the rule above that nothing at the cap approves on its own. At the round cap,
+`ak review decide` returns `approved` and exits 0 when no row blocks and every deferred row carries
+its follow-up reference. While a deferred row has no follow-up reference, it returns `incomplete`
+with `file-follow-ups`, as below the cap. While a row blocks, the existing hold stays. The caller
+files the follow-ups; `decide` only checks the references.
