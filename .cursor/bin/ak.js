@@ -63035,7 +63035,7 @@ function carryFromScope(record, covered, baseline, repo, events, prBase) {
 }
 var trunkSyncValidator = null;
 function validateTrunkSyncScope() {
-  trunkSyncValidator ??= new import__202018.default({ strict: false }).compile({
+  trunkSyncValidator ??= new import__202019.default({ strict: false }).compile({
     type: "object",
     required: ["schema", "outcome", "head", "base", "previous", "event"],
     properties: {
