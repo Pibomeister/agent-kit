@@ -7,6 +7,10 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.161
+
+Runner wire responses, council rule outcomes, and review decisions are discriminated unions. A state that mixes success with an error, or a verdict with a seat it cannot carry, fails closed at runtime.
+
 ## 0.1.160
 
 `ak council run` reads quota-axi before it seats anyone. If it cannot assign three distinct families with spare quota to the three seats, it refuses before launch and names the missing seats.

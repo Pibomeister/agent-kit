@@ -297,6 +297,29 @@ describe("review Decision discriminated union", () => {
     ).toThrow("approved with a blocking row");
   });
 
+  test("an approval at the round cap stands, and a round past the cap does not", () => {
+    const atCap = new Script().pass(1).pass(2).pass(3);
+    const context: DecideContext = {
+      head: head(3),
+      seats_required: 1,
+      evidence_missing: [],
+      integrity_failures: [],
+    };
+    const decision = decide(atCap.events, DEFAULT_POLICY, context);
+    const state = fold(atCap.events, DEFAULT_POLICY);
+    expect(decision.verdict).toBe("approved");
+    expect(state.round).toBe(state.max_rounds);
+    expect(() => assertDecisionInvariants(decision, state, DEFAULT_POLICY, context)).not.toThrow();
+    expect(() =>
+      assertDecisionInvariants(
+        decision,
+        { ...state, round: state.max_rounds + state.extensions + (state.bounded ? 1 : 0) + 1 },
+        DEFAULT_POLICY,
+        context,
+      ),
+    ).toThrow("approved past the round cap");
+  });
+
   test("assertDecisionInvariants cross-checks approved decision fields against context and rejects partial triples", () => {
     const twoSeat = new Script();
     twoSeat.open(1).verdict("a").verdict("b").close();

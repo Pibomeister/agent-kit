@@ -795,7 +795,9 @@ export function assertDecisionInvariants(
         [decision.seats.length >= requiredSeats, "approved decision records fewer than required seats"],
         [state.approving.length > 0, "approved with no approving seat"],
         [context.evidence_missing.length === 0, "approved with missing evidence"],
-        [state.round < state.max_rounds, "approved at or past round cap"],
+        // ADR-0018 (2026-12-11): a clean review approves at the cap. A round past
+        // that cap, its one extension, and its one bounded round does not.
+        [state.round <= state.max_rounds + state.extensions + (state.bounded ? 1 : 0), "approved past the round cap"],
         [!state.rows.some(blocks), "approved with a blocking row"],
         [
           !state.rows.some((row) => row.status === "deferred" && row.followup === null),
