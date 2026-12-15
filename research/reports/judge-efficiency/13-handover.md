@@ -277,9 +277,11 @@ docs and controls only, with no behaviour change, and has **not** approved canar
 
 **Owner questions, open.**
 
-- **Version clash with PR #291.** This branch and PR #291 (`fm/ak-t4-rewrite-count-followup`, draft) both
-  set `package.json` to `0.1.159`. Whichever merges second must take the next version and its own
-  CHANGELOG entry, or the publish gate refuses the bundle.
+- **Version against PR #291.** Since the merge of `origin/main` at `0b177ca9` this branch carries
+  `0.1.163` in `package.json`, `catalog.yaml` and `.cursor/catalog.yaml`, with its own `## 0.1.163`
+  CHANGELOG entry, so the earlier clash at `0.1.159` with PR #291 (`fm/ak-t4-rewrite-count-followup`,
+  draft) is gone. If PR #291 or anything else reaches `main` at `0.1.163` or later first, this branch
+  must take the next version and rename its CHANGELOG entry, or the publish gate refuses the bundle.
 - **`AK_LEARN_MEMORY_TOKENS` for Codex delivery.** With the Codex budget on, session start fits the
   raw `memory.md` and every shown lesson into `AK_LEARN_CODEX_CHARS` (9,000 characters by default);
   only guardrails still pass the token cap. With `AK_LEARN_MEMORY_TOKENS=500`, a Codex session can
