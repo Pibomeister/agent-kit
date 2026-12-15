@@ -12,7 +12,7 @@ tests is scripted or a local shell wrapper.
 | 1 | Implementation map | §2 below |
 | 2 | Baseline manifest | `00-baseline-manifest.md` |
 | 3 | Architecture decision | `docs/decisions/0019-judge-work-identity-and-application.md`, with amendments |
-| 4 | Verification receipts at the exact revision | `receipts/18-review-round5-gates.md` (current: the round-5 commit it names); `receipts/17-review-round4-gates.md` pins `d7812726` only, and the fifth review measured the gate commits after it at `b524a665`; `receipts/16-review-round3-gates.md` pins `574a3f59` only, and the fourth review measured the gate commits after it at `f02eea6b` (§9); `receipts/15-review-round2-gates.md` pins `5db7564f` only; earlier rounds in `receipts/14-review-round1-gates.md` and `receipts/13-final-gates.md`; stage-1 baseline in `receipts/00-baseline-gates.md` |
+| 4 | Verification receipts at the exact revision | `receipts/19-merged-main-gates.md` (current: the handover commit it names, after the merge with `main`); `receipts/18-review-round5-gates.md` pins `b1768403` only; `receipts/17-review-round4-gates.md` pins `d7812726` only, and the fifth review measured the gate commits after it at `b524a665`; `receipts/16-review-round3-gates.md` pins `574a3f59` only, and the fourth review measured the gate commits after it at `f02eea6b` (§9); `receipts/15-review-round2-gates.md` pins `5db7564f` only; earlier rounds in `receipts/14-review-round1-gates.md` and `receipts/13-final-gates.md`; stage-1 baseline in `receipts/00-baseline-gates.md` |
 | 5 | Replay packet | `05-replay-and-accounting.md` |
 | 6 | Accounting report | `05-replay-and-accounting.md` |
 | 7 | Canary packet with rollback demonstration | `10-canary-runbook.md` |
@@ -50,6 +50,7 @@ Base: `4700c815`, which is PR #330's head with `origin/main` (`7fded111`) merged
 | Fourth review, fix round 4 (§9) | the round-4 code commit named in receipt 17, then that receipt's commit | `core/executor.ts` (refused legacy accept), `review/propose.ts` and `review/cli.ts` (verified raw-row commit); tests in `judge-work`, `review-guardrails`, `work-report` |
 | Gate fixes after round 4 | `fce08f3d`, `1a7b0921`, `9f383244` | a legacy accept whose result-row write throws is refused (`core/executor.ts`, ADR-0019); prune keeps a result an unsettled application refers to, and the store migration runs in one transaction (`core/work-store.ts`); a tick that throws records a failed tick in the health file (`memory/tick.ts`); session start re-identifies the recorded root and clears an identity it no longer has (`memory/registry.ts`); the auth class reads stderr and the host's own words, not a JSON reply's other fields (`core/judge.ts`); a Codex budget too small for the omission line falls back to `(omitted)` (`memory/capped-block.ts`); the replay stops on a declared `unavailable`, advances bindings only as history or the cause shows (not the live rule: §9, round-5 finding 1), and self-checks `unobserved` (`work-report.ts`); `ak learn review rollback` named correctly (`03-policy-and-operations.md`). Then `0044501b` (handover), `aed9dfb3` (lint) and `b524a665` (`.cursor/`). The auth class reads only stderr and the host's own words; `serviceUnavailable` still reads the whole reply (§9, round-5 finding 2) |
 | Round-5 tidy-up (§9) | the round-5 commit named in receipt 18, then that receipt's commit | tests and mutations only (`judge-work`, `work-report`, M72–M75); handover §§1, 2, 4 and 9; no `src/` change |
+| Merge with `main` (§9) | `0b177ca9` (gate merge), `132a8229`, then the handover commit named in receipt 19 and that receipt's commit | `package.json`, `catalog.yaml`, `.cursor/` and `CHANGELOG.md` from `main`, branch at `0.1.163`; `src/` changes from `main` only; seven gate findings recorded for the owner, none fixed |
 
 All paths under `src/learn/` unless they name `tests/` or `docs/`.
 
@@ -282,6 +283,9 @@ docs and controls only, with no behaviour change, and has **not** approved canar
   CHANGELOG entry, so the earlier clash at `0.1.159` with PR #291 (`fm/ak-t4-rewrite-count-followup`,
   draft) is gone. If PR #291 or anything else reaches `main` at `0.1.163` or later first, this branch
   must take the next version and rename its CHANGELOG entry, or the publish gate refuses the bundle.
+  PR #291 itself still claims `0.1.159`, older than `main`'s `0.1.160`, and needs its own bump before
+  it can merge. When this branch took `0.1.163`, open PRs #329 and #317 claimed `0.1.161` and #314 and
+  #301 claimed `0.1.162` (`gh pr list`, 2026-12-15).
 - **`AK_LEARN_MEMORY_TOKENS` for Codex delivery.** With the Codex budget on, session start fits the
   raw `memory.md` and every shown lesson into `AK_LEARN_CODEX_CHARS` (9,000 characters by default);
   only guardrails still pass the token cap. With `AK_LEARN_MEMORY_TOKENS=500`, a Codex session can
@@ -290,3 +294,25 @@ docs and controls only, with no behaviour change, and has **not** approved canar
 - **Clone-mapping trade-off** (round-4 finding 4, widened by round-5 finding 5): keep re-identifying
   on every start and dropping an unconfirmed mapping, or keep the mapping and identity when git
   fails for a reason other than "no root commit".
+
+### Merge with `main` and the gate review of the merged head
+
+The gate merged `origin/main` (`0.1.160`) into this branch at `0b177ca9` with no force push: `main`'s
+side for `package.json`, `catalog.yaml`, `.cursor/catalog.yaml`, `.cursor/bin/ak.js` and
+`CHANGELOG.md`, then this branch's own entry as `## 0.1.163`. `src/` changes in that merge come from
+`main` only; this branch changed no `src/` file. `132a8229` restated the PR #291 version question.
+
+The gate's review of the merged head then raised seven findings in code this branch had already
+shipped and started to change `src/` behaviour for them. The coordinator cancelled that run before it
+pushed (`01M9XTZZP36CPN5AD23XTRPS7E`), so none of those changes is in this PR: the independent reviews
+so far examined the code without them. Each is an open owner decision. Lines are at `0b177ca9`.
+
+| # | Finding | Where | Stages A–C impact |
+|---|---|---|---|
+| G1 | Warning. `recordHolds` clears the request hold whenever a reply comes back, before the role's gates see it. When the role then rejects that reply (`invalid-output`, a gate refusal), `openRequestHold` finds no hold and opens one with `failures` 1, so the backoff never grows to the 6-hour cap and each cycle overwrites `original_failure` and `failed_at`. A request whose reply always fails a gate costs one judge call about every hour | `src/learn/core/executor.ts:275`, `:278` | Enforce only, so stage C with request holds. Stages A and B do not hold requests. Bounded by the role's own cadence, never above the legacy call rate |
+| G2 | Warning. Session start writes experiment state under `AK_LEARN_DRY_RUN=1`: `assignUnit` records a permanent assignment and `recordOutcome` appends to `<ledger>/raw/outcomes.jsonl`, while the other session-start writes honour dry run. A dry-run start fixes the unit's arm for later real starts, leaves a row the next ledger commit carries, and counts as an exposure in `stats cohort` | `src/learn/memory/holdout.ts:140`, `src/learn/memory/outcomes.ts:56`, `src/learn/hooks.ts:171`, `:187` | Only for operators who use dry run. Inflates exposure counts in the stage A–C outcome join; the arm itself stays stable, so no lesson is shown to a control unit |
+| G3 | Warning, test oracle. "the breaker never changes which judge command runs" configures no fallback, so every row has `judge_index` 0 whatever the breaker does. Also weak: "the breaker state survives a new process" starts no new process; two `cohort` fail-closed controls run at `HOLDOUT_PERCENT=100`, where a normal draw also lands in control; two `capped-block` comparisons run the same default branch | `tests/learn/judge-breaker.test.ts:168`, `:116`; `tests/learn/cohort.test.ts:140`, `:213`; `tests/learn/capped-block.test.ts:197`, `:218` | None on behaviour. The breaker's command choice and persistence are less tested than the names say; stage C uses breakers |
+| G4 | Info. `memoryHome` takes the realpath of the runtime directory and goes up two levels without checking the `<home>/agent-kit/learn` layout. When `learn` itself is a symlink, new memory ledgers resolve under `/` and land at `/projects/<folder>/agent-kit/memory` or fail with `EACCES` | `src/learn/core/paths.ts:177` | Only with a symlinked `learn` directory, which the deployed hosts do not use. A start that fails writes nothing |
+| G5 | Info. The executor header says that in `legacy` and `shadow` a store error only loses telemetry, but since round 4 a result-row write that throws (`SQLITE_BUSY` after the busy timeout) refuses the judgment through `stale()` in every mode, as ADR-0019's round-4 amendment says | `src/learn/core/executor.ts:16`, `:440` | Comment only. Under stage A a busy store refuses that judgment, reported as stale (round-5 finding 3) |
+| G6 | Info. In `sessionStartWithin` the final `hardCut` can cut guardrail bullets, but `guardrailsCapped` reports only the memory-token cut. The Grok carrier passes no fit, so `required_dropped` under-reports and no stderr warning is printed | `src/learn/memory/session-context.ts:316`, `:331` | Grok sessions only. Delivery telemetry under-reports a guardrail cut; the stage A–C delivery figures for Claude Code and Codex are unaffected |
+| G7 | Info, test. The read-only ledger test uses `chmod 0o500` with no skip for uid 0, unlike the similar `cohort` test, so it fails when the suite runs as root | `tests/learn/holdout.test.ts:263` | None on behaviour. CI and the WSL gate do not run as root |
