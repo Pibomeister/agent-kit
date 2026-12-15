@@ -1349,12 +1349,12 @@ interface LegacyCrash {
 }
 
 /** A legacy accept, then a stopped process, a restart's reconcile and an unrelated commit. */
-function legacyCrash(failRecord: boolean): LegacyCrash {
+function legacyCrash(failRecord: boolean, method: "recordApplication" | "accept" = "recordApplication"): LegacyCrash {
   const cfg = config({ AK_LEARN_JUDGE_POLICY: "legacy" });
   const src = scripted(cfg, [{ memory: "new" }]);
   const runtime = workRuntime(cfg, src.send, undefined, deps(clock()));
   const book = ledger();
-  const spy = spyOn(WorkStore.prototype, "recordApplication");
+  const spy = spyOn(WorkStore.prototype, method);
   if (failRecord)
     spy.mockImplementation(() => {
       throw new Error("SQLITE_BUSY: injected");
@@ -1382,6 +1382,10 @@ function ownerNamed(id: string): Owner {
 describe("legacy acceptance and claim release (re-review round 4)", () => {
   test("a legacy accept whose prepared record cannot be written is refused, so no effect rides a later commit", () => {
     expect(legacyCrash(true)).toEqual({ accepted: false, receipts: [], head: "start\n" });
+  });
+
+  test("a legacy accept whose result row cannot be written is refused, so no effect rides a later commit", () => {
+    expect(legacyCrash(true, "accept")).toEqual({ accepted: false, receipts: [], head: "start\n" });
   });
 
   test("control: with a working store the legacy accept proceeds and the stopped effect is rolled back", () => {

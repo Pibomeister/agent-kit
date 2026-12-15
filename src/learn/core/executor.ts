@@ -432,29 +432,32 @@ export function workRuntime(
           const tree = book.initialized ? book.snapshot() : null;
           // Effects that could not be rolled back are never written under enforce.
           if (book.initialized && tree === null && policy.mode === "enforce") return stale();
-          const stored = guarded(
-            (db) =>
-              db.accept(
-                {
-                  logical_request_id: requestId,
-                  fingerprint,
-                  role: context.role,
-                  ledger_scope: meta.ledgerScope,
-                  gate_version: meta.gateVersion,
-                  independence,
-                  decision,
-                  reply: canonicalJson(canonical ?? execution.reply),
-                  fence,
-                  call_ids: JSON.stringify(execution.call_ids),
-                  pre_head: head,
-                  pre_tree: tree,
-                  binding_revision: bindingRevision,
-                },
-                owner.id,
-                now(),
-              ),
-            undefined,
-          );
+          const stored =
+            openStore() === null
+              ? undefined
+              : guarded(
+                  (db) =>
+                    db.accept(
+                      {
+                        logical_request_id: requestId,
+                        fingerprint,
+                        role: context.role,
+                        ledger_scope: meta.ledgerScope,
+                        gate_version: meta.gateVersion,
+                        independence,
+                        decision,
+                        reply: canonicalJson(canonical ?? execution.reply),
+                        fence,
+                        call_ids: JSON.stringify(execution.call_ids),
+                        pre_head: head,
+                        pre_tree: tree,
+                        binding_revision: bindingRevision,
+                      },
+                      owner.id,
+                      now(),
+                    ),
+                  null,
+                );
           if (stored === null) return stale();
           acceptedHead = head;
           // Prepared from acceptance on: effects the role writes before `apply` are reconciled if it dies.
