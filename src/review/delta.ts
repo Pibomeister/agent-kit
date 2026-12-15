@@ -215,7 +215,7 @@ const TRUNK = ["refs/remotes/origin/HEAD", "main", "master"] as const;
  * The base branch tip `head` is compared against: `prBase` when supplied, else
  * origin/HEAD, else main, else master, the first that shares history with `head`.
  */
-export function comparisonTrunk(repo: string, head: string, prBase?: string): string {
+function comparisonTrunk(repo: string, head: string, prBase?: string): string {
   if (prBase !== undefined) return resolveCommit(repo, prBase, "--base");
   for (const rev of TRUNK) {
     try {

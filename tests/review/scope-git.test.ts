@@ -3181,10 +3181,17 @@ describe("ak review scope: trunk sync", () => {
     const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
     const scoped = jsonObject(f.record(merged, "--previous", kept, "--criteria", criteria));
     expect(scoped).toMatchObject({ outcome: "trunk-sync" });
-    const forged = { ...scoped, criteria: scoped.criteria, outcome: "trunk-sync" };
-    forged.event = { kind: "trunk-sync", head: merged, base: trunkHead };
+    if (typeof scoped.criteria !== "string") {
+      throw new Error("trunk-sync record has no criteria digest");
+    }
     // The forged record repeats the saved (unchanged) digest; admission must
     // recompute from the actual changed criteria file and refuse.
+    const forged = {
+      ...scoped,
+      criteria: scoped.criteria,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    };
     const added = ledgerAdd(f, forged, ["--criteria", changed], kept);
     expect(added.code).not.toBe(0);
     expect(added.err.join("\n")).toContain("trunk-sync");
