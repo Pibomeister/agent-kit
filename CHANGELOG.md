@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.159
+## 0.1.163
 
 Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held
 request carries a typed reason, and an accepted decision counts as done only after its application
@@ -30,6 +30,10 @@ Other learning-runtime changes take effect on upgrade, without an opt-in:
 - The Codex session-start block is fitted to `AK_LEARN_CODEX_CHARS` (default 9,000 characters);
   0 turns the fit off.
 - `ak learn doctor` with no verb runs `health`.
+
+## 0.1.160
+
+`ak council run` reads quota-axi before it seats anyone. If it cannot assign three distinct families with spare quota to the three seats, it refuses before launch and names the missing seats.
 
 ## 0.1.158
 
