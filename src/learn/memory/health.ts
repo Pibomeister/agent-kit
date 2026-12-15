@@ -12,7 +12,7 @@ import type { LearnConfig } from "../core/config.ts";
 import { nowIso, readJson, writeJson } from "../core/store.ts";
 import type { SpanReason, SpanStatus } from "../core/trace.ts";
 
-export const HEALTH_FILE = "health.json";
+const HEALTH_FILE = "health.json";
 export const ALERT_FILE = "ALERT";
 const DAYS_KEPT = 14;
 
@@ -22,7 +22,7 @@ export interface TickOutcome {
   projects: number;
 }
 
-export interface Health {
+interface Health {
   last_tick_at: string;
   last_status: SpanStatus;
   last_reason: SpanReason | null;
