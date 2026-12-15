@@ -29,7 +29,7 @@ run M7-claim-ignores-live-owner src/learn/core/work-store.ts 's/if \(current\.de
 # M8 names one thing: a legacy caller's reply left pending. The `migrated` reuse gate beside it is not
 # mutated: an unmigrated caller carries no ledger HEAD, and reuse needs one, so deleting it alone is an
 # equivalent mutant (review item 38, finding 9).
-run M8-legacy-reply-left-pending src/learn/core/executor.ts 's/if \(!migrated\) guarded\(\(w\) => w\.markReturned\(requestId\), undefined\);//' $W
+run M8-legacy-reply-left-pending src/learn/core/executor.ts 's/          guarded\(\(w\) => w\.markReturned\(requestId\), undefined\);\n//' $W
 run M9-nightly-schema-gate-off src/learn/memory/consolidate.ts 's/if \(!hasLists\(reply, \["lessons", "review_events"\]\)\)/if (false)/' tests/learn/memory-consolidate.test.ts
 run M10-weekly-null-is-ok src/learn/memory/deep.ts 's/if \(reply === null\) judgeFailure = "no judge output";/if (reply === null) judgeFailure = null;/' tests/learn/memory-deep.test.ts
 run M11-weekly-no-backoff src/learn/memory/tick.ts 's/ && backoffElapsed\(input\.state, "weekly", now\)//' tests/learn/memory-deep.test.ts

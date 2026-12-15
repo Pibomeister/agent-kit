@@ -46,6 +46,7 @@ Base: `4700c815`, which is PR #330's head with `origin/main` (`7fded111`) merged
 | Second review, fix round 2 (§7) | `5db7564f`, `acf0e4ff` (receipt 15) | `core/executor.ts`, `core/work-store.ts`, `core/ledger.ts`, `memory/tick.ts`, `memory/consolidate.ts`, `memory/cli.ts`, `memory/holdout.ts` |
 | Gate fixes after round 2 | `659bb9c7`, `81e952fa`, `94fdac25`, `31c5b95d`, `af5feb21`, `4e2d9540` | reconcile before every locked commit (`review/cli.ts`, `skills/learn.ts`, `doctor/loop.ts`, `doctor/suggest.ts`, `memory/deep.ts`, `memory/consolidate.ts`), the dispatch guard, retry-after units, replay chains; `.cursor/` |
 | Third review, fix round 3 (§8) | the round-3 code commit named in receipt 16, then that receipt's commit | `review/propose.ts`, `core/ledger.ts`, `core/executor.ts`; tests in `judge-work`, `review-guardrails`, `skills-learn`, `doctor-loop`, `memory-deep` |
+| Gate fixes after round 3 | `118106a4`, `46676b8a`, `2ee9ceee`, `f9ab0064`, then the commit that re-anchors M8 | CHANGELOG 0.1.159 defaults; claim release on the `unavailable` and returned paths and closed requests' failed applications out of the unsettled count (`core/executor.ts`, `core/work-store.ts`); stale clone mappings (`memory/registry.ts`); `doctor --help`; `.cursor/` |
 
 All paths under `src/learn/` unless they name `tests/` or `docs/`.
 
@@ -216,3 +217,6 @@ mutations are the evidence.
 - Applications recorded before round 3 keep their ids. A pending cross-request reuse prepared under
   the old shared id is reconciled from that row, as before.
 - M23 now fails 4 targeted tests rather than 3.
+- The gate's claim-release fix (`46676b8a`) rewrote the line M8 targets, so M8 stopped applying at
+  `f9ab0064`. The commit after it re-anchors M8 and changes nothing else; M8 fails 1 test on
+  `f9ab0064`'s source, and M1–M7 and M9–M65 fail at least one there.
