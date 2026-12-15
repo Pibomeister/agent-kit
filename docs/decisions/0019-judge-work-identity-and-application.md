@@ -230,9 +230,10 @@ records misreported. These replace the parts they name.
 
 ## Amendments after the fourth independent review (2026-12-14)
 
-- **No acceptance without a prepared record.** An accepted result whose `prepared` application row
-  cannot be written is refused in every mode, as `enforce` already did by throwing: `accept` returns
-  null and the role writes nothing, so no effect exists that a reconcile could not find.
+- **No acceptance without a prepared record.** A result whose result row or `prepared` application
+  row cannot be written is refused in every mode, as `enforce` already did by throwing: `accept`
+  returns null and the role writes nothing, so no effect exists that a reconcile could not find.
+  Only a work store that cannot be opened at all keeps the unrecorded legacy path.
 - **Review rollback of HEAD verifies its raw-row commit.** After a landed revert, the commit that
   keeps the append-only raw rows is checked. A rejected one puts the raw files back to HEAD and the
   command exits non-zero; the revert landed, so its revocation stands.

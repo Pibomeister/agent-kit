@@ -207,7 +207,8 @@ mutations are the evidence.
 **What remains after round 3, stated rather than closed.**
 
 - Round 3 has not been reviewed by anyone independent of the fix.
-- Under `legacy`, a store error on the prepared-record write was swallowed. Fixed in round 4 (§9).
+- Under `legacy`, a store error on the prepared-record write was swallowed. Fixed in round 4 (§9),
+  with the result-row write closed in the same way by the round-4 gate review.
 - This section said the HEAD check in `Ledger.revert` could not be controlled. That was wrong: a
   `post-commit` hook that drops the commit makes `git revert` exit 0 with HEAD unmoved. Round 4 adds
   that test and M66 (§9).
@@ -230,7 +231,7 @@ controls: its tests pass on both heads, and their mutations are the evidence.
 
 | # | Finding at `f02eea6b` | Round 4 | Tests | Mutations |
 |---|---|---|---|---|
-| 1 | Under `legacy`, an accept whose prepared-record write failed still returned a result id, so the role's effects escaped reconcile | An accepted result whose prepared record cannot be written is refused in every mode: `accept` returns null, and the role writes nothing | `judge-work` "a legacy accept whose prepared record cannot be written is refused…", control "…with a working store the legacy accept proceeds…" | M45 (re-anchored), M67 |
+| 1 | Under `legacy`, an accept whose result-row or prepared-record write failed still returned a result id, so the role's effects escaped reconcile | A result whose result row or prepared record cannot be written is refused in every mode: `accept` returns null, and the role writes nothing. Only a store that cannot be opened keeps the unrecorded path | `judge-work` "a legacy accept whose prepared record cannot be written is refused…", "a legacy accept whose result row cannot be written is refused…", control "…with a working store the legacy accept proceeds…" | M45 (re-anchored), M67 |
 | 2 | `review rollback` of HEAD exited 0 when git rejected its raw-row commit, and the next commit carried the rows | The raw-row commit is verified. A rejected one puts the raw files back to HEAD; the command reports `reverted '…'; keeping the raw rows failed: …` and exits 1. The revert landed, so its revocation stands | `review-guardrails` "a rejected raw-row commit after a landed revert exits 1…", control "…the raw rows are kept in a rollback commit…" | M68 |
 | 3 | No failing test for the claim release on the `unavailable` and returned paths, the work-report eligibility change, or the `Ledger.revert` HEAD check | Tests adopted from the reviewer's probes C1, C2 and H1, and one for the work report | `judge-work` "an unmigrated reply … releases its claim…", "a role-unavailable judgment … releases its claim"; `work-report` "attempts and waits count only requests eligible in the window…"; `review-guardrails` "a revert git reports done but that leaves HEAD where it was…" | M66, M69, M70, M71 |
 | 4 | The clone-mapping fix identifies the path with git on every session start and drops a mapping it cannot confirm | Not changed: an owner decision. The trade buys the fix for a cross-repository lesson leak with two to three git spawns per start in a mapped clone; a clone whose git calls fail on one start uses fresh ledgers for that start and is re-mapped on the next | — | — |
