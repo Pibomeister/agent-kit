@@ -25608,12 +25608,14 @@ class WorkStore {
       const row = db.query("SELECT value FROM meta WHERE key = 'version'").get();
       if (row !== null && Number(row.value) > STORE_VERSION)
         throw new Error(`work store version ${row.value} is newer than ${STORE_VERSION}`);
-      for (const [table, column] of MIGRATED_COLUMNS) {
-        const columns = db.query(`PRAGMA table_info(${table})`).all();
-        if (!columns.some((info) => info.name === column))
-          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
-      }
-      db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
+      db.transaction(() => {
+        for (const [table, column] of MIGRATED_COLUMNS) {
+          const columns = db.query(`PRAGMA table_info(${table})`).all();
+          if (!columns.some((info) => info.name === column))
+            db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+        }
+        db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
+      }).immediate();
     } catch (error2) {
       db.close();
       throw error2;
@@ -25881,8 +25883,9 @@ class WorkStore {
   prune(now) {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
     this.tx(() => {
-      this.db.query("DELETE FROM results WHERE logical_request_id IN (SELECT logical_request_id FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1)").run(cutoff);
-      this.db.query("DELETE FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1").run(cutoff);
+      this.db.query(`DELETE FROM results WHERE logical_request_id IN (SELECT logical_request_id FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1)
+             AND result_id NOT IN (SELECT result_id FROM applications WHERE state IN ('prepared', 'failed'))`).run(cutoff);
+      this.db.query("DELETE FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1 AND logical_request_id NOT IN (SELECT logical_request_id FROM results)").run(cutoff);
     });
   }
 }
@@ -26210,7 +26213,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
           const tree = book.initialized ? book.snapshot() : null;
           if (book.initialized && tree === null && policy.mode === "enforce")
             return stale();
-          const stored = guarded((db2) => db2.accept({
+          const stored = openStore() === null ? undefined : guarded((db2) => db2.accept({
             logical_request_id: requestId,
             fingerprint,
             role: context.role,
@@ -26224,7 +26227,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
             pre_head: head,
             pre_tree: tree,
             binding_revision: bindingRevision
-          }, owner.id, now()), undefined);
+          }, owner.id, now()), null);
           if (stored === null)
             return stale();
           acceptedHead = head;
@@ -27296,6 +27299,13 @@ function hostEnvelope(stdout) {
     return {};
   }
 }
+function authFailure(result) {
+  const envelope = hostEnvelope(result.stdout);
+  const reported = result.stdout.trim().startsWith("{") ? `${stringField(envelope.subtype) ?? ""}
+${stringField(envelope.result) ?? ""}` : result.stdout;
+  return AUTH_FAILURE.test(`${result.stderr}
+${reported}`);
+}
 function stringField(value) {
   return validateString(value) ? value : null;
 }
@@ -27523,8 +27533,7 @@ function judgeError(result, outcome, scrub) {
   const envelope = hostEnvelope(result.stdout);
   const subtype = clipped(stringField(envelope.subtype), scrub);
   const reason = clipped(stringField(envelope.result), scrub) ?? clipped(stderrTail(result.stderr), scrub);
-  const error_class = result.timedOut ? "timeout" : AUTH_FAILURE.test(`${result.stderr}
-${result.stdout}`) ? "auth" : serviceUnavailable(result, outcome) ? "service" : reason !== null || subtype !== null ? "reported" : "unknown";
+  const error_class = result.timedOut ? "timeout" : authFailure(result) ? "auth" : serviceUnavailable(result, outcome) ? "service" : reason !== null || subtype !== null ? "reported" : "unknown";
   return { error_class, error_reason: reason, error_subtype: subtype };
 }
 function commandRuntime(config, options = {}) {
@@ -27585,8 +27594,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const failure = result.timedOut ? "timeout" : outcome === "error" && AUTH_FAILURE.test(`${result.stderr}
-${result.stdout}`) ? "auth" : null;
+      const failure = result.timedOut ? "timeout" : outcome === "error" && authFailure(result) ? "auth" : null;
       context.onProcessResult?.(failure);
       attempt += 1;
       const error2 = judgeError(result, outcome, (text2) => gateText(config.runtimeDir, join20(config.runtimeDir, BREAKER_FILE), text2));
@@ -27969,14 +27977,19 @@ function save(config, before, held) {
   return registry;
 }
 function identityFields(identity3) {
-  return identity3 === null ? {} : { identity: identity3.id, root_commit: identity3.rootCommit };
+  return { identity: identity3.id, root_commit: identity3.rootCommit };
 }
-function registerRoot(config, root, at = nowMs(), identity3 = null) {
+function registerRoot(config, root, at = nowMs(), identity3) {
   const current = readRegistry2(config);
   const cleaned = clean(current);
   const resolved = resolve9(root);
   const reason = ineligible(resolved);
-  const refusal = reason === null ? admit(cleaned, { root: resolved, mem_project: basename8(resolved), last_seen: at, ...identityFields(identity3) }) : ineligibleWarning(resolved, reason);
+  const entry = { root: resolved, mem_project: basename8(resolved), last_seen: at };
+  if (identity3 === null)
+    Object.assign(entry, { identity: undefined, root_commit: undefined });
+  else if (identity3 !== undefined)
+    Object.assign(entry, identityFields(identity3));
+  const refusal = reason === null ? admit(cleaned, entry) : ineligibleWarning(resolved, reason);
   const { held, warnings } = cleaned;
   if (refusal !== null && !warnings.includes(refusal))
     warnings.push(refusal);
@@ -28004,7 +28017,7 @@ function registerSession(config, root, at = nowMs(), identify = repoIdentity) {
   const own = current[projectFolderName(resolved)];
   if (own?.root === resolved)
     return {
-      ...registerRoot(config, resolved, at, own.identity === undefined ? identify(resolved) : null),
+      ...registerRoot(config, resolved, at, identify(resolved)),
       ledgerRoot: resolved
     };
   const identity3 = identify(resolved);
@@ -31754,11 +31767,18 @@ ${page}`);
     return report("");
   if (serializedChars(block) <= budget)
     return report(block);
+  const note2 = [omission, "(omitted)"].find((line) => line !== "" && serializedChars(`
+${line}
+`) <= budget) ?? "";
   const body = headLines(parts.join(`
 
 `).split(`
-`), budget - serializedChars(omission) - 3);
-  return report(`${[...body, ...omission === "" ? [] : ["", omission]].join(`
+`), budget - serializedChars(note2 === "" ? `
+` : `
+
+${note2}
+`));
+  return report(`${[...body, ...note2 === "" ? [] : ["", note2]].join(`
 `)}
 `);
 }
@@ -35638,25 +35658,33 @@ function tickLog(ctx, line) {
 }
 function tick(ctx, options = {}) {
   const outcome = { status: "ok", reason: null, projects: 0 };
-  const code = span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => {
-    const handle = inner.span;
-    if (handle === undefined)
-      return tickRun(inner, options);
-    const watched = {
-      ...handle,
-      status: (status, reason = null) => {
-        outcome.status = status;
-        outcome.reason = reason;
-        handle.status(status, reason);
-      },
-      attr: (key, value) => {
-        if (key === "projects")
-          outcome.projects = Number(value) || 0;
-        handle.attr(key, value);
-      }
-    };
-    return tickRun({ ...inner, span: watched }, options);
-  });
+  let code = 0;
+  let thrown = null;
+  try {
+    code = span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => {
+      const handle = inner.span;
+      if (handle === undefined)
+        return tickRun(inner, options);
+      const watched = {
+        ...handle,
+        status: (status, reason = null) => {
+          outcome.status = status;
+          outcome.reason = reason;
+          handle.status(status, reason);
+        },
+        attr: (key, value) => {
+          if (key === "projects")
+            outcome.projects = Number(value) || 0;
+          handle.attr(key, value);
+        }
+      };
+      return tickRun({ ...inner, span: watched }, options);
+    });
+  } catch (error2) {
+    outcome.status = "failed";
+    outcome.reason = "error";
+    thrown = { error: error2 };
+  }
   if (options.only === undefined) {
     try {
       const line = recordTick(ctx.config, outcome, alertAfter(ctx.env));
@@ -35669,6 +35697,8 @@ function tick(ctx, options = {}) {
       ctx.io.err(`tick: could not record health: ${error2 instanceof Error ? error2.message : String(error2)}`);
     }
   }
+  if (thrown !== null)
+    throw thrown.error;
   return code;
 }
 function tickRun(ctx, options) {
@@ -38478,7 +38508,9 @@ function replayUnder(input, policyEnv) {
       const made = [];
       let reply = null;
       let missing2 = false;
-      for (let index = 0;index < bindings && reply === null; index += 1) {
+      let declared = null;
+      let advance = true;
+      for (let index = 0;index < bindings && reply === null && declared === null && advance; index += 1) {
         const command = commands[index] ?? [`replay-binding-${index}`];
         const descriptor = bindingDescriptor(command, index, config.judgeBindings);
         if (options?.eligible !== undefined && !options.eligible(index, descriptor))
@@ -38499,12 +38531,20 @@ function replayUnder(input, policyEnv) {
             text: attempt.hint,
             timed_out: attempt.timed_out
           });
+          if (attempt.outcome === "unavailable") {
+            declared = { why: "unavailable", source: "role" };
+            break;
+          }
           if (attempt.outcome === "ok") {
             reply = { replayed: true };
             break;
           }
         }
+        const last2 = recorded.at(-1);
+        advance = chain.attempts.some((attempt) => attempt.judge_index > index) || last2?.outcome === "error" && (last2.timed_out || last2.cause === "quota" || last2.cause === "transient");
       }
+      if (declared !== null)
+        return { reply: null, failure: null, cause: null, attempts: made, declared };
       if (missing2 && reply === null)
         unobserved += 1;
       const last = made.at(-1);
@@ -38559,7 +38599,7 @@ function replayReport(input, inputText) {
   for (const [name, env] of Object.entries(REPLAY_POLICIES))
     policies[name] = replayUnder(input, env);
   const legacy = policies.legacy;
-  const selfCheck = legacy !== undefined && legacy.dispatched === observed.dispatched && legacy.attempts === observed.attempts && legacy.replies === observed.replies;
+  const selfCheck = legacy !== undefined && legacy.dispatched === observed.dispatched && legacy.attempts === observed.attempts && legacy.replies === observed.replies && legacy.unobserved === observed.unobserved;
   const avoided = {};
   for (const [name, counts] of Object.entries(policies)) {
     const knownUsage = {};
