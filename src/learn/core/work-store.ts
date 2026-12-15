@@ -312,11 +312,13 @@ export class WorkStore {
       // An older store lacks the result's ledger state and binding revision, and the request an
       // application serves: the columns are added empty, so no older result is reusable and none can
       // be rolled back.
-      for (const [table, column] of MIGRATED_COLUMNS) {
-        const columns = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-        if (!columns.some((info) => info.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
-      }
-      db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
+      db.transaction(() => {
+        for (const [table, column] of MIGRATED_COLUMNS) {
+          const columns = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
+          if (!columns.some((info) => info.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+        }
+        db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?1)").run(String(STORE_VERSION));
+      }).immediate();
     } catch (error) {
       db.close();
       throw error;
@@ -843,16 +845,21 @@ export class WorkStore {
     };
   }
 
-  /** Drop fulfilled requests and their results older than the retention window. Open work is never pruned. */
+  /** Drop fulfilled requests and their results older than the retention window. Open work, and a result an unsettled application refers to, is never pruned. */
   prune(now: number): void {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
     this.tx(() => {
       this.db
         .query(
-          "DELETE FROM results WHERE logical_request_id IN (SELECT logical_request_id FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1)",
+          `DELETE FROM results WHERE logical_request_id IN (SELECT logical_request_id FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1)
+             AND result_id NOT IN (SELECT result_id FROM applications WHERE state IN ('prepared', 'failed'))`,
         )
         .run(cutoff);
-      this.db.query("DELETE FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1").run(cutoff);
+      this.db
+        .query(
+          "DELETE FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1 AND logical_request_id NOT IN (SELECT logical_request_id FROM results)",
+        )
+        .run(cutoff);
     });
   }
 }

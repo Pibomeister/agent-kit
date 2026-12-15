@@ -656,7 +656,9 @@ function replayUnder(input: ReplayInput, policyEnv: Readonly<Record<string, stri
       const made: AttemptRecord[] = [];
       let reply: SentJudge["reply"] = null;
       let missing = false;
-      for (let index = 0; index < bindings && reply === null; index += 1) {
+      let declared: SentJudge["declared"] = null;
+      let advance = true;
+      for (let index = 0; index < bindings && reply === null && declared === null && advance; index += 1) {
         const command = commands[index] ?? [`replay-binding-${index}`];
         const descriptor = bindingDescriptor(command, index, config.judgeBindings);
         if (options?.eligible !== undefined && !options.eligible(index, descriptor)) continue;
@@ -677,12 +679,21 @@ function replayUnder(input: ReplayInput, policyEnv: Readonly<Record<string, stri
             text: attempt.hint,
             timed_out: attempt.timed_out,
           });
+          if (attempt.outcome === "unavailable") {
+            declared = { why: "unavailable", source: "role" };
+            break;
+          }
           if (attempt.outcome === "ok") {
             reply = { replayed: true };
             break;
           }
         }
+        const last = recorded.at(-1);
+        advance =
+          chain.attempts.some((attempt) => attempt.judge_index > index) ||
+          (last?.outcome === "error" && (last.timed_out || last.cause === "quota" || last.cause === "transient"));
       }
+      if (declared !== null) return { reply: null, failure: null, cause: null, attempts: made, declared };
       if (missing && reply === null) unobserved += 1;
       const last = made.at(-1);
       return {
@@ -762,7 +773,8 @@ export function replayReport(input: ReplayInput, inputText: string): ReplayRepor
     legacy !== undefined &&
     legacy.dispatched === observed.dispatched &&
     legacy.attempts === observed.attempts &&
-    legacy.replies === observed.replies;
+    legacy.replies === observed.replies &&
+    legacy.unobserved === observed.unobserved;
   const avoided: ReplayReport["avoided"] = {};
   for (const [name, counts] of Object.entries(policies)) {
     const knownUsage: Record<string, number> = {};

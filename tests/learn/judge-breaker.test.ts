@@ -60,6 +60,15 @@ describe("judge failure reasons", () => {
     ]);
   });
 
+  test("a token count of 401 in the envelope is not an auth failure; the host's words decide the class", () => {
+    const f = fixture(`echo '{"is_error":true,"result":"model overloaded","usage":{"input_tokens":401}}'; exit 1`);
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    expect(firstRow(f.rows()).error_class).toBe("service");
+    const auth = fixture(`echo '{"is_error":true,"result":"401 Unauthorized"}'; exit 1`);
+    expect(auth.judge()("prompt", CONTEXT)).toBeNull();
+    expect(firstRow(auth.rows()).error_class).toBe("auth");
+  });
+
   test("a failure with no diagnostics is class unknown", () => {
     const f = fixture("exit 1");
     expect(f.judge()("prompt", CONTEXT)).toBeNull();

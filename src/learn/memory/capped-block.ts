@@ -201,6 +201,10 @@ export function fitBlockReport(
   if (block.trim() === "") return report("");
   if (serializedChars(block) <= budget) return report(block);
   // Only a budget smaller than the omission reserve reaches here: whole lines from the top, then the omission line.
-  const body = headLines(parts.join("\n\n").split("\n"), budget - serializedChars(omission) - 3);
-  return report(`${[...body, ...(omission === "" ? [] : ["", omission])].join("\n")}\n`);
+  const note = [omission, "(omitted)"].find((line) => line !== "" && serializedChars(`\n${line}\n`) <= budget) ?? "";
+  const body = headLines(
+    parts.join("\n\n").split("\n"),
+    budget - serializedChars(note === "" ? "\n" : `\n\n${note}\n`),
+  );
+  return report(`${[...body, ...(note === "" ? [] : ["", note])].join("\n")}\n`);
 }

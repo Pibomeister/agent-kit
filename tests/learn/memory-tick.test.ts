@@ -3,11 +3,11 @@
  * exits without opening claude-mem, forcing without a job runs every job, and
  * a scheduled tick that discovers a project and never writes inside it.
  */
-import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
-import { acquireLock, type Ledger } from "../../src/learn/core/ledger.ts";
+import * as ledgerModule from "../../src/learn/core/ledger.ts";
 import { commandJudge } from "../../src/learn/core/judge.ts";
 import { tickLogPath } from "../../src/learn/core/paths.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
@@ -21,6 +21,7 @@ import {
   saveState,
   type MemoryState,
 } from "../../src/learn/memory/ledger.ts";
+import { readHealth } from "../../src/learn/memory/health.ts";
 import { readRegistry, registerRoot } from "../../src/learn/memory/registry.ts";
 import { decide, type DecideInput, runProject, tick } from "../../src/learn/memory/tick.ts";
 import {
@@ -175,7 +176,7 @@ function fixtureProject(ageDays = 1) {
 }
 
 /** Seed one exact accepted reflect range alongside its scheduler state. */
-function seedReflected(ledger: Ledger, reflected: number, state: MemoryState = {}): void {
+function seedReflected(ledger: ledgerModule.Ledger, reflected: number, state: MemoryState = {}): void {
   saveState(ledger, { ...state, last_obs_id_reflected: reflected });
   appendRun(ledger, { job: "reflect", status: "ok", min_obs_id: reflected, max_obs_id: reflected });
 }
@@ -583,7 +584,7 @@ describe("tick", () => {
   test("a held lock exits 0 without opening claude-mem", () => {
     const ctx = testContext();
     mkdirSync(ctx.config.runtimeDir, { recursive: true });
-    const release = acquireLock(join(ctx.config.runtimeDir, ".tick.lock"))!;
+    const release = ledgerModule.acquireLock(join(ctx.config.runtimeDir, ".tick.lock"))!;
     try {
       expect(tick(ctx)).toBe(0);
     } finally {
@@ -660,6 +661,24 @@ describe("tick", () => {
     const dry = { ...ctx, config: { ...ctx.config, dryRun: true } };
     expect(tick(dry, { force: true })).toBe(0);
     expect(existsSync(memoryDir(ctx.config, root))).toBe(false);
+  });
+});
+
+describe("tick health", () => {
+  test("a tick that throws is recorded as a failed tick before the error propagates", () => {
+    const ctx = testContext({ env: { AK_LEARN_MEM_DB: join(scratch(), "missing.db") } });
+    // A filesystem without hard links refuses the lock's link with EPERM, which the lock rethrows.
+    const spy = spyOn(ledgerModule, "acquireLock").mockImplementation(() => {
+      throw new Error("injected: EPERM, link");
+    });
+    try {
+      expect(() => tick(ctx)).toThrow("injected");
+      expect(() => tick(ctx)).toThrow("injected");
+    } finally {
+      spy.mockRestore();
+    }
+    // Oracle: health.json counts consecutive failed scheduled ticks (memory/health.ts recordTick).
+    expect(readHealth(ctx.config)).toMatchObject({ last_status: "failed", consecutive_failures: 2 });
   });
 });
 

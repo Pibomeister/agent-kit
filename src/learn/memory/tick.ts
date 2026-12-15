@@ -436,23 +436,31 @@ function tickLog(ctx: LearnContext, line: string): void {
  */
 export function tick(ctx: LearnContext, options: { only?: string; job?: Job | "all"; force?: boolean } = {}): number {
   const outcome: TickOutcome = { status: "ok", reason: null, projects: 0 };
-  const code = span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => {
-    const handle = inner.span;
-    if (handle === undefined) return tickRun(inner, options);
-    const watched: SpanHandle = {
-      ...handle,
-      status: (status, reason = null) => {
-        outcome.status = status;
-        outcome.reason = reason;
-        handle.status(status, reason);
-      },
-      attr: (key, value) => {
-        if (key === "projects") outcome.projects = Number(value) || 0;
-        handle.attr(key, value);
-      },
-    };
-    return tickRun({ ...inner, span: watched }, options);
-  });
+  let code = 0;
+  let thrown: { error: unknown } | null = null;
+  try {
+    code = span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => {
+      const handle = inner.span;
+      if (handle === undefined) return tickRun(inner, options);
+      const watched: SpanHandle = {
+        ...handle,
+        status: (status, reason = null) => {
+          outcome.status = status;
+          outcome.reason = reason;
+          handle.status(status, reason);
+        },
+        attr: (key, value) => {
+          if (key === "projects") outcome.projects = Number(value) || 0;
+          handle.attr(key, value);
+        },
+      };
+      return tickRun({ ...inner, span: watched }, options);
+    });
+  } catch (error) {
+    outcome.status = "failed";
+    outcome.reason = "error";
+    thrown = { error };
+  }
   // A scoped `memory run --repo` is not the scheduled pass; only the scheduled pass feeds the health file.
   if (options.only === undefined) {
     try {
@@ -465,6 +473,7 @@ export function tick(ctx: LearnContext, options: { only?: string; job?: Job | "a
       ctx.io.err(`tick: could not record health: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  if (thrown !== null) throw thrown.error;
   return code;
 }
 

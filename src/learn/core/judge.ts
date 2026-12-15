@@ -315,6 +315,15 @@ function hostEnvelope(stdout: string): HostEnvelope {
   }
 }
 
+/** An auth failure named in stderr or in the host's own words, never in a JSON reply's other fields. */
+function authFailure(result: ReturnType<typeof run>): boolean {
+  const envelope = hostEnvelope(result.stdout);
+  const reported = result.stdout.trim().startsWith("{")
+    ? `${stringField(envelope.subtype) ?? ""}\n${stringField(envelope.result) ?? ""}`
+    : result.stdout;
+  return AUTH_FAILURE.test(`${result.stderr}\n${reported}`);
+}
+
 function stringField(value: JsonValue | undefined): string | null {
   return validateString(value) ? value : null;
 }
@@ -616,7 +625,7 @@ function judgeError(
   const reason = clipped(stringField(envelope.result), scrub) ?? clipped(stderrTail(result.stderr), scrub);
   const error_class: JudgeErrorClass = result.timedOut
     ? "timeout"
-    : AUTH_FAILURE.test(`${result.stderr}\n${result.stdout}`)
+    : authFailure(result)
       ? "auth"
       : serviceUnavailable(result, outcome)
         ? "service"
@@ -734,11 +743,7 @@ function sendJudge(
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const failure = result.timedOut
-        ? "timeout"
-        : outcome === "error" && AUTH_FAILURE.test(`${result.stderr}\n${result.stdout}`)
-          ? "auth"
-          : null;
+      const failure = result.timedOut ? "timeout" : outcome === "error" && authFailure(result) ? "auth" : null;
       context.onProcessResult?.(failure);
       attempt += 1;
       const error = judgeError(result, outcome, (text) =>

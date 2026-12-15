@@ -130,6 +130,19 @@ describe("registerSession", () => {
     expect(readText(tickLogPath(ctx.config))).not.toContain("registry warning");
   });
 
+  test("a folder whose repository was replaced is re-identified, so a clone of the old one is not mapped to it", () => {
+    const base = projectScratch();
+    const spot = join(base, "work", "shop");
+    const ctx = testContext({ cwd: checkout(spot, "git@github.com:acme/shop.git") });
+    registerSession(ctx.config, spot);
+    rmSync(spot, { recursive: true, force: true });
+    const replaced = checkout(spot, "git@github.com:other/shop.git");
+    expect(registerSession(ctx.config, replaced).ledgerRoot).toBe(replaced);
+    expect(readRegistry(ctx.config)[projectFolderName(replaced)]?.identity).toBe("github.com/other/shop");
+    const acme = checkout(join(base, "mate", "shop-acme"), "git@github.com:acme/shop.git");
+    expect(registerSession(ctx.config, acme).ledgerRoot).toBe(acme);
+  });
+
   test("two unrelated repositories with the same folder name stay separate", () => {
     const base = projectScratch();
     const first = checkout(join(base, "p", "shop"), "git@github.com:acme/shop.git");

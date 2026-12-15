@@ -264,6 +264,32 @@ describe("replay", () => {
     expect(report.policies.enforce).toMatchObject({ dispatched: 2, attempts: 3, replies: 2, successes_forgone: 0 });
   });
 
+  test("a failure the real judge does not fall back from, and a declared unavailable, are not unobserved", () => {
+    const { input: fallback } = input("fallback.json");
+    const base = fallback.attempts[0];
+    if (base === undefined) throw new Error("fixture has attempts");
+    // judge.ts falls back only after a service-availability failure; a schema failure and a role's
+    // declared unavailable end the call on the binding that produced them.
+    const lone = (chain: string, minutes: number, outcome: "unparseable" | "unavailable") => ({
+      ...base,
+      chain,
+      at: iso(Date.parse(base.at) + minutes * MIN),
+      prompt_sha256: chain.repeat(32).slice(0, 64),
+      judge_index: 0,
+      outcome,
+      cause: outcome === "unavailable" ? null : ("invalid-output" as const),
+      hint: "",
+    });
+    const extended = {
+      ...fallback,
+      attempts: [...fallback.attempts, lone("e1", 600, "unparseable"), lone("f1", 700, "unavailable")],
+    };
+    const report = replayReport(extended, JSON.stringify(extended));
+    expect(report.self_check).toBe(true);
+    expect(report.policies.legacy).toMatchObject({ unobserved: 0 });
+    expect(report.policies.enforce).toMatchObject({ unobserved: 0 });
+  });
+
   test("control: a success inside an auth hold is counted as forgone, never as saved", () => {
     const { input: holds } = input("holds.json");
     const moved = holds.attempts.map((attempt) =>

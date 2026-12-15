@@ -276,7 +276,11 @@ describe("session-start under the holdout", () => {
 
   test("AK_LEARN_HOLDOUT_PERCENT=0 shows every session the memory", async () => {
     const { ctx, ledger } = seeded({ AK_LEARN_HOLDOUT_PERCENT: "0" });
-    for (let index = 0; index < 20; index += 1) await start(ctx, { session_id: `s-${index}` });
-    expect(outcomes(ledger).every((row) => row.arm === "treated" && row.sid_basis === "disabled")).toBe(true);
+    const printed: string[] = [];
+    for (let index = 0; index < 20; index += 1) printed.push(await start(ctx, { session_id: `s-${index}` }));
+    expect(printed.every((block) => block.includes("the refund api moved to v2"))).toBe(true);
+    const rows = outcomes(ledger);
+    expect(rows).toHaveLength(20);
+    expect(rows.every((row) => row.arm === "treated" && row.sid_basis === "disabled")).toBe(true);
   });
 });

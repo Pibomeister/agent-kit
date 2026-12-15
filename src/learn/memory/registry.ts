@@ -203,7 +203,7 @@ function admit({ held, warnings }: Held, entry: RegistryEntry): string | null {
       `registry warning: ${root} no longer exists; claude-mem project '${entry.mem_project}' now belongs to ${entry.root}`,
     );
   }
-  // A refresh keeps the identity an earlier foreground session recorded.
+  // A refresh without identity fields keeps the identity an earlier foreground session recorded.
   held.set(folder, { ...held.get(folder), ...entry });
   return null;
 }
@@ -219,16 +219,19 @@ export interface Registration extends RegistryHygiene {
   refusal: string | null;
 }
 
-function identityFields(identity: RepoIdentity | null): Pick<RegistryEntry, "identity" | "root_commit"> {
-  return identity === null ? {} : { identity: identity.id, root_commit: identity.rootCommit };
+function identityFields(identity: RepoIdentity): Pick<RegistryEntry, "identity" | "root_commit"> {
+  return { identity: identity.id, root_commit: identity.rootCommit };
 }
 
-/** Record a main repo root; its claude-mem project is the folder basename. */
+/**
+ * Record a main repo root; its claude-mem project is the folder basename. An `identity` of
+ * undefined keeps the one recorded; null records that the root has none.
+ */
 export function registerRoot(
   config: LearnConfig,
   root: string,
   at = nowMs(),
-  identity: RepoIdentity | null = null,
+  identity?: RepoIdentity | null,
 ): Registration {
   const current = readRegistry(config);
   const cleaned = clean(current);
@@ -236,7 +239,16 @@ export function registerRoot(
   const reason = ineligible(resolved);
   const refusal =
     reason === null
-      ? admit(cleaned, { root: resolved, mem_project: basename(resolved), last_seen: at, ...identityFields(identity) })
+      ? admit(cleaned, {
+          root: resolved,
+          mem_project: basename(resolved),
+          last_seen: at,
+          ...(identity === undefined
+            ? {}
+            : identity === null
+              ? { identity: undefined, root_commit: undefined }
+              : identityFields(identity)),
+        })
       : ineligibleWarning(resolved, reason);
   const { held, warnings } = cleaned;
   if (refusal !== null && !warnings.includes(refusal)) warnings.push(refusal);
@@ -290,7 +302,7 @@ export function registerSession(
   const own = current[projectFolderName(resolved)];
   if (own?.root === resolved)
     return {
-      ...registerRoot(config, resolved, at, own.identity === undefined ? identify(resolved) : null),
+      ...registerRoot(config, resolved, at, identify(resolved)),
       ledgerRoot: resolved,
     };
   const identity = identify(resolved);

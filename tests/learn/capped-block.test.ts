@@ -159,6 +159,14 @@ describe("fitBlock", () => {
     expect(fit.cut).toEqual([]);
   });
 
+  test("a budget smaller than the omission line still holds, omission note included", () => {
+    // Oracle: the budget is the host's stated character limit (module header); nothing may exceed it.
+    for (const budget of [12, 40, 100, 200]) {
+      const fit = fitBlockReport(synthetic(5), budget, trim);
+      expect({ budget, chars: serializedChars(fit.block) <= budget }).toEqual({ budget, chars: true });
+    }
+  });
+
   test("guardrails that do not fit are counted as dropped required controls", () => {
     const pieces = synthetic(80);
     const fit = fitBlockReport(pieces, 2_000, trim);

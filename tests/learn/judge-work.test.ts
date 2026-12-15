@@ -659,6 +659,55 @@ describe("coalescing and fencing", () => {
     expect(store.fenceCurrent("fp", 2)).toBe(true);
   });
 
+  test("retention never prunes a result an unsettled application of another request still applies", () => {
+    const cfg = config();
+    const store = WorkStore.open(cfg.runtimeDir);
+    const DAY = 86_400_000;
+    const enqueue = (lineage: string, at: number) =>
+      store.enqueue({ fingerprint: "fp", role: "reflector", project: "shop", ledgerScope: "a", lineage }, at).request
+        .logical_request_id;
+    const source = enqueue("l", T0);
+    const result = store.accept(
+      {
+        logical_request_id: source,
+        fingerprint: "fp",
+        role: "reflector",
+        ledger_scope: "a",
+        gate_version: "g",
+        independence: "shared",
+        decision: "change",
+        reply: "{}",
+        fence: null,
+        call_ids: "[]",
+        pre_head: null,
+        pre_tree: null,
+        binding_revision: null,
+      },
+      live.id,
+      T0,
+    );
+    if (result === null) throw new Error("accept refused");
+    store.fulfill(source, result.result_id, T0);
+    const reusing = enqueue("l2", T0 + 31 * DAY);
+    const application = {
+      result_id: result.result_id,
+      ledger_scope: "a",
+      pre_head: null,
+      sha: null,
+      stage: null,
+      reason: null,
+      request_id: reusing,
+    };
+    store.recordApplication({ ...application, apply_id: "reuse", state: "prepared" }, T0 + 31 * DAY);
+    store.prune(T0 + 32 * DAY);
+    // Reconcile must still find the interrupted application of the reusing request.
+    expect(store.unapplied("a").map((row) => row.apply_id)).toEqual(["reuse"]);
+    store.recordApplication({ ...application, apply_id: "reuse", state: "rolled_back" }, T0 + 32 * DAY);
+    store.prune(T0 + 32 * DAY);
+    expect(store.result(result.result_id)).toBeNull();
+    store.close();
+  });
+
   test("the store never serves a result accepted at an independent seat", () => {
     const AT = { head: "head", tree: "tree", bindings: "bindings" };
     const cfg = config();

@@ -82,7 +82,7 @@ A cached result is served only when every one of these holds:
 
 **Freshness is by identity, not by age.** Anything that changes the evidence changes the prompt and
 so the fingerprint: new observations, a moved watermark, edited memory. Every `ak learn memory
-rollback` and `ak learn review revert` bumps the generation. A bump revokes the cached results and
+rollback` and `ak learn review rollback` bumps the generation. A bump revokes the cached results and
 retires accepted results that were never applied.
 
 **Allowlist recommendation.** Keep it empty for the canary. Reuse saves a call only when an identical
