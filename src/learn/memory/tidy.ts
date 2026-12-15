@@ -284,10 +284,6 @@ function appendHistory(home: string, row: TidyHistoryRow): void {
   writeFileSync(path, `${existsSync(path) ? readFileSync(path, "utf8") : ""}${JSON.stringify(row)}\n`);
 }
 
-function readIndex(home: string, file: IndexFile): string {
-  return readText(join(home, file), "");
-}
-
 function snapshotHome(home: string): SnapshotLine[] {
   return INDEX_FILES.flatMap((file) => {
     const path = join(home, file);
