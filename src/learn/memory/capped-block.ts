@@ -148,7 +148,8 @@ export function fitBlockReport(
 
   const rows = pieces.lessons.map(lessonLine);
   const lessonKept = rows.length === 0 ? [] : headLines([LESSONS_HEADER, ...rows], room);
-  if (rows.length > 0 && lessonKept.length - 1 < rows.length) omitted.push(`${rows.length - Math.max(0, lessonKept.length - 1)} lessons`);
+  if (rows.length > 0 && lessonKept.length - 1 < rows.length)
+    omitted.push(`${rows.length - Math.max(0, lessonKept.length - 1)} lessons`);
   const lessons = spend(lessonKept.length > 1 ? lessonKept.join("\n") : "");
   const delivered = pieces.lessons.slice(0, Math.max(0, lessonKept.length - 1));
   const report = (block: string): FitReport => ({
