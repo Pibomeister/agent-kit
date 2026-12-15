@@ -15,7 +15,7 @@ every stage.
 |---|---|---|---|
 | A — corrected delivery baseline (B1) | new runtime; `AK_LEARN_JUDGE_POLICY` unset (legacy); `AK_LEARN_HOLDOUT_PERCENT=0` | 7 local days | Collect B1 with the work telemetry on; prove the build is no worse than #329 |
 | B — shadow | `AK_LEARN_JUDGE_POLICY=shadow` | 7 local days | Record what enforce would have done; replay the exported history |
-| C — enforce | `AK_LEARN_JUDGE_POLICY=enforce`, `AK_LEARN_JUDGE_COALESCE=1`, `AK_LEARN_JUDGE_REUSE` empty | 7 local days, then standing | Fewer attempts per fulfilled request, with no loss of fulfilment |
+| C — enforce | `AK_LEARN_JUDGE_POLICY=enforce`, `AK_LEARN_JUDGE_COALESCE` unset (set to `1` only after the item-38 re-review below), `AK_LEARN_JUDGE_REUSE` empty | 7 local days, then standing | Fewer attempts per fulfilled request, with no loss of fulfilment |
 | D — holdout (optional, needs a runner) | `AK_LEARN_HOLDOUT_PERCENT=20`, runner sets `AK_LEARN_TASK_ID` and writes `task-outcomes.jsonl` | until the owner's sample size | Efficacy (`07-outcome-experiment.md`) |
 
 Stage C's coalescing stays out of scope, and stage C runs with `AK_LEARN_JUDGE_COALESCE` unset, until an
