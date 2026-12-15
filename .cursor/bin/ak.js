@@ -31688,7 +31688,7 @@ function fitBlockReport(pieces, budget, trim) {
 `) : "");
   const rows2 = pieces.lessons.map(lessonLine);
   const lessonKept = rows2.length === 0 ? [] : headLines([LESSONS_HEADER, ...rows2], room);
-  if (lessonKept.length - 1 < rows2.length)
+  if (rows2.length > 0 && lessonKept.length - 1 < rows2.length)
     omitted.push(`${rows2.length - Math.max(0, lessonKept.length - 1)} lessons`);
   const lessons = spend(lessonKept.length > 1 ? lessonKept.join(`
 `) : "");

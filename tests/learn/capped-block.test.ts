@@ -56,6 +56,23 @@ function synthetic(guardrailCount = 80): BlockPieces {
 const ids = (block: string, pattern: RegExp): string[] => [...block.matchAll(pattern)].map((match) => match[1] ?? "");
 
 describe("fitBlock", () => {
+  test("a block that fits whole, with no confirmed lessons, names nothing as omitted", () => {
+    // Oracle: the omission line exists to name what was dropped (module header). A repo with no
+    // confirmed lessons dropped none, and a block under budget dropped nothing at all, so the
+    // wrong behavior this rejects is "(omitted to fit ...: 0 lessons)" on every lesson-less start.
+    const pieces: BlockPieces = {
+      guardrails: "",
+      lessons: [],
+      memory: "## Current state\n- seen [obs:1]",
+      status: "memory: reflected 1m ago · 0 lessons (0 confirmed)",
+      roster: "## Skill roster\n\nSkills:\n- one: does one thing",
+    };
+    const report = fitBlockReport(pieces, CODEX_PAYLOAD_CHARS, trim);
+    expect(report.omitted).toEqual([]);
+    expect(report.block).not.toContain("(omitted to fit");
+    expect(report.block).toContain("[obs:1]");
+  });
+
   test("a large synthetic block fits the budget, lesson ids first, with one omission line", () => {
     const block = fitBlock(synthetic(), CODEX_PAYLOAD_CHARS, trim);
     expect(serializedChars(block)).toBeLessThanOrEqual(CODEX_PAYLOAD_CHARS);
