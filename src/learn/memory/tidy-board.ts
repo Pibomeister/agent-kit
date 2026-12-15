@@ -23,20 +23,20 @@ import {
   type TidyOp,
 } from "./tidy-ops.ts";
 
-export const DEFAULT_BOARD_CHANNEL = "orcabots/memory";
-export const BOARD_POST_TIMEOUT_MS = 20_000;
-export const BOARD_TEXT_MAX = 9_000;
+const DEFAULT_BOARD_CHANNEL = "orcabots/memory";
+const BOARD_POST_TIMEOUT_MS = 20_000;
+const BOARD_TEXT_MAX = 9_000;
 const CHANNEL_NAME = /^[a-z0-9][a-z0-9/_-]{0,62}$/;
 const BOT_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
-export interface TidyBoardTarget {
+interface TidyBoardTarget {
   cli: string[];
   url: string;
   channel: string;
   profile: string | null;
 }
 
-export interface TidyBoardReport {
+interface TidyBoardReport {
   bot: string;
   home: string;
   id: string;
@@ -49,7 +49,7 @@ export interface TidyBoardReport {
   undo: string | null;
 }
 
-export interface TidyBoardPostResult {
+interface TidyBoardPostResult {
   posted: boolean;
   detail: string;
 }
@@ -80,7 +80,7 @@ export function botNameOf(home: string): string {
   return BOT_NAME.test(clipped) ? clipped : "bot";
 }
 
-export function tidyBoardChannel(raw: string | null | undefined): string | null {
+function tidyBoardChannel(raw: string | null | undefined): string | null {
   if (raw === undefined || raw === null) return null;
   const text = raw.trim();
   return CHANNEL_NAME.test(text) ? text : null;

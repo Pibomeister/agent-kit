@@ -12,14 +12,14 @@ import { scrubSecrets } from "../core/secrets.ts";
 export const INDEX_FILES = ["MEMORY.md", "GOALS.md"] as const;
 export type IndexFile = (typeof INDEX_FILES)[number];
 
-export const RETIRE_REASONS = ["stale", "done", "wrong", "not-a-lesson"] as const;
-export type RetireReason = (typeof RETIRE_REASONS)[number];
+const RETIRE_REASONS = ["stale", "done", "wrong", "not-a-lesson"] as const;
+type RetireReason = (typeof RETIRE_REASONS)[number];
 
 /** Share of snapshot lines merge and retire may remove in one run. Demote is uncapped. */
-export const TIDY_OPS_MAX_LOSS = 0.25;
-export const TIDY_TOPIC_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const TIDY_OPS_MAX_LOSS = 0.25;
+const TIDY_TOPIC_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const TIDY_ARCHIVE = "archive";
-export const TIDY_KEEP_SKIP = "names a line that reads as the owner's decision, which stays";
+const TIDY_KEEP_SKIP = "names a line that reads as the owner's decision, which stays";
 
 const FACT_LINE = /^(\s*[-*]\s+)(.*)$/;
 const NOT_A_FACT = /^(?:#{1,6}(?:\s|$)|\||<!--|[\s*_=:-]+$)/;
@@ -74,18 +74,18 @@ export interface TidyLossUse {
   cap: number;
 }
 
-export interface SplitFile {
+interface SplitFile {
   lines: string[];
   eol: string;
   trailing: boolean;
 }
 
-export interface DropResult {
+interface DropResult {
   text: string;
   missing: string[];
 }
 
-export interface ParsedOps {
+interface ParsedOps {
   ops: TidyOp[];
   skipped: string[];
 }
@@ -168,7 +168,7 @@ export function isProtectedLine(text: string): boolean {
   return typed === null && STANDING_WORDS.test(text);
 }
 
-export function looksSecret(text: string): boolean {
+function looksSecret(text: string): boolean {
   return scrubSecrets(text).text !== text;
 }
 
@@ -176,7 +176,7 @@ function secretish(line: SnapshotLine): boolean {
   return looksSecret(line.raw) || (line.after !== null && looksSecret(line.after));
 }
 
-export function splitFile(text: string): SplitFile {
+function splitFile(text: string): SplitFile {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   if (text === "") return { lines: [], eol, trailing: false };
   const trailing = text.endsWith("\n") || text.endsWith("\r\n");
@@ -274,7 +274,7 @@ const OP_SCHEMA = {
 const isTidyOp = new Ajv({ strict: false }).compile<TidyOp>(OP_SCHEMA);
 
 /** True when `raw` is one of the three tidy ops. */
-export function parseTidyOp(raw: unknown): raw is TidyOp {
+function parseTidyOp(raw: unknown): raw is TidyOp {
   return isTidyOp(raw);
 }
 
