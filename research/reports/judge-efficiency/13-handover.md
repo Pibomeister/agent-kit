@@ -286,7 +286,8 @@ docs and controls only, with no behaviour change, and has **not** approved canar
   PR #291 itself still claims `0.1.159`, older than `main`'s `0.1.161`, and needs its own bump before
   it can merge. When this branch took `0.1.163`, open PRs #329 and #317 claimed `0.1.161` and #314 and
   #301 claimed `0.1.162` (`gh pr list`, 2026-12-15). #317 has since reached `main` as `0.1.161`
-  (`412df126`), merged here at `f8f140fd`.
+  (`412df126`), merged here at `f8f140fd`. PR #301 has since reached `main` as `0.1.162`
+  (`02537c2a`), so `main` is at `0.1.162` and this branch keeps `0.1.163`.
 - **Merge order with PR #329.** PR #329 (`rsi/activate-1212`, head `459a3863`, not a draft) sets
   `0.1.161`, the version `main` now carries after #317, so it needs its own bump and CHANGELOG entry
   whatever the order. This branch already carries three of #329's six commits through its #330 base

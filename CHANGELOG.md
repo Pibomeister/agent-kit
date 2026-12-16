@@ -31,6 +31,10 @@ Other learning-runtime changes take effect on upgrade, without an opt-in:
   0 turns the fit off.
 - `ak learn doctor` with no verb runs `health`.
 
+## 0.1.162
+
+Final ship refuses when the commits-after list cannot be read. A `git log` that exits non-zero is a refusal. An empty log is also a refusal when `git rev-list --count` fails or prints anything other than `0`.
+
 ## 0.1.160
 
 `ak council run` reads quota-axi before it seats anyone. If it cannot assign three distinct families with spare quota to the three seats, it refuses before launch and names the missing seats.
