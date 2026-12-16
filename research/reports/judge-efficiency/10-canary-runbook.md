@@ -94,7 +94,7 @@ This step was not executed here; it touches the deployed unit.
 
 | Symptom (`ak learn doctor` / `stats work`) | Meaning | Action |
 |---|---|---|
-| `judge work pending since …` | a request has waited longer than `AK_LEARN_PENDING_ALERT_HOURS` | Read `stats work --json` `pending`. A binding hold names the cause and `next_retry_at`. Fix auth or quota at the runner; holds clear on the next healthy call or on a binding configuration change |
+| `judge work pending since …` | a request has waited longer than `AK_LEARN_PENDING_ALERT_HOURS` | `stats work --json` `pending` gives only the open request count, the hold count and the oldest enqueue time. The cause and `next_retry_at` are on the request's latest `held` row in `<runtimeDir>/work-events.jsonl`, which the `hold cause` rows below read. Fix auth or quota at the runner; holds clear on the next healthy call or on a binding configuration change |
 | `N accepted judge result(s) not applied for over an hour` | a commit failed after acceptance | Check the ledger with `git -C <ledger> status` (index lock, disk, permissions). The failed commit's effects were rolled back. The role's next run judges again, or reuses the result at the same HEAD if the role is on the reuse allowlist. A receipt reading `effects could not be rolled back` means git could not restore the snapshot: inspect the working tree before the next commit on that ledger |
 | hold cause `auth` | the wrapper or host reported a login or permission problem, or the command is missing | Re-authenticate the runner's account; a configuration change clears the hold at once |
 | hold cause `quota` | daily cap (exit 75) or a provider limit | Nothing; it probes at the reset time, never past 6 h |
