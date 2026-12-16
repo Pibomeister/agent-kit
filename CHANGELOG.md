@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.161
+## 0.1.162
 
 `ak learn doctor` no longer fails a session on writing style. Verbosity is still scored, but
 only efficiency, code quality and procedure compliance can fail a session (Issue #253).
