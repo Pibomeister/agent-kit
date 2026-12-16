@@ -29,8 +29,8 @@ fallback the held binding defers" holds this.
 
 ## What the runner gets back
 
-- `ak learn stats work [--json]`: logical requests, attempts, decisions, usage and pending work per
-  role, with the declared route of each attempt.
+- `ak learn stats work [--json]`: logical requests, attempts, decisions, usage and pending work,
+  totalled across roles, with attempts counted by declared route. It has no per-role breakdown.
 - `ak learn stats replay-export --out PATH`: a sanitized attempt history. Prompts are hashed,
   projects are digested, and hints are reduced to "daily cap reached" or "retry after N s".
   `ak learn stats replay --file PATH` replays it under each policy.
@@ -71,7 +71,8 @@ on the owner's go-ahead because it spends judge calls.
 2. Run the candidate binding on synthetic or retained prompts only, with its own declaration
    (`binding_id`, `route`, `capability_version`).
 3. Compare per role: gate acceptance, invalid-output rate, rejection causes and declared route.
-   The comparison uses the work report's accounting, never prompt text.
+   The work report totals across roles, so the comparison filters `work-events.jsonl` and
+   `judge-calls.jsonl` by their `role` field. It never uses prompt text.
 4. A binding qualifies for a role only when its acceptance is not lower and its route matches the
    owner's billing policy. A metered route is never selected automatically.
 

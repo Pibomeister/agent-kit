@@ -60,7 +60,8 @@ The mixed-cohort oracle in `work-report.test.ts` fixes what the report computes:
 
 - requests;
 - attempts per eligible and per fulfilled request;
-- decisions split into change, no-op, rejected and unavailable;
+- accepted decisions split into change and no-op, with rejected and unavailable counted as
+  outcome events;
 - usage buckets, where unknown stays unknown;
 - fulfilment latency;
 - pending work.
