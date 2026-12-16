@@ -294,6 +294,8 @@ docs and controls only, with no behaviour change, and has **not** approved canar
   and renamed its CHANGELOG entry `## 0.1.165`; `0.1.164` was then claimed by open PR #326.
   Main has since reached `0.1.166` (`919d5e65`): #319 as `0.1.164`, #314 as `0.1.165` and #326 as
   `0.1.166`. This branch moved to `0.1.167` and renamed its CHANGELOG entry `## 0.1.167`.
+  PR #334 has since reached `main` as `0.1.168` (`1677bfb3`), so this branch moved to `0.1.169`
+  and renamed its CHANGELOG entry `## 0.1.169`.
 - **Merge order with PR #329.** PR #329 (`rsi/activate-1212`, head `459a3863`, not a draft) sets
   `0.1.161`, the version `main` now carries after #317, so it needs its own bump and CHANGELOG entry
   whatever the order. This branch already carries three of #329's six commits through its #330 base

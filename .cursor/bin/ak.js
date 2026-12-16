@@ -49184,13 +49184,14 @@ function exportProtectedRevision(stateDir, workerRoot, revision) {
 import { spawnSync as spawnSync8 } from "child_process";
 import { lstatSync as lstatSync9, readFileSync as readFileSync40, realpathSync as realpathSync16, statSync as statSync22 } from "fs";
 import { dirname as dirname24, isAbsolute as isAbsolute17, join as join57, relative as relative13, sep as sep11 } from "path";
+var LINUX_REQUIRED = "protected evidence unavailable: Linux account isolation is required";
 var inside = (parent, path) => {
   const rel = relative13(parent, path);
   return rel === "" || !isAbsolute17(rel) && rel !== ".." && !rel.startsWith(`..${sep11}`);
 };
 function protectedStateProblem(stateDir, workerRoot) {
   if (process.platform !== "linux")
-    return "protected evidence unavailable: Linux account isolation is required";
+    return LINUX_REQUIRED;
   try {
     const state = realpathSync16(stateDir);
     const worker = realpathSync16(workerRoot);
@@ -49248,6 +49249,12 @@ function protectedActivationProblem(stateDir, workerRoot) {
     return cause instanceof Error ? cause.message : String(cause);
   }
   return;
+}
+function protectedActivation(stateDir, workerRoot, mode) {
+  if (mode === "shadow" && process.platform === "darwin")
+    return { ok: true, observation: { kind: "darwin-unisolated", reason: LINUX_REQUIRED } };
+  const problem = protectedActivationProblem(stateDir, workerRoot);
+  return problem === undefined ? { ok: true } : { ok: false, reason: problem };
 }
 function sandboxProbeFailed(probe) {
   if (probe.error !== undefined)
@@ -58602,6 +58609,8 @@ function isolatedEvidenceStore(evidenceDir) {
     if (raw === undefined || !nonempty2(raw.charter_path))
       return false;
     const binding = parseBehaviorBinding(asJsonObject(raw.behavior) ? raw.behavior : undefined);
+    if (process.platform === "darwin" && binding?.mode === "shadow" && object4(raw.isolation_observation)?.kind === "darwin-unisolated")
+      return false;
     return binding !== undefined && binding.mode !== "off" && binding.required_checks.some((check2) => check2.structured_command !== undefined);
   });
 }
@@ -58901,9 +58910,11 @@ function openRun(a) {
       reason: "lifecycle open cannot start enabled mandatory behavior checks; only the protected runner can freeze them"
     };
   if (protectedChild && monitored) {
-    const unavailable2 = protectedActivationProblem(dirname27(a.dir), a.project);
-    if (unavailable2 !== undefined)
-      return { ok: false, reason: unavailable2 };
+    const activation = protectedActivation(dirname27(a.dir), a.project, boundPolicy.binding.mode);
+    if (!activation.ok)
+      return { ok: false, reason: activation.reason };
+    if (activation.observation !== undefined)
+      run2.isolation_observation = activation.observation;
   }
   run2.behavior = parent === undefined ? boundPolicy.binding : rebindSnapshot(parent, runId);
   atomicJson(runRecordPath(a.dir, runId), run2);
@@ -62195,6 +62206,11 @@ class Runner {
           properties: { by: { type: "string" }, rationale: { type: "string" }, at: { type: "string" } }
         },
         behavior: { type: "object" },
+        isolation_observation: {
+          type: "object",
+          required: ["kind", "reason"],
+          properties: { kind: { const: "darwin-unisolated" }, reason: { type: "string" } }
+        },
         audit_adapter_failure: {
           type: "object",
           required: ["started_at", "real_started_at"],
@@ -62538,6 +62554,7 @@ class Runner {
     }
     const work2 = bindingRevision === null ? undefined : this.tryWorkTicket(charter, bindingRevision, gitFn);
     const looked = bindingRevision === null ? { lookup: "unbound" } : this.projectLookup(charter.project.id, bindingRevision, gitFn, !ticketCharter);
+    const behavior = this.bindBehavior(id, charter, hash, createdAt, work2, looked);
     const run2 = {
       id,
       charter_path: source,
@@ -62560,8 +62577,10 @@ class Runner {
       delegates: {},
       procedure: this.governingProcedure(),
       open_escalation: null,
-      behavior: this.bindBehavior(id, charter, hash, createdAt, work2, looked)
+      behavior: behavior.binding
     };
+    if (behavior.observation !== undefined)
+      run2.isolation_observation = behavior.observation;
     this.save(run2);
     this.persistBehaviorEvidence(run2, work2);
     return run2;
@@ -62696,7 +62715,8 @@ class Runner {
       branch: run2.id,
       base: run2.revision,
       schema_version: RUN_SCHEMA_VERSION,
-      behavior: run2.behavior
+      behavior: run2.behavior,
+      isolation_observation: run2.isolation_observation
     }, ticketBytes);
   }
   tryWorkTicket(charter, revision, gitFn) {
@@ -62818,12 +62838,11 @@ class Runner {
     });
     if (!bound2.ok)
       throw new Error(bound2.reason);
-    if (bound2.binding.required_checks.some((check2) => check2.structured_command !== undefined)) {
-      const unavailable2 = protectedActivationProblem(this.stateDir, this.workerRoot);
-      if (unavailable2 !== undefined)
-        throw new Error(unavailable2);
-    }
-    return bound2.binding;
+    const structured = bound2.binding.required_checks.some((check2) => check2.structured_command !== undefined);
+    const activation = structured ? protectedActivation(this.stateDir, this.workerRoot, bound2.binding.mode) : undefined;
+    if (activation?.ok === false)
+      throw new Error(activation.reason);
+    return { binding: bound2.binding, observation: activation?.ok === true ? activation.observation : undefined };
   }
   status(id) {
     return this.load(id);

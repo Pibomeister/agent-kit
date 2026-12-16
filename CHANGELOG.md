@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.167
+## 0.1.169
 
 Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held
 request carries a typed reason, and an accepted decision counts as done only after its application
@@ -32,6 +32,11 @@ Other learning-runtime changes take effect on upgrade, without an opt-in:
 - `ak learn doctor` with no verb runs `health`.
 - A nightly or weekly run whose accepted result cannot be committed backs off like a failed judge
   call, instead of judging again on every tick.
+
+## 0.1.168
+
+On macOS, lifecycle runs in shadow mode can open without OS isolation.
+They record a `darwin-unisolated` observation. Enforced mode still requires isolation.
 
 ## 0.1.166
 

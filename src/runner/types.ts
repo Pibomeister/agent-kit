@@ -1,5 +1,6 @@
 import type { VetoRecord } from "../council/rule.ts";
 import type { BehaviorBinding } from "../lifecycle/behavior-policy.ts";
+import type { IsolationObservation } from "../lifecycle/protected-command.ts";
 
 export interface Grant {
   charter_hash: string;
@@ -185,6 +186,8 @@ export interface Run {
   resume?: { run_state: string; next_permitted_action: string | null };
   /** Frozen behavior policy; written at start from the KB/runner project binding. */
   behavior?: BehaviorBinding;
+  /** Present when the run started without protected isolation (shadow mode on macOS). */
+  isolation_observation?: IsolationObservation;
   /** Last loop-adapter failure while outage backoff is configured; cleared after a successful tick. */
   audit_adapter_failure?: { started_at: number; real_started_at: number };
   /** Halted refused auditTick while outage backoff is configured; restored before listen. Absent otherwise. */
