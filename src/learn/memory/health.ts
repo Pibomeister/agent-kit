@@ -232,7 +232,7 @@ export function recordTick(
       .toSorted(([a], [b]) => a.localeCompare(b))
       .slice(-DAYS_KEPT),
   );
-  // Retention runs with the tick: closed work past its window is pruned, open work never is.
+  // Retention runs with the tick: fulfilled work past its window is pruned, open work never is.
   if (existsSync(join(config.runtimeDir, WORK_STORE_FILE)))
     try {
       WorkStore.open(config.runtimeDir).prune(at.getTime());

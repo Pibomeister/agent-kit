@@ -411,9 +411,9 @@ and is carried by the next commit, as `reflect.ts` already does with `markAttemp
 | M80 | The nightly apply-failure branch logs instead of calling `nightlyFailed` | the `memory-consolidate` G8 test |
 | M81 | The weekly apply-failure branch records no attempt | the `memory-deep` G8 test |
 
-**Raised by the gate review of the G8 fix, declined and open (owner).**
+**Raised by the gate reviews of the G8 fix, declined and open (owner).**
 
 | # | Finding | Where | Stages A–C impact |
 |---|---|---|---|
 | G11 | Warning. `registerSession` runs `identify(resolved)` on every foreground session start, and for a root registered under its own path it does so unconditionally. `repoIdentity` runs `git rev-list --max-parents=0 HEAD`, which walks the whole history, and on failure runs it again with `--all`, each with a 10 s timeout. Before this branch session start ran no history walk, so in a large repository without a commit-graph every start, resume and compaction waits on it before the context block prints. Narrower options the reviewer named: reuse the recorded identity while the origin URL is unchanged, or take the root commit only when there is no network origin. Either changes the re-identification the owner kept (round-5 finding 5, round-4 finding 4) | `src/learn/memory/registry.ts:296`; `src/learn/core/identity.ts:59-60` | Every stage, because registration runs at every session start. Latency only, bounded by the timeouts; no lesson is lost or crosses repositories |
-
+| G12 | Info. `prune` deletes only `fulfilled` requests past retention and their results. Requests that end `returned` (every unmigrated judge call through `markReturned`) or `superseded` (a new fingerprint in a lineage, every rollback) are closed but never removed, nor are their results or `rolled_back` and `abandoned` applications, so `work.sqlite` grows by a few rows per judge call. The store is opened in every policy. A gate run auto-fixed this in `8b0e9a0c` and `22786c2a`; it was cancelled before it pushed, and the commit after them puts `core/work-store.ts`, `memory/health.ts` and `judge-work` back to `287c5329`, because the change is outside G8 | `src/learn/core/work-store.ts:849`, header line 8; `src/learn/memory/health.ts:236` | Every stage. Disk growth only, slow and unbounded; no wrong result and no extra judge call |
