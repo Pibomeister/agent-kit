@@ -288,12 +288,14 @@ docs and controls only, with no behaviour change, and has **not** approved canar
   #301 claimed `0.1.162` (`gh pr list`, 2026-12-15). #317 has since reached `main` as `0.1.161`
   (`412df126`), merged here at `f8f140fd`. PR #301 has since reached `main` as `0.1.162`
   (`02537c2a`), so `main` is at `0.1.162` and this branch keeps `0.1.163`.
+  PR #329 has since reached `main` as `0.1.163` (`ddd38a08`), so this branch moved to `0.1.165`
+  and renamed its CHANGELOG entry `## 0.1.165`; `0.1.164` is claimed by open PR #326.
 - **Merge order with PR #329.** PR #329 (`rsi/activate-1212`, head `459a3863`, not a draft) sets
   `0.1.161`, the version `main` now carries after #317, so it needs its own bump and CHANGELOG entry
   whatever the order. This branch already carries three of #329's six commits through its #330 base
   (`79e45108`, `4abc6a7f`, `00c49923`), and not `299eddfa`, `ddc2aeb7` or `459a3863`. If this PR
   merges first, those three land inside it and #329 shrinks to its last three. Which merges first
-  is the owner's decision.
+  was the owner's decision. Settled: #329 merged first, reaching `main` as `0.1.163` (`ddd38a08`).
 - **`AK_LEARN_MEMORY_TOKENS` for Codex delivery.** With the Codex budget on, session start fits the
   raw `memory.md` and every shown lesson into `AK_LEARN_CODEX_CHARS` (9,000 characters by default);
   only guardrails still pass the token cap. With `AK_LEARN_MEMORY_TOKENS=500`, a Codex session can
