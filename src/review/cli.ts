@@ -68,7 +68,7 @@ export interface ReviewIo {
 }
 
 const USAGE = [
-  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--base <rev>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--out <record.json>]",
+  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--base <rev>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--record <merge-record.json>] [--intent <file>] [--criteria <file>] [--out <record.json>]",
   "       ak review ledger show --ledger <ledger.jsonl> [--out <record.json>]",
   "       ak review scope --ledger <ledger.jsonl> --base <rev> --head <rev> [--repo <dir>] [--previous <scope.json>] [--record <merge-record.json>] [--ticket <file>] [--project <file>] [--intent <file>] [--criteria <file>] [--out <record.json>]",
   "       ak review decide --ledger <ledger.jsonl> --head <sha> --seats <n> [--missing-evidence <item>]... [--integrity-failure <reason>]... [--out <record.json>]",
@@ -81,7 +81,19 @@ const NOTE = "This record grants no authority. It approves no checkpoint, ticket
 const REPEATED = new Set(["--missing-evidence", "--integrity-failure"]);
 
 const FLAGS = {
-  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--criteria", "--out"],
+  add: [
+    "--ledger",
+    "--event",
+    "--repo",
+    "--base",
+    "--previous",
+    "--snapshot",
+    "--max-rounds",
+    "--record",
+    "--intent",
+    "--criteria",
+    "--out",
+  ],
   show: ["--ledger", "--out"],
   scope: [
     "--ledger",
@@ -365,11 +377,6 @@ interface TrunkSyncScope {
   base: string;
   previous: { head: string };
   event: { kind: "trunk-sync"; head: string; base: string };
-  /** The scope record's own trigger inputs, which admission re-evaluates. */
-  class?: keyof typeof CLASS_RANK | null;
-  intent?: string | null;
-  criteria?: string | null;
-  review_surface_changed?: boolean | null;
 }
 
 let trunkSyncValidator: ValidateFunction<TrunkSyncScope> | null = null;
@@ -389,10 +396,6 @@ function validateTrunkSyncScope(): ValidateFunction<TrunkSyncScope> {
         required: ["kind", "head", "base"],
         properties: { kind: { const: "trunk-sync" }, head: COMMIT, base: COMMIT },
       },
-      class: { enum: [...Object.keys(CLASS_RANK), null] },
-      intent: DIGEST,
-      criteria: DIGEST,
-      review_surface_changed: { type: ["boolean", "null"] },
     },
   });
   return trunkSyncValidator;
@@ -435,8 +438,8 @@ function trunkSyncFromScope(
   baseline: ScopeBaseline,
   repo: string,
   events: readonly LedgerEvent[],
+  now: TriggerInputs,
   prBase?: string,
-  criteriaDigest?: string,
 ): InputItem {
   if (record.event.head !== record.head) throw new Error("a trunk-sync line needs a scope record of the synced head");
   if (record.previous.head !== covered)
@@ -450,29 +453,30 @@ function trunkSyncFromScope(
   const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, tip, reading.delta);
   if (trunk === null || record.event.base !== trunk)
     throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
-  // Admission applies the same trigger check as `ak review scope`: a sync
-  // may skip only the size triggers, never a requirement or surface change.
+  // Admission applies the same trigger check as `ak review scope`, over trigger
+  // inputs it reads from --record, --intent and --criteria, never from the
+  // submitted record: a sync may skip only the size triggers.
+  if (now.merge !== null && now.merge.head !== record.head)
+    throw new UsageError(
+      `--record is the record of ${now.merge.head ?? "no head"}, and the synced head is ${record.head}: give the merge-stage record of this head`,
+    );
+  const nowClass = now.merge?.class ?? null;
+  const nowSurface = now.merge?.review_surface_changed ?? null;
   if (
-    (baseline.intent !== null && record.intent == null) ||
-    (baseline.criteria !== null && criteriaDigest === undefined) ||
-    (baseline.class !== null && record.class == null) ||
-    (baseline.review_surface_changed !== null && record.review_surface_changed == null)
+    (baseline.intent !== null && now.intent === null) ||
+    (baseline.criteria !== null && now.criteria === null) ||
+    (baseline.class !== null && nowClass === null) ||
+    (baseline.review_surface_changed !== null && nowSurface === null)
   )
-    throw new Error("a trunk-sync line needs a scope record with the last reviewed round's trigger inputs");
+    throw new Error(
+      "a trunk-sync line needs --record, --intent and --criteria for every trigger input the last reviewed round holds",
+    );
   const facts: ScopeFacts = {
     delta: reading.delta,
-    class_rose:
-      baseline.class === null || record.class === null || record.class === undefined
-        ? null
-        : CLASS_RANK[record.class] > CLASS_RANK[baseline.class],
-    surface_changed: record.review_surface_changed ?? null,
-    intent: { before: baseline.intent, now: record.intent ?? null },
-    // The current criteria digest is recomputed from the file the caller
-    // gives admission, never read from the submitted record.
-    criteria: {
-      before: baseline.criteria,
-      now: baseline.criteria === null ? (record.criteria ?? null) : (criteriaDigest ?? null),
-    },
+    class_rose: baseline.class === null || nowClass === null ? null : CLASS_RANK[nowClass] > CLASS_RANK[baseline.class],
+    surface_changed: nowSurface,
+    intent: { before: baseline.intent, now: now.intent },
+    criteria: { before: baseline.criteria, now: now.criteria },
   };
   const triggers = scopeTriggers(facts, DEFAULT_POLICY);
   if (!trunkSyncMaySkip(triggers, facts))
@@ -551,8 +555,8 @@ function add(flags: Flags, io: ReviewIo): number {
           readBaseline(previousPath, covered),
           repo,
           before.events,
+          triggerInputs(flags),
           prBase,
-          fileDigest(flags, "--criteria") ?? undefined,
         ),
       ];
     } else if (asOpened(parsed)) {
@@ -707,6 +711,22 @@ function readBaseline(path: string, reviewed: string): ScopeBaseline {
   return value;
 }
 
+/** The current trigger inputs, read from the files the caller names, never from a submitted record. */
+interface TriggerInputs {
+  merge: ReturnType<typeof readMergeRecord> | null;
+  intent: string | null;
+  criteria: string | null;
+}
+
+function triggerInputs(flags: Flags): TriggerInputs {
+  const recordPath = flags.one.get("--record");
+  return {
+    merge: recordPath === undefined ? null : readMergeRecord(recordPath, process.cwd(), "--record"),
+    intent: fileDigest(flags, "--intent"),
+    criteria: fileDigest(flags, "--criteria"),
+  };
+}
+
 function fileDigest(flags: Flags, name: string): string | null {
   const path = flags.one.get(name);
   if (path === undefined) return null;
@@ -732,13 +752,9 @@ function scopeCommand(flags: Flags, io: ReviewIo): number {
   if (state.problems.length > 0) throw new Error(`the ledger has refused lines: ${state.problems.join("; ")}`);
   if (state.open !== null)
     throw new Error(`round ${state.open.round} of scope ${state.open.scope} is open: close it before the next scope`);
-  const recordPath = flags.one.get("--record");
-  const merge = recordPath === undefined ? null : readMergeRecord(recordPath, process.cwd(), "--record");
-  const now = {
-    class: merge?.class ?? null,
-    intent: fileDigest(flags, "--intent"),
-    criteria: fileDigest(flags, "--criteria"),
-  };
+  const inputs = triggerInputs(flags);
+  const merge = inputs.merge;
+  const now = { class: merge?.class ?? null, intent: inputs.intent, criteria: inputs.criteria };
   const reviewed = state.covered_head;
   const position = { scope: state.scope, reviewed: reviewed !== null };
   // Before round 1 of a scope there is no reviewed head, so nothing is compared and `--previous` is not read.

@@ -3197,6 +3197,37 @@ describe("ak review scope: trunk sync", () => {
     expect({ code: admitted.code, err: admitted.err }).toEqual({ code: 0, err: [] });
   });
 
+  test("ledger add recomputes the intent digest and refuses a forged repeat of the saved one", () => {
+    const f = fixture();
+    const intent = f.file("intent.txt", "Add the two exports.\n");
+    const kept = f.keep("round-1.json", f.head, "--intent", intent);
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const changed = f.file("intent-2.txt", "Add the two exports and a third.\n");
+    const opened = jsonObject(f.record(merged, "--previous", kept, "--intent", changed));
+    expect(opened).toMatchObject({ outcome: "new-scope", triggers: ["scope-growth"] });
+    const synced = jsonObject(f.record(merged, "--previous", kept, "--intent", intent));
+    expect(synced).toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...opened,
+      intent: member(synced, "intent"),
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    };
+    const refused = ledgerAdd(f, forged, ["--intent", changed], kept);
+    expect(refused.code).not.toBe(0);
+    expect(refused.err.join("\n")).toContain("trunk-sync");
+    const missing = ledgerAdd(f, synced, [], kept);
+    expect(missing.code).not.toBe(0);
+    expect(missing.err.join("\n")).toContain("--intent");
+    const admitted = ledgerAdd(f, synced, ["--intent", intent], kept);
+    expect({ code: admitted.code, err: admitted.err }).toEqual({ code: 0, err: [] });
+  });
+
   test("a PR aimed at a non-default branch keeps the ordinary carry outcome", () => {
     const f = fixture("release");
     f.git("update-ref", "refs/remotes/origin/main", f.git("rev-parse", "release"));

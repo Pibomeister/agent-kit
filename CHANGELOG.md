@@ -7,10 +7,14 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.161
+## 0.1.164
 
 The review ledger records a merge-only trunk-sync event. An allowlisted trunk merge
 advances `covered_head` and the base without a review round or an extension.
+
+## 0.1.162
+
+Final ship refuses when the commits-after list cannot be read. A `git log` that exits non-zero is a refusal. An empty log is also a refusal when `git rev-list --count` fails or prints anything other than `0`.
 
 ## 0.1.160
 
