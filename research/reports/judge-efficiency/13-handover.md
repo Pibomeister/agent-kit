@@ -383,9 +383,10 @@ change is the smallest that records the backoff when an accepted apply fails:
   calls `nightlyFailed` instead of only writing a log line. `nightlyFailed` already serves the
   judge-failure paths: it sets `last_nightly_attempt`, adds one to `nightly_failures`, appends a
   `failed` run and logs. The writes land after the rollback, so they survive it.
-- `src/learn/memory/deep.ts:359-363`: when the weekly merge pass was judged and accepted
+- `src/learn/memory/deep.ts:359-370`: when the weekly merge pass was judged and accepted
   (`judgment !== null && judgeFailure === null`) and its apply fails, it sets `last_weekly_attempt`
-  and adds one to `weekly_failures`, as its judge-failure branch above already does. A weekly
+  and adds one to `weekly_failures`, as its judge-failure branch above already does, and appends a
+  `failed` weekly run naming the commit stage, since the rollback removed the `ok` run. A weekly
   whose judge failed, or that had nothing to judge, is unchanged.
 
 `decide()` then holds the job for 1 hour, doubling per consecutive failure up to 24 hours, as for any
@@ -403,7 +404,7 @@ and is carried by the next commit, as `reflect.ts` already does with `markAttemp
 | Test | Old head | Fix |
 |---|---|---|
 | `memory-consolidate` "a commit that keeps failing holds nightly back instead of judging again every tick (G8)": a scheduler ticks every 15 minutes for 150 minutes under `decide()` with the ledger's `index.lock` held | 11 judge calls, one per tick; unsettled applications older than an hour: 0 | 2 judge calls (0 and 60 minutes); `nightly_failures` 2; unsettled applications older than an hour: 1 |
-| `memory-deep` "an accepted merge pass whose commit fails backs off like a failed judge call (G8)" | `weekly_failures` undefined | `weekly_failures` 1; held at 30 minutes, due at 60 |
+| `memory-deep` "an accepted merge pass whose commit fails backs off like a failed judge call (G8)" | `weekly_failures` undefined | `weekly_failures` 1; one `failed` weekly run; held at 30 minutes, due at 60 |
 
 | Mutation | What it reverts | Test that fails |
 |---|---|---|
