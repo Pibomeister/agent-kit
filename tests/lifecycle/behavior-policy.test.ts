@@ -37,6 +37,7 @@ import {
 } from "../../src/lifecycle/behavior-policy.ts";
 import {
   defaultEvidenceDir,
+  isolatedEvidenceStore,
   openRun,
   PRE_SHIP_GATES,
   UNATTENDED_PRE_SHIP_GATES,
@@ -659,6 +660,7 @@ test("macOS shadow Runner start and its bound child open record darwin-unisolate
     } as const;
     const parent = parseObject(readFileSync(join(started.privateDir, `${started.runId}.json`), "utf8"));
     expect(parent.isolation_observation).toEqual(observation);
+    expect(readRunRecord(started.evidence, started.runId)?.isolation_observation).toEqual(observation);
     expect(new Runner(started.privateDir, dir, ROOT).status(started.runId).isolation_observation).toEqual(observation);
     const child = openRun({
       dir: started.evidence,
@@ -672,6 +674,25 @@ test("macOS shadow Runner start and its bound child open record darwin-unisolate
     if (!child.ok) throw new Error(child.reason);
     expect(child.run.isolation_observation).toEqual(observation);
     expect(readRunRecord(started.evidence, child.run.run_id)?.isolation_observation).toEqual(observation);
+    const recorded = recordGate({
+      dir: started.evidence,
+      project: dir,
+      run: child.run.run_id,
+      gate: "build-checks",
+      policy: { name: "unattended", source: "environment" },
+      command: [process.execPath, "-e", "console.log('ordinary evidence')"],
+    });
+    if (!recorded.ok) throw new Error(recorded.reason);
+    expect(recorded.record.commands?.[0]?.exit_status).toBe(0);
+    expect(recorded.record.commands?.[0]?.isolation).toBeUndefined();
+
+    const sibling = {
+      id: "protected",
+      charter_path: parent.charter_path,
+      behavior: rebindSnapshot(started.freeze, "protected"),
+    };
+    writeFileSync(join(started.privateDir, "protected.json"), JSON.stringify(sibling));
+    expect(isolatedEvidenceStore(started.evidence)).toBe(true);
   });
 });
 

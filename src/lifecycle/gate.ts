@@ -1033,7 +1033,7 @@ export function runnerOwnedEvidence(evidenceDir: string): boolean {
   return false;
 }
 
-/** Protect every command sharing a store enrolled for structured evidence. */
+/** Protect every command sharing a store with an isolated structured run. */
 export function isolatedEvidenceStore(evidenceDir: string): boolean {
   const state = dirname(evidenceDir);
   if (!existsSync(state)) return false;
@@ -1042,6 +1042,12 @@ export function isolatedEvidenceStore(evidenceDir: string): boolean {
     const raw = readObject(join(state, name));
     if (raw === undefined || !nonempty(raw.charter_path)) return false;
     const binding = parseBehaviorBinding(asJsonObject(raw.behavior) ? raw.behavior : undefined);
+    if (
+      process.platform === "darwin" &&
+      binding?.mode === "shadow" &&
+      object(raw.isolation_observation)?.kind === "darwin-unisolated"
+    )
+      return false;
     return (
       binding !== undefined &&
       binding.mode !== "off" &&

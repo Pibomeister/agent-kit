@@ -890,6 +890,7 @@ export class Runner {
         base: run.revision,
         schema_version: RUN_SCHEMA_VERSION,
         behavior: run.behavior,
+        isolation_observation: run.isolation_observation,
       },
       ticketBytes,
     );
