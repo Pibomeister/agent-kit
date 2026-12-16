@@ -24,6 +24,7 @@ import { OUTPUT_CONTRACT as CONSOLIDATOR_CONTRACT } from "../../src/learn/memory
 import { OUTPUT_CONTRACT as LESSON_MERGER_CONTRACT } from "../../src/learn/memory/deep.ts";
 import { memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { outputContract as reflectorContract } from "../../src/learn/memory/reflect.ts";
+import { tidyPrompt } from "../../src/learn/memory/tidy.ts";
 import { sessionStartBlock } from "../../src/learn/memory/session-context.ts";
 import { reviewLedgerDir } from "../../src/learn/review/ledger.ts";
 import { MAINTAINER_CONTRACT } from "../../src/learn/review/maintain.ts";
@@ -184,11 +185,18 @@ function judgeSurfaces(root: string): Surface[] {
     ["session-scorer", "src/learn/doctor/score.ts", SESSION_SCORER_CONTRACT],
     ["skill-doctor", "src/learn/doctor/suggest.ts", SKILL_DOCTOR_CONTRACT],
   ];
-  return judges.map(([role, file, contract]) => ({
-    id: `judge:${role}`,
-    file,
-    text: buildPrompt(role, contract, [], env),
-  }));
+  return [
+    ...judges.map(([role, file, contract]) => ({
+      id: `judge:${role}`,
+      file,
+      text: buildPrompt(role, contract, [], env),
+    })),
+    {
+      id: "judge:tidy",
+      file: "src/learn/memory/tidy.ts",
+      text: tidyPrompt({ snapshot: [], files: [], archive: "", chats: [] }),
+    },
+  ];
 }
 
 /** The tool-call distiller's prompt before its calls: the fixed text every request to a bound host starts with. */
