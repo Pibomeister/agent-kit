@@ -29,7 +29,8 @@ the `ak` wrapper's environment, so a change goes into both and is applied with
 
 **Entry check for each stage.** All of these must hold:
 
-- `ak learn doctor` shows no alert;
+- `ak learn doctor` shows no alert (before the first switch, on the #329 build, which has no
+  `doctor` health verb: `health.json` reads `alert: false`, `13-handover.md` §10);
 - `ak learn stats work --days 1` shows no unsettled application;
 - the previous stage's exit criteria hold.
 
@@ -37,7 +38,9 @@ the `ak` wrapper's environment, so a change goes into both and is applied with
 
 - **A → B.** Each of these holds over the window, against the deployed #329 window
   (`stats --days 7` before the switch):
-  - the tick failure rate is no higher;
+  - no `memory.tick` span reads anything but `ok` (the 7-day `stats` figure includes the
+    pre-activation `no-source` failures, and every tick since activation is `ok`, `13-handover.md`
+    §10);
   - every migrated role that ran has at least one fulfilled request, and every unmigrated role
     that ran has a `returned` request with a reply and none left `deferred` (`13-handover.md` §10,
     criterion 4);
@@ -77,8 +80,8 @@ Ledger rollback is covered by "a rollback before reconcile retires the unapplied
 rollback of the ledger revokes every cached result for it". After `ak learn memory rollback`, no
 cached or unapplied decision is applied.
 
-Runtime rollback stops the timer, swaps the symlink back to `runtime-00c49923` and restarts the
-timer; `13-handover.md` §10 gives the host steps and their checks:
+Runtime rollback disables the timer, swaps the symlink back to `runtime-00c49923` and re-enables
+the timer; `13-handover.md` §10 gives the host steps and their checks:
 
 - The #329 build ignores `work.sqlite`, `work-events.jsonl`, `holdout-assignments.jsonl` and the new
   outcome-row fields.
