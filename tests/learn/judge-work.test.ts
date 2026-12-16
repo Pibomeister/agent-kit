@@ -26,6 +26,7 @@ import { nextRetryAt } from "../../src/learn/core/policy.ts";
 import { SECRET_REDACTIONS_FILE } from "../../src/learn/core/store.ts";
 import { WORK_STORE_FILE, WorkStore, type Owner } from "../../src/learn/core/work-store.ts";
 import { type FailureCause, type JsonObject, type WorkEvent, workFingerprint } from "../../src/learn/core/work.ts";
+import { assessHealth } from "../../src/learn/memory/health.ts";
 import { scratch } from "./helpers.ts";
 
 const CONTEXT: JudgeCallContext = { loop: "memory", role: "reflector", project: "shop", runId: null };
@@ -858,6 +859,73 @@ describe("accepted-result reuse", () => {
     writeFileSync(book.path("memory.md"), "moved\n");
     book.commit("moved");
     expect(again.accept("noop")).toBeNull();
+  });
+});
+
+const DAY_AND_AN_HOUR = 25 * 3_600_000;
+
+/** The pending-work alert reasons a health check at `at` reports. */
+function pendingAlert(cfg: LearnConfig, at: number): string[] {
+  return assessHealth(cfg, 2, at).alerts.filter((reason) => reason.startsWith("judge work pending"));
+}
+
+describe("unmigrated callers outside enforce close every request (G14)", () => {
+  test("one failed legacy call does not raise a judge-work-pending alert a day later", () => {
+    const cfg = config({ AK_LEARN_JUDGE_POLICY: "legacy" });
+    const { send, calls } = scripted(cfg, ["timeout"]);
+    const runtime = workRuntime(cfg, send, undefined, deps(clock()));
+    expect(runtime.judgeFn("tidy prompt", CONTEXT)).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(pendingAlert(cfg, T0 + DAY_AND_AN_HOUR)).toEqual([]);
+    expect(storeOf(runtime).pending()).toEqual([]);
+  });
+
+  test("a legacy breaker suppression leaves nothing pending", () => {
+    const cfg = config({ AK_LEARN_JUDGE_POLICY: "legacy" });
+    const { send, calls } = scripted(cfg, [{ memory: "unused" }]);
+    const runtime = workRuntime(cfg, send, () => ({ suppressed: "repeats" }), deps(clock()));
+    expect(runtime.judgeFn("suppressed", CONTEXT)).toBeNull();
+    expect(calls).toHaveLength(0);
+    expect(pendingAlert(cfg, T0 + DAY_AND_AN_HOUR)).toEqual([]);
+    expect(storeOf(runtime).pending()).toEqual([]);
+  });
+
+  test("a role-declared unavailable in legacy leaves nothing pending", () => {
+    const cfg = config({ AK_LEARN_JUDGE_POLICY: "legacy" });
+    const runtime = workRuntime(cfg, scripted(cfg, ["role-unavailable"]).send, undefined, deps(clock()));
+    expect(runtime.judgeFn("declared", CONTEXT)).toBeNull();
+    expect(pendingAlert(cfg, T0 + DAY_AND_AN_HOUR)).toEqual([]);
+    expect(storeOf(runtime).pending()).toEqual([]);
+  });
+
+  test("shadow dispatches through the same path and closes the same way", () => {
+    const cfg = config({ AK_LEARN_JUDGE_POLICY: "shadow" });
+    const runtime = workRuntime(cfg, scripted(cfg, ["transient"]).send, undefined, deps(clock()));
+    expect(runtime.judgeFn("shadowed", CONTEXT)).toBeNull();
+    expect(storeOf(runtime).pending()).toEqual([]);
+  });
+
+  test("control: under enforce an unmigrated failure stays deferred and alerts after the window", () => {
+    const cfg = config();
+    const runtime = workRuntime(cfg, scripted(cfg, ["timeout"]).send, undefined, deps(clock()));
+    expect(runtime.judgeFn("tidy prompt", CONTEXT)).toBeNull();
+    expect(
+      storeOf(runtime)
+        .pending()
+        .map((row) => row.state),
+    ).toEqual(["deferred"]);
+    expect(pendingAlert(cfg, T0 + DAY_AND_AN_HOUR)).toHaveLength(1);
+  });
+
+  test("control: a migrated role's legacy failure stays deferred for its next run", () => {
+    const cfg = config({ AK_LEARN_JUDGE_POLICY: "legacy" });
+    const runtime = workRuntime(cfg, scripted(cfg, ["timeout"]).send, undefined, deps(clock()));
+    expect(runtime.begin("reflect prompt", CONTEXT, META(ledger().dir)).execution.kind).toBe("failed");
+    expect(
+      storeOf(runtime)
+        .pending()
+        .map((row) => row.state),
+    ).toEqual(["deferred"]);
   });
 });
 

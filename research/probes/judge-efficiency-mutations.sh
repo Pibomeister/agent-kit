@@ -124,3 +124,9 @@ run M79-uncapped-budget-gets-default src/learn/memory/session-context.ts 's/cons
 # G8 (handover §9): a failed accepted apply records the nightly and weekly backoff.
 run M80-nightly-apply-failure-no-backoff src/learn/memory/consolidate.ts 's/nightlyFailed\(ledger, runId, trigger, `accepted, commit failed at/logLine(ledger, `nightly \${runId}: accepted, commit failed at/' $K
 run M81-weekly-apply-failure-no-backoff src/learn/memory/deep.ts 's/    if \(judgment !== null && judgeFailure === null\) \{\n      \/\/ The apply rolled `last_weekly` back/    if (false) {\n      \/\/ The apply rolled `last_weekly` back/' $E
+# G14 (handover §9): outside enforce an unmigrated caller's request is closed on every outcome.
+run M82-unmigrated-failure-left-deferred src/learn/core/executor.ts 's/now\(\)\), undefined\);\n      closeUnmigrated\(\);/now()), undefined);/' $W
+run M83-unmigrated-suppression-left-deferred src/learn/core/executor.ts 's/          undefined,\n        \);\n        closeUnmigrated\(\);/          undefined,\n        );/' $W
+run M84-unmigrated-unavailable-left-deferred src/learn/core/executor.ts 's/          \}, undefined\);\n        closeUnmigrated\(\);/          }, undefined);/' $W
+run M85-unmigrated-closed-under-enforce src/learn/core/executor.ts 's/if \(!migrated && policy\.mode !== "enforce"\) guarded/if (!migrated) guarded/' $W
+run M86-migrated-closed-outside-enforce src/learn/core/executor.ts 's/if \(!migrated && policy\.mode !== "enforce"\) guarded/if (policy.mode !== "enforce") guarded/' $W

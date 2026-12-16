@@ -658,6 +658,12 @@ export function workRuntime(
       if (held !== null) guarded((w) => w.release(fingerprint, held), false);
     };
 
+    // Nothing re-dispatches an unmigrated caller's request, so outside `enforce` every outcome closes
+    // it, as a reply does: a deferred row would read as judge work pending for ever.
+    const closeUnmigrated = (): void => {
+      if (!migrated && policy.mode !== "enforce") guarded((w) => w.markReturned(requestId), undefined);
+    };
+
     const fromSent = (sent: SentJudge): Judgment => {
       const callIds = sent.attempts.map((attempt) => attempt.call_id);
       for (const attempt of sent.attempts) {
@@ -678,6 +684,7 @@ export function workRuntime(
             const next = openRequestHold(w, requestKey, "missing-evidence", declared.why, now());
             w.defer(requestId, "deferred", "missing-evidence", declared.why, next, "evidence-change", now());
           }, undefined);
+        closeUnmigrated();
         releaseClaim();
         emit({ ...base, event: "unavailable", logical_request_id: requestId });
         return finish({
@@ -706,6 +713,7 @@ export function workRuntime(
       );
       const dependency = bindingCause(cause) ? BINDING_DEPENDENCY : null;
       guarded((w) => w.defer(requestId, "deferred", cause, failure, next, dependency, now()), undefined);
+      closeUnmigrated();
       releaseClaim();
       emit({ ...base, event: "failed", logical_request_id: requestId, cause, next_retry_at: iso(next) });
       return finish({
@@ -737,6 +745,7 @@ export function workRuntime(
           (w) => w.defer(requestId, "deferred", "unknown", outcome.suppressed, null, "legacy-breaker", now()),
           undefined,
         );
+        closeUnmigrated();
         emit({
           ...base,
           event: "held",

@@ -1,7 +1,7 @@
 # Judge efficiency and learning reliability — handover and completion declaration
 
 Mission brief of 2026-12-13, Orca tasks `task_1b0a1a40044b` (stage 1) and `task_c3062c909b2e`
-(stage 2), review fix rounds 1 to 4, and the owner-approved round-5 tidy-up (docs and controls only), and the owner-approved G8 fix (§9). Branch `ak-eff/integration`, published as draft PR #333
+(stage 2), review fix rounds 1 to 4, and the owner-approved round-5 tidy-up (docs and controls only), the owner-approved G8 and G14 fixes, and the canary stage A packet (§9). Branch `ak-eff/integration`, published as draft PR #333
 for review: not merged and not deployed. No paid or live judge call was made; every judge in the
 tests is scripted or a local shell wrapper.
 
@@ -22,7 +22,7 @@ tests is scripted or a local shell wrapper.
 | — | Role migration matrix | `02-role-migration.md` |
 | — | Policy, ownership, reuse, delivery and health contracts | `03-policy-and-operations.md` |
 | — | Runner contract and capability matrix | `09-runner-contract.md` |
-| — | Mutation probe, M1–M81 | `research/probes/judge-efficiency-mutations.sh` |
+| — | Mutation probe, M1–M86 | `research/probes/judge-efficiency-mutations.sh` |
 
 ## 2. Implementation map
 
@@ -52,6 +52,7 @@ Base: `4700c815`, which is PR #330's head with `origin/main` (`7fded111`) merged
 | Round-5 tidy-up (§9) | the round-5 commit named in receipt 18, then that receipt's commit | tests and mutations only (`judge-work`, `work-report`, M72–M75); handover §§1, 2, 4 and 9; no `src/` change |
 | Merge with `main` (§9) | `0b177ca9` (gate merge), `132a8229`, then the handover commit named in receipt 19 and that receipt's commit, then `f8f140fd` (second merge, PR #317), then `ceb11bde` | `package.json`, `catalog.yaml`, `.cursor/` and `CHANGELOG.md` from `main`, branch at `0.1.163`; `src/` changes from `main` only, save `ceb11bde`'s `core/executor.ts` header comment; seven gate findings recorded for the owner, of which `ceb11bde` fixed G3 (tests in `judge-breaker`, `cohort`, `capped-block`) and G5 (that comment) |
 | G8 fix (§9) | `e6924db4`, then the gate's `306b4dfc` (failed weekly run row), `fe7d5007` (handover) and `c541fad4` (`.cursor/`) | `memory/consolidate.ts` and `memory/deep.ts` record the nightly and weekly backoff when an accepted apply fails; tests in `memory-consolidate` and `memory-deep`; M80 and M81; `.cursor/` |
+| G14 fix (§9) | the G14 commit after `fc442a40` | `core/executor.ts` closes an unmigrated caller's request on every outcome outside `enforce`; tests in `judge-work`; M82–M86 |
 
 All paths under `src/learn/` unless they name `tests/` or `docs/`.
 
@@ -430,7 +431,7 @@ at `92e3b305`.
 | # | Finding | Where | Stages A–C impact |
 |---|---|---|---|
 | G13 | Warning. A policy-source `unavailable` (another owner closed the request before dispatch) reaches four roles as a non-null `{unavailable}` reply; they check only `reply !== null`, so they reject it as `invalid-output`, open a request hold, defer a closed request, emit a `rejected` event and log a schema failure that did not happen. `consolidate` also calls `nightlyFailed`. `reflect.ts:369` already guards with `execution.kind === "candidate"` | `src/learn/review/maintain.ts:362`, `src/learn/skills/learn.ts:446`, `src/learn/memory/consolidate.ts:709`, `src/learn/memory/deep.ts:293`; `src/learn/core/work.ts:216`, `src/learn/core/executor.ts:644-654` | Needs a request closed by another owner before dispatch, so coalescing or a fence race: stage C. Telemetry and one extra backoff, never a wrong lesson |
-| G14 | Warning. Under `legacy`, a non-migrated caller's request is closed only when a reply comes back. A failure, a breaker suppression or a declared `unavailable` leaves it `deferred`, which nothing re-dispatches and `prune` never removes, so after `pendingAlertHours` every `health` and `doctor` run reports judge work pending | `src/learn/core/executor.ts:675-718`, `:735-757`; `src/learn/core/work-store.ts:830-849`; `src/learn/memory/health.ts:174` | Every stage, legacy included: one failed `memory tidy` or doctor judge call that is not rerun raises a permanent pending alert. No judge call and no wrong result |
+| G14 | **Resolved by the owner-approved G14 fix below.** Warning. Under `legacy`, a non-migrated caller's request is closed only when a reply comes back. A failure, a breaker suppression or a declared `unavailable` leaves it `deferred`, which nothing re-dispatches and `prune` never removes, so after `pendingAlertHours` every `health` and `doctor` run reports judge work pending | `src/learn/core/executor.ts:675-718`, `:735-757`; `src/learn/core/work-store.ts:830-849`; `src/learn/memory/health.ts:174` | Every stage, legacy included: one failed `memory tidy` or doctor judge call that is not rerun raises a permanent pending alert. No judge call and no wrong result |
 | G15 | Warning. Under `legacy` the per-prompt breaker records every failure cause, `timeout`, `quota`, `transient` and `auth` included, so an identical prompt from the same role is suppressed for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6) even when the failure said nothing about the prompt. An interactive rerun of `memory tidy` after one timeout starts no judge for 6 hours | `src/learn/core/judge.ts:663`; `src/learn/core/breaker.ts` | Every stage, legacy included. Suppression is the breaker's purpose; which causes trip it, and whether interactive commands bypass it, is the decision |
 | G16 | Info. Under `enforce` with coalescing, `closedBeforeDispatch` returns without `releaseClaim()`, unlike the other terminal paths, so new requests with that fingerprint defer as `coalesced` until the claim deadline (about 11 minutes) | `src/learn/core/executor.ts:644-654`, `:837` | Stage C with coalescing only, which the runbook leaves unset. Delay, no wrong result |
 | G17 | Info. Under `AK_LEARN_DRY_RUN=1` the store writes (`enqueue`, `defer`, `recordHolds`) and `recordBreaker` still happen; `memory tidy` judges under dry run, so a failed dry run suppresses the real run for the breaker window. A sibling of G2 on a different path | `src/learn/core/executor.ts:216`; `src/learn/core/judge.ts:653-664`; `src/learn/memory/tidy.ts:597-602` | Only for operators who use dry run |
@@ -438,4 +439,134 @@ at `92e3b305`.
 | G19 | Info. Without an install salt `exportReplay` maps every project to the digest `unsalted`, which `replayUnder` uses as the ledger scope, so two projects with the same prompt sha replay as one request and skew the enforce coalesce and reuse counts | `src/learn/stats.ts` (`exportReplay`) | Offline replay only, and only without a salt |
 | G20 | Info. `exportReplay` does not catch a `writeFileSync` error, so a bad `--out` prints a stack trace rather than an error and exit 1 | `src/learn/stats.ts` (`exportReplay`) | Operator tooling only |
 | G21 | Info, tooling. The mutation probe never removes its `mktemp` files and sets no trap, so an interrupted `bun test` leaves the mutated source in the disposable tree | `research/probes/judge-efficiency-mutations.sh:11` | None on behaviour: the probe runs only on a disposable extract |
+
+### G14 fix (owner-approved behaviour change)
+
+The owner approved fixing G14 and nothing else from G9–G21. Before the fix, under `legacy` and
+`shadow`, a caller not migrated to `begin` (`ak learn memory tidy`, the doctor's judge call) had its
+request closed only when a reply came back. A failure, a breaker suppression or a role-declared
+`unavailable` left it `deferred`. Nothing re-dispatches such a request, so after
+`AK_LEARN_PENDING_ALERT_HOURS` every `health` and `doctor` run reported "judge work pending" until
+that same lineage happened to run again.
+
+The change, all in `src/learn/core/executor.ts`:
+
+- `:661-666` adds `closeUnmigrated`: when the caller is not migrated and the policy is not
+  `enforce`, it calls the store's existing `markReturned`, the same close the reply path already uses.
+- `:687` calls it after the role-declared `unavailable` defer.
+- `:716` calls it after the failure defer.
+- `:748` calls it after the legacy breaker-suppression defer.
+
+Everything else stays as it was: the defer, its request hold and the binding hold are still
+written first, the `failed`, `held` and `unavailable` events are unchanged, and the caller gets the
+same `null`. Migrated roles keep their deferred request for their next run, and `enforce` is
+untouched, so its holds and retries for an unmigrated caller behave as before.
+
+**Stage impact.** Stages A and B (legacy, shadow): a failed tidy or doctor call no longer raises a
+permanent pending alert. The failure still shows in the judge ok rate and in the events.
+Stage C (enforce): no change.
+
+**Controls.** In `judge-work`, "unmigrated callers outside enforce close every request (G14)":
+
+| Test | Old head | Fix |
+|---|---|---|
+| one failed legacy call (`timeout`) | alert "judge work pending since 2026-12-13T12:00:00.000Z: 1 open, 1 holds, last fulfilled never" 25 hours later; one deferred request | no alert; nothing pending |
+| a legacy breaker suppression | one deferred request | nothing pending |
+| a role-declared `unavailable` in legacy | one deferred request | nothing pending |
+| shadow, `transient` | one deferred request | nothing pending |
+| control: enforce, unmigrated `timeout` | deferred; alert after 25 hours | unchanged |
+| control: legacy, migrated role's `timeout` | deferred | unchanged |
+
+| Mutation | What it reverts | Failing tests |
+|---|---|---|
+| M82 | the failure path leaves the request deferred | 2 |
+| M83 | the breaker-suppression path leaves it deferred | 1 |
+| M84 | the declared-`unavailable` path leaves it deferred | 1 |
+| M85 | the close also applies under `enforce` | 1 (the enforce control) |
+| M86 | the close also applies to migrated roles | 2 (the migrated control and one more) |
+
+## 10. Canary stage A packet (owner-approved; nothing enabled)
+
+The owner approved stage A with coalescing unset. Stage A needs this PR merged and published, so
+nothing has been enabled. The owner confirms the cohort below at merge time. The stage is
+compatibility-mode instrumentation and delivery repair: the legacy policy dispatches exactly as
+#330 did, while the new build adds the work telemetry, the corrected session-start delivery and the
+health signals.
+
+**Cohort.**
+
+| Item | In stage A |
+|---|---|
+| Host | The WSL Ubuntu host on the owner's Windows machine: systemd user unit `dev.agent-kit.learn`, `ak learn memory tick` every 15 minutes, runtime selected by `~/.local/share/ak-learn/runtime` (today → `runtime-00c49923`, PR #329's head) (`00-baseline-manifest.md` §3). The M4 host is out until the owner confirms it is affected and readable: nothing about it is verified from here |
+| Repositories | both registered on that host (`ak learn memory status` lists them) |
+| Roles | all seven, in `legacy`: `reflector`, `consolidator` (nightly), `lesson-merger` (weekly), `pattern-maintainer`, `skill-scout`, `session-scorer`, `skill-doctor`; plus the unmigrated judge calls of `memory tidy` (as `reflector`) and the doctor |
+| Runtimes receiving delivery | Claude Code and Codex session starts on that host. Grok and Kimi carriers only if the owner uses them there |
+| Bindings | one: the operator wrapper as deployed (`AK_LEARN_JUDGE`), its 24-call local-day cap (`AK_LEARN_JUDGE_DAILY_CAP=24`, exit 75 past it). No fallback (`AK_LEARN_JUDGE_FALLBACKS` unset) |
+| Runner integrations | none. Firstmate binds no learning judge; `AK_LEARN_TASK_ID` is unset and no `task-outcomes.jsonl` is written |
+
+**Configuration, exactly.** Set in the unit's environment, then `ak learn setup schedule`:
+
+| Variable | Value |
+|---|---|
+| `AK_LEARN_JUDGE_POLICY` | unset (legacy) |
+| `AK_LEARN_JUDGE_COALESCE` | unset |
+| `AK_LEARN_JUDGE_REUSE` | unset (empty) |
+| `AK_LEARN_HOLDOUT_PERCENT` | `0` (the build defaults to 20, which would withhold memory from a fifth of sessions) |
+| `AK_LEARN_JUDGE_BREAKER_HOURS` | unset (6) |
+| `AK_LEARN_CODEX_CHARS` | unset (9000) |
+| `AK_LEARN_PENDING_ALERT_HOURS` | unset (24) |
+| `AK_LEARN_ALERT_AFTER` | unset (2) |
+| `AK_LEARN_JUDGE`, `AK_LEARN_JUDGE_DAILY_CAP` | as deployed, unchanged |
+| `AK_LEARN_DRY_RUN` | unset |
+
+Install the new build as a sibling `runtime-<sha8 of the merge commit>` and switch the symlink to
+it; keep `runtime-00c49923` in place for rollback.
+
+**Entry check, before the switch.** Record the #329 baseline: `ak learn stats --days 7 --json` and
+`ak learn doctor`. After the switch and before the first scheduled tick: `ak learn doctor` shows no
+alert, and `ak learn stats work --days 1` shows no unsettled application.
+
+**Verifying corrected delivery.** Within the first day:
+
+1. Start one Claude Code session in each registered repository. Its `hook.session-start` span in
+   `~/.claude/agent-kit/learn/spans.jsonl` carries `required_dropped` 0, and the printed block
+   contains the repository's guardrails.
+2. Start one Codex session in each repository. Its span carries `payload_chars` ≤ `budget_chars`
+   (9000), `required_dropped` 0, and every lesson in `cut` or `omitted` appears with its marker,
+   never clipped silently. Compare the span's `rendered` hash with the block Codex shows in its
+   transcript. This is the check §5 of `03-policy-and-operations.md` lists as unverified, so its
+   result is recorded in the stage A receipt.
+3. `ak learn stats cohort` reports every exposure as treated, with `exposures_with_guardrails`
+   equal to the exposures.
+4. Over the 7 days, against the #329 baseline: the share of session starts with lessons is no
+   lower, the tick failure rate is no higher, and every role has at least one fulfilled request.
+
+**Hard abort conditions.** Any one of these means rollback now, not at the end of the window:
+
+- a `doctor` alert that lasts two ticks;
+- an unsettled application that reconcile does not clear within an hour, or a receipt reading
+  `effects could not be rolled back`;
+- `required_dropped` above 0 on any session start, or a session start with no guardrails where the
+  #329 build showed them;
+- judge calls in a local day above the wrapper's 24-call cap, or above the #329 baseline's daily
+  calls (the legacy policy must not add calls);
+- any attempt with `declared_route: metered`;
+- `work.sqlite` that cannot be opened, or a tick that fails with `error`;
+- any ledger content the owner disputes.
+
+**Rollback demonstration.** Run once on the host before the window starts, with no judge call:
+
+1. Switch the symlink to the new runtime, run `ak learn setup schedule`, then `ak learn doctor` and
+   `ak learn stats work --days 1`.
+2. Switch the symlink back to `runtime-00c49923`, run `ak learn setup schedule`, and confirm the
+   unit's next scheduled tick finishes `ok` in `spans.jsonl`. The #329 build ignores `work.sqlite`,
+   `work-events.jsonl`, `holdout-assignments.jsonl` and the new outcome-row fields.
+3. Run `git -C <ledger> fsck` and `git -C <ledger> status` on every memory and review ledger: each
+   stays a valid repository, and commits made by the new build are ordinary commits with an
+   `Ak-Apply-Id` trailer.
+4. Switch forward again for the window.
+
+The policy-level rollback (enforce to legacy and back on one runtime) and the ledger rollback are
+covered by tests, as `10-canary-runbook.md` describes. Stage A runs in legacy, so only the runtime
+rollback applies here.
 

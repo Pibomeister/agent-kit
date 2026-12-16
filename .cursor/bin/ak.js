@@ -26401,6 +26401,10 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       if (held !== null)
         guarded((w) => w.release(fingerprint, held), false);
     };
+    const closeUnmigrated = () => {
+      if (!migrated && policy.mode !== "enforce")
+        guarded((w) => w.markReturned(requestId), undefined);
+    };
     const fromSent = (sent2) => {
       const callIds = sent2.attempts.map((attempt) => attempt.call_id);
       for (const attempt of sent2.attempts) {
@@ -26422,6 +26426,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
             const next2 = openRequestHold(w, requestKey, "missing-evidence", declared.why, now());
             w.defer(requestId, "deferred", "missing-evidence", declared.why, next2, "evidence-change", now());
           }, undefined);
+        closeUnmigrated();
         releaseClaim();
         emit({ ...base, event: "unavailable", logical_request_id: requestId });
         return finish2({
@@ -26446,6 +26451,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       const next = guarded((w) => bindingCause(cause2) ? bindingRetry(w, sent2) : openRequestHold(w, requestKey, cause2, failure2, now()), null);
       const dependency = bindingCause(cause2) ? BINDING_DEPENDENCY : null;
       guarded((w) => w.defer(requestId, "deferred", cause2, failure2, next, dependency, now()), undefined);
+      closeUnmigrated();
       releaseClaim();
       emit({ ...base, event: "failed", logical_request_id: requestId, cause: cause2, next_retry_at: iso(next) });
       return finish2({
@@ -26469,6 +26475,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
       const outcome = legacy(prompt, context, link);
       if ("suppressed" in outcome) {
         guarded((w) => w.defer(requestId, "deferred", "unknown", outcome.suppressed, null, "legacy-breaker", now()), undefined);
+        closeUnmigrated();
         emit({
           ...base,
           event: "held",
