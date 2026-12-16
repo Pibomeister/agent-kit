@@ -352,10 +352,13 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
     `weekly: ${compactNote}, ${stale.length} lessons stale, ${pairs.merged.length} merged, ${pairs.conflicts.length} conflicts`,
   );
   const message = `weekly ${runId}`;
-  let receipt: CommitReceipt;
-  if (judgment !== null && judgeFailure === null) receipt = judgment.apply(ledger, message);
-  else receipt = ledger.commitReceipt(message);
+  const applying = judgeFailure === null ? judgment : null;
+  const receipt: CommitReceipt = applying !== null ? applying.apply(ledger, message) : ledger.commitReceipt(message);
   if (receipt.kind === "failed") {
+    if (applying !== null) {
+      const after = readState(ledger);
+      saveState(ledger, { ...after, last_weekly_attempt: nowMs(), weekly_failures: (after.weekly_failures ?? 0) + 1 });
+    }
     logLine(ledger, `weekly ${runId}: commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `weekly: commit failed at ${receipt.stage}`;
   }

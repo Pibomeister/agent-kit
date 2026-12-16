@@ -5,7 +5,7 @@
  * runs it under `enforce`. No fixture reaches a provider; each counts its own invocations, so a hold
  * that dispatches anyway shows up as an extra run.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import Ajv from "ajv";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,23 +58,29 @@ function binding(body: string, env: Record<string, string> = {}): Fixture {
 }
 
 describe("runner binding fixtures under enforce", () => {
-  test("the wrapper's daily cap (exit 75) holds the binding for every prompt until midnight or the quota cap", () => {
-    const f = binding("echo 'daily cap 24 reached' >&2; exit 75");
-    const runtime = commandRuntime(f.config);
-    expect(runtime.begin("first prompt", CONTEXT, META("a")).execution).toMatchObject({ kind: "failed" });
-    // A single binding keeps its one retry, so the first request may run the wrapper twice.
-    const runsAfterFirst = f.runs();
-    const other = runtime.begin("another prompt", CONTEXT, META("b")).execution;
-    expect(other).toMatchObject({ kind: "deferred", cause: "quota", scope: "binding" });
-    expect(f.runs()).toBe(runsAfterFirst);
-    const held = f.events().find((event) => event.event === "held");
-    const at = Date.parse(held?.at ?? "");
-    const midnight = new Date(at);
-    midnight.setHours(24, 0, 0, 0);
-    // The reset is the next local midnight, but never past the quota cause's six-hour cap.
-    const expected = Math.min(midnight.getTime(), at + 6 * 3_600_000);
-    expect(Math.abs(Date.parse(held?.next_retry_at ?? "") - expected)).toBeLessThan(5_000);
-  });
+  // Local wall-clock instants, so the expectation holds in any zone: 22:00 resets at the next midnight,
+  // 14:00 would wait ten hours and stops at the quota cause's six-hour cap, 20:00 the same day.
+  for (const [label, pinned, expected] of [
+    ["the next local midnight", new Date(2026, 8, 1, 22, 0, 0), new Date(2026, 8, 2, 0, 0, 0)],
+    ["the six-hour quota cap", new Date(2026, 8, 1, 14, 0, 0), new Date(2026, 8, 1, 20, 0, 0)],
+  ] as const)
+    test(`the wrapper's daily cap (exit 75) holds the binding for every prompt until ${label}`, () => {
+      setSystemTime(pinned);
+      try {
+        const f = binding("echo 'daily cap 24 reached' >&2; exit 75");
+        const runtime = commandRuntime(f.config);
+        expect(runtime.begin("first prompt", CONTEXT, META("a")).execution).toMatchObject({ kind: "failed" });
+        // A single binding keeps its one retry, so the first request may run the wrapper twice.
+        const runsAfterFirst = f.runs();
+        const other = runtime.begin("another prompt", CONTEXT, META("b")).execution;
+        expect(other).toMatchObject({ kind: "deferred", cause: "quota", scope: "binding" });
+        expect(f.runs()).toBe(runsAfterFirst);
+        const held = f.events().find((event) => event.event === "held");
+        expect(Math.abs(Date.parse(held?.next_retry_at ?? "") - expected.getTime())).toBeLessThan(5_000);
+      } finally {
+        setSystemTime();
+      }
+    });
 
   test("exit 75 alone declares the binding unavailable, whatever the wrapper prints", () => {
     const f = binding("echo 'lease busy' >&2; exit 75");

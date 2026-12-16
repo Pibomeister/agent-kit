@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import type { LearnContext } from "../../src/learn/core/context.ts";
 import { judgeFnSend, type WorkRuntime, workRuntime } from "../../src/learn/core/executor.ts";
@@ -259,9 +259,10 @@ export function ledgerBytes(...ledgers: Ledger[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const ledger of ledgers) {
     out.set(`${ledger.dir}#HEAD`, ledger.head() ?? "");
+    const gitDir = join(ledger.dir, ".git");
     for (const entry of readdirSync(ledger.dir, { recursive: true, withFileTypes: true })) {
       const path = join(entry.parentPath, entry.name);
-      if (!entry.isFile() || path.startsWith(join(ledger.dir, ".git"))) continue;
+      if (!entry.isFile() || path === gitDir || path.startsWith(gitDir + sep)) continue;
       out.set(path, readFileSync(path).toString("base64"));
     }
   }

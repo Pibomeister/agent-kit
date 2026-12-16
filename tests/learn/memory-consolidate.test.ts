@@ -841,6 +841,10 @@ describe("nightly", () => {
       expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
       expect(review.head()).toBe(reviewHead);
       expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
+      // The rolled-back run is a failed attempt: the scheduler backs off instead of judging again every tick.
+      expect(readState(ledger)).toMatchObject({ nightly_failures: 1, last_nightly_attempt: expect.any(Number) });
+      expect(readState(ledger).last_nightly).toBeUndefined();
+      expect(readJsonl<{ status: string }>(ledger.path("runs.jsonl")).at(-1)?.status).toBe("failed");
       rmSync(lock);
       expect(consolidate(ctx, source, ledger, root, review)).toBe(
         "nightly: 2/2 episodes -> +1 lessons, 1 review events",

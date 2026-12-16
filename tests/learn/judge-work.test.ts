@@ -540,8 +540,8 @@ describe("failure policy", () => {
     expect(
       storeOf(runtime)
         .holds()
-        .every((hold) => hold.scope === "request"),
-    ).toBe(true);
+        .map((hold) => hold.scope),
+    ).toEqual(["request"]);
   });
 
   test("enforce imports an open #330 breaker failure for the same role and prompt", () => {
@@ -862,7 +862,7 @@ describe("accepted-result reuse", () => {
 });
 
 describe("compatibility and shadow", () => {
-  test("legacy JudgeFn keeps object/null and the #330 breaker still suppresses", () => {
+  test("legacy JudgeFn keeps object/null and returns null for a dispatch the breaker suppresses", () => {
     const cfg = config({ AK_LEARN_JUDGE_POLICY: "legacy" });
     const { send, calls } = scripted(cfg, ["unknown"]);
     let suppressed = 0;
@@ -1356,7 +1356,24 @@ describe("reuse records and dispatch guards (re-review round 3)", () => {
     const first = runtime.begin("same", CONTEXT, HEAD(book));
     const resultId = first.accept("change");
     if (resultId === null) throw new Error("not accepted");
-    expect(first.applyIdOf()).toBe(applyId(resultId, book.dir));
+    writeFileSync(book.path("memory.md"), "x\n");
+    writeFileSync(join(book.dir, ".git", "index.lock"), "");
+    expect(first.apply(book, "reflect").kind).toBe("failed");
+    rmIndexLock(book);
+    const retry = runtime.begin("same", CONTEXT, HEAD(book));
+    expect(retry.execution.kind).toBe("reused");
+    expect(retry.accept("change")).toBe(resultId);
+    writeFileSync(book.path("memory.md"), "x\n");
+    expect(retry.apply(book, "reflect").kind).toBe("committed");
+    const raw = new Database(join(cfg.runtimeDir, WORK_STORE_FILE));
+    try {
+      const rows = raw
+        .query<{ state: string }, [string]>("SELECT state FROM applications WHERE result_id = ?1")
+        .all(resultId);
+      expect(rows.map((row) => row.state)).toEqual(["committed"]);
+    } finally {
+      raw.close();
+    }
   });
 
   for (const coalesce of ["1", "0"])
