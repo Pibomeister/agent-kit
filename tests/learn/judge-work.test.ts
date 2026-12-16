@@ -750,6 +750,7 @@ describe("coalescing and fencing", () => {
       request_id: superseded,
     };
     store.recordApplication({ ...application, state: "prepared" }, T0);
+    store.recordApplication({ ...application, apply_id: "unchanged", state: "no_effect_required" }, T0);
     store.bumpGeneration("a");
     const open = enqueue("fp-open", "o", T0);
     store.prune(T0 + 29 * DAY);
@@ -760,6 +761,7 @@ describe("coalescing and fencing", () => {
     expect(store.request(superseded)).toBeNull();
     expect(store.result(result.result_id)).toBeNull();
     expect(store.application("rolled")).toBeNull();
+    expect(store.application("unchanged")).toBeNull();
     expect(store.request(open)?.state).toBe("queued");
     store.close();
   });

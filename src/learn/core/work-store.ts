@@ -869,7 +869,7 @@ export class WorkStore {
         .run(cutoff);
       this.db
         .query(
-          `DELETE FROM applications WHERE state IN ('committed', 'rolled_back', 'abandoned')
+          `DELETE FROM applications WHERE state NOT IN ('prepared', 'failed')
              AND result_id NOT IN (SELECT result_id FROM results)`,
         )
         .run();
