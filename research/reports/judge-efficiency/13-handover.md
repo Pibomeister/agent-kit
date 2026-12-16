@@ -278,9 +278,9 @@ docs and controls only, with no behaviour change, and has **not** approved canar
 
 **Owner questions, open.**
 
-- **Version against PR #291.** Since the merge of `origin/main` at `280e86fb` this branch carries
-  `0.1.165` in `package.json`, `catalog.yaml` and `.cursor/catalog.yaml`, with its own `## 0.1.165`
-  CHANGELOG entry (it carried `0.1.163` from `0b177ca9` until then), so the earlier clash at `0.1.159`
+- **Version against PR #291.** Since the merge of `origin/main` at `919d5e65` this branch carries
+  `0.1.167` in `package.json`, `catalog.yaml` and `.cursor/catalog.yaml`, with its own `## 0.1.167`
+  CHANGELOG entry (it carried `0.1.165` from `280e86fb`, and `0.1.163` from `0b177ca9` before that), so the earlier clash at `0.1.159`
   with PR #291 (`fm/ak-t4-rewrite-count-followup`, draft) is gone. If PR #291 or anything else
   reaches `main` at `0.1.165` or later first, this branch
   must take the next version and rename its CHANGELOG entry, or the publish gate refuses the bundle.
@@ -290,7 +290,9 @@ docs and controls only, with no behaviour change, and has **not** approved canar
   (`412df126`), merged here at `f8f140fd`. PR #301 has since reached `main` as `0.1.162`
   (`02537c2a`), so `main` is at `0.1.162` and this branch keeps `0.1.163`.
   PR #329 has since reached `main` as `0.1.163` (`ddd38a08`), so this branch moved to `0.1.165`
-  and renamed its CHANGELOG entry `## 0.1.165`; `0.1.164` is claimed by open PR #326.
+  and renamed its CHANGELOG entry `## 0.1.165`; `0.1.164` was then claimed by open PR #326.
+  Main has since reached `0.1.166` (`919d5e65`): #319 as `0.1.164`, #314 as `0.1.165` and #326 as
+  `0.1.166`. This branch moved to `0.1.167` and renamed its CHANGELOG entry `## 0.1.167`.
 - **Merge order with PR #329.** PR #329 (`rsi/activate-1212`, head `459a3863`, not a draft) sets
   `0.1.161`, the version `main` now carries after #317, so it needs its own bump and CHANGELOG entry
   whatever the order. This branch already carries three of #329's six commits through its #330 base

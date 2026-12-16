@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.165
+## 0.1.167
 
 Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held
 request carries a typed reason, and an accepted decision counts as done only after its application
@@ -30,6 +30,21 @@ Other learning-runtime changes take effect on upgrade, without an opt-in:
 - The Codex session-start block is fitted to `AK_LEARN_CODEX_CHARS` (default 9,000 characters);
   0 turns the fit off.
 - `ak learn doctor` with no verb runs `health`.
+
+## 0.1.166
+
+The review ledger records a merge-only trunk-sync event. An allowlisted trunk merge
+advances `covered_head` and the base without a review round or an extension.
+
+## 0.1.165
+
+Nightly OrcaBot memory and goals upkeep (`ak learn memory tidy`) proposes
+validated merge, retire and demote ops, writes one undoable history row, and
+can post a Board message when the CLI and URL are set.
+
+## 0.1.164
+
+Runner wire responses, council rule outcomes, and review decisions are discriminated unions. A state that mixes success with an error, or a verdict with a seat it cannot carry, fails closed at runtime.
 
 ## 0.1.163
 

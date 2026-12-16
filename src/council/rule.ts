@@ -59,14 +59,22 @@ export function vetoRefusal(
   return null;
 }
 
-export type CouncilOutcome = "approve" | "decline" | "escalate";
-
-export interface CouncilResult {
-  outcome: CouncilOutcome;
-  /** The option the council settled on, or null when it escalates. */
-  choice: string | null;
-  causes: string[];
+export interface CouncilSettledResult {
+  outcome: "approve" | "decline";
+  /** The option the council settled on. */
+  choice: string;
+  causes: [];
 }
+
+export interface CouncilEscalatedResult {
+  outcome: "escalate";
+  choice: null;
+  causes: [string, ...string[]];
+}
+
+export type CouncilResult = CouncilSettledResult | CouncilEscalatedResult;
+
+export type CouncilOutcome = CouncilResult["outcome"];
 
 /**
  * The outcome of one council question. `pair` holds each primary seat's
