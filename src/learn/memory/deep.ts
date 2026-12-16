@@ -356,6 +356,11 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
   if (judgment !== null && judgeFailure === null) receipt = judgment.apply(ledger, message);
   else receipt = ledger.commitReceipt(message);
   if (receipt.kind === "failed") {
+    if (judgment !== null && judgeFailure === null) {
+      // The apply rolled `last_weekly` back with the run; record the attempt so the backoff holds.
+      const after = readState(ledger);
+      saveState(ledger, { ...after, last_weekly_attempt: nowMs(), weekly_failures: (after.weekly_failures ?? 0) + 1 });
+    }
     logLine(ledger, `weekly ${runId}: commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `weekly: commit failed at ${receipt.stage}`;
   }

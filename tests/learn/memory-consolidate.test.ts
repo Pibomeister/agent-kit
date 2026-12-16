@@ -4,10 +4,11 @@
  * prompt consolidated, 40/40/20 stratification with failure pairs, and a
  * knowledgebase draft for every newly confirmed lesson.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { judgeFnSend, workOf, workRuntime } from "../../src/learn/core/executor.ts";
+import { WorkStore } from "../../src/learn/core/work-store.ts";
 import { appendJsonl, readJson, readJsonl, todayLocal } from "../../src/learn/core/store.ts";
 import {
   applyConsolidation,
@@ -39,6 +40,7 @@ import {
 } from "../../src/learn/memory/ledger.ts";
 import { backfill, unscreenedIds } from "../../src/learn/memory/reflect.ts";
 import { lessonsBlock } from "../../src/learn/memory/session-context.ts";
+import { decide } from "../../src/learn/memory/tick.ts";
 import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
 import { makeEvent, type ReviewEvent } from "../../src/learn/review/events.ts";
 import { ClaudeMemSource, type ObservationRow } from "../../src/learn/sources/claude-mem.ts";
@@ -851,6 +853,53 @@ describe("nightly", () => {
       source.close();
     }
     expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE)).map((event) => event.kind)).toEqual(["correction"]);
+  });
+
+  test("a commit that keeps failing holds nightly back instead of judging again every tick (G8)", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) =>
+      Array.from({ length: 11 }, () => confirmedReply(o1, o2)),
+    );
+    const lock = join(ledger.dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    const start = Date.now();
+    const quarter = 15 * 60_000;
+    const judged: number[] = [];
+    let unsettled = -1;
+    try {
+      // A scheduler ticking every 15 minutes for 150 minutes while the ledger's commit keeps failing.
+      for (let i = 0; i <= 10; i++) {
+        setSystemTime(new Date(start + i * quarter));
+        const jobs = decide(
+          {
+            now: new Date(),
+            state: readState(ledger),
+            idleS: 10_000,
+            newTokens: 0,
+            newObs: 0,
+            unscreened: 0,
+            unconsolidated: unconsolidatedEpisodes(ledger).length,
+          },
+          { idleS: 600, reflectTokens: 1, nightlyHour: 0 },
+        );
+        if (!jobs.includes("nightly")) continue;
+        judged.push(i * 15);
+        expect(consolidate(ctx, source, ledger, root, review)).toBe("nightly: commit failed at stage");
+      }
+      const store = WorkStore.open(ctx.config.runtimeDir);
+      unsettled = store.unsettledApplications(Date.now() - 60 * 60_000);
+      store.close();
+    } finally {
+      setSystemTime();
+      rmSync(lock, { force: true });
+      source.close();
+    }
+    // One judge call, then one more after the 1-hour backoff; the second failure holds it for 2 hours.
+    expect(judged).toEqual([0, 60]);
+    expect(ctx.prompts).toHaveLength(2);
+    expect(readState(ledger)).toMatchObject({ nightly_failures: 2 });
+    expect(readJsonl<{ status: string }>(ledger.path("runs.jsonl")).at(-1)?.status).toBe("failed");
+    // The held application stays untouched for over an hour, so the unsettled-application alert can fire.
+    expect(unsettled).toBe(1);
   });
 
   test("a rollback releases the episodes its undone run consolidated", () => {

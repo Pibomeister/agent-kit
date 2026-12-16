@@ -30,6 +30,8 @@ Other learning-runtime changes take effect on upgrade, without an opt-in:
 - The Codex session-start block is fitted to `AK_LEARN_CODEX_CHARS` (default 9,000 characters);
   0 turns the fit off.
 - `ak learn doctor` with no verb runs `health`.
+- A nightly or weekly run whose accepted result cannot be committed backs off like a failed judge
+  call, instead of judging again on every tick.
 
 ## 0.1.166
 

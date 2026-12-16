@@ -792,7 +792,8 @@ export function consolidate(
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
   const receipt = judgment.apply(ledger, `nightly ${runId}: +${summary.created.length} lessons`);
   if (receipt.kind === "failed") {
-    logLine(ledger, `nightly ${runId}: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
+    // The apply rolled `last_nightly` back with the run; record the attempt so the backoff holds.
+    nightlyFailed(ledger, runId, trigger, `accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `nightly: commit failed at ${receipt.stage}`;
   }
   let forwarded = 0;

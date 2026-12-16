@@ -1,7 +1,7 @@
 # Judge efficiency and learning reliability — handover and completion declaration
 
 Mission brief of 2026-12-13, Orca tasks `task_1b0a1a40044b` (stage 1) and `task_c3062c909b2e`
-(stage 2), review fix rounds 1 to 4, and the owner-approved round-5 tidy-up (docs and controls only). Branch `ak-eff/integration`, published as draft PR #333
+(stage 2), review fix rounds 1 to 4, and the owner-approved round-5 tidy-up (docs and controls only), and the owner-approved G8 fix (§9). Branch `ak-eff/integration`, published as draft PR #333
 for review: not merged and not deployed. No paid or live judge call was made; every judge in the
 tests is scripted or a local shell wrapper.
 
@@ -22,7 +22,7 @@ tests is scripted or a local shell wrapper.
 | — | Role migration matrix | `02-role-migration.md` |
 | — | Policy, ownership, reuse, delivery and health contracts | `03-policy-and-operations.md` |
 | — | Runner contract and capability matrix | `09-runner-contract.md` |
-| — | Mutation probe, M1–M79 | `research/probes/judge-efficiency-mutations.sh` |
+| — | Mutation probe, M1–M81 | `research/probes/judge-efficiency-mutations.sh` |
 
 ## 2. Implementation map
 
@@ -51,6 +51,7 @@ Base: `4700c815`, which is PR #330's head with `origin/main` (`7fded111`) merged
 | Gate fixes after round 4 | `fce08f3d`, `1a7b0921`, `9f383244` | a legacy accept whose result-row write throws is refused (`core/executor.ts`, ADR-0019); prune keeps a result an unsettled application refers to, and the store migration runs in one transaction (`core/work-store.ts`); a tick that throws records a failed tick in the health file (`memory/tick.ts`); session start re-identifies the recorded root and clears an identity it no longer has (`memory/registry.ts`); the auth class reads stderr and the host's own words, not a JSON reply's other fields (`core/judge.ts`); a Codex budget too small for the omission line falls back to `(omitted)` (`memory/capped-block.ts`); the replay stops on a declared `unavailable`, advances bindings only as history or the cause shows (not the live rule: §9, round-5 finding 1), and self-checks `unobserved` (`work-report.ts`); `ak learn review rollback` named correctly (`03-policy-and-operations.md`). Then `0044501b` (handover), `aed9dfb3` (lint) and `b524a665` (`.cursor/`). The auth class reads only stderr and the host's own words; `serviceUnavailable` still reads the whole reply (§9, round-5 finding 2) |
 | Round-5 tidy-up (§9) | the round-5 commit named in receipt 18, then that receipt's commit | tests and mutations only (`judge-work`, `work-report`, M72–M75); handover §§1, 2, 4 and 9; no `src/` change |
 | Merge with `main` (§9) | `0b177ca9` (gate merge), `132a8229`, then the handover commit named in receipt 19 and that receipt's commit, then `f8f140fd` (second merge, PR #317), then `ceb11bde` | `package.json`, `catalog.yaml`, `.cursor/` and `CHANGELOG.md` from `main`, branch at `0.1.163`; `src/` changes from `main` only, save `ceb11bde`'s `core/executor.ts` header comment; seven gate findings recorded for the owner, of which `ceb11bde` fixed G3 (tests in `judge-breaker`, `cohort`, `capped-block`) and G5 (that comment) |
+| G8 fix (§9) | the G8 commit after `f353926f` | `memory/consolidate.ts` and `memory/deep.ts` record the nightly and weekly backoff when an accepted apply fails; tests in `memory-consolidate` and `memory-deep`; M80 and M81; `.cursor/` |
 
 All paths under `src/learn/` unless they name `tests/` or `docs/`.
 
@@ -357,12 +358,13 @@ and marked all eight auto-fix. The fix commit `ce88239e` changed `src/` behaviou
 so the run was cancelled before it pushed (`01M9YAWSHY5JEJ0V0TTHCX6H9C`). The commit after it puts
 `core/identity.ts`, `core/ledger.ts`, `memory/consolidate.ts`, `memory/deep.ts` and the tests that
 asserted the new behaviour (`memory-consolidate`, `memory-deep`, `memory-identity`) back to `3ecd7fff`.
-It keeps `ce88239e`'s five test-oracle fixes, which pass against the unchanged `src/`. The three
-declined findings are open owner decisions. Lines are at `3ecd7fff`.
+It keeps `ce88239e`'s five test-oracle fixes, which pass against the unchanged `src/`. G9 and G10
+are open owner decisions. The owner approved fixing G8, which is resolved ("G8 fix" below). Lines
+are at `3ecd7fff`.
 
 | # | Finding | Where | Stages A–C impact |
 |---|---|---|---|
-| G8 | Warning. Nightly writes `last_nightly` and clears `nightly_failures` before `judgment.apply`. When the apply fails, the rollback restores the earlier state, and the failure branch only logs: it never calls `nightlyFailed`, so no backoff or failure count is recorded. While the commit keeps failing (a stale `index.lock`, a full disk), `decide()` finds nightly due on every tick and makes a new judge call, and the consecutive-failure alert never fires. Weekly has the same gap; `review/maintain.ts:415-419` was reported by a delegated reviewer and not checked. `reflect.ts` already records the attempt. Before this PR a failed commit left `last_nightly` in the working tree, so nightly ran at most once a day | `src/learn/memory/consolidate.ts:793-797`, `:646`; `src/learn/memory/deep.ts:356-360`, `:327` | Every stage, legacy included, because rollback of a failed apply is not opt-in. Needs a commit failure that persists across ticks; each tick then makes one extra judge call, with no alert. This is a cost regression against the baseline, never a wrong lesson |
+| G8 | **Resolved by the owner-approved G8 fix below.** Warning. Nightly writes `last_nightly` and clears `nightly_failures` before `judgment.apply`. When the apply fails, the rollback restores the earlier state, and the failure branch only logs: it never calls `nightlyFailed`, so no backoff or failure count is recorded. While the commit keeps failing (a stale `index.lock`, a full disk), `decide()` finds nightly due on every tick and makes a new judge call, and the consecutive-failure alert never fires. Weekly has the same gap; `review/maintain.ts:415-419` was reported by a delegated reviewer and not checked. `reflect.ts` already records the attempt. Before this PR a failed commit left `last_nightly` in the working tree, so nightly ran at most once a day | `src/learn/memory/consolidate.ts:793-797`, `:646`; `src/learn/memory/deep.ts:356-360`, `:327` | Every stage, legacy included, because rollback of a failed apply is not opt-in. Needs a commit failure that persists across ticks; each tick then makes one extra judge call, with no alert. This was a cost regression against the baseline, never a wrong lesson. Since the fix, the backoff holds in every stage |
 | G9 | Info. The scp-to-ssh rewrite turns `git@host:/srv/repo.git` into `host//srv/repo`, while `ssh://git@host/srv/repo.git` gives `host/srv/repo`. Two clones of one self-hosted remote spelled the two ways get different network ids, and the registry treats them as separate repositories | `src/learn/core/identity.ts:28-32` | Only for self-hosted remotes with an absolute scp path. A clone then uses fresh ledgers; no lesson leaks across repositories, as with round-4 finding 4 |
 | G10 | Info. `snapshot()`, the `pre_tree` reuse key, stages `UNLOCKED_APPENDS` such as `raw/outcomes.jsonl`, which `restore()` excludes. Any session start that appends an exposure row changes the snapshot, so `reusable()` and the `pre_tree` check in `accept` fail, and opt-in reuse for a memory role almost never fires | `src/learn/core/ledger.ts:33`, `:90`; `src/learn/core/work-store.ts:612-613` | Only with `AK_LEARN_JUDGE_REUSE` set, which stages A–C leave off. The effect is extra judge calls, never a wrong result |
 
@@ -371,4 +373,40 @@ policy formula (`binding-fixtures`); a hold check asserts the exact list instead
 `every`, the apply-id control performs a real retry, and the stub-only breaker test is renamed to the
 null-shape check it makes (`judge-work`); `ledgerBytes` no longer skips the ledgers' `.gitignore`
 (`helpers.ts`).
+
+### G8 fix (owner-approved behaviour change)
+
+The owner approved fixing G8 and nothing else; G1, G2, G4, G6, G7, G9 and G10 are unchanged. The
+change is the smallest that records the backoff when an accepted apply fails:
+
+- `src/learn/memory/consolidate.ts:795-796`: the nightly failure branch after `judgment.apply`
+  calls `nightlyFailed` instead of only writing a log line. `nightlyFailed` already serves the
+  judge-failure paths: it sets `last_nightly_attempt`, adds one to `nightly_failures`, appends a
+  `failed` run and logs. The writes land after the rollback, so they survive it.
+- `src/learn/memory/deep.ts:359-363`: when the weekly merge pass was judged and accepted
+  (`judgment !== null && judgeFailure === null`) and its apply fails, it sets `last_weekly_attempt`
+  and adds one to `weekly_failures`, as its judge-failure branch above already does. A weekly
+  whose judge failed, or that had nothing to judge, is unchanged.
+
+`decide()` then holds the job for 1 hour, doubling per consecutive failure up to 24 hours, as for any
+failed nightly or weekly. With no new judge call, the request and its failed application are not
+superseded, so the unsettled-application alert fires once the application has sat for an hour.
+
+**Stage impact.** Every stage, legacy included, because rollback of a failed apply is not opt-in. A
+commit failure that persists across ticks now costs one judge call per backoff window rather than
+one per tick, and raises the consecutive-failure and unsettled-application alerts. A run whose
+commit succeeds is unchanged. The backoff state is written to the working tree after the rollback
+and is carried by the next commit, as `reflect.ts` already does with `markAttempt`.
+
+**Controls.**
+
+| Test | Old head | Fix |
+|---|---|---|
+| `memory-consolidate` "a commit that keeps failing holds nightly back instead of judging again every tick (G8)": a scheduler ticks every 15 minutes for 150 minutes under `decide()` with the ledger's `index.lock` held | 11 judge calls, one per tick; unsettled applications older than an hour: 0 | 2 judge calls (0 and 60 minutes); `nightly_failures` 2; unsettled applications older than an hour: 1 |
+| `memory-deep` "an accepted merge pass whose commit fails backs off like a failed judge call (G8)" | `weekly_failures` undefined | `weekly_failures` 1; held at 30 minutes, due at 60 |
+
+| Mutation | What it reverts | Test that fails |
+|---|---|---|
+| M80 | The nightly apply-failure branch logs instead of calling `nightlyFailed` | the `memory-consolidate` G8 test |
+| M81 | The weekly apply-failure branch records no attempt | the `memory-deep` G8 test |
 

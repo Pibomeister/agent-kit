@@ -387,6 +387,29 @@ describe("weekly", () => {
     expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
   });
 
+  test("an accepted merge pass whose commit fails backs off like a failed judge call (G8)", () => {
+    const { root, ledger } = twoHypotheses();
+    const ctx = testContext({ cwd: root, replies: [{ merge: [], contradict: [] }] });
+    writeFileSync(join(ledger.dir, ".git", "index.lock"), "");
+    expect(deep(ctx, ledger, root, null)).toBe("weekly: commit failed at stage");
+    const state = readState(ledger);
+    expect(state.last_weekly).toBeUndefined();
+    expect(state.weekly_failures).toBe(1);
+    const thresholds = { idleS: 600, reflectTokens: 1, nightlyHour: 3 };
+    const at = (offset: number) => ({
+      state,
+      now: new Date((state.last_weekly_attempt ?? 0) + offset),
+      idleS: 10_000,
+      newTokens: 0,
+      newObs: 0,
+      unscreened: 0,
+      unconsolidated: 0,
+    });
+    // Held for the 1-hour backoff, due again after it.
+    expect(decide(at(30 * 60_000), thresholds)).not.toContain("weekly");
+    expect(decide(at(60 * 60_000), thresholds)).toContain("weekly");
+  });
+
   test("control: a valid empty reply is an ok week that clears the backoff", () => {
     const { root, ledger } = twoHypotheses();
     saveState(ledger, { ...readState(ledger), weekly_failures: 2, last_weekly_attempt: 1 });

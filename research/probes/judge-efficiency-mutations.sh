@@ -121,3 +121,6 @@ run M76-open-breaker-switches-to-fallback src/learn/core/judge.ts 's/      retur
 run M77-breaker-state-per-process src/learn/core/breaker.ts 's/update\(`\$\{role\}\\0\$\{prompt\}`\)/update(`\${role}\\0\${prompt}\\0\${process.pid}`)/' $B
 run M78-held-lock-draws-arm src/learn/memory/holdout.ts 's/if \(release === null\) return unprotected \? outside : withheld;/if (release === null) return unprotected ? outside : { ...outside, arm: drawn.arm };/' $C
 run M79-uncapped-budget-gets-default src/learn/memory/session-context.ts 's/const budget = options\.budgetChars \?\? 0;/const budget = options.budgetChars || 9000;/' $X
+# G8 (handover §9): a failed accepted apply records the nightly and weekly backoff.
+run M80-nightly-apply-failure-no-backoff src/learn/memory/consolidate.ts 's/nightlyFailed\(ledger, runId, trigger, `accepted, commit failed at/logLine(ledger, `nightly \${runId}: accepted, commit failed at/' $K
+run M81-weekly-apply-failure-no-backoff src/learn/memory/deep.ts 's/    if \(judgment !== null && judgeFailure === null\) \{\n      \/\/ The apply rolled `last_weekly` back/    if (false) {\n      \/\/ The apply rolled `last_weekly` back/' $E
