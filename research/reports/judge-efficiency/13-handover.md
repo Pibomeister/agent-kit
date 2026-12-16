@@ -22,7 +22,7 @@ tests is scripted or a local shell wrapper.
 | — | Role migration matrix | `02-role-migration.md` |
 | — | Policy, ownership, reuse, delivery and health contracts | `03-policy-and-operations.md` |
 | — | Runner contract and capability matrix | `09-runner-contract.md` |
-| — | Mutation probe, M1–M75 | `research/probes/judge-efficiency-mutations.sh` |
+| — | Mutation probe, M1–M79 | `research/probes/judge-efficiency-mutations.sh` |
 
 ## 2. Implementation map
 
@@ -112,8 +112,8 @@ paths that are not covered.
 ## 5. Publication bundle
 
 The bundle file name, sha256 and verification transcript are in the handoff folder's `VERIFY.md`
-beside the bundle; `receipts/13-final-gates.md` holds the gate results it was cut from. It carries `ak-eff/integration` from `origin/main` at `7fded111`, so it includes PR #329's and #330's
-commits. Unbundle it on M4, check out the branch, and push through `git push no-mistakes
+beside the bundle; `receipts/13-final-gates.md` holds the gate results it was cut from. It carries `ak-eff/integration` from `origin/main` at `7fded111`, so it includes PR #330's commits and
+three of PR #329's six (§9, "Merge order with PR #329"). Unbundle it on M4, check out the branch, and push through `git push no-mistakes
 ak-eff/integration` only on the owner's go-ahead.
 
 ## 6. Independent review, item 38 (fix round 1 of 4)
@@ -287,6 +287,12 @@ docs and controls only, with no behaviour change, and has **not** approved canar
   it can merge. When this branch took `0.1.163`, open PRs #329 and #317 claimed `0.1.161` and #314 and
   #301 claimed `0.1.162` (`gh pr list`, 2026-12-15). #317 has since reached `main` as `0.1.161`
   (`412df126`), merged here at `f8f140fd`.
+- **Merge order with PR #329.** PR #329 (`rsi/activate-1212`, head `459a3863`, not a draft) sets
+  `0.1.161`, the version `main` now carries after #317, so it needs its own bump and CHANGELOG entry
+  whatever the order. This branch already carries three of #329's six commits through its #330 base
+  (`79e45108`, `4abc6a7f`, `00c49923`), and not `299eddfa`, `ddc2aeb7` or `459a3863`. If this PR
+  merges first, those three land inside it and #329 shrinks to its last three. Which merges first
+  is the owner's decision.
 - **`AK_LEARN_MEMORY_TOKENS` for Codex delivery.** With the Codex budget on, session start fits the
   raw `memory.md` and every shown lesson into `AK_LEARN_CODEX_CHARS` (9,000 characters by default);
   only guardrails still pass the token cap. With `AK_LEARN_MEMORY_TOKENS=500`, a Codex session can
@@ -301,14 +307,17 @@ docs and controls only, with no behaviour change, and has **not** approved canar
 The gate merged `origin/main` (`0.1.160`) into this branch at `0b177ca9` with no force push: `main`'s
 side for `package.json`, `catalog.yaml`, `.cursor/catalog.yaml`, `.cursor/bin/ak.js` and
 `CHANGELOG.md`, then this branch's own entry as `## 0.1.163`. `src/` changes in that merge come from
-`main` only; this branch changed no `src/` file. `132a8229` restated the PR #291 version question.
+`main` only. This branch's only `src/` change since `b524a665` is the `core/executor.ts` header
+comment that `ceb11bde` corrected (G5); no `src/` behaviour changed. `132a8229` restated the PR #291 version question.
 A second merge of `origin/main` at `f8f140fd` brought in PR #317 (`412df126`, `0.1.161`); this
 branch keeps `0.1.163`.
 
 The gate's review of the merged head then raised seven findings in code this branch had already
 shipped and started to change `src/` behaviour for them. The coordinator cancelled that run before it
 pushed (`01M9XTZZP36CPN5AD23XTRPS7E`), so none of those changes is in this PR: the independent reviews
-so far examined the code without them. Each is an open owner decision. Lines are at `0b177ca9`.
+so far examined the code without them. G1, G2, G4, G6 and G7 are open owner decisions; G3 and G5
+are fixed. Lines are at `0b177ca9`; at the head, `core/executor.ts` lines sit one lower (G1 at
+`:276` and `:279`).
 The gate review of the second merge fixed G3 (the tests now have oracles that reject the wrong
 behaviour) and G5 (the executor header); the others stay open.
 
@@ -316,8 +325,20 @@ behaviour) and G5 (the executor header); the others stay open.
 |---|---|---|---|
 | G1 | Warning. `recordHolds` clears the request hold whenever a reply comes back, before the role's gates see it. When the role then rejects that reply (`invalid-output`, a gate refusal), `openRequestHold` finds no hold and opens one with `failures` 1, so the backoff never grows to the 6-hour cap and each cycle overwrites `original_failure` and `failed_at`. A request whose reply always fails a gate costs one judge call about every hour | `src/learn/core/executor.ts:275`, `:278` | Enforce only, so stage C with request holds. Stages A and B do not hold requests. Bounded by the role's own cadence, never above the legacy call rate |
 | G2 | Warning. Session start writes experiment state under `AK_LEARN_DRY_RUN=1`: `assignUnit` records a permanent assignment and `recordOutcome` appends to `<ledger>/raw/outcomes.jsonl`, while the other session-start writes honour dry run. A dry-run start fixes the unit's arm for later real starts, leaves a row the next ledger commit carries, and counts as an exposure in `stats cohort` | `src/learn/memory/holdout.ts:140`, `src/learn/memory/outcomes.ts:56`, `src/learn/hooks.ts:171`, `:187` | Only for operators who use dry run. Inflates exposure counts in the stage A–C outcome join; the arm itself stays stable, so no lesson is shown to a control unit |
-| G3 | Warning, test oracle. "the breaker never changes which judge command runs" configures no fallback, so every row has `judge_index` 0 whatever the breaker does. Also weak: "the breaker state survives a new process" starts no new process; two `cohort` fail-closed controls run at `HOLDOUT_PERCENT=100`, where a normal draw also lands in control; two `capped-block` comparisons run the same default branch | `tests/learn/judge-breaker.test.ts:168`, `:116`; `tests/learn/cohort.test.ts:140`, `:213`; `tests/learn/capped-block.test.ts:197`, `:218` | None on behaviour. The breaker's command choice and persistence are less tested than the names say; stage C uses breakers |
+| G3 | Warning, test oracle. "the breaker never changes which judge command runs" configures no fallback, so every row has `judge_index` 0 whatever the breaker does. Also weak: "the breaker state survives a new process" starts no new process; two `cohort` fail-closed controls run at `HOLDOUT_PERCENT=100`, where a normal draw also lands in control; two `capped-block` comparisons run the same default branch | `tests/learn/judge-breaker.test.ts:168`, `:116`; `tests/learn/cohort.test.ts:140`, `:213`; `tests/learn/capped-block.test.ts:197`, `:218` | **Fixed in `ceb11bde`** (tests only). Each rewritten oracle now has a mutation, M76–M79 below |
 | G4 | Info. `memoryHome` takes the realpath of the runtime directory and goes up two levels without checking the `<home>/agent-kit/learn` layout. When `learn` itself is a symlink, new memory ledgers resolve under `/` and land at `/projects/<folder>/agent-kit/memory` or fail with `EACCES` | `src/learn/core/paths.ts:177` | Only with a symlinked `learn` directory, which the deployed hosts do not use. A start that fails writes nothing |
-| G5 | Info. The executor header says that in `legacy` and `shadow` a store error only loses telemetry, but since round 4 a result-row write that throws (`SQLITE_BUSY` after the busy timeout) refuses the judgment through `stale()` in every mode, as ADR-0019's round-4 amendment says | `src/learn/core/executor.ts:16`, `:440` | Comment only. Under stage A a busy store refuses that judgment, reported as stale (round-5 finding 3) |
+| G5 | Info. The executor header says that in `legacy` and `shadow` a store error only loses telemetry, but since round 4 a result-row write that throws (`SQLITE_BUSY` after the busy timeout) refuses the judgment through `stale()` in every mode, as ADR-0019's round-4 amendment says | `src/learn/core/executor.ts:16`, `:440` | **Fixed in `ceb11bde`** (comment only). Under stage A a busy store refuses that judgment, reported as stale (round-5 finding 3) |
 | G6 | Info. In `sessionStartWithin` the final `hardCut` can cut guardrail bullets, but `guardrailsCapped` reports only the memory-token cut. The Grok carrier passes no fit, so `required_dropped` under-reports and no stderr warning is printed | `src/learn/memory/session-context.ts:316`, `:331` | Grok sessions only. Delivery telemetry under-reports a guardrail cut; the stage A–C delivery figures for Claude Code and Codex are unaffected |
 | G7 | Info, test. The read-only ledger test uses `chmod 0o500` with no skip for uid 0, unlike the similar `cohort` test, so it fails when the suite runs as root | `tests/learn/holdout.test.ts:263` | None on behaviour. CI and the WSL gate do not run as root |
+
+**G3 controls.** The rewritten oracles in `ceb11bde` are mutation-proven by M76–M79. Each mutation
+alters `src/` only inside the probe's disposable extract, so no behaviour in this PR changed. M76,
+M77 and M79 also pass the oracles these tests had before `ceb11bde`, which is the gap G3 named; M78
+was already caught by one other `cohort` test, and the rewritten lock test adds a second failure.
+
+| Mutation | What it breaks | Test that fails |
+|---|---|---|
+| M76 | An open breaker sends the call to the fallback commands instead of suppressing it (`core/judge.ts`) | `judge-breaker` "an open breaker suppresses the call instead of switching to a fallback command" |
+| M77 | The breaker key includes the process id, so its state no longer carries to another process (`core/breaker.ts`) | `judge-breaker` "the breaker state survives a new process…" |
+| M78 | A held assignment lock returns the drawn arm instead of withholding (`memory/holdout.ts`) | `cohort` "a held assignment lock fails closed…" and one other |
+| M79 | A budget of 0 is fitted to the default 9,000 characters instead of left uncapped (`memory/session-context.ts`) | `capped-block` "a budget of 0 is the uncapped block byte for byte…" |

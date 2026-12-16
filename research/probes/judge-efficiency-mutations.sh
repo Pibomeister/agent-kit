@@ -114,3 +114,10 @@ run M72-migration-outside-transaction src/learn/core/work-store.ts 's/db\.transa
 run M73-replay-unavailable-as-failure src/learn/work-report.ts 's/          if \(attempt\.outcome === "unavailable"\) \{\n            declared = \{ why: "unavailable", source: "role" \};\n            break;\n          \}\n//' $T
 run M74-self-check-ignores-unobserved src/learn/work-report.ts 's/ &&\n    legacy\.unobserved === observed\.unobserved;/;/' $T
 run M75-legacy-result-row-write-ignored src/learn/core/executor.ts 's/                  null,\n                \);\n          if \(stored === null\) return stale\(\);/                  undefined,\n                );\n          if (stored === null) return stale();/' $W
+# G3 test oracles (handover §9): each mutation passes the oracle these tests had before `ceb11bde`.
+B=tests/learn/judge-breaker.test.ts
+X=tests/learn/capped-block.test.ts
+run M76-open-breaker-switches-to-fallback src/learn/core/judge.ts 's/      return \{ suppressed: `repeats the failure at \$\{open\.at\}: \$\{open\.reason \?\? "unknown"\}` \};/      return { sent: send(prompt, context, { link, eligible: (index) => index > 0 }) };/' $B
+run M77-breaker-state-per-process src/learn/core/breaker.ts 's/update\(`\$\{role\}\\0\$\{prompt\}`\)/update(`\${role}\\0\${prompt}\\0\${process.pid}`)/' $B
+run M78-held-lock-draws-arm src/learn/memory/holdout.ts 's/if \(release === null\) return unprotected \? outside : withheld;/if (release === null) return unprotected ? outside : { ...outside, arm: drawn.arm };/' $C
+run M79-uncapped-budget-gets-default src/learn/memory/session-context.ts 's/const budget = options\.budgetChars \?\? 0;/const budget = options.budgetChars || 9000;/' $X
