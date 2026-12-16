@@ -12,6 +12,10 @@ child. Existing evidence requires replay under the new boundary.
 The review ledger records a merge-only trunk-sync event. An allowlisted trunk merge
 advances `covered_head` and the base without a review round or an extension.
 
+## 0.1.162
+
+Final ship refuses when the commits-after list cannot be read. A `git log` that exits non-zero is a refusal. An empty log is also a refusal when `git rev-list --count` fails or prints anything other than `0`.
+
 ## 0.1.160
 
 `ak council run` reads quota-axi before it seats anyone. If it cannot assign three distinct families with spare quota to the three seats, it refuses before launch and names the missing seats.
