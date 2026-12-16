@@ -23,7 +23,9 @@ independent reviewer confirms that review item 38's fencing and policy-transitio
 (`13-handover.md` §§6–7). No stage starts before the round-2 fixes are re-reviewed, because its
 application findings sit on stage A's default path. The reuse allowlist stays empty in every stage.
 
-After every environment change, run `ak learn setup schedule` again so the unit picks it up.
+On the scoped host a drop-in overrides the unit's `ExecStart` and environment, and the hooks read
+the `ak` wrapper's environment, so a change goes into both and is applied with
+`systemctl --user daemon-reload`, not `ak learn setup schedule` (`13-handover.md` §10).
 
 **Entry check for each stage.** All of these must hold:
 
@@ -36,7 +38,9 @@ After every environment change, run `ak learn setup schedule` again so the unit 
 - **A → B.** Each of these holds over the window, against the deployed #329 window
   (`stats --days 7` before the switch):
   - the tick failure rate is no higher;
-  - every role has at least one fulfilled request;
+  - every migrated role that ran has at least one fulfilled request, and every unmigrated role
+    that ran has a `returned` request with a reply and none left `deferred` (`13-handover.md` §10,
+    criterion 4);
   - no `apply-failed` is left unreconciled;
   - the share of session starts with lessons is no lower.
 - **B → C.**
@@ -73,8 +77,8 @@ Ledger rollback is covered by "a rollback before reconcile retires the unapplied
 rollback of the ledger revokes every cached result for it". After `ak learn memory rollback`, no
 cached or unapplied decision is applied.
 
-Runtime rollback swaps the symlink back to `runtime-00c49923` and re-runs `ak learn setup
-schedule`:
+Runtime rollback stops the timer, swaps the symlink back to `runtime-00c49923` and restarts the
+timer; `13-handover.md` §10 gives the host steps and their checks:
 
 - The #329 build ignores `work.sqlite`, `work-events.jsonl`, `holdout-assignments.jsonl` and the new
   outcome-row fields.
