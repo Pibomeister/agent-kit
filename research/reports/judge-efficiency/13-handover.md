@@ -1,7 +1,7 @@
 # Judge efficiency and learning reliability — handover and completion declaration
 
 Mission brief of 2026-12-13, Orca tasks `task_1b0a1a40044b` (stage 1) and `task_c3062c909b2e`
-(stage 2), review fix rounds 1 to 4, and the owner-approved round-5 tidy-up (docs and controls only), the owner-approved G8 and G14 fixes, and the canary stage A packet (§9). Branch `ak-eff/integration`, published as draft PR #333
+(stage 2), review fix rounds 1 to 4, and the owner-approved round-5 tidy-up (docs and controls only), the owner-approved G8 and G14 fixes, and the canary stage A packet (§10). Branch `ak-eff/integration`, published as draft PR #333
 for review: not merged and not deployed. No paid or live judge call was made; every judge in the
 tests is scripted or a local shell wrapper.
 
@@ -491,55 +491,124 @@ The owner approved stage A with coalescing unset. Stage A needs this PR merged a
 nothing has been enabled. The owner confirms the cohort below at merge time. The stage is
 compatibility-mode instrumentation and delivery repair: the legacy policy dispatches exactly as
 #330 did, while the new build adds the work telemetry, the corrected session-start delivery and the
-health signals.
+health signals. The round-9 review checked this packet against the live host and found six defects
+in the earlier version: the holdout never reached the hooks, Codex wiring would escape the judge
+cap, `setup schedule` was the wrong step, the rollback demo left the timer running, and two
+verification checks could not discriminate. This version replaces it.
+
+**How the host runs it.** Two entry points reach the runtime, and both go through the symlink
+`~/.local/share/ak-learn/runtime` (today → `runtime-00c49923`, PR #329's head):
+
+- the tick: systemd user unit `dev.agent-kit.learn.service`, started every 15 minutes by
+  `dev.agent-kit.learn.timer`. Its drop-in `dev.agent-kit.learn.service.d/10-rsi-activate-1212.conf`
+  overrides `ExecStart` to `bun ~/.local/share/ak-learn/runtime/src/cli.ts learn memory tick` and
+  supplies the judge environment;
+- the WSL Claude Code hooks (session start and Stop): they call the wrapper
+  `~/.local/share/ak-learn/ak`, whose one `export` line sets the worker homes, `AK_LEARN_JUDGE`,
+  `AK_LEARN_JUDGE_DAILY_CAP=24` and `AK_LEARN_ALERT_AFTER=2`, then `exec`s
+  `runtime/src/cli.ts`.
+
+Switching the symlink therefore switches the tick and the hooks together. The holdout is read by
+the session-start hook process (`hooks.ts:171` → `holdout.ts:67`), not by the tick, so a setting
+that lives only in the unit never reaches it.
 
 **Cohort.**
 
 | Item | In stage A |
 |---|---|
-| Host | The WSL Ubuntu host on the owner's Windows machine: systemd user unit `dev.agent-kit.learn`, `ak learn memory tick` every 15 minutes, runtime selected by `~/.local/share/ak-learn/runtime` (today → `runtime-00c49923`, PR #329's head) (`00-baseline-manifest.md` §3). The M4 host is out until the owner confirms it is affected and readable: nothing about it is verified from here |
+| Host | The WSL Ubuntu host on the owner's Windows machine, as above (`00-baseline-manifest.md` §3). The M4 host is out until the owner confirms it is affected and readable: nothing about it is verified from here |
 | Repositories | both registered on that host (`ak learn memory status` lists them) |
-| Roles | all seven, in `legacy`: `reflector`, `consolidator` (nightly), `lesson-merger` (weekly), `pattern-maintainer`, `skill-scout`, `session-scorer`, `skill-doctor`; plus the unmigrated judge calls of `memory tidy` (as `reflector`) and the doctor |
-| Runtimes receiving delivery | Claude Code and Codex session starts on that host. Grok and Kimi carriers only if the owner uses them there |
-| Bindings | one: the operator wrapper as deployed (`AK_LEARN_JUDGE`), its 24-call local-day cap (`AK_LEARN_JUDGE_DAILY_CAP=24`, exit 75 past it). No fallback (`AK_LEARN_JUDGE_FALLBACKS` unset) |
+| Roles | all seven, in `legacy`. Migrated: `reflector`, `consolidator` (nightly), `lesson-merger` (weekly, idle-gated), `pattern-maintainer`, `skill-scout` (Stop pipeline). Unmigrated: `session-scorer`, `skill-doctor`. Plus the unmigrated judge calls of `memory tidy` (as `reflector`) and the doctor |
+| Runtimes receiving delivery | WSL Claude Code session starts only. **Codex is out of stage A**: no `ak learn hook` is wired for Codex on this host (neither WSL `~/.codex` nor the Windows `.codex\hooks.json`), and `ak learn setup wire --host codex` is not run, because it writes `[bun, AK_ENTRY] learn hook …` commands that bypass the wrapper, and its Stop hook detaches `learn review run` and `learn skills run` with the session's environment, so those judge calls would fall outside the 24-call cap. Codex delivery (verification step 2 of the earlier packet, `03-policy-and-operations.md` §5) stays unverified until a later stage wires Codex through `~/.local/share/ak-learn/ak` and checks that a Codex Stop-triggered judge call increments `judge-cap.<date>`. The tick still reads Codex transcripts through `AK_LEARN_CODEX_HOMES`; those judge calls run inside the tick and count against the cap. Grok and Kimi carriers are out on the same terms |
+| Bindings | one: the operator wrapper as deployed (`AK_LEARN_JUDGE`), its 24-call local-day cap (`AK_LEARN_JUDGE_DAILY_CAP=24`, exit 75 past it, counted in `~/.claude/agent-kit/learn/judge-cap.<date>`). No fallback (`AK_LEARN_JUDGE_FALLBACKS` unset). Every judge call in stage A starts from the tick or a WSL Claude Code hook, and both carry the wrapper's cap |
 | Runner integrations | none. Firstmate binds no learning judge; `AK_LEARN_TASK_ID` is unset and no `task-outcomes.jsonl` is written |
 
-**Configuration, exactly.** Set in the unit's environment, then `ak learn setup schedule`:
+**Configuration, exactly.**
 
 | Variable | Value |
 |---|---|
 | `AK_LEARN_JUDGE_POLICY` | unset (legacy) |
 | `AK_LEARN_JUDGE_COALESCE` | unset |
 | `AK_LEARN_JUDGE_REUSE` | unset (empty) |
-| `AK_LEARN_HOLDOUT_PERCENT` | `0` (the build defaults to 20, which would withhold memory from a fifth of sessions) |
+| `AK_LEARN_HOLDOUT_PERCENT` | `0`, in the `ak` wrapper **and** the drop-in. The build defaults to 20, and the install salt is created on first use, so without it about one session in five would be assigned `control` permanently (`holdout.ts:16`) |
 | `AK_LEARN_JUDGE_BREAKER_HOURS` | unset (6) |
-| `AK_LEARN_CODEX_CHARS` | unset (9000) |
+| `AK_LEARN_CODEX_CHARS` | unset (9000; no Codex delivery in stage A) |
 | `AK_LEARN_PENDING_ALERT_HOURS` | unset (24) |
-| `AK_LEARN_ALERT_AFTER` | unset (2) |
+| `AK_LEARN_ALERT_AFTER` | `2`, as deployed |
 | `AK_LEARN_JUDGE`, `AK_LEARN_JUDGE_DAILY_CAP` | as deployed, unchanged |
 | `AK_LEARN_DRY_RUN` | unset |
 
-Install the new build as a sibling `runtime-<sha8 of the merge commit>` and switch the symlink to
-it; keep `runtime-00c49923` in place for rollback.
+Applying it, with the timer stopped (rollback demonstration step 1):
 
-**Entry check, before the switch.** Record the #329 baseline: `ak learn stats --days 7 --json` and
-`ak learn doctor`. After the switch and before the first scheduled tick: `ak learn doctor` shows no
-alert, and `ak learn stats work --days 1` shows no unsettled application.
+1. Back up both files: `cp ~/.local/share/ak-learn/ak ~/.local/share/ak-learn/ak.pre-stage-a` and
+   the drop-in to `~/.config/systemd/user/10-rsi-activate-1212.conf.pre-stage-a` (outside the
+   `.d` directory, so systemd does not read it).
+2. Append ` AK_LEARN_HOLDOUT_PERCENT=0` to the wrapper's `export` line, and add
+   `Environment="AK_LEARN_HOLDOUT_PERCENT=0"` to the drop-in.
+3. `systemctl --user daemon-reload`.
+4. Verify: `systemctl --user show -p Environment -p ExecStart dev.agent-kit.learn.service` shows
+   `AK_LEARN_HOLDOUT_PERCENT=0` and the drop-in's `ExecStart` through `runtime/src/cli.ts`, and no
+   `AK_LEARN_JUDGE_POLICY`, `AK_LEARN_JUDGE_COALESCE`, `AK_LEARN_JUDGE_REUSE` or
+   `AK_LEARN_DRY_RUN`. `grep -c AK_LEARN_HOLDOUT_PERCENT=0 ~/.local/share/ak-learn/ak` prints 1.
+   `env | grep '^AK_LEARN_'` in a fresh WSL login shell prints nothing: the wrapper inherits the
+   caller's environment, so a variable exported there would reach the hooks.
+
+`ak learn setup schedule` is not part of stage A. Without `--load` it only writes the unit and
+prints "not loaded", with no `daemon-reload` (`schedule.ts:286-288,309`), and it rewrites the base
+unit with every `AK_LEARN_*` of the invoking shell baked in (`schedule.ts:95-107`). The drop-in
+already overrides `ExecStart` and supplies the environment, so nothing in stage A needs it. The
+#329 build has no holdout and ignores the variable, so the setting is harmless after a runtime
+rollback; restoring the two backups and reloading removes it.
+
+**Installing the new build.** On the host, from a clone that has the merge commit:
+
+```sh
+R=~/.local/share/ak-learn/runtime-<sha8 of the merge commit>
+mkdir "$R" && git -C <clone> archive <merge sha> | tar -x -C "$R"
+(cd "$R" && bun install --frozen-lockfile)
+sed "s#/ak-learn/runtime/src/#/ak-learn/runtime-<sha8>/src/#" ~/.local/share/ak-learn/ak > /tmp/ak-stage-a
+sh /tmp/ak-stage-a learn doctor
+```
+
+The sibling is a source extract run by bun, matching `runtime-00c49923`, which the drop-in runs as
+`runtime/src/cli.ts`. The last line runs the new build's `doctor` with exactly the wrapper's
+environment before the switch; it makes no judge call. Keep `runtime-00c49923` in place for
+rollback.
+
+**Entry check, before the switch.** Record the #329 baseline: `ak learn stats --days 7 --json`,
+`ak learn doctor`, and the per-day judge-call counts in `judge-cap.<date>` for the previous 7 days
+(on 2026-12-16 the files for 2026-12-12 to 2026-12-15 exist). Write the largest daily count down as the entry baseline.
+After the switch and before the timer restarts: `ak learn doctor` shows no alert, and
+`ak learn stats work --days 1` shows no unsettled application.
+
+**Verifying the holdout, before the window.** With the new build live (rollback demonstration
+step 5), start one WSL Claude Code session. Its `hook.session-start` span in
+`~/.claude/agent-kit/learn/spans.jsonl` carries `arm: "treated"` and `arm_basis: "disabled"`, and
+`~/.claude/agent-kit/learn/holdout-assignments.jsonl` gains no row (it does not exist today). The
+check discriminates: with the holdout unset the same start carries `arm_basis: "host"` or
+`"fallback"` and writes a row. If it fails, stop the timer and roll back before any other start.
 
 **Verifying corrected delivery.** Within the first day:
 
-1. Start one Claude Code session in each registered repository. Its `hook.session-start` span in
-   `~/.claude/agent-kit/learn/spans.jsonl` carries `required_dropped` 0, and the printed block
-   contains the repository's guardrails.
-2. Start one Codex session in each repository. Its span carries `payload_chars` ≤ `budget_chars`
-   (9000), `required_dropped` 0, and every lesson in `cut` or `omitted` appears with its marker,
-   never clipped silently. Compare the span's `rendered` hash with the block Codex shows in its
-   transcript. This is the check §5 of `03-policy-and-operations.md` lists as unverified, so its
-   result is recorded in the stage A receipt.
-3. `ak learn stats cohort` reports every exposure as treated, with `exposures_with_guardrails`
-   equal to the exposures.
-4. Over the 7 days, against the #329 baseline: the share of session starts with lessons is no
-   lower, the tick failure rate is no higher, and every role has at least one fulfilled request.
+1. Start one WSL Claude Code session in each registered repository. Its `hook.session-start` span
+   carries `required_dropped` absent or 0 (with no Codex budget the attribute is written only when
+   the memory cap cut a guardrail, `hooks.ts:145-152`), and the printed block contains the
+   repository's guardrails.
+2. `ak learn stats cohort --json` reports `unassigned_exposures` equal to the number of
+   `hook.session-start` spans since the switch, and no units in either arm. Guardrail coverage
+   comes from the spans, not the cohort report: every `hook.session-start` span's `guardrails`
+   attribute is above 0 wherever the #329 build showed guardrails for that repository, and each
+   ledger's `raw/outcomes.jsonl` has one row per start with the same `guardrails_shown`.
+3. Over the 7 days, against the #329 baseline: the share of session starts with lessons is no
+   lower, and the tick failure rate is no higher.
+4. Over the 7 days, per role class, from `work-events.jsonl` and `ak learn stats work --days 7`:
+   - migrated roles: each of the five that ran in the window has at least one `fulfilled`
+     request. `lesson-merger` (weekly, idle-gated) and `skill-scout` (Stop pipeline) may not run
+     in 7 days; a role that never ran is recorded as not exercised, not as a failure;
+   - unmigrated roles (`session-scorer`, `skill-doctor`): their requests end `returned`, never
+     `fulfilled`, on every outcome (`executor.ts:700`, and `:664` since G14). Each that ran has at
+     least one `returned` request with a reply: an `attempt` event and no `failed` event for that
+     request. No request of either role stays `deferred` or pending.
 
 **Hard abort conditions.** Any one of these means rollback now, not at the end of the window:
 
@@ -548,25 +617,47 @@ alert, and `ak learn stats work --days 1` shows no unsettled application.
   `effects could not be rolled back`;
 - `required_dropped` above 0 on any session start, or a session start with no guardrails where the
   #329 build showed them;
-- judge calls in a local day above the wrapper's 24-call cap, or above the #329 baseline's daily
-  calls (the legacy policy must not add calls);
+- any `holdout-assignments.jsonl` row, or a `hook.session-start` span whose `arm_basis` is not
+  `disabled`;
+- judge calls in a local day above the wrapper's 24-call cap, or more than 3 above the entry
+  baseline (the largest daily `judge-cap.<date>` count of the 7 days before entry). The tolerance is
+  absolute because B0-local is 7 calls in about a day, too small for a rate
+  (`00-baseline-manifest.md` §4). Legacy here means #330's breaker, not #329's dispatch: the breaker
+  can only lower calls, so more calls than the baseline means something other than the policy is
+  dispatching. It can also lower fulfilments (G15), which criterion 4 records rather than aborts on;
 - any attempt with `declared_route: metered`;
 - `work.sqlite` that cannot be opened, or a tick that fails with `error`;
 - any ledger content the owner disputes.
 
-**Rollback demonstration.** Run once on the host before the window starts, with no judge call:
+**Rollback demonstration.** Run once on the host before the window starts. If any step fails,
+switch the symlink back to `runtime-00c49923`, restart the timer, and stage A does not start.
 
-1. Switch the symlink to the new runtime, run `ak learn setup schedule`, then `ak learn doctor` and
-   `ak learn stats work --days 1`.
-2. Switch the symlink back to `runtime-00c49923`, run `ak learn setup schedule`, and confirm the
-   unit's next scheduled tick finishes `ok` in `spans.jsonl`. The #329 build ignores `work.sqlite`,
-   `work-events.jsonl`, `holdout-assignments.jsonl` and the new outcome-row fields.
-3. Run `git -C <ledger> fsck` and `git -C <ledger> status` on every memory and review ledger: each
+1. Quiesce: close every WSL Claude Code session (`pgrep -af claude` in WSL shows none), then
+   `systemctl --user stop dev.agent-kit.learn.timer`. Verify that
+   `systemctl --user is-active dev.agent-kit.learn.timer dev.agent-kit.learn.service` prints
+   `inactive` twice. Apply the configuration above.
+2. Switch forward: `ln -sfn runtime-<sha8> ~/.local/share/ak-learn/runtime`, then
+   `~/.local/share/ak-learn/ak learn doctor` and `~/.local/share/ak-learn/ak learn stats work --days 1`.
+   Neither makes a judge call, and with the timer stopped and no session open nothing else runs
+   the new build.
+3. Switch back: `ln -sfn runtime-00c49923 ~/.local/share/ak-learn/runtime`, then
+   `systemctl --user start dev.agent-kit.learn.service`. The tick runs the #329 build exactly as
+   production does today, so any judge call it makes is an ordinary baseline call under the cap.
+   Confirm `systemctl --user show -p Result -p ExecMainStatus dev.agent-kit.learn.service` reads
+   `Result=success` and `ExecMainStatus=0`, and that its span in `spans.jsonl` ends `ok`. The #329
+   build ignores `work.sqlite`, `work-events.jsonl`, `holdout-assignments.jsonl` and the new
+   outcome-row fields.
+4. Run `git -C <ledger> fsck` and `git -C <ledger> status` on every memory and review ledger: each
    stays a valid repository, and commits made by the new build are ordinary commits with an
    `Ak-Apply-Id` trailer.
-4. Switch forward again for the window.
+5. Switch forward for the window: `ln -sfn runtime-<sha8> ~/.local/share/ak-learn/runtime`, run
+   the holdout check above, then `systemctl --user start dev.agent-kit.learn.timer`. Verify that
+   `systemctl --user is-active dev.agent-kit.learn.timer` prints `active` and
+   `systemctl --user list-timers dev.agent-kit.learn.timer` shows a next run within 15 minutes.
+
+Rolling back during the window is steps 1 and 3 followed by restarting the timer, which
+`is-active` and `list-timers` then verify as in step 5.
 
 The policy-level rollback (enforce to legacy and back on one runtime) and the ledger rollback are
 covered by tests, as `10-canary-runbook.md` describes. Stage A runs in legacy, so only the runtime
 rollback applies here.
-
