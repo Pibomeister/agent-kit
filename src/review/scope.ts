@@ -262,7 +262,31 @@ export function scopeTriggers(facts: ScopeFacts, policy: ConvergencePolicy): Tri
   return { fired, reasons: fired.map((trigger) => reason.get(trigger) ?? ""), unevaluated };
 }
 
-export const SCOPE_OUTCOMES = ["full", "carry", "closure", "new-scope", "hold"] as const;
+/**
+ * Paths a trunk merge may bring into a pull request without spending a
+ * review round: the vendored Cursor overlay, the scripts document, and the
+ * manifest files whose version bumps land on trunk between review rounds.
+ * Anything else in the merge is the pull request's own new work.
+ */
+const TRUNK_SYNC_EXACT: ReadonlySet<string> = new Set(["docs/scripts.md", "package.json", "catalog.yaml"]);
+
+export function isTrunkSyncPath(path: string): boolean {
+  return path.startsWith(".cursor/") || TRUNK_SYNC_EXACT.has(path);
+}
+
+/** Every changed path is allowlisted, and at least one path changed. An empty delta is a carry, not a sync. */
+export function trunkSyncOnly(paths: readonly string[]): boolean {
+  return paths.length > 0 && paths.every(isTrunkSyncPath);
+}
+
+const TRUNK_SYNC_SKIPS: ReadonlySet<ScopeTrigger> = new Set(["large-rebase", "scope-growth"]);
+
+/** A trunk sync may stand in only for the size triggers: never for a changed intent, requirement, class or surface. */
+export function trunkSyncMaySkip(triggers: Triggers, facts: ScopeFacts): boolean {
+  return triggers.fired.every((trigger) => TRUNK_SYNC_SKIPS.has(trigger)) && changedDigest(facts.intent) !== true;
+}
+
+export const SCOPE_OUTCOMES = ["full", "carry", "closure", "new-scope", "hold", "trunk-sync"] as const;
 export type ScopeOutcome = (typeof SCOPE_OUTCOMES)[number];
 
 /** The part of the ledger state the outcome reads. */
@@ -280,6 +304,7 @@ export interface ScopePosition {
  * - `full`: no round of the current scope has closed. Round 1 reviews the whole change.
  * - `new-scope`: a trigger fired and one scope is left.
  * - `carry`: the patch is unchanged and no novel own commit appeared. No seat is called.
+ * - `trunk-sync`: never returned here. Only the caller's git merge proof sets it.
  * - `closure`: a closure round reviews the delta.
  *
  * `triggers` is null before round 1 of a scope, where there is no reviewed head to compare with.

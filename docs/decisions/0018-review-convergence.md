@@ -196,13 +196,21 @@ The scope command makes these readings, held by `tests/review/scope.test.ts` and
 - **Several triggers at once open one scope.** The record lists them all, and the ledger line
   names the first in the order of the schema.
 - **A trigger with no scope left is the outcome `hold`.** The command appends nothing: the caller
-  records a `scope-open` line or a `carry` line from the record's `event`. `ledger add` re-checks
+  records a `scope-open`, `carry` or `trunk-sync` line from the record's `event`. `ledger add` re-checks
   the record against git, takes the comparison base from git rather than the record (`--base` when
   the controller supplies the PR base ref, else origin/HEAD, else main, else master), and admits
   that pin only when the ledger's covered heads prove it is the PR base: a strict ancestor of the
   first reviewed head of the current scope, never a commit the ledger already covers. It refuses a
   raw scope-open, and does not open a second scope from a surface, intent, class or criteria trigger
   (those hold for Firstmate).
+- **A merge-only trunk sync calls no seat and spends no round.** The outcome is `trunk-sync` only
+  when git proves it: the head is a two-parent merge whose second parent is on the repository default branch,
+  the last reviewed head is an ancestor of the merge, every path that changed since that head is
+  allowlisted (`isTrunkSyncPath` in `src/review/scope.ts`), no conflict or path-identity change
+  appears, and the pull request's patch against the new base equals the reviewed patch. A trunk sync
+  may stand in for the `large-rebase` and `scope-growth` triggers only. It never stands in for a
+  changed intent, requirement, class or surface. The `trunk-sync` line advances the covered head,
+  and its merged trunk commit becomes an admitted comparison pin.
 - **The size guard of the plan is not here.** A later change reads the changed-line count this
   record prints.
 
