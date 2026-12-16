@@ -66,7 +66,7 @@ export function protectedStateProblem(stateDir: string, workerRoot: string): str
   return undefined;
 }
 
-export function protectedActivationProblem(stateDir: string, workerRoot: string): string | undefined {
+function protectedActivationProblem(stateDir: string, workerRoot: string): string | undefined {
   const problem = protectedStateProblem(stateDir, workerRoot);
   if (problem !== undefined) return problem;
   try {
@@ -83,7 +83,7 @@ export interface IsolationObservation {
   reason: string;
 }
 
-export type ProtectedActivation = { ok: true; observation?: IsolationObservation } | { ok: false; reason: string };
+type ProtectedActivation = { ok: true; observation?: IsolationObservation } | { ok: false; reason: string };
 
 /**
  * Whether a run that freezes structured checks may open. Shadow evidence is never gate evidence, so
