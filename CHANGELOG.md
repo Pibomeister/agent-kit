@@ -7,6 +7,12 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.165
+
+Nightly OrcaBot memory and goals upkeep (`ak learn memory tidy`) proposes
+validated merge, retire and demote ops, writes one undoable history row, and
+can post a Board message when the CLI and URL are set.
+
 ## 0.1.164
 
 Runner wire responses, council rule outcomes, and review decisions are discriminated unions. A state that mixes success with an error, or a verdict with a seat it cannot carry, fails closed at runtime.
