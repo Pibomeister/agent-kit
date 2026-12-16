@@ -7,6 +7,11 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.168
+
+On macOS, lifecycle runs in shadow mode can open without OS isolation.
+They record a `darwin-unisolated` observation. Enforced mode still requires isolation.
+
 ## 0.1.166
 
 The review ledger records a merge-only trunk-sync event. An allowlisted trunk merge
