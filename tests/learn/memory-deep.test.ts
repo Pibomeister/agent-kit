@@ -392,6 +392,7 @@ describe("weekly", () => {
     const ctx = testContext({ cwd: root, replies: [{ merge: [], contradict: [] }] });
     writeFileSync(join(ledger.dir, ".git", "index.lock"), "");
     expect(deep(ctx, ledger, root, null)).toBe("weekly: commit failed at stage");
+    expect(weeklyRunRows(ledger).map((row) => row.status)).toEqual(["failed"]);
     const state = readState(ledger);
     expect(state.last_weekly).toBeUndefined();
     expect(state.weekly_failures).toBe(1);

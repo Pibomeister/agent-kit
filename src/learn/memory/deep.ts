@@ -360,6 +360,13 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
       // The apply rolled `last_weekly` back with the run; record the attempt so the backoff holds.
       const after = readState(ledger);
       saveState(ledger, { ...after, last_weekly_attempt: nowMs(), weekly_failures: (after.weekly_failures ?? 0) + 1 });
+      appendRun(ledger, {
+        job: "weekly",
+        id: runId,
+        status: "failed",
+        reason: `accepted, commit failed at ${receipt.stage}: ${receipt.reason}`,
+        trigger,
+      });
     }
     logLine(ledger, `weekly ${runId}: commit failed at ${receipt.stage}: ${receipt.reason}`);
     return `weekly: commit failed at ${receipt.stage}`;
