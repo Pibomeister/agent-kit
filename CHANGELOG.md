@@ -32,6 +32,8 @@ Other learning-runtime changes take effect on upgrade, without an opt-in:
 - `ak learn doctor` with no verb runs `health`.
 - A nightly or weekly run whose accepted result cannot be committed backs off like a failed judge
   call, instead of judging again on every tick.
+- Under `legacy` and `shadow`, a failed, suppressed or unavailable `memory tidy` or doctor judge call
+  closes its request, so it no longer raises a judge-work-pending alert that never clears.
 
 ## 0.1.168
 
