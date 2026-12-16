@@ -7,9 +7,13 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.161
+## 0.1.163
 
 `ak learn` maps a Windows-spelled path onto the WSL mount, reads a Windows-made linked worktree when git cannot follow it, and records each tick in a health file.
+
+## 0.1.162
+
+Final ship refuses when the commits-after list cannot be read. A `git log` that exits non-zero is a refusal. An empty log is also a refusal when `git rev-list --count` fails or prints anything other than `0`.
 
 ## 0.1.160
 
