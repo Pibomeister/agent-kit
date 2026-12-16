@@ -34,7 +34,7 @@ session.
 - The file grows by one line, about 200 bytes, per unit, and every session start reads it whole.
   At 10,000 units that is about 2 MB per start. If that cost matters, rotate the file at a new
   `AK_LEARN_HOLDOUT_VERSION`.
-- Both arms get their guardrails; only lessons are held out. The cohort report asserts this per
+- Both arms get their guardrails; only working memory and lessons are held out. The cohort report asserts this per
   exposure (`exposures_with_guardrails`).
 
 ## Runner outcome rows

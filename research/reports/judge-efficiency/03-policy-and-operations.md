@@ -5,13 +5,15 @@ where this file and the code disagree; every row names the file that holds it.
 
 ## 1. Configuration contract
 
-Every knob is read once per process by `loadConfig` (`src/learn/core/config.ts`). An unset or
-malformed value falls back to the default, so a typo can never switch enforcement on.
+Each knob is read by the module in its Holder column: `loadConfig` (`src/learn/core/config.ts`) for
+most, `core/policy.ts` for the judge policy knobs, and the environment directly where the holder is
+`memory/holdout.ts`, `memory/capped-block.ts` or `hooks.ts`. An unset or malformed value falls back
+to the default, so a typo can never switch enforcement on.
 
 | Variable | Default | Values | Effect | Holder |
 |---|---|---|---|---|
 | `AK_LEARN_JUDGE_POLICY` | `legacy` | `legacy`, `shadow`, `enforce` | Which policy decides dispatch | `core/policy.ts` |
-| `AK_LEARN_JUDGE_COALESCE` | off | `1` | In `enforce`, a trigger that finds a live claim defers at once as `coalesced` | `core/executor.ts` |
+| `AK_LEARN_JUDGE_COALESCE` | off | `1` | In `enforce`, a trigger that finds a live claim defers at once as `coalesced` | `core/policy.ts` |
 | `AK_LEARN_JUDGE_REUSE` | empty | comma-separated role names | In `enforce`, roles whose accepted, applied results may be reused | `core/policy.ts` |
 | `AK_LEARN_JUDGE_BREAKER_HOURS` | 6 | integer ≥ 0 | `legacy`: the #330 breaker window, 0 disables it. `enforce`: the cap on a request hold, 0 disables request holds only | `core/breaker.ts`, `core/policy.ts` |
 | `AK_LEARN_JUDGE_BINDING` | none | JSON object or array | The runner's nonsecret binding declarations (`09-runner-contract.md`) | `core/binding.ts` |
@@ -19,7 +21,7 @@ malformed value falls back to the default, so a typo can never switch enforcemen
 | `AK_LEARN_CODEX_CHARS` | 9000 | integer ≥ 0 | Codex session-start block budget; 0 uncapped | `memory/capped-block.ts` |
 | `AK_LEARN_HOLDOUT_PERCENT` | 20 | 0–100 | Control share for **new** units; 0 assigns no new unit to control, and a recorded unit keeps its arm until a new `AK_LEARN_HOLDOUT_VERSION` | `memory/holdout.ts` |
 | `AK_LEARN_HOLDOUT_VERSION` | 1 | `[A-Za-z0-9._-]{1,32}` | Names the experiment; a new value assigns afresh | `memory/holdout.ts` |
-| `AK_LEARN_TASK_ID` | none | runner task id | Makes the task the holdout unit | `memory/holdout.ts` |
+| `AK_LEARN_TASK_ID` | none | runner task id | Makes the task the holdout unit | `hooks.ts` |
 
 ### Compatibility with PR #330's knobs
 
