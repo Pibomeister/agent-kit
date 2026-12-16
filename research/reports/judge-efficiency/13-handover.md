@@ -343,3 +343,27 @@ was already caught by one other `cohort` test, and the rewritten lock test adds 
 | M77 | The breaker key includes the process id, so its state no longer carries to another process (`core/breaker.ts`) | `judge-breaker` "the breaker state survives a new process…" |
 | M78 | A held assignment lock returns the drawn arm instead of withholding (`memory/holdout.ts`) | `cohort` "a held assignment lock fails closed…" and one other |
 | M79 | A budget of 0 is fitted to the default 9,000 characters instead of left uncapped (`memory/session-context.ts`) | `capped-block` "a budget of 0 is the uncapped block byte for byte…" |
+
+### Third merge with `main` and its gate review
+
+The gate merged `origin/main` at `5fba235c` (PR #301, `02537c2a`, `0.1.162`), with `main`'s side for
+the version and changelog files and this branch kept at `0.1.163`. Its review raised eight findings
+and marked all eight auto-fix. The fix commit `ce88239e` changed `src/` behaviour for three of them,
+so the run was cancelled before it pushed (`01M9YAWSHY5JEJ0V0TTHCX6H9C`). The commit after it puts
+`core/identity.ts`, `core/ledger.ts`, `memory/consolidate.ts`, `memory/deep.ts` and the tests that
+asserted the new behaviour (`memory-consolidate`, `memory-deep`, `memory-identity`) back to `3ecd7fff`.
+It keeps `ce88239e`'s five test-oracle fixes, which pass against the unchanged `src/`. The three
+declined findings are open owner decisions. Lines are at `3ecd7fff`.
+
+| # | Finding | Where | Stages A–C impact |
+|---|---|---|---|
+| G8 | Warning. Nightly writes `last_nightly` and clears `nightly_failures` before `judgment.apply`. When the apply fails, the rollback restores the earlier state, and the failure branch only logs: it never calls `nightlyFailed`, so no backoff or failure count is recorded. While the commit keeps failing (a stale `index.lock`, a full disk), `decide()` finds nightly due on every tick and makes a new judge call, and the consecutive-failure alert never fires. Weekly has the same gap; `review/maintain.ts:415-419` was reported by a delegated reviewer and not checked. `reflect.ts` already records the attempt. Before this PR a failed commit left `last_nightly` in the working tree, so nightly ran at most once a day | `src/learn/memory/consolidate.ts:793-797`, `:646`; `src/learn/memory/deep.ts:356-360`, `:327` | Every stage, legacy included, because rollback of a failed apply is not opt-in. Needs a commit failure that persists across ticks; each tick then makes one extra judge call, with no alert. This is a cost regression against the baseline, never a wrong lesson |
+| G9 | Info. The scp-to-ssh rewrite turns `git@host:/srv/repo.git` into `host//srv/repo`, while `ssh://git@host/srv/repo.git` gives `host/srv/repo`. Two clones of one self-hosted remote spelled the two ways get different network ids, and the registry treats them as separate repositories | `src/learn/core/identity.ts:28-32` | Only for self-hosted remotes with an absolute scp path. A clone then uses fresh ledgers; no lesson leaks across repositories, as with round-4 finding 4 |
+| G10 | Info. `snapshot()`, the `pre_tree` reuse key, stages `UNLOCKED_APPENDS` such as `raw/outcomes.jsonl`, which `restore()` excludes. Any session start that appends an exposure row changes the snapshot, so `reusable()` and the `pre_tree` check in `accept` fail, and opt-in reuse for a memory role almost never fires | `src/learn/core/ledger.ts:33`, `:90`; `src/learn/core/work-store.ts:612-613` | Only with `AK_LEARN_JUDGE_REUSE` set, which stages A–C leave off. The effect is extra judge calls, never a wrong result |
+
+Fixed in `ce88239e` and kept (tests only): the daily-cap test pins its clock instead of copying the
+policy formula (`binding-fixtures`); a hold check asserts the exact list instead of a vacuous
+`every`, the apply-id control performs a real retry, and the stub-only breaker test is renamed to the
+null-shape check it makes (`judge-work`); `ledgerBytes` no longer skips the ledgers' `.gitignore`
+(`helpers.ts`).
+

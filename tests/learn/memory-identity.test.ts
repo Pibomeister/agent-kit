@@ -56,11 +56,6 @@ describe("normalizeOrigin", () => {
     expect(new Set(forms.map(normalizeOrigin))).toEqual(new Set(["github.com/Acme/shop"]));
   });
 
-  test("an scp-like absolute path and its ssh URL name the same self-hosted remote", () => {
-    const forms = ["git@git.example.com:/srv/shop.git", "ssh://git@git.example.com/srv/shop.git"];
-    expect(new Set(forms.map(normalizeOrigin))).toEqual(new Set(["git.example.com/srv/shop"]));
-  });
-
   test("a local path or a file URL is not a network identity", () => {
     for (const local of ["/Users/x/shop", "../shop", "file:///Users/x/shop", "C:\\repos\\shop", ""])
       expect(normalizeOrigin(local)).toBeNull();

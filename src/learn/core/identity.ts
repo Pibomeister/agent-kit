@@ -28,10 +28,7 @@ export function normalizeOrigin(url: string): string | null {
       trimmed.includes("://") ? trimmed : trimmed.replace(/^((?:[^/@:]+@)?[^/:]+):(.+)$/, "ssh://$1/$2"),
     );
     if (!["https:", "http:", "ssh:", "git:"].includes(remote.protocol) || remote.hostname === "") return null;
-    const path = remote.pathname
-      .replace(/^\/+/, "/")
-      .replace(/\/+$/, "")
-      .replace(/\.git$/, "");
+    const path = remote.pathname.replace(/\/+$/, "").replace(/\.git$/, "");
     if (path === "" || path === "/") return null;
     const port =
       (remote.protocol === "ssh:" && remote.port === "22") || (remote.protocol === "git:" && remote.port === "9418")

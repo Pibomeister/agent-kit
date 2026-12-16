@@ -30,7 +30,7 @@ export const OUTCOMES_FILE = "raw/outcomes.jsonl";
  * Raw records appended without the ledger lock, by hooks and the secret gate. `restore` never
  * rewinds them: a row appended while a judge call held the lock must survive its rollback.
  */
-const UNLOCKED_APPENDS = [EVENTS_FILE, SECRET_REDACTIONS_FILE, OUTCOMES_FILE].map((path) => `:(exclude)${path}`);
+const UNLOCKED_APPENDS = [EVENTS_FILE, SECRET_REDACTIONS_FILE, OUTCOMES_FILE] as const;
 
 /** The commit trailer that names the application a ledger commit carries. */
 const APPLY_TRAILER = "Ak-Apply-Id";
@@ -81,14 +81,13 @@ export class Ledger {
 
   /**
    * The working tree as a commit would stage it, written as a git tree object, without touching the
-   * index or HEAD. The `UNLOCKED_APPENDS` keep their HEAD content, so a hook's append does not change
-   * it. Null when git cannot say. `restore` puts the tree back to it (ADR-0019).
+   * index or HEAD. Null when git cannot say. `restore` puts the tree back to it (ADR-0019).
    */
   snapshot(): string | null {
     const index = join(tmpdir(), `ak-ledger-index-${process.pid}-${randomBytes(6).toString("hex")}`);
     try {
       if (this.head() !== null && this.gitIndexed(index, ["read-tree", "HEAD"]).code !== 0) return null;
-      if (!staged(this.gitIndexed(index, ["add", "-A", "--", ...STAGED, ...UNLOCKED_APPENDS]))) return null;
+      if (!staged(this.gitIndexed(index, ["add", "-A", "--", ...STAGED]))) return null;
       const tree = this.gitIndexed(index, ["write-tree"]);
       return tree.code === 0 ? tree.stdout.trim() : null;
     } finally {
@@ -105,7 +104,7 @@ export class Ledger {
     const current = this.snapshot();
     if (current === null) return false;
     if (current === tree) return true;
-    const owned = ["--", ".", ...UNLOCKED_APPENDS];
+    const owned = ["--", ".", ...UNLOCKED_APPENDS.map((path) => `:(exclude)${path}`)];
     const diff = this.git(["diff", "--name-status", "--no-renames", "-z", tree, current, ...owned]);
     if (diff.code !== 0) return false;
     const fields = diff.stdout.split("\0").filter((field) => field !== "");
