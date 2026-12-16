@@ -609,16 +609,19 @@ test("implicit protected enforcement refuses Runner start without an isolated ac
 test("shadow mode on macOS records darwin-unisolated where every other case refuses", () => {
   const state = processScratch("ak-activation-state-");
   const worker = repo();
-  expect(protectedActivation(state, worker, "shadow", "darwin")).toEqual({
-    ok: true,
-    observation: {
-      kind: "darwin-unisolated",
+  onDarwinHost(() => {
+    expect(protectedActivation(state, worker, "shadow")).toEqual({
+      ok: true,
+      observation: {
+        kind: "darwin-unisolated",
+        reason: "protected evidence unavailable: Linux account isolation is required",
+      },
+    });
+    expect(protectedActivation(state, worker, "on")).toEqual({
+      ok: false,
       reason: "protected evidence unavailable: Linux account isolation is required",
-    },
+    });
   });
-  const on = protectedActivation(state, worker, "on", "darwin");
-  expect(on.ok).toBe(false);
-  expect(on.ok ? "" : on.reason).toContain("protected evidence unavailable");
   if (process.platform !== "darwin") {
     const unisolated = protectedActivation(state, worker, "shadow");
     expect(unisolated.ok).toBe(false);

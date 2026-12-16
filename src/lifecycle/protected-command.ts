@@ -90,13 +90,8 @@ export type ProtectedActivation = { ok: true; observation?: IsolationObservation
  * shadow mode on macOS opens and records `darwin-unisolated` instead of refusing. Mode on, and any
  * other host without isolation, still refuses.
  */
-export function protectedActivation(
-  stateDir: string,
-  workerRoot: string,
-  mode: BehaviorMode,
-  platform: string = process.platform,
-): ProtectedActivation {
-  if (mode === "shadow" && platform === "darwin")
+export function protectedActivation(stateDir: string, workerRoot: string, mode: BehaviorMode): ProtectedActivation {
+  if (mode === "shadow" && process.platform === "darwin")
     return { ok: true, observation: { kind: "darwin-unisolated", reason: LINUX_REQUIRED } };
   const problem = protectedActivationProblem(stateDir, workerRoot);
   return problem === undefined ? { ok: true } : { ok: false, reason: problem };
