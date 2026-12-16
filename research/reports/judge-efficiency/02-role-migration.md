@@ -12,7 +12,7 @@ behavior.
 | lesson-merger | `memory/deep.ts` `deep` | `lesson-merger@1` | neither `merge` nor `contradict` is a list | none | `change` when the reply lists any merge or contradict pair, else `noop`; decided from the reply before the id filter, since acceptance precedes every write | the same |
 | pattern-maintainer | `review/maintain.ts` `maintain` | `pattern-maintainer@1` | no `event_matches` list (per batch) | none (part rejections are logged) | `change` per accepted batch | one commit carrying every accepted batch's trailer |
 | skill-scout | `skills/learn.ts` `discover` | `skill-scout@1` | no `candidates` list | candidate gate (drops candidates; not a rejection) | `change` when a candidate was kept, else `noop` | one commit with a trailer |
-| session-scorer, skill-doctor | `doctor/json.ts` | none | not migrated | not migrated | not migrated | `legacy`: replies are marked `returned` and never enter the reuse allowlist |
+| session-scorer, skill-doctor | `doctor/json.ts` | none | not migrated | not migrated | not migrated | outside `enforce`, a reply, a failure, a breaker suppression or a declared `unavailable` marks the request `returned`; none enters the reuse allowlist |
 
 ## Behavior changed by the migration
 
