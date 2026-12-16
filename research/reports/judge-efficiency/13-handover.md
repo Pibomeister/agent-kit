@@ -278,10 +278,11 @@ docs and controls only, with no behaviour change, and has **not** approved canar
 
 **Owner questions, open.**
 
-- **Version against PR #291.** Since the merge of `origin/main` at `0b177ca9` this branch carries
-  `0.1.163` in `package.json`, `catalog.yaml` and `.cursor/catalog.yaml`, with its own `## 0.1.163`
-  CHANGELOG entry, so the earlier clash at `0.1.159` with PR #291 (`fm/ak-t4-rewrite-count-followup`,
-  draft) is gone. If PR #291 or anything else reaches `main` at `0.1.163` or later first, this branch
+- **Version against PR #291.** Since the merge of `origin/main` at `280e86fb` this branch carries
+  `0.1.165` in `package.json`, `catalog.yaml` and `.cursor/catalog.yaml`, with its own `## 0.1.165`
+  CHANGELOG entry (it carried `0.1.163` from `0b177ca9` until then), so the earlier clash at `0.1.159`
+  with PR #291 (`fm/ak-t4-rewrite-count-followup`, draft) is gone. If PR #291 or anything else
+  reaches `main` at `0.1.165` or later first, this branch
   must take the next version and rename its CHANGELOG entry, or the publish gate refuses the bundle.
   PR #291 itself still claims `0.1.159`, older than `main`'s `0.1.161`, and needs its own bump before
   it can merge. When this branch took `0.1.163`, open PRs #329 and #317 claimed `0.1.161` and #314 and
