@@ -11,6 +11,7 @@
     { "$ref": "#/$defs/verdict" },
     { "$ref": "#/$defs/round-close" },
     { "$ref": "#/$defs/carry" },
+    { "$ref": "#/$defs/trunk-sync" },
     { "$ref": "#/$defs/finding" },
     { "$ref": "#/$defs/seat" },
     { "$ref": "#/$defs/repeat" },
@@ -181,6 +182,19 @@
         "seq": { "$ref": "#/$defs/seq" },
         "kind": { "const": "carry" },
         "head": { "$ref": "#/$defs/head" }
+      }
+    },
+    "trunk-sync": {
+      "description": "A merge brought only allowlisted trunk changes into the pull request. The earlier review carries to `head`, whose comparison base is now `base`. No round, scope or extension is spent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "seq", "kind", "head", "base"],
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "kind": { "const": "trunk-sync" },
+        "head": { "$ref": "#/$defs/head" },
+        "base": { "$ref": "#/$defs/head" }
       }
     },
     "finding": {
