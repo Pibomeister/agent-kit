@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { unknownSelector } from "../../util/suggest.ts";
 import type { LearnArgs, LearnContext } from "../core/context.ts";
 import { flag } from "../core/context.ts";
-import { mainRepoRoot } from "../core/paths.ts";
+import { hostPath, mainRepoRoot } from "../core/paths.ts";
 import { recordWorktree } from "../memory/registry.ts";
 import { AK_ENTRY } from "../core/roles.ts";
 import { nowIso } from "../core/store.ts";
@@ -27,7 +27,7 @@ import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
 
 /** The session's working directory: the payload's when it names one, else the process's. */
 export function payloadCwd(payload: HookPayload, fallback: string): string {
-  return typeof payload.cwd === "string" && payload.cwd !== "" ? payload.cwd : fallback;
+  return typeof payload.cwd === "string" && payload.cwd !== "" ? hostPath(payload.cwd) : fallback;
 }
 
 export const DEBOUNCE_MS = 10 * 60 * 1000;
