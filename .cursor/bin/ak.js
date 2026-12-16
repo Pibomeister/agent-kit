@@ -62854,7 +62854,7 @@ function readDelta(repo, base2, previous, head) {
 
 // src/review/cli.ts
 var USAGE6 = [
-  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--base <rev>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--out <record.json>]",
+  "usage: ak review ledger add --ledger <ledger.jsonl> --event <file|-> [--repo <dir>] [--base <rev>] [--previous <scope.json>] [--snapshot <dir>] [--max-rounds <2|3>] [--record <merge-record.json>] [--intent <file>] [--criteria <file>] [--out <record.json>]",
   "       ak review ledger show --ledger <ledger.jsonl> [--out <record.json>]",
   "       ak review scope --ledger <ledger.jsonl> --base <rev> --head <rev> [--repo <dir>] [--previous <scope.json>] [--record <merge-record.json>] [--ticket <file>] [--project <file>] [--intent <file>] [--criteria <file>] [--out <record.json>]",
   "       ak review decide --ledger <ledger.jsonl> --head <sha> --seats <n> [--missing-evidence <item>]... [--integrity-failure <reason>]... [--out <record.json>]",
@@ -62863,7 +62863,19 @@ var USAGE6 = [
 var NOTE = "This record grants no authority. It approves no checkpoint, ticket, merge or deploy.";
 var REPEATED = new Set(["--missing-evidence", "--integrity-failure"]);
 var FLAGS2 = {
-  add: ["--ledger", "--event", "--repo", "--base", "--previous", "--snapshot", "--max-rounds", "--criteria", "--out"],
+  add: [
+    "--ledger",
+    "--event",
+    "--repo",
+    "--base",
+    "--previous",
+    "--snapshot",
+    "--max-rounds",
+    "--record",
+    "--intent",
+    "--criteria",
+    "--out"
+  ],
   show: ["--ledger", "--out"],
   scope: [
     "--ledger",
@@ -63075,11 +63087,7 @@ function validateTrunkSyncScope() {
         type: "object",
         required: ["kind", "head", "base"],
         properties: { kind: { const: "trunk-sync" }, head: COMMIT, base: COMMIT }
-      },
-      class: { enum: [...Object.keys(CLASS_RANK), null] },
-      intent: DIGEST,
-      criteria: DIGEST,
-      review_surface_changed: { type: ["boolean", "null"] }
+      }
     }
   });
   return trunkSyncValidator;
@@ -63101,7 +63109,7 @@ function proveTrunkSync(repo, base2, previous, head, tip, delta) {
     return null;
   return readHead(repo, base2, previous).patch_id === readHead(repo, trunk, head).patch_id ? trunk : null;
 }
-function trunkSyncFromScope(record, covered, baseline, repo, events, prBase, criteriaDigest) {
+function trunkSyncFromScope(record, covered, baseline, repo, events, now, prBase) {
   if (record.event.head !== record.head)
     throw new Error("a trunk-sync line needs a scope record of the synced head");
   if (record.previous.head !== covered)
@@ -63115,17 +63123,18 @@ function trunkSyncFromScope(record, covered, baseline, repo, events, prBase, cri
   const trunk = proveTrunkSync(repo, record.base, record.previous.head, record.event.head, tip, reading.delta);
   if (trunk === null || record.event.base !== trunk)
     throw new Error("a trunk-sync line needs a scope record whose delta is a merge-only allowlisted trunk sync");
-  if (baseline.intent !== null && record.intent == null || baseline.criteria !== null && criteriaDigest === undefined || baseline.class !== null && record.class == null || baseline.review_surface_changed !== null && record.review_surface_changed == null)
-    throw new Error("a trunk-sync line needs a scope record with the last reviewed round's trigger inputs");
+  if (now.merge !== null && now.merge.head !== record.head)
+    throw new UsageError(`--record is the record of ${now.merge.head ?? "no head"}, and the synced head is ${record.head}: give the merge-stage record of this head`);
+  const nowClass = now.merge?.class ?? null;
+  const nowSurface = now.merge?.review_surface_changed ?? null;
+  if (baseline.intent !== null && now.intent === null || baseline.criteria !== null && now.criteria === null || baseline.class !== null && nowClass === null || baseline.review_surface_changed !== null && nowSurface === null)
+    throw new Error("a trunk-sync line needs --record, --intent and --criteria for every trigger input the last reviewed round holds");
   const facts = {
     delta: reading.delta,
-    class_rose: baseline.class === null || record.class === null || record.class === undefined ? null : CLASS_RANK[record.class] > CLASS_RANK[baseline.class],
-    surface_changed: record.review_surface_changed ?? null,
-    intent: { before: baseline.intent, now: record.intent ?? null },
-    criteria: {
-      before: baseline.criteria,
-      now: baseline.criteria === null ? record.criteria ?? null : criteriaDigest ?? null
-    }
+    class_rose: baseline.class === null || nowClass === null ? null : CLASS_RANK[nowClass] > CLASS_RANK[baseline.class],
+    surface_changed: nowSurface,
+    intent: { before: baseline.intent, now: now.intent },
+    criteria: { before: baseline.criteria, now: now.criteria }
   };
   const triggers = scopeTriggers(facts, DEFAULT_POLICY);
   if (!trunkSyncMaySkip(triggers, facts))
@@ -63190,7 +63199,7 @@ function add(flags, io) {
       if (previousPath === undefined || covered === null)
         throw new UsageError("--previous is required: a trunk-sync line needs the last reviewed scope record");
       items2 = [
-        trunkSyncFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, prBase, fileDigest(flags, "--criteria") ?? undefined)
+        trunkSyncFromScope(parsed, covered, readBaseline(previousPath, covered), repo, before.events, triggerInputs(flags), prBase)
       ];
     } else if (asOpened(parsed)) {
       if (previousPath === undefined || covered === null)
@@ -63309,6 +63318,14 @@ function readBaseline(path, reviewed) {
     throw new Error(`--previous ${path} is the record of ${value.head}, and the last reviewed head is ${reviewed}: give the record of that head, or none`);
   return value;
 }
+function triggerInputs(flags) {
+  const recordPath2 = flags.one.get("--record");
+  return {
+    merge: recordPath2 === undefined ? null : readMergeRecord(recordPath2, process.cwd(), "--record"),
+    intent: fileDigest(flags, "--intent"),
+    criteria: fileDigest(flags, "--criteria")
+  };
+}
 function fileDigest(flags, name) {
   const path = flags.one.get(name);
   if (path === undefined)
@@ -63333,13 +63350,9 @@ function scopeCommand(flags, io) {
     throw new Error(`the ledger has refused lines: ${state.problems.join("; ")}`);
   if (state.open !== null)
     throw new Error(`round ${state.open.round} of scope ${state.open.scope} is open: close it before the next scope`);
-  const recordPath2 = flags.one.get("--record");
-  const merge = recordPath2 === undefined ? null : readMergeRecord(recordPath2, process.cwd(), "--record");
-  const now = {
-    class: merge?.class ?? null,
-    intent: fileDigest(flags, "--intent"),
-    criteria: fileDigest(flags, "--criteria")
-  };
+  const inputs = triggerInputs(flags);
+  const merge = inputs.merge;
+  const now = { class: merge?.class ?? null, intent: inputs.intent, criteria: inputs.criteria };
   const reviewed = state.covered_head;
   const position = { scope: state.scope, reviewed: reviewed !== null };
   const previousPath = reviewed === null ? undefined : flags.one.get("--previous");
