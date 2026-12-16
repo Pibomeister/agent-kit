@@ -709,6 +709,61 @@ describe("coalescing and fencing", () => {
     store.close();
   });
 
+  test("retention prunes returned and superseded requests and the settled applications of their results", () => {
+    const cfg = config();
+    const store = WorkStore.open(cfg.runtimeDir);
+    const DAY = 86_400_000;
+    const enqueue = (fingerprint: string, lineage: string, at: number) =>
+      store.enqueue({ fingerprint, role: "reflector", project: "shop", ledgerScope: "a", lineage }, at).request
+        .logical_request_id;
+    const returned = enqueue("fp-returned", "r", T0);
+    store.markReturned(returned);
+    const superseded = enqueue("fp-old", "s", T0);
+    const result = store.accept(
+      {
+        logical_request_id: superseded,
+        fingerprint: "fp-old",
+        role: "reflector",
+        ledger_scope: "a",
+        gate_version: "g",
+        independence: "shared",
+        decision: "change",
+        reply: "{}",
+        fence: null,
+        call_ids: "[]",
+        pre_head: null,
+        pre_tree: null,
+        binding_revision: null,
+      },
+      live.id,
+      T0,
+    );
+    if (result === null) throw new Error("accept refused");
+    const application = {
+      apply_id: "rolled",
+      result_id: result.result_id,
+      ledger_scope: "a",
+      pre_head: null,
+      sha: null,
+      stage: null,
+      reason: null,
+      request_id: superseded,
+    };
+    store.recordApplication({ ...application, state: "prepared" }, T0);
+    store.bumpGeneration("a");
+    const open = enqueue("fp-open", "o", T0);
+    store.prune(T0 + 29 * DAY);
+    expect(store.request(returned)?.state).toBe("returned");
+    expect(store.request(superseded)?.state).toBe("superseded");
+    store.prune(T0 + 31 * DAY);
+    expect(store.request(returned)).toBeNull();
+    expect(store.request(superseded)).toBeNull();
+    expect(store.result(result.result_id)).toBeNull();
+    expect(store.application("rolled")).toBeNull();
+    expect(store.request(open)?.state).toBe("queued");
+    store.close();
+  });
+
   test("the store never serves a result accepted at an independent seat", () => {
     const AT = { head: "head", tree: "tree", bindings: "bindings" };
     const cfg = config();

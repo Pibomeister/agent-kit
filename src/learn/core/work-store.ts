@@ -5,8 +5,8 @@
  * Boundary: one `<runtimeDir>/work.sqlite` on one host's local filesystem. Every write runs in a
  * `BEGIN IMMEDIATE` transaction under WAL, so concurrent hook and tick processes on that host see one
  * order. Two runtime directories, or two machines, are two scopes; copying the file does not join
- * them. Retention: fulfilled requests and their results are pruned after `RETENTION_DAYS`; open
- * requests, holds, claims and generations are never pruned.
+ * them. Retention: closed requests, their results and settled applications are pruned after
+ * `RETENTION_DAYS`; open requests, holds, claims and generations are never pruned.
  *
  * Schema version `STORE_VERSION`. A database written by a newer version is not opened: the caller
  * treats that as an ownership-critical store error.
@@ -845,21 +845,34 @@ export class WorkStore {
     };
   }
 
-  /** Drop fulfilled requests and their results older than the retention window. Open work, and a result an unsettled application refers to, is never pruned. */
+  /**
+   * Drop closed requests (fulfilled, superseded, returned) last touched before the retention window,
+   * their results, and settled applications whose result is gone. Open work, and a request or result
+   * an unsettled application refers to, is never pruned.
+   */
   prune(now: number): void {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
+    const expired = `state IN ${CLOSED} AND COALESCE(fulfilled_at, last_triggered_at) < ?1`;
     this.tx(() => {
       this.db
         .query(
-          `DELETE FROM results WHERE logical_request_id IN (SELECT logical_request_id FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1)
+          `DELETE FROM results WHERE logical_request_id IN (SELECT logical_request_id FROM requests WHERE ${expired})
              AND result_id NOT IN (SELECT result_id FROM applications WHERE state IN ('prepared', 'failed'))`,
         )
         .run(cutoff);
       this.db
         .query(
-          "DELETE FROM requests WHERE state = 'fulfilled' AND fulfilled_at < ?1 AND logical_request_id NOT IN (SELECT logical_request_id FROM results)",
+          `DELETE FROM requests WHERE ${expired} AND logical_request_id NOT IN (SELECT logical_request_id FROM results)
+             AND logical_request_id NOT IN (SELECT request_id FROM applications
+               WHERE state IN ('prepared', 'failed') AND request_id IS NOT NULL)`,
         )
         .run(cutoff);
+      this.db
+        .query(
+          `DELETE FROM applications WHERE state IN ('committed', 'rolled_back', 'abandoned')
+             AND result_id NOT IN (SELECT result_id FROM results)`,
+        )
+        .run();
     });
   }
 }
