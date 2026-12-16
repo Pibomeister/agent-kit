@@ -3213,7 +3213,7 @@ describe("ak review scope: trunk sync", () => {
     expect(synced).toMatchObject({ outcome: "trunk-sync" });
     const forged = {
       ...opened,
-      intent: synced.intent,
+      intent: member(synced, "intent"),
       outcome: "trunk-sync",
       event: { kind: "trunk-sync", head: merged, base: trunkHead },
     };
