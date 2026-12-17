@@ -380,8 +380,16 @@ interface ReflectQueueItem {
   timestamp?: string;
 }
 
-/** Corrections waiting in claude-reflect's per-project queue, read-only. Checked under the config dir and `~/.claude`. */
-export function eventsFromReflectQueue(ctx: LearnContext, root: string, project: string | null): ReviewEvent[] {
+/**
+ * Corrections waiting in claude-reflect's per-project queue, read-only. Checked under the config dir and `~/.claude`.
+ * An entry already in the ledger under the earlier untrimmed, raw-day key is skipped, so it is not appended twice.
+ */
+export function eventsFromReflectQueue(
+  ctx: LearnContext,
+  root: string,
+  project: string | null,
+  recorded: ReadonlySet<string> = new Set(),
+): ReviewEvent[] {
   const folder = reflectFolderName(root);
   const bases = [...new Set([ctx.config.configDir, join(homedir(), ".claude")])];
   const events: ReviewEvent[] = [];
@@ -390,7 +398,9 @@ export function eventsFromReflectQueue(ctx: LearnContext, root: string, project:
     if (!Array.isArray(items)) continue;
     for (const item of items) {
       if (item.sentiment !== "correction" || typeof item.message !== "string" || item.message.trim() === "") continue;
-      events.push(correctionEvent(item.message, item.timestamp ?? nowIso(), project, "claude"));
+      const ts = item.timestamp ?? nowIso();
+      if (recorded.has(eventHash("correction", `${ts.slice(0, 10)}|${item.message.slice(0, 200)}`))) continue;
+      events.push(correctionEvent(item.message, ts, project, "claude"));
     }
   }
   return events;
@@ -503,10 +513,12 @@ export function ingest(ctx: LearnContext, ledger: Ledger, root: string, options:
       `ak learn review: review source kb-finding unavailable: ${kb.issues.map((issue) => issue.message).join("; ")}`,
     );
   }
-  if (options.source !== "codex") events.push(...eventsFromReflectQueue(ctx, root, project));
+  const logged = loadEvents(ledger);
+  if (options.source !== "codex")
+    events.push(...eventsFromReflectQueue(ctx, root, project, new Set(logged.map((event) => event.hash))));
 
   // A repeat is read off the whole log, because the round it repeats may have been ingested weeks ago.
-  events.push(...repeatedFindings([...loadEvents(ledger), ...events]));
+  events.push(...repeatedFindings([...logged, ...events]));
 
   if (ctx.config.dryRun) return { events, fresh: 0, unavailable, deferred: deferred.length };
   const fresh = appendEvents(ledger, events);

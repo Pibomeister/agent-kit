@@ -540,6 +540,41 @@ describe("ingest end to end", () => {
     expect(readJson(ledger.path("raw/.watermark.json"), {})).toEqual(before);
   });
 
+  test("a queue correction already logged under the untrimmed, raw-day key is not appended again", () => {
+    const repo = gitRepo(join(scratch(), "app"));
+    const ctx = testContext();
+    const queueDir = join(ctx.config.configDir, "projects", reflectFolderName(repo));
+    mkdirSync(queueDir, { recursive: true });
+    const message = " no, the fixtures live in tests/fixtures\n";
+    const timestamp = "2026-12-16T21:30:00-06:00";
+    writeFileSync(
+      join(queueDir, "learnings-queue.json"),
+      JSON.stringify([{ sentiment: "correction", message, timestamp }]),
+    );
+    const ledger = reviewLedger(ctx.config, repo);
+    const earlier = makeEvent(
+      {
+        source: "correction",
+        kind: "correction",
+        project: "app",
+        pr: null,
+        sha: null,
+        author: "user",
+        severity: null,
+        path: null,
+        line: null,
+        text: message,
+        url: null,
+        ts: timestamp,
+        platform: "claude",
+      },
+      `2026-12-16|${message}`,
+    );
+    appendEvents(ledger, [earlier]);
+    expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).fresh).toBe(0);
+    expect(loadEvents(ledger)).toHaveLength(1);
+  });
+
   test("github, reflect queue and dedup across runs; codex skips the reflect queue; dry run writes nothing", () => {
     const base = scratch();
     const repo = gitRepo(join(base, "app"));
