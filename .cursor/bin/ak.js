@@ -24812,7 +24812,7 @@ function scrubJsonText(json) {
   });
   return { text, found };
 }
-var SECRET_KINDS, END, PEM_LABEL, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
+var SECRET_KINDS, END, PEM_LABEL, SEP, USERS_ACCOUNT, DRIVE_HOME, WSL_HOME, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
 var init_secrets = __esm(() => {
   SECRET_KINDS = [
     "private-key",
@@ -24835,6 +24835,10 @@ var init_secrets = __esm(() => {
   ];
   END = String.raw`(?![A-Za-z0-9_-])`;
   PEM_LABEL = String.raw`(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?`;
+  SEP = String.raw`(?:\\+|/)`;
+  USERS_ACCOUNT = String.raw`(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+`;
+  DRIVE_HOME = String.raw`(?:/?[A-Za-z]:|(?:/mnt)?/[A-Za-z])${SEP}[Uu]sers${SEP}${USERS_ACCOUNT}(?:~[0-9]+)?`;
+  WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}[A-Za-z0-9._-]+${SEP}(?:home${SEP}[A-Za-z0-9._-]+|root)`;
   RULES = [
     {
       kind: "private-key",
@@ -24878,7 +24882,7 @@ var init_secrets = __esm(() => {
     },
     {
       kind: "home-path",
-      pattern: new RegExp(String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` + String.raw`(?:/(?:var/)?home/[A-Za-z0-9._-]+|/Users/(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+|/root)` + String.raw`(?![A-Za-z0-9._-])`, "gm")
+      pattern: new RegExp(String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` + String.raw`(?:/(?:var/)?home/[A-Za-z0-9._-]+|/Users/${USERS_ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` + String.raw`(?![A-Za-z0-9._-])`, "gm")
     }
   ];
   JSON_STRING = /"(?:[^"\\]|\\.)*"/g;

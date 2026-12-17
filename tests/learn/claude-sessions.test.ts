@@ -300,6 +300,18 @@ describe("Claude Code transcript parser", () => {
     expect(texts(session)[0]).toContain("tools: Read x1, Bash x1");
   });
 
+  test("a Windows account name is stored in none of a session's text or files", () => {
+    const session = parsed([
+      user("tidy C:\\Users\\alice\\notes.md"),
+      call("m1", "a", "Edit", { file_path: "C:\\Users\\alice\\notes.md", old_string: "a", new_string: "b" }),
+      result("a", "updated /mnt/c/Users/alice/notes.md"),
+      say("m2", "tidied C:/Users/alice/notes.md"),
+    ]);
+    expect(session.request).toBe("tidy [redacted:home-path]\\notes.md");
+    expect(session.files_modified).toHaveLength(1);
+    expect(JSON.stringify(session)).not.toContain("alice");
+  });
+
   test("a running turn waits, an interrupted one does not, and an error reply is not the answer", () => {
     const first = [user("first"), say("m1", "one")];
     const running = [...first, user("second"), call("m2", "a", "Bash", { command: "bun test" })];
