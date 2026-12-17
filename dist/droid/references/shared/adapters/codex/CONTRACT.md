@@ -306,7 +306,7 @@ What the host does with those hooks, verified (receipt) at `codex-cli 0.153.4`:
 4. **Context over about 10,000 bytes is spilled to disk.** Codex limits each model-visible hook
    output to 2,500 tokens, estimated as bytes divided by four, per handler. Longer text is saved in
    full under `<temp_dir>/hook_outputs/` and the model receives a head-and-tail preview with that
-   path (`research/host-facts/2026-10-03/codex-8-context-cap.md`). The session-start block's own cap,
-   `AK_LEARN_MEMORY_TOKENS` (default 2,500 at four characters per token), covers the guardrails and
-   the memory but not the status line or the skill roster, and counts characters rather than bytes,
-   so a block at the default cap can cross the host's threshold and reach the model as a preview.
+   path (`research/host-facts/2026-10-03/codex-8-context-cap.md`). So the Codex session-start block
+   is fitted whole to `AK_LEARN_CODEX_CHARS` (default 9,000; 0 turns it off), with non-ASCII
+   counted escaped: lesson rows first, guardrails kept ahead of them, then memory, the status line
+   and a roster that shrinks to a count. One closing line names what was dropped.
