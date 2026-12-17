@@ -223,13 +223,13 @@ Encrypted content, reasoning/`think` parts, the instruction and environment bloc
 user messages, synthetic Grok context and non-user Kimi injections are not observations. Neither are
 Droid's `thinking` parts, the messages it marks with a `visibility` (hook runs, host notices and
 injected context) or the `system-reminder` and `system-notification` blocks inside a user message.
-From a Claude Code transcript the scan leaves out `thinking` parts, `system-reminder` blocks, rows
+From a Claude Code transcript the scan leaves out `thinking` parts, `system-reminder` blocks, the
+`ide_*` blocks an IDE extension adds (the open file, the selection), rows
 marked `isMeta`, `isSidechain` or `forkedFrom`, the summary that opens a compacted context, task
 notifications, messages from other agents, text the host wrote in the model's place (an API error or a
 `<synthetic>` placeholder), a `!` shell command with its output, and a command the host answered
 itself, such as `/model`. It lists only the files directly in a project folder: sub-agent records and
-the learning ledgers sit below that. A session whose first prompt is one of this runtime's judge
-prompts is not captured.
+the learning ledgers sit below that.
 Only native usage counters are extracted from Droid's settings sidecar; its other settings are not
 captured. A host record that cannot be read is skipped and logged; it never stops the tick.
 
