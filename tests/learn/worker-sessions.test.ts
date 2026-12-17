@@ -2,6 +2,7 @@
  * Regressions for the worker-session evidence repairs: native host token
  * counters, failure classification, tool-call pairing, and worktree placement.
  */
+import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -942,6 +943,103 @@ describe("stored evidence refresh", () => {
       expect(source.capture([parsed])).toEqual({ observations: 0, sessions: 0 });
     },
   );
+
+  const LONG_REQUEST = "and then keep going through every remaining section of the document until all are tidy ".repeat(
+    2,
+  );
+  test.each([
+    ["a call", "tidy the notes", "C:\\Users\\alice\\notes.md"],
+    ["the prompt", "tidy C:\\Users\\alice\\notes.md", "notes.md"],
+    ["a prompt cut to its excerpt", `tidy C:\\Users\\alice\\notes.md ${LONG_REQUEST}`, "notes.md"],
+  ])("a turn stored before its Windows home path in %s was redacted is refreshed in place", (_where, prompt, file) => {
+    const home = scratch("ak-ws-rescrub-");
+    const at = Date.now() - 3_600_000;
+    const turn = (request: string, path: string, offset: number, usage: object) => [
+      { ...codexMessage("user", request), timestamp: at + offset },
+      {
+        type: "response_item",
+        timestamp: at + offset + 1,
+        payload: {
+          type: "function_call",
+          call_id: `read-${offset}`,
+          name: "read_file",
+          arguments: JSON.stringify({ path }),
+        },
+      },
+      {
+        type: "response_item",
+        timestamp: at + offset + 2,
+        payload: { type: "function_call_output", call_id: `read-${offset}`, output: "contents" },
+      },
+      { ...usage, timestamp: at + offset + 3 },
+      { ...codexMessage("assistant", "done"), timestamp: at + offset + 4 },
+    ];
+    const first = turn(prompt, file, 0, tokenCount(400, 100));
+    const parse = (rows: readonly object[]) =>
+      requiredSession(parseCodexSession(writeRollout(home, "rescrub", "/fixture/worktree", rows)));
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([parse([...first, CODEX_TASK_COMPLETE])]);
+
+    // What version 3 stored: the excerpt of the text with its path still in it, and digests of that text.
+    const line = prompt.length > 110 ? `${prompt.slice(0, 109)}…` : prompt;
+    const facts = [
+      `prompt: ${line}`,
+      "reply: done",
+      "tools: read_file x1",
+      `read_file ${JSON.stringify({ path: file })} -> contents`,
+    ].join("\n");
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query(
+      "UPDATE worker_observations SET body = json_set(body, '$.facts', ?1, '$.key', 'old', '$.identity_key', 'old')",
+    ).run(facts);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    const old = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    expect(JSON.stringify(old)).toContain("alice");
+
+    const second = turn("now the index", "index.md", 1000, tokenCount(600, 150));
+    const resumed = parse([...first, ...second, CODEX_TASK_COMPLETE]);
+    expect(WorkerSessionSource.open(ledger).capture([resumed])).toEqual({ observations: 1, sessions: 1 });
+    const source = WorkerSessionSource.open(ledger);
+    const rows = source.observationsSince("", 0);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.id).toBe(old[0]?.id);
+    expect(rows[0]?.facts).toContain("[redacted:home-path]");
+    expect(JSON.stringify(rows)).not.toContain("alice");
+    expect(source.newTokensSince("", 0).tokens).toBe(750);
+    expect(source.capture([resumed])).toEqual({ observations: 0, sessions: 0 });
+  });
+
+  test("a stored turn its record no longer holds is still redacted by a refresh", () => {
+    const home = scratch("ak-ws-rescrub-gone-");
+    const parse = (request: string) =>
+      requiredSession(
+        parseCodexSession(
+          writeRollout(home, "gone", "/fixture/worktree", [
+            codexMessage("user", request),
+            codexMessage("assistant", "done"),
+            CODEX_TASK_COMPLETE,
+          ]),
+        ),
+      );
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([parse("the first request")]);
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query("UPDATE worker_observations SET body = json_set(body, '$.facts', ?1)").run(
+      "prompt: tidy C:\\Users\\alice\\notes.md\nreply: done",
+    );
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    WorkerSessionSource.open(ledger).capture([parse("an unrelated request")]);
+    expect(
+      WorkerSessionSource.open(ledger)
+        .observationsSince("", 0)
+        .map((row) => row.facts),
+    ).toEqual([
+      "prompt: tidy [redacted:home-path]\\notes.md\nreply: done",
+      "prompt: an unrelated request\nreply: done",
+    ]);
+  });
 
   test("refresh leaves ambiguous occurrences unchanged", () => {
     const parsed = toolSessions("read_file", "error prose")[0];

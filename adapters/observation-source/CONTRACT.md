@@ -288,7 +288,9 @@ digests and occurrence evidence, including time and incremental usage, rather th
 A distilled row retains its raw digest and identity. Matched rows can receive updated counters;
 new turns append. Sessions captured by an older parser version are reparsed when scanned. Refresh
 considers all available turns before the excerpt cap and updates identifiable stored rows in place,
-including failure labels and native usage. Ambiguous matches are left unchanged. If an episode's
+including failure labels and native usage. It first passes stored text through the current scrub, so a
+newer redaction rule also reaches stored rows and does not store their turns twice. Ambiguous matches
+are otherwise left unchanged. If an episode's
 failure count changes, episode building replaces its derived row even without new observations.
 A session its host last wrote more than 30 days ago, the same window the scan reads, is dropped
 from the store; the newest observation stays until a newer one exists to keep ids increasing.

@@ -31382,9 +31382,22 @@ function refreshKey(title, text3) {
 }
 function leadKey(title, text3) {
   const lines = text3.split(`
-`).filter((line) => /^(?:prompt:|reply:|tools:)/.test(line));
+`).filter((line) => /^(?:prompt:|reply:|tools:)/.test(line)).map((line) => line.startsWith("tools:") ? line : line.slice(0, LEAD_CHARS));
   return rowKey({ title, text: lines.toSorted().join(`
 `) });
+}
+function rescrubbed(row) {
+  const title = scrubCaptured(row.title ?? "");
+  const facts = scrubCaptured(row.facts ?? "");
+  if (title === (row.title ?? "") && facts === (row.facts ?? ""))
+    return row;
+  return {
+    ...row,
+    title,
+    facts,
+    identity_key: refreshKey(title, facts),
+    discovery_tokens: Math.ceil(facts.length / 4)
+  };
 }
 function incrementalKey(row) {
   return row.usage_basis === "incremental" && row.tokens_in !== undefined && row.tokens_in !== null && row.tokens_out !== undefined && row.tokens_out !== null ? `usage:${row.tokens_in}:${row.tokens_out}` : null;
@@ -31476,9 +31489,10 @@ class WorkerSessionSource {
     const updates = new Map;
     const revisions = [];
     for (const item of sessions) {
-      const stored2 = this.bySession.get(item.memory_session_id) ?? [];
+      const before = this.bySession.get(item.memory_session_id) ?? [];
       const sessionRow = this.sessionRows.get(item.memory_session_id);
       const refresh = sessionRow !== undefined && sessionRow.capture_version !== CAPTURE_VERSION;
+      const stored2 = refresh ? before.map(rescrubbed) : before;
       const used = new Set;
       const identities2 = new Map(stored2.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]));
       const leads = new Map(stored2.map((entry) => [entry.id, leadKey(entry.title ?? "", entry.facts ?? "")]));
@@ -31564,11 +31578,11 @@ class WorkerSessionSource {
           remaining -= row[field];
         }
       }
-      for (const previous of stored2) {
-        const current = matched.get(previous.id);
-        if (current !== undefined && JSON.stringify(current) !== JSON.stringify(previous))
+      stored2.forEach((row, index) => {
+        const current = matched.get(row.id) ?? row;
+        if (JSON.stringify(current) !== JSON.stringify(before[index]))
           updates.set(current.id, current);
-      }
+      });
       if (!refresh && !stored2.some((entry) => updates.has(entry.id)) && appended.length === 0 && (sessionRow === undefined || item.completed_at_epoch === null && item.quiet_bytes === undefined || sessionRow.modified_at_epoch === item.modified_at_epoch && sessionRow.completed_at_epoch === item.completed_at_epoch && sessionRow.quiet_bytes === item.quiet_bytes))
         continue;
       fresh.push(...appended);
@@ -31718,7 +31732,7 @@ class ProjectMemorySource {
     ].toSorted();
   }
 }
-var import_ajv7, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 3, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
+var import_ajv7, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 4, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, LEAD_CHARS = 50, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
 var init_worker_sessions = __esm(() => {
   init_paths();
   init_ledger2();

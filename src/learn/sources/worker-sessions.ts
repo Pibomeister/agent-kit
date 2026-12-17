@@ -156,7 +156,7 @@ export const CAPTURE_ID_BASE = 4_000_000_000_000_000;
 /** How far back the scan reads host records, and how long the ledger keeps a session its host stopped writing. */
 export const CAPTURE_WINDOW_MS = 30 * 86_400_000;
 export const MAX_OBSERVATIONS = 999;
-const CAPTURE_VERSION = 3;
+const CAPTURE_VERSION = 4;
 /** A turn nobody ended counts as over once its record has been quiet this long. */
 const IDLE_MS = 3_600_000;
 const READ_TEXT = 8_000;
@@ -173,6 +173,8 @@ export const RECORD_OUTPUT_CHARS = 200;
 const NAME_CHARS = 80;
 const PROMPT_CHARS = 110;
 const REPLY_CHARS = 110;
+/** How much of a prompt or reply line identifies its turn: short of where a redaction moves the line's cut. */
+const LEAD_CHARS = 50;
 const FAILED_CHARS = 50;
 const INPUT_CHARS = 120;
 const OUTPUT_CHARS = 300;
@@ -1592,8 +1594,25 @@ function refreshKey(title: string, text: string): string {
 }
 
 function leadKey(title: string, text: string): string {
-  const lines = text.split("\n").filter((line) => /^(?:prompt:|reply:|tools:)/.test(line));
+  const lines = text
+    .split("\n")
+    .filter((line) => /^(?:prompt:|reply:|tools:)/.test(line))
+    .map((line) => (line.startsWith("tools:") ? line : line.slice(0, LEAD_CHARS)));
   return rowKey({ title, text: lines.toSorted().join("\n") });
+}
+
+/** A stored row as today's scrub leaves it, identified by that text where the scrub changed it. */
+function rescrubbed(row: StoredObservation): StoredObservation {
+  const title = scrubCaptured(row.title ?? "");
+  const facts = scrubCaptured(row.facts ?? "");
+  if (title === (row.title ?? "") && facts === (row.facts ?? "")) return row;
+  return {
+    ...row,
+    title,
+    facts,
+    identity_key: refreshKey(title, facts),
+    discovery_tokens: Math.ceil(facts.length / 4),
+  };
 }
 
 function incrementalKey(row: Pick<CapturedObservation, "usage_basis" | "tokens_in" | "tokens_out">): string | null {
@@ -1698,7 +1717,8 @@ export class WorkerSessionSource implements MemoryObservationSource {
   /**
    * Append unseen turns and update identifiable stored turns, matching raw digests and occurrence
    * evidence rather than position, since a host may rewrite its record. Older capture versions
-   * refresh available stored turns before the excerpt cap. A stored session that is not
+   * refresh available stored turns before the excerpt cap, matching and keeping stored text as today's
+   * scrub leaves it. A stored session that is not
    * in `sessions` and whose host last wrote it before `sinceMs` is dropped, so the store holds the same
    * window the scan reads; the newest row stays until a newer one is appended, which keeps ids rising.
    * A finished session whose record changed without a new row has its session row rewritten, so the
@@ -1730,9 +1750,10 @@ export class WorkerSessionSource implements MemoryObservationSource {
     const updates = new Map<number, StoredObservation>();
     const revisions: StoredSession[] = [];
     for (const item of sessions) {
-      const stored = this.bySession.get(item.memory_session_id) ?? [];
+      const before = this.bySession.get(item.memory_session_id) ?? [];
       const sessionRow = this.sessionRows.get(item.memory_session_id);
       const refresh = sessionRow !== undefined && sessionRow.capture_version !== CAPTURE_VERSION;
+      const stored = refresh ? before.map(rescrubbed) : before;
       const used = new Set<number>();
       const identities = new Map<number, string>(
         stored.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]),
@@ -1844,11 +1865,10 @@ export class WorkerSessionSource implements MemoryObservationSource {
           remaining -= row[field];
         }
       }
-      for (const previous of stored) {
-        const current = matched.get(previous.id);
-        if (current !== undefined && JSON.stringify(current) !== JSON.stringify(previous))
-          updates.set(current.id, current);
-      }
+      stored.forEach((row, index) => {
+        const current = matched.get(row.id) ?? row;
+        if (JSON.stringify(current) !== JSON.stringify(before[index])) updates.set(current.id, current);
+      });
       if (
         !refresh &&
         !stored.some((entry) => updates.has(entry.id)) &&
