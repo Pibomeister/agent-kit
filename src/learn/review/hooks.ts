@@ -4,7 +4,9 @@
  * Stop: gate, debounce ten minutes per project, then detach `ak learn review
  * run` followed by `ak learn skills run` so the session never waits on a
  * judge call. Prompt: a submitted prompt that reads as a correction of the
- * agent is appended to the raw layer as a `correction` event.
+ * agent is appended to the raw layer as a `correction` event. One that a
+ * machine sent (`machine.ts`) is recorded by class and fingerprint, without
+ * its text.
  *
  * Correction detection is ported from claude-reflect's `detect_patterns`
  * (`scripts/lib/reflect_utils.py`), pattern tables and thresholds unchanged.
@@ -19,11 +21,12 @@ import { hostPath, mainRepoRoot } from "../core/paths.ts";
 import { recordWorktree } from "../memory/registry.ts";
 import { AK_ENTRY } from "../core/roles.ts";
 import { nowIso } from "../core/store.ts";
-import { appendCapped, carrierOf } from "../core/trace.ts";
+import { appendCapped, carrierOf, sessionKey } from "../core/trace.ts";
 import type { HookPayload } from "../hooks.ts";
-import { appendEvents } from "./events.ts";
+import { appendEvents, type ReviewEvent } from "./events.ts";
 import { correctionEvent, memProject, REVIEW_SOURCES } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
+import { detectMachineCorrections, isRelayed, machineCorrectionEvent } from "./machine.ts";
 
 /** The session's working directory: the payload's when it names one, else the process's. */
 export function payloadCwd(payload: HookPayload, fallback: string): string {
@@ -319,9 +322,17 @@ export function detectPatterns(text: string): Detection {
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
 
+/** A person's correction in a prompt, or null. Tagged, relayed and long pasted text is nobody typing. */
+function humanCorrection(prompt: string): Detection | null {
+  if (prompt.startsWith("<") || isRelayed(prompt)) return null;
+  if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt)) return null;
+  return detectPatterns(prompt);
+}
+
 /**
  * Prompt hook. Detection runs first, so a prompt that is not a correction costs no git call and no
  * write. Under a repo scope the hook entry resolves the root before this runs, one git call a prompt.
+ * A machine correction is recorded without its text; only a person's correction keeps it.
  */
 export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
   const raw =
@@ -333,11 +344,14 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   const prompt = raw.trim();
   ctx.span?.status("nothing");
   ctx.span?.attr("captured", false);
-  if (prompt === "" || prompt.startsWith("<")) return;
-  if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt)) return;
-  const detection = detectPatterns(prompt);
-  ctx.span?.attr("detection", detection.type ?? "none");
-  if (detection.type === null || detection.sentiment !== "correction") return;
+  if (prompt === "") return;
+  const machine = detectMachineCorrections(prompt);
+  const human = machine.length > 0 ? null : humanCorrection(prompt);
+  if (machine.length === 0) {
+    if (human === null) return;
+    ctx.span?.attr("detection", human.type ?? "none");
+    if (human.type === null || human.sentiment !== "correction") return;
+  } else ctx.span?.attr("detection", machine.map((found) => found.class).join(" "));
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
   const root = mainRepoRoot(cwd);
@@ -350,12 +364,24 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   recordWorktree(ctx.config, cwd, root);
   const ledger = reviewLedger(ctx.config, root);
   const platform = hookSource(args, ctx);
-  appendEvents(ledger, [
-    correctionEvent(prompt, nowIso(), memProject(ctx, root), platform, {
-      patterns: detection.patterns,
-      confidence: detection.confidence,
+  const ts = nowIso();
+  const project = memProject(ctx, root);
+  const session = machine.length > 0 ? sessionKey(ctx.config, payload.session_id ?? "") : null;
+  const events: ReviewEvent[] = machine.map((found) =>
+    machineCorrectionEvent(found, {
+      text: prompt,
+      ts,
+      project,
+      platform,
+      session,
+      task: ctx.env.AK_LEARN_TASK_ID,
     }),
-  ]);
+  );
+  if (human !== null)
+    events.push(
+      correctionEvent(prompt, ts, project, platform, { patterns: human.patterns, confidence: human.confidence }),
+    );
+  appendEvents(ledger, events);
   ctx.span?.status("ok");
   ctx.span?.attr("captured", true);
 }

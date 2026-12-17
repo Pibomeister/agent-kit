@@ -666,20 +666,32 @@ describe("ingest end to end", () => {
     const ctx = testContext({ env: { AK_KB_REGISTRY: registry } });
     const ledger = reviewLedger(ctx.config, repo);
     const first = ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true });
-    expect(first.events.map((event) => event.project)).toEqual(["bound-app", "bound-app"]);
-    expect(first.events.map((event) => [event.source, event.author, event.severity, event.session])).toEqual([
+    const findings = first.events.filter((event) => event.kind === "finding");
+    expect(findings.map((event) => event.project)).toEqual(["bound-app", "bound-app"]);
+    expect(findings.map((event) => [event.source, event.author, event.severity, event.session])).toEqual([
       ["kb-finding", "code-review/concurrency", "P2", "run-2"],
       ["kb-finding", "code-review/concurrency", "P2", "run-3"],
     ]);
-    expect(first.events.map((event) => event.path)).toEqual(["src/cart/lock.ts", "src/cart/lock.ts"]);
-    expect(first.events.map((event) => event.hash)).toEqual([
+    expect(findings.map((event) => event.path)).toEqual(["src/cart/lock.ts", "src/cart/lock.ts"]);
+    // The second run says what the first one did, so it is also a repeated finding.
+    expect(first.events.slice(2)).toMatchObject([
+      {
+        source: "repeated-finding",
+        class: "C6",
+        session: "run-3",
+        round: "run-3",
+        repeats: findings[0]?.hash,
+        text: "",
+      },
+    ]);
+    expect(findings.map((event) => event.hash)).toEqual([
       eventHash("kb-finding", "run:run-2/finding/f-101"),
       eventHash("kb-finding", "run:run-3/finding/f-101"),
     ]);
     expect(first.events[0]?.text).toBe(
       "Late lock in checkout\nCheckout reads before acquiring the lock.\nthe lock is taken after the read",
     );
-    expect(first.fresh).toBe(2);
+    expect(first.fresh).toBe(3);
     expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).fresh).toBe(0);
     expect(() => eventsFromKbFindings(join(base, "missing"), "app")).toThrow("knowledgebase findings:");
     expect(eventsFromKbFindings(gitRepo(join(base, "empty-kb")), "app")).toEqual([]);

@@ -7,6 +7,15 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+`ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
+reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
+raised again in a later round. Each is a review-ledger event with a class, a task when known and a
+fingerprint, never the text, and none reaches the pattern maintainer. `ak learn setup wire` now
+gives Claude the prompt hook Codex already had, so it also starts recording the text of a person's
+corrections there; `ak learn setup scope` keeps a repository out. Codex's prompt hook now carries
+`--source codex`. Both hosts need `ak learn setup wire` again, `ak learn setup verify` reports them
+until then, and Codex skips the changed hook until it is trusted in `/hooks`.
+
 ## 0.1.173
 
 A partial amend of a terminal commit is counted by the lines that changed,

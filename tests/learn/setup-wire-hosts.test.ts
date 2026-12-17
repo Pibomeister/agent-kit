@@ -65,7 +65,7 @@ function text(path: string): string {
 /** Claude and Grok, the hosts beside the one whose file was refused, came out of the same `wire` wired. */
 function othersWired(ctx: TestContext, deps: SetupDeps): boolean {
   const checks = verifyChecks(ctx, deps).filter((check) => /^(claude|grok) .* hook$/.test(check.label));
-  return checks.length === 5 && checks.every((check) => check.ok);
+  return checks.length === 6 && checks.every((check) => check.ok);
 }
 
 /** Verify's Droid, Grok and Kimi checks, one line each. */

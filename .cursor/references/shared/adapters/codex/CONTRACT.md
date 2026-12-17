@@ -268,8 +268,10 @@ claude-code run.
 `ak learn setup wire` registers three hooks in `$CODEX_HOME` when it exists, and skips this host
 with a message when it does not: `ak learn hook session-start --source codex` on `SessionStart`,
 whose roster names human-only commands as `$ak:<id>` (ADR-0011),
-`ak learn hook prompt` on `UserPromptSubmit`, which captures user corrections, and
-`ak learn hook stop --source codex` on `Stop`. As on claude-code
+`ak learn hook prompt --source codex` on `UserPromptSubmit`, which captures corrections as on
+claude-code, and
+`ak learn hook stop --source codex` on `Stop`. A prompt hook wired before `--source` recorded Codex
+as Claude; `wire` updates it, and it needs trust again (point 2). As on claude-code
 ([`adapters/claude-code/CONTRACT.md`](../claude-code/CONTRACT.md) §7), no skill requires a hook, the bundle ships none of them, and the
 runtime's ledgers never live inside a project repository (ruling
 `learning-runtime-is-host-adapter`).

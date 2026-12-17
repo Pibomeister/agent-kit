@@ -32,7 +32,16 @@ import {
   type Review,
   type ReviewComment,
 } from "../sources/github.ts";
-import { appendEvents, eventHash, makeEvent, parseSeverity, type ReviewEvent, stripHtml } from "./events.ts";
+import {
+  appendEvents,
+  eventHash,
+  loadEvents,
+  makeEvent,
+  parseSeverity,
+  type ReviewEvent,
+  stripHtml,
+} from "./events.ts";
+import { repeatedFindings } from "./machine.ts";
 
 /** Bot noise and slash commands that ride on issue comments. */
 const NOISE = /railway-pr-env-link|Mergify Payload|^@greptileai|^@Mergifyio|greptile_summary/im;
@@ -74,6 +83,7 @@ export function githubCommentEvent(
     url: comment.html_url,
     ts: comment.created_at,
   });
+  if (kind === "finding" && comment.original_commit_id) event.round = comment.original_commit_id;
   const parentComment = parent === null ? undefined : byId.get(parent);
   if (parentComment !== undefined) event.in_reply_to = eventHash("github", parentComment.html_url);
   return event;
@@ -319,7 +329,10 @@ export function eventsFromKbFindings(kbRoot: string, project: string | null): Re
       },
       record.ref,
     );
-    if (artifact.run_id) event.session = artifact.run_id;
+    if (artifact.run_id) {
+      event.session = artifact.run_id;
+      event.round = artifact.run_id;
+    }
     events.push(event);
   }
   return events;
@@ -488,6 +501,9 @@ export function ingest(ctx: LearnContext, ledger: Ledger, root: string, options:
     );
   }
   if (options.source !== "codex") events.push(...eventsFromReflectQueue(ctx, root, project));
+
+  // A repeat is read off the whole log, because the round it repeats may have been ingested weeks ago.
+  events.push(...repeatedFindings([...loadEvents(ledger), ...events]));
 
   if (ctx.config.dryRun) return { events, fresh: 0, unavailable, deferred: deferred.length };
   const fresh = appendEvents(ledger, events);
