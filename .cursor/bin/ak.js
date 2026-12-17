@@ -49127,6 +49127,7 @@ import {
   openSync as openSync5,
   readdirSync as readdirSync16,
   readFileSync as readFileSync46,
+  readlinkSync as readlinkSync6,
   realpathSync as realpathSync19,
   renameSync as renameSync10,
   rmSync as rmSync22,
@@ -58482,19 +58483,13 @@ function readRunRecord(dir, run2) {
   return value;
 }
 function inside2(child, parent) {
-  const rel = relative14(parent, child);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute19(rel);
+  return containedIn(child, parent);
 }
 function bindingLedgerDir() {
   return join63(userInfo3().homedir, ".agent-kit", "firstmate", "bindings");
 }
 function realExisting(path) {
-  const at = resolve21(path);
-  try {
-    return existsSync53(at) ? realpathSync19(at) : at;
-  } catch {
-    return at;
-  }
+  return realNative(path);
 }
 function workerWritable(path, project) {
   if (project === undefined)
@@ -60118,16 +60113,6 @@ var BYPASS_MAX_HOURS = 12;
 function defaultBypassLedger() {
   return join63(userInfo3().homedir, ".agent-kit", "bypass");
 }
-var realOr = (path) => {
-  const at = resolve21(path);
-  if (existsSync53(at))
-    return realpathSync19(at);
-  return dirname27(at) === at ? at : join63(realOr(dirname27(at)), basename25(at));
-};
-var within = (path, dir) => {
-  const rel = relative14(dir, path);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute19(rel);
-};
 function firstmateHome(path) {
   for (let dir = path;; dir = dirname27(dir)) {
     if (["data", "state", "projects"].every((sub) => existsSync53(join63(dir, sub))))
@@ -60138,7 +60123,7 @@ function firstmateHome(path) {
 }
 function worktreeOf(dir) {
   const top = gitMustPrint(dir, ["rev-parse", "--show-toplevel"]);
-  return top.code === 0 ? { path: realOr(top.text) } : { error: top.stderr };
+  return top.code === 0 ? { path: realNative(top.text) } : { error: top.stderr };
 }
 function repoOf2(project) {
   const common = gitMustPrint(project, ["rev-parse", "--git-common-dir"]);
@@ -60147,9 +60132,9 @@ function repoOf2(project) {
     return { error: common.stderr };
   if (trees.code !== 0)
     return { error: trees.stderr };
-  const real3 = realOr(isAbsolute19(common.text) ? common.text : join63(project, common.text));
+  const real3 = realNative(isAbsolute19(common.text) ? common.text : join63(project, common.text));
   const worktrees = trees.text.split(`
-`).flatMap((line) => line.startsWith("worktree ") ? [realOr(line.slice(9))] : []);
+`).flatMap((line) => line.startsWith("worktree ") ? [realNative(line.slice(9))] : []);
   return { common: real3, writable: [real3, ...worktrees] };
 }
 function workTreeHoldingGit(start) {
@@ -60173,15 +60158,65 @@ function placeGit(dir, args) {
   const run2 = git6(dir, args);
   return run2.code === 0 ? run2.text : undefined;
 }
+var LINK_HOPS = 40;
 var realNative = (path) => {
-  const at = resolve21(path);
-  if (existsSync53(at))
-    return realpathSync19.native(at);
+  let at = resolve21(path);
+  const seen = new Set;
+  for (let hop = 0;hop < LINK_HOPS; hop++) {
+    if (seen.has(at))
+      break;
+    seen.add(at);
+    let linked;
+    try {
+      linked = lstatSync11(at).isSymbolicLink() ? readlinkSync6(at) : undefined;
+    } catch {
+      linked = undefined;
+    }
+    if (linked === undefined)
+      break;
+    at = resolve21(dirname27(at), linked);
+  }
+  try {
+    if (existsSync53(at))
+      return realpathSync19.native(at);
+  } catch {}
   return dirname27(at) === at ? at : join63(realNative(dirname27(at)), basename25(at));
 };
-var containedIn = (path, dir) => {
+var spellingInside = (path, dir) => {
   const rel = relative14(dir, path);
   return rel === "" || rel !== ".." && !rel.startsWith(`..${sep13}`) && !isAbsolute19(rel);
+};
+var directoryIdentity = (path) => {
+  try {
+    const st = statSync25(path);
+    return st.isDirectory() ? { dev: st.dev, ino: st.ino } : undefined;
+  } catch {
+    return;
+  }
+};
+var containedIn = (path, dir) => {
+  if (spellingInside(path, dir))
+    return true;
+  const root = directoryIdentity(dir);
+  if (root === undefined)
+    return false;
+  const target = resolve21(path);
+  let cursor = target;
+  while (!existsSync53(cursor)) {
+    const parent = dirname27(cursor);
+    if (parent === cursor)
+      return false;
+    cursor = parent;
+  }
+  for (;; ) {
+    const id = directoryIdentity(cursor);
+    if (id !== undefined && id.dev === root.dev && id.ino === root.ino)
+      return spellingInside(target, cursor);
+    const parent = dirname27(cursor);
+    if (parent === cursor)
+      return false;
+    cursor = parent;
+  }
 };
 function checkoutPlaces(dir, gitDir) {
   const named = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];
@@ -60341,17 +60376,17 @@ function grantBypass(a) {
   const repo = repoOf2(a.project);
   if ("error" in repo)
     return no(`${a.project} is not a git checkout: ${repo.error}`);
-  const cwd = realOr(a.cwd);
+  const cwd = realNative(a.cwd);
   const home = firstmateHome(cwd);
   const cwdRepo = repoOf2(a.cwd);
-  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => within(cwd, dir)) || home !== undefined && within(cwd, join63(home, "projects")))
+  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => containedIn(cwd, dir)) || home !== undefined && containedIn(cwd, join63(home, "projects")))
     return no(`a bypass grant is the supervisor's to issue, and ${a.cwd} is a task checkout`);
-  const worktree = realOr(a.worktree);
+  const worktree = realNative(a.worktree);
   if (!repo.writable.slice(1).includes(worktree))
     return no(`${a.worktree} is not one of the worktrees of ${repo.common}`);
-  const out = realOr(a.out);
+  const out = realNative(a.out);
   for (const dir of repo.writable)
-    if (within(out, dir))
+    if (containedIn(out, dir))
       return no(`${a.out} is inside ${dir}, which a worker in that repository can write`);
   const now = (a.now ?? (() => new Date))();
   const created = now.toISOString();
@@ -60375,14 +60410,15 @@ ${created}`).slice(7, 19)}`.slice(0, 128),
   const text5 = `${JSON.stringify(grant, null, 2)}
 `;
   atomicBytes(out, new TextEncoder().encode(text5));
+  const written = realpathSync19.native(out);
   const ledgered = {
     grant_id: grant.grant_id,
-    grant_path: realpathSync19(out),
+    grant_path: written,
     grant_sha256: sha256Digest(text5),
     issued: grant.issued
   };
   atomicJson(join63(a.ledger, `${grant.grant_id}.json`), ledgered);
-  return { ok: true, grant, path: realpathSync19(out) };
+  return { ok: true, grant, path: written };
 }
 function checkBypass(a) {
   const no = refuse;
@@ -60414,15 +60450,15 @@ function checkBypass(a) {
   const entry = readObject3(join63(a.ledger, `${safeRunId2(id)}.json`));
   if (entry === undefined)
     return no(`bypass grant ${id} was never registered in ${a.ledger}`);
-  const at = String(entry.grant_path);
+  const registeredAt = String(entry.grant_path);
   let registered;
   try {
-    registered = statSync25(at);
+    registered = statSync25(registeredAt);
   } catch {
     registered = undefined;
   }
   if (registered === undefined || registered.dev !== opened.dev || registered.ino !== opened.ino)
-    return no(`bypass grant ${path} is not the ${at} that was registered`);
+    return no(`bypass grant ${path} is not the ${registeredAt} that was registered`);
   const hash = sha256Digest(bytes);
   if (entry.grant_sha256 !== hash)
     return no(`bypass grant ${path} hashes to ${hash}, not the ${String(entry.grant_sha256)} that was registered`);
@@ -60443,8 +60479,9 @@ function checkBypass(a) {
     return no(`bypass grant ${id} is for ${String(g.repo)}, not ${repo.common}`);
   if (g.worktree !== tree)
     return no(`bypass grant ${id} is for worktree ${String(g.worktree)}, not ${tree}`);
+  const at = realNative(registeredAt);
   for (const dir of repo.writable)
-    if (within(at, dir))
+    if (containedIn(at, dir))
       return no(`bypass grant ${path} is inside ${dir}, which the worker can write`);
   const expires = String(g.expires_at);
   if (!(Date.parse(expires) > (a.now ?? (() => new Date))().getTime()))
@@ -64713,10 +64750,9 @@ async function serve(argv, io) {
   const workerToken = process.env["AK_RUNNER_WORKER_TOKEN"] ?? "";
   if (!socket || !state || !worker || !runId || !adminTokenFile || workerToken.length < 32 || !/^(600|660)$/.test(mode))
     throw new Error("serve needs --socket, --state-dir, --worker-root, --run-id, --admin-token-file, a 32+ character AK_RUNNER_WORKER_TOKEN, and socket mode 600 or 660");
-  const workerRoot = realpathSync26(worker);
+  const workerRoot = realpathSync26.native(worker);
   const socketPath = resolve25(socket);
-  const relativeSocket = relative18(workerRoot, socketPath);
-  if (relativeSocket === "" || !relativeSocket.startsWith("..") && !isAbsolute23(relativeSocket))
+  if (containedIn(socketPath, workerRoot))
     throw new Error("runner socket is inside worker root");
   if (existsSync55(socketPath)) {
     const live = await new Promise((done, fail3) => {
@@ -64737,9 +64773,8 @@ async function serve(argv, io) {
     if (existsSync55(socketPath))
       unlinkSync3(socketPath);
   }
-  const socketParent = realpathSync26(dirname30(socketPath));
-  const relativeParent = relative18(workerRoot, socketParent);
-  if (relativeParent === "" || !relativeParent.startsWith("..") && !isAbsolute23(relativeParent))
+  const socketParent = realpathSync26.native(dirname30(socketPath));
+  if (containedIn(socketParent, workerRoot))
     throw new Error("runner socket parent resolves inside worker root");
   const entry = process.argv[1];
   const kitRoot = kitRootFlag ?? (entry === undefined ? resolve25(import.meta.dir, "..", "..") : resolve25(realpathSync26(entry), "..", ".."));

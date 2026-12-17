@@ -53,6 +53,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -898,22 +899,16 @@ export function readRunRecord(dir: string, run: string): RunRecord | undefined {
 }
 
 function inside(child: string, parent: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return containedIn(child, parent);
 }
 
 function bindingLedgerDir(): string {
   return join(userInfo().homedir, ".agent-kit", "firstmate", "bindings");
 }
 
-/** Real path when the file exists, otherwise the resolved path, so `/var` and `/private/var` still compare. */
+/** Real path in on-disk case, or the real parent's plus the missing tail, so `/var` and `/private/var` still compare. */
 function realExisting(path: string): string {
-  const at = resolve(path);
-  try {
-    return existsSync(at) ? realpathSync(at) : at;
-  } catch {
-    return at;
-  }
+  return realNative(path);
 }
 
 /** True unless `path` is outside the project tree and every git-writable root, or no project was supplied. */
@@ -3092,17 +3087,6 @@ export function defaultBypassLedger(): string {
   return join(userInfo().homedir, ".agent-kit", "bypass");
 }
 
-/** The real path, or for a file not written yet its real parent's, so `/var` and `/private/var` compare equal. */
-const realOr = (path: string): string => {
-  const at = resolve(path);
-  if (existsSync(at)) return realpathSync(at);
-  return dirname(at) === at ? at : join(realOr(dirname(at)), basename(at));
-};
-const within = (path: string, dir: string): boolean => {
-  const rel = relative(dir, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-};
-
 /** A Firstmate home holds `data/`, `state/` and `projects/`; this is the nearest one containing `path`, if any. */
 function firstmateHome(path: string): string | undefined {
   for (let dir = path; ; dir = dirname(dir)) {
@@ -3114,7 +3098,7 @@ function firstmateHome(path: string): string | undefined {
 /** The real path of the worktree containing `dir`, or the failed git call that would have named it. */
 function worktreeOf(dir: string): { path: string } | { error: string } {
   const top = gitMustPrint(dir, ["rev-parse", "--show-toplevel"]);
-  return top.code === 0 ? { path: realOr(top.text) } : { error: top.stderr };
+  return top.code === 0 ? { path: realNative(top.text) } : { error: top.stderr };
 }
 
 /** The repository's identity and the places a worker in it can write: its git directory and every worktree. */
@@ -3125,15 +3109,14 @@ function repoOf(project: string): { common: string; writable: string[] } | { err
   const trees = gitMustPrint(project, ["worktree", "list", "--porcelain"]);
   if (common.code !== 0) return { error: common.stderr };
   if (trees.code !== 0) return { error: trees.stderr };
-  const real = realOr(isAbsolute(common.text) ? common.text : join(project, common.text));
+  const real = realNative(isAbsolute(common.text) ? common.text : join(project, common.text));
   const worktrees = trees.text
     .split("\n")
-    .flatMap((line) => (line.startsWith("worktree ") ? [realOr(line.slice(9))] : []));
+    .flatMap((line) => (line.startsWith("worktree ") ? [realNative(line.slice(9))] : []));
   return { common: real, writable: [real, ...worktrees] };
 }
 
-// The supervisor files' containment has its own helpers. `within`, `realOr` and `repoOf` above also serve the
-// bypass grant, which stays as it is (ticket non-goal); the three defects they carry for these files are fixed here.
+// Bypass grants and supervisor files share `realNative` and `containedIn`: spelling, on-disk case, symlink targets, and directory identity.
 
 /** Walk up from `start` to the directory that holds a `.git` entry. Does not ask git, so `core.worktree` cannot redirect it. */
 function workTreeHoldingGit(start: string): string {
@@ -3161,17 +3144,74 @@ function placeGit(dir: string, args: readonly string[]): string | undefined {
   return run.code === 0 ? run.text : undefined;
 }
 
-/** The real path in the on-disk letter case, which Node's JavaScript `realpathSync` does not return on a case-insensitive volume. */
+/** How many symlink hops `realNative` follows before it stops and walks the path it reached. */
+const LINK_HOPS = 40;
+
+/**
+ * The real path in the on-disk letter case, which Node's JavaScript `realpathSync` does not return on a
+ * case-insensitive volume. A symlink is followed first, including one whose target is not written yet, and a
+ * missing tail keeps its real parent's path.
+ */
 const realNative = (path: string): string => {
-  const at = resolve(path);
-  if (existsSync(at)) return realpathSync.native(at);
+  let at = resolve(path);
+  const seen = new Set<string>();
+  for (let hop = 0; hop < LINK_HOPS; hop++) {
+    if (seen.has(at)) break;
+    seen.add(at);
+    let linked: string | undefined;
+    try {
+      linked = lstatSync(at).isSymbolicLink() ? readlinkSync(at) : undefined;
+    } catch {
+      linked = undefined;
+    }
+    if (linked === undefined) break;
+    at = resolve(dirname(at), linked);
+  }
+  try {
+    if (existsSync(at)) return realpathSync.native(at);
+  } catch {
+    // Unreadable, or still a link loop: keep the spelling reached and walk from its parent.
+  }
   return dirname(at) === at ? at : join(realNative(dirname(at)), basename(at));
 };
 
-/** Whether `path` is `dir` or below it. A first segment that merely starts with two dots is a child, not a parent. */
-const containedIn = (path: string, dir: string): boolean => {
+/** True when `path` is `dir` or a child of it by spelling. A segment that only starts with `..` is a child. */
+const spellingInside = (path: string, dir: string): boolean => {
   const rel = relative(dir, path);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+};
+
+const directoryIdentity = (path: string): { dev: number; ino: number } | undefined => {
+  try {
+    const st = statSync(path);
+    return st.isDirectory() ? { dev: st.dev, ino: st.ino } : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Whether `path` is `dir` or below it. Spelling is one name of a directory. The nearest existing ancestor
+ * that is the same device and inode counts too, when the rest of `path` does not escape that ancestor.
+ */
+export const containedIn = (path: string, dir: string): boolean => {
+  if (spellingInside(path, dir)) return true;
+  const root = directoryIdentity(dir);
+  if (root === undefined) return false;
+  const target = resolve(path);
+  let cursor = target;
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) return false;
+    cursor = parent;
+  }
+  for (;;) {
+    const id = directoryIdentity(cursor);
+    if (id !== undefined && id.dev === root.dev && id.ino === root.ino) return spellingInside(target, cursor);
+    const parent = dirname(cursor);
+    if (parent === cursor) return false;
+    cursor = parent;
+  }
 };
 
 /**
@@ -3429,21 +3469,21 @@ export function grantBypass(
     return no(`--hours must be a whole number from 1 to ${BYPASS_MAX_HOURS}`);
   const repo = repoOf(a.project);
   if ("error" in repo) return no(`${a.project} is not a git checkout: ${repo.error}`);
-  const cwd = realOr(a.cwd);
+  const cwd = realNative(a.cwd);
   const home = firstmateHome(cwd);
   const cwdRepo = repoOf(a.cwd);
   if (
     ("common" in cwdRepo && cwdRepo.common === repo.common) ||
-    repo.writable.some((dir) => within(cwd, dir)) ||
-    (home !== undefined && within(cwd, join(home, "projects")))
+    repo.writable.some((dir) => containedIn(cwd, dir)) ||
+    (home !== undefined && containedIn(cwd, join(home, "projects")))
   )
     return no(`a bypass grant is the supervisor's to issue, and ${a.cwd} is a task checkout`);
-  const worktree = realOr(a.worktree);
+  const worktree = realNative(a.worktree);
   if (!repo.writable.slice(1).includes(worktree))
     return no(`${a.worktree} is not one of the worktrees of ${repo.common}`);
-  const out = realOr(a.out);
+  const out = realNative(a.out);
   for (const dir of repo.writable)
-    if (within(out, dir)) return no(`${a.out} is inside ${dir}, which a worker in that repository can write`);
+    if (containedIn(out, dir)) return no(`${a.out} is inside ${dir}, which a worker in that repository can write`);
 
   const now = (a.now ?? (() => new Date()))();
   const created = now.toISOString();
@@ -3467,14 +3507,15 @@ export function grantBypass(
   };
   const text = `${JSON.stringify(grant, null, 2)}\n`;
   atomicBytes(out, new TextEncoder().encode(text));
+  const written = realpathSync.native(out);
   const ledgered: BypassLedgerRecord = {
     grant_id: grant.grant_id,
-    grant_path: realpathSync(out),
+    grant_path: written,
     grant_sha256: sha256Digest(text),
     issued: grant.issued,
   };
   atomicJson(join(a.ledger, `${grant.grant_id}.json`), ledgered);
-  return { ok: true, grant, path: realpathSync(out) };
+  return { ok: true, grant, path: written };
 }
 
 export interface BypassCheckArgs {
@@ -3530,15 +3571,15 @@ export function checkBypass(
   const id = String(g.grant_id);
   const entry = readObject(join(a.ledger, `${safeRunId(id)}.json`));
   if (entry === undefined) return no(`bypass grant ${id} was never registered in ${a.ledger}`);
-  const at = String(entry.grant_path);
+  const registeredAt = String(entry.grant_path);
   let registered: { dev: number; ino: number } | undefined;
   try {
-    registered = statSync(at);
+    registered = statSync(registeredAt);
   } catch {
     registered = undefined;
   }
   if (registered === undefined || registered.dev !== opened.dev || registered.ino !== opened.ino)
-    return no(`bypass grant ${path} is not the ${at} that was registered`);
+    return no(`bypass grant ${path} is not the ${registeredAt} that was registered`);
   const hash = sha256Digest(bytes);
   if (entry.grant_sha256 !== hash)
     return no(`bypass grant ${path} hashes to ${hash}, not the ${String(entry.grant_sha256)} that was registered`);
@@ -3555,8 +3596,9 @@ export function checkBypass(
   if ("error" in repo) return no(`${tree} is not a git checkout: ${repo.error}`);
   if (g.repo !== repo.common) return no(`bypass grant ${id} is for ${String(g.repo)}, not ${repo.common}`);
   if (g.worktree !== tree) return no(`bypass grant ${id} is for worktree ${String(g.worktree)}, not ${tree}`);
+  const at = realNative(registeredAt);
   for (const dir of repo.writable)
-    if (within(at, dir)) return no(`bypass grant ${path} is inside ${dir}, which the worker can write`);
+    if (containedIn(at, dir)) return no(`bypass grant ${path} is inside ${dir}, which the worker can write`);
   const expires = String(g.expires_at);
   if (!(Date.parse(expires) > (a.now ?? (() => new Date()))().getTime()))
     return no(`bypass grant ${id} expired at ${expires}`);
