@@ -84,11 +84,14 @@ export function buildPrompt(
   return assemblePrompt(loadRole(role, env), outputContract, inputs);
 }
 
+/** Heads every judge prompt, which is how a recorded session is recognised as the runtime's own. */
+export const OUTPUT_CONTRACT_HEADING = "## Output contract (enforced by the runtime)";
+
 /** One judge prompt from a seat's prose. `buildPrompt` supplies a catalog role's. */
 export function assemblePrompt(seat: string, outputContract: string, inputs: readonly PromptSection[]): string {
   const parts = [
     seat,
-    "## Output contract (enforced by the runtime)",
+    OUTPUT_CONTRACT_HEADING,
     outputContract.trim(),
     "Return exactly one JSON object and nothing else. Anything that fails this contract is discarded.",
     'Where the role says to return `unavailable`, return `{"unavailable": "<why>"}` instead of the contract.',
