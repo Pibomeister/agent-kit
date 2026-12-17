@@ -305,10 +305,12 @@ describe("Claude Code transcript parser", () => {
       user("tidy C:\\Users\\alice\\notes.md"),
       call("m1", "a", "Edit", { file_path: "C:\\Users\\alice\\notes.md", old_string: "a", new_string: "b" }),
       result("a", "updated /mnt/c/Users/alice/notes.md"),
+      call("m1", "b", "Edit", { file_path: "\\\\?\\C:\\Users\\alice\\plan.md", old_string: "a", new_string: "b" }),
+      result("b", "updated"),
       say("m2", "tidied C:/Users/alice/notes.md"),
     ]);
     expect(session.request).toBe("tidy [redacted:home-path]\\notes.md");
-    expect(session.files_modified).toHaveLength(1);
+    expect(session.files_modified).toHaveLength(2);
     expect(JSON.stringify(session)).not.toContain("alice");
   });
 

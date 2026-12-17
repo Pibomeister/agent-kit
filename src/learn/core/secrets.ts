@@ -65,9 +65,15 @@ const PEM_LABEL = String.raw`(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?`;
 
 /** A separator in a Windows path: a slash, or a backslash escaped any number of times. */
 const SEP = String.raw`(?:\\+|/)`;
-const USERS_ACCOUNT = String.raw`(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+`;
-const DRIVE_HOME = String.raw`(?:/?[A-Za-z]:|(?:/mnt)?/[A-Za-z])${SEP}[Uu]sers${SEP}${USERS_ACCOUNT}(?:~[0-9]+)?`;
-const WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}[A-Za-z0-9._-]+${SEP}(?:home${SEP}[A-Za-z0-9._-]+|root)`;
+const NAME_CHARS = String.raw`\p{L}\p{M}\p{N}._-`;
+const ACCOUNT = `[${NAME_CHARS}]+`;
+const NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
+const WINDOWS_WORD = `[${NAME_CHARS}~]+(?:'[${NAME_CHARS}~]+)*`;
+/** A Windows account name. It may hold spaces, which count as part of it only where a separator ends the name. */
+const WINDOWS_ACCOUNT = `${WINDOWS_WORD}(?:(?: ${WINDOWS_WORD}){1,3}(?=${SEP}))?`;
+const DRIVE_HOME =
+  String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` + `${SEP}[Uu]sers${SEP}${NOT_SHARED}${WINDOWS_ACCOUNT}`;
+const WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
 
 /**
  * In order: a later rule never sees what an earlier one replaced, so a JWT
@@ -130,9 +136,9 @@ const RULES: readonly SecretRule[] = [
     kind: "home-path",
     pattern: new RegExp(
       String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` +
-        String.raw`(?:/(?:var/)?home/[A-Za-z0-9._-]+|/Users/${USERS_ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` +
-        String.raw`(?![A-Za-z0-9._-])`,
-      "gm",
+        String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` +
+        `(?![${NAME_CHARS}])`,
+      "gmu",
     ),
   },
 ];

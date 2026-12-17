@@ -501,7 +501,7 @@ function toolOutput(value: JsonValue | undefined, envelope: JsonObject): ToolOut
 function normalizedFile(path: string, cwd: string): string | null {
   const clean = hostPath(path.trim());
   if (clean === "" || clean.includes("\n")) return null;
-  if (!isAbsolute(clean)) return clean.replace(/^\.\//, "");
+  if (!isAbsolute(clean)) return scrubCaptured(clean.replace(/^\.\//, ""));
   const rel = relative(hostPath(cwd), clean);
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : scrubCaptured(clean);
 }
