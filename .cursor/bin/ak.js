@@ -24971,7 +24971,7 @@ function scrubJsonText(json) {
   });
   return { text, found };
 }
-var SECRET_KINDS, END, PEM_LABEL, SEP, USERS_ACCOUNT, DRIVE_HOME, WSL_HOME, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
+var SECRET_KINDS, END, PEM_LABEL, SEP, NAME_CHARS, ACCOUNT, NOT_SHARED, WINDOWS_WORD, WINDOWS_ACCOUNT, DRIVE_HOME, WSL_HOME, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
 var init_secrets = __esm(() => {
   SECRET_KINDS = [
     "private-key",
@@ -24995,9 +24995,13 @@ var init_secrets = __esm(() => {
   END = String.raw`(?![A-Za-z0-9_-])`;
   PEM_LABEL = String.raw`(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?`;
   SEP = String.raw`(?:\\+|/)`;
-  USERS_ACCOUNT = String.raw`(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+`;
-  DRIVE_HOME = String.raw`(?:/?[A-Za-z]:|(?:/mnt)?/[A-Za-z])${SEP}[Uu]sers${SEP}${USERS_ACCOUNT}(?:~[0-9]+)?`;
-  WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}[A-Za-z0-9._-]+${SEP}(?:home${SEP}[A-Za-z0-9._-]+|root)`;
+  NAME_CHARS = String.raw`\p{L}\p{M}\p{N}._-`;
+  ACCOUNT = `[${NAME_CHARS}]+`;
+  NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
+  WINDOWS_WORD = `[${NAME_CHARS}~]+(?:'[${NAME_CHARS}~]+)*`;
+  WINDOWS_ACCOUNT = `${WINDOWS_WORD}(?:(?: ${WINDOWS_WORD}){1,3}(?=${SEP}))?`;
+  DRIVE_HOME = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` + `${SEP}[Uu]sers${SEP}${NOT_SHARED}${WINDOWS_ACCOUNT}`;
+  WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
   RULES = [
     {
       kind: "private-key",
@@ -25041,7 +25045,7 @@ var init_secrets = __esm(() => {
     },
     {
       kind: "home-path",
-      pattern: new RegExp(String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` + String.raw`(?:/(?:var/)?home/[A-Za-z0-9._-]+|/Users/${USERS_ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` + String.raw`(?![A-Za-z0-9._-])`, "gm")
+      pattern: new RegExp(String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` + String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` + `(?![${NAME_CHARS}])`, "gmu")
     }
   ];
   JSON_STRING = /"(?:[^"\\]|\\.)*"/g;
@@ -32474,7 +32478,7 @@ function callLine(name, input, output) {
   return `${name} ${excerpt(input, INPUT_CHARS)} -> ${excerpt(output, OUTPUT_CHARS)}`;
 }
 function callName(name) {
-  return scrubCaptured(name).replace(/\s+/g, " ").trim().slice(0, NAME_CHARS);
+  return scrubCaptured(name).replace(/\s+/g, " ").trim().slice(0, NAME_CHARS2);
 }
 function recordLine(name, input, output) {
   return `${name} ${excerpt(input, RECORD_INPUT_CHARS)} -> ${excerpt(output, RECORD_OUTPUT_CHARS)}`;
@@ -32618,7 +32622,7 @@ function normalizedFile(path, cwd) {
 `))
     return null;
   if (!isAbsolute12(clean2))
-    return clean2.replace(/^\.\//, "");
+    return scrubCaptured(clean2.replace(/^\.\//, ""));
   const rel = relative11(hostPath(cwd), clean2);
   return rel !== "" && !rel.startsWith("..") && !isAbsolute12(rel) ? rel : scrubCaptured(clean2);
 }
@@ -33857,7 +33861,7 @@ class ProjectMemorySource {
     ].toSorted();
   }
 }
-var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 3, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
+var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 3, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
 var init_worker_sessions = __esm(() => {
   init_identity();
   init_roles();
