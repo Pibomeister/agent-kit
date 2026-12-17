@@ -6,15 +6,17 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
 import { Ledger } from "../../src/learn/core/ledger.ts";
 import { readJson, readJsonl } from "../../src/learn/core/store.ts";
 import { applyConsolidation } from "../../src/learn/memory/consolidate.ts";
 import { applyPairs, compactEvidence, compactReviewLedger, decayLessons, deep } from "../../src/learn/memory/deep.ts";
-import { ensureMemoryLedger, loadLessons, writeLesson } from "../../src/learn/memory/ledger.ts";
+import { ensureMemoryLedger, loadLessons, readState, saveState, writeLesson } from "../../src/learn/memory/ledger.ts";
+import { decide } from "../../src/learn/memory/tick.ts";
 import { lessonsBlock } from "../../src/learn/memory/session-context.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
 import { type CapturedSession, WorkerSessionSource } from "../../src/learn/sources/worker-sessions.ts";
-import { gitRepo, MemFixture, scratch, testContext } from "./helpers.ts";
+import { claimsTakenOver, gitRepo, ledgerBytes, MemFixture, NO_WORK, scratch, testContext } from "./helpers.ts";
 
 function workerSession(nativeId: string, at: number, modified = Date.now()): CapturedSession {
   return {
@@ -108,23 +110,46 @@ describe("evidence compaction", () => {
     expect(compactEvidence(page, "2026-09-18")).toBe(page);
   });
 
+  test("compaction settles a review judgment left prepared before its commit stages the ledger", () => {
+    const ctx = testContext();
+    const review = reviewLedger(ctx.config, gitRepo(join(scratch(), "repo")));
+    mkdirSync(review.path("patterns"), { recursive: true });
+    writeFileSync(review.path("patterns", "rp-003.md"), PAGE);
+    review.commit("seed");
+    const runtime = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ event_matches: [] })),
+    );
+    const crashed = runtime.begin(
+      "crashed pass",
+      { loop: "review", role: "pattern-maintainer", project: "repo", runId: null },
+      { ledgerScope: review.dir, gateVersion: "pattern-maintainer@1", preHead: review.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(review.path("patterns", "rp-999.md"), "effect of a pass that died\n");
+    expect(compactReviewLedger(review, runtime, "2026-09-18")).toBe(1);
+    expect(readFileSync(review.path("patterns", "rp-003.md"), "utf8")).toBe(EXPECTED);
+    expect(review.git(["log", "--all", "--format=%H", "--", "patterns/rp-999.md"]).stdout.trim()).toBe("");
+    expect(existsSync(review.path("patterns", "rp-999.md"))).toBe(false);
+  });
+
   test("the review ledger's pattern pages are compacted under its lock and committed", () => {
     const review = reviewLedger(testContext().config, gitRepo(join(scratch(), "repo")));
     mkdirSync(review.path("patterns"), { recursive: true });
     writeFileSync(review.path("patterns", "rp-003.md"), PAGE);
-    expect(compactReviewLedger(review, "2026-09-18")).toBe(1);
+    expect(compactReviewLedger(review, NO_WORK, "2026-09-18")).toBe(1);
     expect(readFileSync(review.path("patterns", "rp-003.md"), "utf8")).toBe(EXPECTED);
     expect(review.git(["status", "--porcelain"]).stdout.trim()).toBe("");
     const release = review.tryLock()!;
     try {
-      expect(compactReviewLedger(review, "2026-09-18")).toBe(-1);
+      expect(compactReviewLedger(review, NO_WORK, "2026-09-18")).toBe(-1);
     } finally {
       release();
     }
   });
 });
 
-function twoLessons(): Ledger {
+function mergeableLedger(): Ledger {
   const ledger = ensureMemoryLedger(join(scratch(), "memory"));
   applyConsolidation(
     ledger,
@@ -154,7 +179,7 @@ function twoLessons(): Ledger {
 
 describe("merge and contradiction", () => {
   test("a merge unions tags and evidence and recomputes status", () => {
-    const ledger = twoLessons();
+    const ledger = mergeableLedger();
     const result = applyPairs(ledger, { merge: [["ls-001", "ls-002"]] }, "2026-09-18");
     expect([result.merged, result.conflicts, result.confirmed]).toEqual([[["ls-001", "ls-002"]], [], ["ls-001"]]);
     const lessons = loadLessons(ledger);
@@ -168,7 +193,7 @@ describe("merge and contradiction", () => {
   });
 
   test("a merge adds the merged lesson's repeat count to the kept one", () => {
-    const ledger = twoLessons();
+    const ledger = mergeableLedger();
     const dropped = loadLessons(ledger).get("ls-002");
     if (!dropped) throw new Error("ls-002 missing");
     writeLesson(dropped.path, { ...dropped.meta, count: 4 }, dropped.body);
@@ -179,7 +204,7 @@ describe("merge and contradiction", () => {
   });
 
   test("both orderings of one merge pair count the dropped lesson once", () => {
-    const ledger = twoLessons();
+    const ledger = mergeableLedger();
     const dropped = loadLessons(ledger).get("ls-002");
     if (!dropped) throw new Error("ls-002 missing");
     writeLesson(dropped.path, { ...dropped.meta, count: 4 }, dropped.body);
@@ -198,7 +223,7 @@ describe("merge and contradiction", () => {
   });
 
   test("a chained merge never folds a lesson into one already superseded", () => {
-    const ledger = twoLessons();
+    const ledger = mergeableLedger();
     const second = loadLessons(ledger).get("ls-002");
     if (!second) throw new Error("ls-002 missing");
     writeLesson(
@@ -225,13 +250,13 @@ describe("merge and contradiction", () => {
   });
 
   test("a contradiction marks both sides conflict", () => {
-    const ledger = twoLessons();
+    const ledger = mergeableLedger();
     applyPairs(ledger, { contradict: [["ls-001", "ls-002"]] }, "2026-09-18");
     expect([...loadLessons(ledger).values()].map(({ meta }) => meta.status)).toEqual(["conflict", "conflict"]);
   });
 
   test("pairs naming an unknown id are ignored", () => {
-    const ledger = twoLessons();
+    const ledger = mergeableLedger();
     expect(
       applyPairs(ledger, { merge: [["ls-001", "ls-404"]], contradict: [["ls-002"]] }, "2026-09-18").merged,
     ).toEqual([]);
@@ -309,7 +334,103 @@ describe("the session-start lessons block", () => {
   });
 });
 
+/** A memory ledger with two hypotheses, so the merge pass has an index to judge. */
+function twoHypotheses() {
+  const root = gitRepo(join(scratch(), "shop"));
+  const ledger = ensureMemoryLedger(join(scratch(), "memory"));
+  applyConsolidation(
+    ledger,
+    {
+      lessons: [
+        { statement: "state the invariant before the fix", evidence: ["Sa"], confidence: 0.7 },
+        { statement: "state the invariant first", evidence: ["Sb"], confidence: 0.6 },
+      ],
+    },
+    new Set(["Sa", "Sb"]),
+    new Map(),
+  );
+  ledger.commit("seed");
+  return { root, ledger };
+}
+
+const weeklyRunRows = (ledger: Ledger) =>
+  readJsonl<{ job: string; status: string; reason?: string | null }>(ledger.path("runs.jsonl")).filter(
+    (row) => row.job === "weekly",
+  );
+
 describe("weekly", () => {
+  test("a merge whose claim was taken over writes and commits nothing", () => {
+    const { root, ledger } = twoHypotheses();
+    const ctx = testContext({ cwd: root, replies: [{ merge: [["ls-001", "ls-002"]], contradict: [] }] });
+    const before = ledgerBytes(ledger);
+    expect(deep(claimsTakenOver(ctx), ledger, root, null)).toBe(
+      "weekly: stale result: a newer claim owns this request, nothing applied",
+    );
+    expect(ledgerBytes(ledger)).toEqual(before);
+  });
+
+  test("a failed judge call is a failed merge pass, not an ok week: the job backs off and runs again", () => {
+    const { root, ledger } = twoHypotheses();
+    const ctx = testContext({ cwd: root, replies: [null] });
+    expect(deep(ctx, ledger, root, null)).toBe(
+      "weekly: 0 review pattern pages compacted, 0 stale; merge pass failed: no judge output",
+    );
+    expect(weeklyRunRows(ledger).map((row) => [row.status, row.reason])).toEqual([["failed", "no judge output"]]);
+    const state = readState(ledger);
+    expect(state.last_weekly).toBeUndefined();
+    expect(state.weekly_failures).toBe(1);
+    const at = (state.last_weekly_attempt ?? 0) + 1000;
+    const input = { state, idleS: 10_000, newTokens: 0, newObs: 0, unscreened: 0, unconsolidated: 0 };
+    const thresholds = { idleS: 600, reflectTokens: 1, nightlyHour: 3 };
+    expect(decide({ ...input, now: new Date(at) }, thresholds)).not.toContain("weekly");
+    expect(decide({ ...input, now: new Date(at + 2 * 3_600_000) }, thresholds)).toContain("weekly");
+    expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+  });
+
+  test("an accepted merge pass whose commit fails backs off like a failed judge call (G8)", () => {
+    const { root, ledger } = twoHypotheses();
+    const ctx = testContext({ cwd: root, replies: [{ merge: [], contradict: [] }] });
+    writeFileSync(join(ledger.dir, ".git", "index.lock"), "");
+    expect(deep(ctx, ledger, root, null)).toBe("weekly: commit failed at stage");
+    expect(weeklyRunRows(ledger).map((row) => row.status)).toEqual(["failed"]);
+    const state = readState(ledger);
+    expect(state.last_weekly).toBeUndefined();
+    expect(state.weekly_failures).toBe(1);
+    const thresholds = { idleS: 600, reflectTokens: 1, nightlyHour: 3 };
+    const at = (offset: number) => ({
+      state,
+      now: new Date((state.last_weekly_attempt ?? 0) + offset),
+      idleS: 10_000,
+      newTokens: 0,
+      newObs: 0,
+      unscreened: 0,
+      unconsolidated: 0,
+    });
+    // Held for the 1-hour backoff, due again after it.
+    expect(decide(at(30 * 60_000), thresholds)).not.toContain("weekly");
+    expect(decide(at(60 * 60_000), thresholds)).toContain("weekly");
+  });
+
+  test("control: a valid empty reply is an ok week that clears the backoff", () => {
+    const { root, ledger } = twoHypotheses();
+    saveState(ledger, { ...readState(ledger), weekly_failures: 2, last_weekly_attempt: 1 });
+    const ctx = testContext({ cwd: root, replies: [{ merge: [], contradict: [] }] });
+    expect(deep(ctx, ledger, root, null)).toBe(
+      "weekly: 0 review pattern pages compacted, 0 stale, 0 merged, 0 conflicts",
+    );
+    expect(weeklyRunRows(ledger).map((row) => row.status)).toEqual(["ok"]);
+    const state = readState(ledger);
+    expect(state.last_weekly).toBeNumber();
+    expect(state.weekly_failures).toBeUndefined();
+  });
+
+  test("parseable JSON without either list is a schema rejection, never an empty merge", () => {
+    const { root, ledger } = twoHypotheses();
+    const ctx = testContext({ cwd: root, replies: [{ pairs: [["ls-001", "ls-002"]] }] });
+    expect(deep(ctx, ledger, root, null)).toContain("merge pass failed: reply has no merge or contradict list");
+    expect(readState(ledger).last_weekly).toBeUndefined();
+  });
+
   test("a merge that confirms a lesson drafts a knowledgebase proposal from the lesson merger", () => {
     const root = gitRepo(join(scratch(), "shop"));
     const ledger = ensureMemoryLedger(join(scratch(), "memory"));

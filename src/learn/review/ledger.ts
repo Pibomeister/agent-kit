@@ -11,10 +11,10 @@
  * so a rollback never resurrects a debounce mark or a stale lock.
  */
 import type { LearnConfig } from "../core/config.ts";
-import { Ledger } from "../core/ledger.ts";
+import { EVENTS_FILE, Ledger } from "../core/ledger.ts";
 import { loopDir } from "../core/paths.ts";
 
-export const EVENTS_FILE = "raw/review-events.jsonl";
+export { EVENTS_FILE };
 
 export const RUNS_HEADER = "| date | prs | findings | repeats | new | repeat rate |\n|---|---|---|---|---|---|\n";
 export const PATTERNS_HEADER = "| id | count | last seen | status | problem → fix |\n|---|---|---|---|---|\n";
