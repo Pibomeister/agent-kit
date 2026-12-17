@@ -11,14 +11,16 @@ import { isAbsolute, join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { attach, formatAttachResult } from "./attach/index.ts";
-import { scoreDelegationFiles } from "./delegation.ts";
+import { delegationRunProblem, scoreDelegationRun } from "./delegation.ts";
 import { runFirstmate } from "./firstmate/cli.ts";
 import { readGuardStdin, runGuard } from "./guard/cli.ts";
 import { main as runLifecycle } from "./lifecycle/gate.ts";
+import { runCleanup } from "./cleanup/cli.ts";
 import { runKb } from "./kb/cli.ts";
 import { readHookStdin, runLearn } from "./learn/cli.ts";
 import { runRunner } from "./runner/cli.ts";
 import { runCouncil } from "./council/cli.ts";
+import { runReview } from "./review/cli.ts";
 import { loadCatalog } from "./catalog/load.ts";
 import type { BuildOptions } from "./packaging/build.ts";
 import { checkBundles, writeAdaptations, writeBundles } from "./packaging/build.ts";
@@ -58,17 +60,20 @@ const USAGE = [
   "  ak validate --skill-style                  print only the skill-authoring style warnings",
   "  ak build [--check] [--profile <id>|all] [--project <record>] [--host <id>] [--out <dir>]  emit dist/<host> for all hosts, or one host to --out (relative --out is from the current directory)",
   "  ak attach <path-or-artifact> [--json]      select the packs an artifact activates",
-  "  ak delegation <ticket> --project <path>   compute the evidenced delegation record",
+  "  ak delegation <ticket> --project <path> [--stage merge --base <rev> [--head <rev>] [--evidence <file>] [--previous <record>]]  compute the evidenced delegation record",
   "  ak lifecycle open|record|check …           task-bound lifecycle gates for super-ship",
+  "  ak lifecycle check --reviewer-evidence …   export the ship decision, receipts and reviewer report",
   "  ak firstmate <subcommand> …                stock Firstmate tools; patched binding commands deprecated",
   "  ak tracker check [<project-dir>]           check a project folder's tracker binding and secret",
   "  ak kb check|read|publish|register …        reach the project's central knowledgebase (`ak kb help`)",
+  "  ak cleanup [--apply --receipt <path>]      dry-run leftovers this package created; delete only on --apply from a human tty",
   "  ak doctor [--lessons <dir>]                inspect the installed hosts, current project and lesson enforcement coverage",
   "  ak update                                  refresh installed ak plugins to the published version",
   "  ak learn <area> <verb> ...                 the opt-in learning runtime (`ak learn` for help)",
   "  ak guard hook <event> ...                  the opt-in guard runtime's host hook (`ak guard` for help)",
   "  ak runner serve|call ...                   runner service and charter-bound requests",
   "  ak council run --card <file> ...           ask the council one question; the record grants no authority",
+  "  ak review ledger add|show ... | scope ... | decide ... the review convergence ledger, what the next review covers and the verdict; the record grants no authority",
   "",
   "Exit 0 when nothing failed, non-zero on any error.",
 ];
@@ -92,15 +97,17 @@ const COMMANDS = [
   "firstmate",
   "tracker",
   "kb",
+  "cleanup",
   "doctor",
   "update",
   "learn",
   "guard",
   "runner",
   "council",
+  "review",
 ];
 
-const VALUE_FLAGS = new Set(["profile", "host", "project", "out"]);
+const VALUE_FLAGS = new Set(["profile", "host", "project", "out", "stage", "base", "head", "evidence", "previous"]);
 
 function parse(argv: readonly string[]): Parsed {
   const positional: string[] = [];
@@ -333,8 +340,22 @@ function delegationCommand(parsed: Parsed, options: CliOptions): number {
     for (const line of USAGE) options.io.err(line);
     return 2;
   }
+  const run = {
+    ticket,
+    project,
+    stage: parsed.values.get("stage"),
+    base: parsed.values.get("base"),
+    head: parsed.values.get("head"),
+    evidence: parsed.values.get("evidence"),
+    previous: parsed.values.get("previous"),
+  };
+  const problem = delegationRunProblem(run);
+  if (problem !== null) {
+    options.io.err(problem);
+    return 1;
+  }
   try {
-    const record = scoreDelegationFiles(ticket, project, options.cwd);
+    const record = scoreDelegationRun(run, options.cwd);
     options.io.out(JSON.stringify(record, null, 2));
     return 0;
   } catch (cause) {
@@ -390,6 +411,7 @@ export function runCli(argv: readonly string[], options: CliOptions): number {
   if (argv[0] === "firstmate") return runFirstmate(argv.slice(1), options.io);
   // `ak kb` likewise: its flags repeat and take values this parser does not know.
   if (argv[0] === "kb") return runKb(argv.slice(1), { cwd: options.cwd, io: options.io });
+  if (argv[0] === "cleanup") return runCleanup(argv.slice(1), { cwd: options.cwd, io: options.io });
   const parsed = parse(argv);
   for (const token of parsed.unknown) options.io.err(`ak: ${token} needs a value`);
   if (parsed.unknown.length > 0) return 2;
@@ -432,10 +454,12 @@ if (import.meta.main) {
       ? await runRunner(argv.slice(1), io)
       : argv[0] === "council"
         ? await runCouncil(argv.slice(1), io)
-        : argv[0] === "learn"
-          ? await runLearn(argv.slice(1), { cwd: process.cwd(), io, stdin: readHookStdin(argv) })
-          : argv[0] === "guard"
-            ? runGuard(argv.slice(1), { cwd: process.cwd(), io, stdin: readGuardStdin(argv) })
-            : runCli(argv, { cwd: process.cwd(), io });
+        : argv[0] === "review"
+          ? runReview(argv.slice(1), io)
+          : argv[0] === "learn"
+            ? await runLearn(argv.slice(1), { cwd: process.cwd(), io, stdin: readHookStdin(argv) })
+            : argv[0] === "guard"
+              ? runGuard(argv.slice(1), { cwd: process.cwd(), io, stdin: readGuardStdin(argv) })
+              : runCli(argv, { cwd: process.cwd(), io });
   if (argv[0] !== "runner" || argv[1] !== "serve" || code !== 0) process.exit(code);
 }

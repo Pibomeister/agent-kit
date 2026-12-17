@@ -1,29 +1,49 @@
-import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync as nodeSpawnSync } from "node:child_process";
+import * as fs from "node:fs";
 import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   watch,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import { assert as fcAssert, constantFrom, property, subarray, tuple } from "fast-check";
 
+import { loadCatalog } from "../../src/catalog/load.ts";
+import { runCli } from "../../src/cli.ts";
+import { HOST_IDS, relocateForHost } from "../../src/packaging/hosts.ts";
+import { planBundle } from "../../src/packaging/plan.ts";
 import { runRunner } from "../../src/runner/cli.ts";
 import { Runner } from "../../src/runner/core.ts";
+import { workerControlledPath } from "../../src/runner/path.ts";
+import {
+  ciConfigDrift,
+  cleanCommittedTree,
+  isolatedGitArgv,
+  mergeTreeClean,
+  patchIdentity,
+  resolveRunnerGit,
+} from "../../src/runner/snapshot.ts";
+import { readAdminToken } from "../../src/runner/token.ts";
 import type { Run, StandingGrant } from "../../src/runner/types.ts";
 import { isAutonomyStatus, type RunnerArgs } from "../../src/runner/wire.ts";
 import { preflightStock } from "../../src/firstmate/stock.ts";
-import { takeSnapshot } from "../../src/lifecycle/gate.ts";
+import { openRun, takeSnapshot } from "../../src/lifecycle/gate.ts";
+import { asJsonObject, classifyRun, RUN_SCHEMA_VERSION, type JsonObject } from "../../src/lifecycle/behavior-policy.ts";
+import { charterAllowsProtectedStart } from "../../src/lifecycle/protected-start.ts";
 import { artifactHash } from "../../src/util/hash.ts";
 import { checkDocument, indexDocuments } from "../../src/validation/docrules.ts";
 import { parseJson } from "../helpers/json.ts";
@@ -103,7 +123,7 @@ function callRunnerCli(
   timeoutMs = RUNNER_CALL_TIMEOUT_MS,
 ) {
   const child = nodeSpawnSync(
-    "bun",
+    process.execPath,
     [join(root, "src", "cli.ts"), "runner", "call", verb, "--json", request, "--socket", socket],
     {
       cwd: root,
@@ -133,7 +153,7 @@ function spawnRunnerCli(
   timeoutMs = RUNNER_CALL_TIMEOUT_MS,
 ) {
   const child = spawnLive(
-    ["bun", join(root, "src", "cli.ts"), "runner", "call", verb, "--json", request, "--socket", socket],
+    [process.execPath, join(root, "src", "cli.ts"), "runner", "call", verb, "--json", request, "--socket", socket],
     { cwd: root, env: { ...process.env, AK_RUNNER_TOKEN: token }, stdout: "pipe", stderr: "pipe" },
   );
   runnerCallChildren.add(child);
@@ -157,15 +177,40 @@ function spawnRunnerCli(
   };
 }
 
+async function reapLive(signal: NodeJS.Signals) {
+  for (const child of liveChildren) {
+    try {
+      child.kill(signal);
+    } catch {
+      // already gone
+    }
+  }
+  const waited = [...liveChildren].map((child) =>
+    Promise.race([
+      child.exited,
+      Bun.sleep(2_000).then(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // already gone
+        }
+        return child.exited;
+      }),
+    ]),
+  );
+  await Promise.allSettled(waited);
+  liveChildren.clear();
+}
+
 afterEach(async () => {
   for (const child of runnerCallChildren) child.kill("SIGKILL");
   await Promise.allSettled([...runnerCallChildren].map((child) => child.exited));
   runnerCallChildren.clear();
+  // SIGTERM so `ak runner serve` can killGroup its detached seats; SIGKILL skips that handler.
+  await reapLive("SIGTERM");
 });
 afterAll(async () => {
-  for (const child of liveChildren) child.kill("SIGKILL");
-  await Promise.allSettled([...liveChildren].map((child) => child.exited));
-  liveChildren.clear();
+  await reapLive("SIGTERM");
 });
 
 const transcript: string[] = [
@@ -182,9 +227,36 @@ afterAll(() => {
 });
 
 function git(cwd: string, ...args: string[]) {
-  expect(
-    Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=Toy", "-c", "user.email=toy@example.invalid", ...args]).exitCode,
-  ).toBe(0);
+  const result = gitProc(cwd, args);
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `git ${args.join(" ")} exited ${result.exitCode}\nstdout:\n${result.stdout.toString()}\nstderr:\n${result.stderr.toString()}`,
+    );
+  }
+}
+
+function gitProc(cwd: string, args: readonly string[], stdin?: string) {
+  return Bun.spawnSync(
+    [
+      "git",
+      "-C",
+      cwd,
+      "-c",
+      "user.name=Toy",
+      "-c",
+      "user.email=toy@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ],
+    stdin === undefined ? {} : { stdin: Buffer.from(stdin) },
+  );
+}
+
+function gitText(cwd: string, args: readonly string[], stdin?: string): string {
+  const result = gitProc(cwd, args, stdin);
+  expect(result.exitCode).toBe(0);
+  return result.stdout.toString().trim();
 }
 
 function waitForPath(path: string, owner: { exited: Promise<number> }) {
@@ -235,21 +307,10 @@ const WORKER_TEMPLATE = (() => {
   const worker = mkdtempSync(join(scratchRoot, "ak-runner-seed-"));
   writeFileSync(join(worker, ".gitignore"), ".runner-requests/\n");
   writeFileSync(join(worker, "README.md"), "toy worktree\n");
-  Bun.spawnSync(["git", "init", "-q", worker]);
-  Bun.spawnSync(["git", "-C", worker, "add", "."]);
-  Bun.spawnSync([
-    "git",
-    "-C",
-    worker,
-    "-c",
-    "user.name=Toy",
-    "-c",
-    "user.email=toy@example.invalid",
-    "commit",
-    "-qm",
-    "Create toy charter worktree",
-  ]);
-  const revision = Bun.spawnSync(["git", "-C", worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+  git(worker, "init", "-q", "-b", "main");
+  git(worker, "add", ".");
+  git(worker, "commit", "-qm", "Create toy charter worktree");
+  const revision = workerHead(worker);
   mkdirSync(join(worker, ".runner-requests"));
   return { worker, revision };
 })();
@@ -262,7 +323,7 @@ const FEATURE_WORKER_TEMPLATE = (() => {
   writeFileSync(join(worker, "feature.txt"), "feature\n");
   git(worker, "add", "feature.txt");
   git(worker, "commit", "-qm", "add feature");
-  const revision = Bun.spawnSync(["git", "-C", worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+  const revision = workerHead(worker);
   return { worker, revision };
 })();
 
@@ -275,6 +336,16 @@ function fixture(limit = 3, template = WORKER_TEMPLATE) {
   const { revision } = template;
   const requestDir = join(worker, ".runner-requests");
   const path = join(privateDir, "charter.json");
+  const toyTicket = {
+    schema: "ticket",
+    schema_version: 1,
+    id: "toy-ticket",
+    project: { id: "toy" },
+    acceptance_criteria: [{ id: "AC-1", text: "Toy work is done." }],
+    verification: [{ id: "project-check", check: "Run the project check.", kind: "command", supports: ["AC-1"] }],
+    approvals: [{ role: "human", approved_at: "2026-10-01T00:00:00Z" }],
+  };
+  writeFileSync(join(privateDir, "toy-ticket.json"), JSON.stringify(toyTicket));
   const initialCharter = {
     schema: "charter",
     schema_version: 1,
@@ -287,7 +358,7 @@ function fixture(limit = 3, template = WORKER_TEMPLATE) {
     created_at: "2026-10-01T00:00:00Z",
     status: "active",
     immutability: { immutable: true, worker_writable: false, hash: "", location: path },
-    work_source: { kind: "ticket", ref: { id: "toy-ticket", hash: `sha256:${"a".repeat(64)}` } },
+    work_source: { kind: "ticket", ref: { id: "toy-ticket", schema: "ticket", hash: artifactHash(toyTicket) } },
     repos: [{ repo: "toy", base_branch: "main", paths: ["src/**"] }],
     artifact_destinations: { kb_root: "toy", runs_path: "runs" },
     allowed_capabilities: [
@@ -338,7 +409,10 @@ function fixture(limit = 3, template = WORKER_TEMPLATE) {
     },
     approvals: [{ artifact_hash: "", by: "human", authority: "explicit", at: "2026-10-01T00:00:00Z" }],
   };
-  const charter: typeof initialCharter & { audit_cadence_seconds?: number } = initialCharter;
+  const charter: typeof initialCharter & {
+    audit_cadence_seconds?: number;
+    limits: { delegate_replacements?: number; outage_backoff_seconds?: number };
+  } = initialCharter;
   charter.immutability.hash = artifactHash({ ...charter, immutability: { ...charter.immutability, hash: "" } });
   const approval = charter.approvals[0];
   if (approval === undefined) throw new Error("toy charter approval missing");
@@ -365,13 +439,340 @@ function standing(f: ReturnType<typeof fixture>): StandingGrant {
   };
 }
 
-function withAuditCadence(f: ReturnType<typeof fixture>) {
-  f.charter.audit_cadence_seconds = 1;
+const TOY_BINDING = "backend: local-git\nproject: toy\nlocator:\n  knowledgebase: fixture-kb\n";
+const OTHER_BINDING = "backend: local-git\nproject: other\nlocator:\n  knowledgebase: other-kb\n";
+const IN_REPO_BINDING = `backend: in-repo
+project: toy
+locator:
+  knowledgebase: fixture-kb
+  path: wiki
+  kinds:
+    adr: adr
+`;
+
+function enabledToyTicket(parsed: JsonObject): JsonObject {
+  const HASH = `sha256:${"a".repeat(64)}`;
+  return {
+    ...parsed,
+    acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified.", surface: "none" }],
+    verification: [
+      {
+        id: "project-check",
+        check: "Run the project check.",
+        kind: "command",
+        supports: ["AC-1"],
+        behavior: {
+          evidence_layer: "implementation",
+          property_ids: ["every-configured-directory-is-read"],
+          property_types: { "every-configured-directory-is-read": "safety" },
+          contract: { id: "example-behavior-contract-1", schema: "behavior-contract", hash: HASH },
+        },
+      },
+    ],
+  };
+}
+
+function freezeRejectingToyTicket(parsed: JsonObject): JsonObject {
+  const enabled = enabledToyTicket(parsed);
+  const verification = Array.isArray(enabled.verification) ? [...enabled.verification] : [];
+  verification.push({
+    id: "broken-check",
+    check: "A freezeCheck reject.",
+    kind: "command",
+    supports: ["AC-1"],
+    behavior: { evidence_layer: "implementation" },
+  });
+  return { ...enabled, verification };
+}
+
+function rewordedCheckToyTicket(parsed: JsonObject): JsonObject {
+  const enabled = enabledToyTicket(parsed);
+  const first = Array.isArray(enabled.verification) ? enabled.verification[0] : undefined;
+  if (!asJsonObject(first) || !asJsonObject(first.behavior)) throw new Error("enabled ticket has no check");
+  return {
+    ...enabled,
+    verification: [
+      {
+        ...first,
+        check: "Run the project check with a different freeze.",
+        behavior: first.behavior,
+      },
+    ],
+  };
+}
+
+function publishToyKb(ticket: JsonObject, mode: "off" | "shadow" | "on") {
+  const scratch = processScratch("ak-bv-runner-kb-");
+  const kb = join(scratch, "kb");
+  mkdirSync(join(kb, "projects", "toy", "runs"), { recursive: true });
+  git(kb, "init", "-q", "-b", "main");
+  const parsedProject: unknown = JSON.parse(readFileSync(join(root, "templates/project.example.json"), "utf8"));
+  if (!asJsonObject(parsedProject)) throw new Error("project example is not an object");
+  const project: JsonObject = parsedProject;
+  const identity = asJsonObject(project.identity) ? project.identity : {};
+  project.identity = { ...identity, id: "toy" };
+  project.review = { behavior: mode };
+  const projectHash = artifactHash(project);
+  const ticketHash = artifactHash(ticket);
+  writeFileSync(
+    join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+    `${JSON.stringify({
+      record: {
+        ref: "run:bootstrap/project/toy",
+        content_hash: projectHash,
+        idempotency_key: projectHash,
+        links: [],
+      },
+      artifact: project,
+    })}\n${JSON.stringify({
+      record: {
+        ref: "run:bootstrap/ticket/toy-ticket",
+        content_hash: ticketHash,
+        idempotency_key: ticketHash,
+        links: [],
+      },
+      artifact: ticket,
+    })}\n`,
+  );
+  git(kb, "add", "-A");
+  git(kb, "commit", "-qm", "project-and-ticket");
+  const registry = join(scratch, "registry.json");
+  writeFileSync(registry, JSON.stringify({ knowledgebases: { "fixture-kb": { path: kb } } }));
+  return { registry, kb };
+}
+
+function projectOnlyJsonl(kb: string): string {
+  const jsonl = readFileSync(join(kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8");
+  const projectLine = jsonl
+    .split("\n")
+    .find((line) => line.includes('"schema":"project"') || line.includes('"schema": "project"'));
+  if (projectLine === undefined) throw new Error("published kb has no project record");
+  return `${projectLine}\n`;
+}
+
+function artifactsJsonl(kb: string): string {
+  return readFileSync(join(kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8");
+}
+
+function commitInRepoKb(worker: string, jsonl: string | null, message: string) {
+  mkdirSync(join(worker, "wiki", "adr"), { recursive: true });
+  writeFileSync(join(worker, "wiki", "adr", ".gitkeep"), "");
+  writeFileSync(join(worker, "ak.kb.yaml"), IN_REPO_BINDING);
+  const artifacts = join(worker, "projects", "toy", "runs", "artifacts.jsonl");
+  if (jsonl === null) {
+    if (existsSync(artifacts)) unlinkSync(artifacts);
+  } else {
+    mkdirSync(join(worker, "projects", "toy", "runs"), { recursive: true });
+    writeFileSync(artifacts, jsonl);
+  }
+  git(worker, "add", "-A");
+  git(worker, "commit", "-qm", message);
+  const sha = workerHead(worker);
+  git(worker, "update-ref", "refs/remotes/origin/main", sha);
+  git(worker, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  return sha;
+}
+
+function forkFeatureFromOlderKb(f: ReturnType<typeof fixture>, atO: string | null, atT: string) {
+  git(f.worker, "checkout", "main");
+  commitInRepoKb(f.worker, atO, "kb at O");
+  git(f.worker, "checkout", "feature");
+  git(f.worker, "merge", "-q", "-m", "take O", "main");
+  git(f.worker, "checkout", "main");
+  commitInRepoKb(f.worker, atT, "kb at T");
+  git(f.worker, "checkout", "feature");
+  git(f.worker, "commit", "--allow-empty", "-qm", "worker");
+}
+
+function unlinkStoreTicket(f: ReturnType<typeof fixture>, ticket: JsonObject) {
+  unlinkSync(join(f.privateDir, "toy-ticket.json"));
+  retargetCharterTicket(f, ticket);
+  unlinkSync(join(f.privateDir, "toy-ticket.json"));
+}
+
+function retargetCharterTicket(f: ReturnType<typeof fixture>, ticket: JsonObject) {
+  writeFileSync(join(f.privateDir, "toy-ticket.json"), JSON.stringify(ticket));
+  f.charter.work_source = { kind: "ticket", ref: { id: "toy-ticket", schema: "ticket", hash: artifactHash(ticket) } };
   f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
   const approval = f.charter.approvals[0];
   if (approval === undefined) throw new Error("toy charter approval missing");
   approval.artifact_hash = f.charter.immutability.hash;
   writeFileSync(f.path, JSON.stringify(f.charter));
+}
+
+function workerHead(worker: string): string {
+  const parsed = Bun.spawnSync(["git", "-C", worker, "rev-parse", "HEAD"]);
+  expect(parsed.exitCode).toBe(0);
+  return parsed.stdout.toString().trim();
+}
+
+function withRegistry<T>(registry: string, body: () => T): T {
+  const previous = process.env.AK_KB_REGISTRY;
+  process.env.AK_KB_REGISTRY = registry;
+  try {
+    return body();
+  } finally {
+    if (previous === undefined) delete process.env.AK_KB_REGISTRY;
+    else process.env.AK_KB_REGISTRY = previous;
+  }
+}
+
+function serveLoop(
+  f: ReturnType<typeof fixture>,
+  script: string,
+  stamp: string,
+  clockFile?: string,
+  kitRoot?: string,
+  extraLoopArgs: string[] = [],
+) {
+  const socket = join(f.privateDir, "runner.sock");
+  const eventConfig = join(f.privateDir, "event.json");
+  const loopConfig = join(f.privateDir, "loop.json");
+  const tokenFile = join(f.privateDir, "admin.token");
+  const workerToken = "b".repeat(48);
+  writeFileSync(tokenFile, "a".repeat(48), { mode: 0o600 });
+  writeFileSync(
+    eventConfig,
+    JSON.stringify({
+      timeout_ms: 10_000,
+      command: [
+        "bun",
+        "-e",
+        "const e=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({run:e.run,key:e.key}));",
+      ],
+    }),
+  );
+  writeFileSync(
+    loopConfig,
+    JSON.stringify({ timeout_ms: 10_000, command: ["bun", "-e", script, stamp, ...extraLoopArgs] }),
+  );
+  const env: NodeJS.ProcessEnv = { ...process.env, AK_RUNNER_WORKER_TOKEN: workerToken };
+  delete env["AK_RUNNER_CLOCK"];
+  const argv = [
+    "bun",
+    "src/cli.ts",
+    "runner",
+    "serve",
+    "--socket",
+    socket,
+    "--state-dir",
+    f.privateDir,
+    "--worker-root",
+    f.worker,
+    "--run-id",
+    "toy-run",
+    "--admin-token-file",
+    tokenFile,
+    "--event-config",
+    eventConfig,
+    "--loop-config",
+    loopConfig,
+  ];
+  if (clockFile !== undefined) {
+    argv.push("--clock", clockFile);
+  }
+  if (kitRoot !== undefined) {
+    argv.push("--kit-root", kitRoot);
+  }
+  const service = spawnLive(argv, { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+  return { socket, service, workerToken, request: join(f.requestDir, "audit.json") };
+}
+
+function serveEvents(
+  f: ReturnType<typeof fixture>,
+  clock: string,
+  eventCommand: string[],
+  timeoutMs = 100,
+  loopCommand?: string[],
+) {
+  const socket = join(f.privateDir, "runner.sock");
+  const eventConfig = join(f.privateDir, "event.json");
+  const loopConfig = join(f.privateDir, "loop.json");
+  const tokenFile = join(f.privateDir, "admin.token");
+  const adminToken = "a".repeat(48);
+  const workerToken = "b".repeat(48);
+  writeFileSync(tokenFile, adminToken, { mode: 0o600 });
+  writeFileSync(eventConfig, JSON.stringify({ timeout_ms: timeoutMs, command: eventCommand }));
+  writeFileSync(
+    loopConfig,
+    JSON.stringify({
+      timeout_ms: 1000,
+      command: loopCommand ?? [
+        process.execPath,
+        "-e",
+        "const x=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({probed:x.delegates,progress:[]}));",
+      ],
+    }),
+  );
+  const env: NodeJS.ProcessEnv = { ...process.env, AK_RUNNER_WORKER_TOKEN: workerToken };
+  delete env["AK_RUNNER_CLOCK"];
+  const service = spawnLive(
+    [
+      process.execPath,
+      "src/cli.ts",
+      "runner",
+      "serve",
+      "--socket",
+      socket,
+      "--state-dir",
+      f.privateDir,
+      "--worker-root",
+      f.worker,
+      "--run-id",
+      "toy-run",
+      "--admin-token-file",
+      tokenFile,
+      "--event-config",
+      eventConfig,
+      "--loop-config",
+      loopConfig,
+      "--clock",
+      clock,
+    ],
+    { cwd: root, env, stdout: "pipe", stderr: "pipe" },
+  );
+  return { socket, service, adminToken, workerToken, request: join(f.requestDir, "event.json") };
+}
+
+function withAuditCadence(f: ReturnType<typeof fixture>, delegateReplacements?: number, outageBackoffSeconds?: number) {
+  f.charter.audit_cadence_seconds = 1;
+  if (delegateReplacements !== undefined) f.charter.limits.delegate_replacements = delegateReplacements;
+  if (outageBackoffSeconds !== undefined) f.charter.limits.outage_backoff_seconds = outageBackoffSeconds;
+  f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+  const approval = f.charter.approvals[0];
+  if (approval === undefined) throw new Error("toy charter approval missing");
+  approval.artifact_hash = f.charter.immutability.hash;
+  writeFileSync(f.path, JSON.stringify(f.charter));
+}
+
+function copyKit(): string {
+  const kit = mkdtempSync(join(scratchRoot, "ak-kit-"));
+  cpSync(join(root, "schemas"), join(kit, "schemas"), { recursive: true });
+  mkdirSync(join(kit, "policies"), { recursive: true });
+  cpSync(join(root, "policies/invocation.yaml"), join(kit, "policies/invocation.yaml"));
+  cpSync(join(root, "package.json"), join(kit, "package.json"));
+  cpSync(join(root, "skills/autopilot"), join(kit, "skills/autopilot"), { recursive: true });
+  return kit;
+}
+
+function procedureKit() {
+  const kit = copyKit();
+  const f = fixture();
+  withAuditCadence(f);
+  return { ...f, kit, runner: new Runner(f.privateDir, f.worker, kit) };
+}
+
+function upgradeProcedure(kit: string, change: { skill?: boolean; version?: boolean } = {}) {
+  const skillPath = join(kit, "skills/autopilot/SKILL.md");
+  const originalSkill = readFileSync(skillPath, "utf8");
+  if (change.skill !== false) writeFileSync(skillPath, `${originalSkill}\n# upgraded procedure\n`);
+  const manifestPath = join(kit, "package.json");
+  const originalManifest = readFileSync(manifestPath, "utf8");
+  if (!/"version"\s*:\s*"[^"]+"/.test(originalManifest)) throw new Error("copied kit has no package version");
+  if (change.version !== false) {
+    writeFileSync(manifestPath, originalManifest.replace(/("version"\s*:\s*")([^"]+)/, "$1$2-upgraded"));
+  }
+  return { skillPath, originalSkill, manifestPath, originalManifest };
 }
 
 function card(
@@ -453,8 +854,12 @@ function reachShipReady(f: ReturnType<typeof ready>, ship = true) {
   expect(f.runner.status("toy-run").run_state).toBe("ready-to-ship");
 }
 
-function patchVerdictFixture(autonomous = false, ship = true) {
+function patchVerdictFixture(autonomous = false, ship = true, setup?: (worker: string) => void) {
   const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+  if (setup !== undefined) {
+    setup(f.worker);
+    f.revision = Bun.spawnSync(["git", "-C", f.worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+  }
   if (autonomous) withAuditCadence(f);
   f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
   const receipt = join(f.privateDir, "source.txt");
@@ -472,6 +877,54 @@ function trunkCommit(f: ReturnType<typeof patchVerdictFixture>, path: string, te
   git(f.worker, "commit", "-qm", `trunk changes ${path}`);
   git(f.worker, "checkout", "feature");
 }
+
+function conflictingReadme(worker: string) {
+  writeFileSync(join(worker, "README.md"), "feature\n");
+  git(worker, "add", "README.md");
+  git(worker, "commit", "-qm", "feature readme");
+  git(worker, "checkout", "main");
+  writeFileSync(join(worker, "README.md"), "main\n");
+  git(worker, "add", "README.md");
+  git(worker, "commit", "-qm", "main readme");
+  git(worker, "checkout", "feature");
+}
+
+function commitOnMergeBaseThenDiverge(
+  worker: string,
+  baseFiles: Record<string, string>,
+  featureFiles: Record<string, string>,
+  mainFiles: Record<string, string>,
+) {
+  git(worker, "checkout", "main");
+  for (const [path, text] of Object.entries(baseFiles)) {
+    writeFileSync(join(worker, path), text);
+    git(worker, "add", path);
+  }
+  git(worker, "commit", "-qm", "merge-base attrs");
+  git(worker, "checkout", "feature");
+  git(worker, "merge", "--no-edit", "-q", "main");
+  for (const [path, text] of Object.entries(featureFiles)) {
+    writeFileSync(join(worker, path), text);
+    git(worker, "add", path);
+  }
+  git(worker, "commit", "-qm", "feature side");
+  git(worker, "checkout", "main");
+  for (const [path, text] of Object.entries(mainFiles)) {
+    writeFileSync(join(worker, path), text);
+    git(worker, "add", path);
+  }
+  git(worker, "commit", "-qm", "main side");
+  git(worker, "checkout", "feature");
+}
+
+function gitSupportsObjectFormat(format: string): boolean {
+  const dir = mkdtempSync(join(scratchRoot, `ak-${format}-probe-`));
+  const result = Bun.spawnSync(["git", "init", "-q", `--object-format=${format}`, dir]);
+  rmSync(dir, { recursive: true, force: true });
+  return result.exitCode === 0;
+}
+
+const SHA256_SUPPORTED = gitSupportsObjectFormat("sha256");
 
 function shipCard(f: ReturnType<typeof patchVerdictFixture>) {
   return f.runner.prepare("toy-run", {
@@ -548,7 +1001,7 @@ describe("runner guards", () => {
     );
     const server = spawnLive(
       [
-        "bun",
+        process.execPath,
         "src/cli.ts",
         "runner",
         "serve",
@@ -576,7 +1029,7 @@ describe("runner guards", () => {
         const pending = decision;
         const serverState = server.exitCode === null ? "was still running" : `exited ${server.exitCode}`;
         pending?.kill("SIGKILL");
-        server.kill("SIGKILL");
+        server.kill("SIGTERM");
         const [[decided], serverErr, decisionErr] = await Promise.all([
           Promise.allSettled(pending === undefined ? [] : [pending.exited]),
           new Response(server.stderr).text(),
@@ -619,7 +1072,7 @@ describe("runner guards", () => {
         ...standing(f),
         charter_hash: `sha256:${"0".repeat(64)}`,
       }),
-    ).toThrow("standing grant");
+    ).toThrow("standing grant is absent, forged or unbound to the approved charter");
     const { standing_grants: omitted, ...withoutStanding } = f.charter;
     expect(omitted).toHaveLength(1);
     withoutStanding.immutability.hash = artifactHash({
@@ -635,7 +1088,7 @@ describe("runner guards", () => {
         ...standing(f),
         charter_hash: withoutStanding.immutability.hash,
       }),
-    ).toThrow("standing grant");
+    ).toThrow("standing grant is absent, forged or unbound to the approved charter");
     const g = fixture();
     g.charter.allowed_capabilities = ["repository-read"];
     g.charter.immutability.hash = artifactHash({ ...g.charter, immutability: { ...g.charter.immutability, hash: "" } });
@@ -644,7 +1097,7 @@ describe("runner guards", () => {
     gApproval.artifact_hash = g.charter.immutability.hash;
     writeFileSync(g.path, JSON.stringify(g.charter));
     expect(() => g.runner.start("toy-run", g.path, "implementer-1", g.revision, standing(g))).toThrow(
-      "standing start requires charter-approved",
+      "standing start requires charter-approved runner grants, trusted evidence and independent context",
     );
     transcript.push(
       "Refusal: Firstmate start with a forged standing-grant hash, no standing entry or missing runner capabilities → no run created.",
@@ -661,7 +1114,1602 @@ describe("runner guards", () => {
     if (approval === undefined) throw new Error("toy charter approval missing");
     approval.artifact_hash = f.charter.immutability.hash;
     writeFileSync(f.path, JSON.stringify(f.charter));
-    expect(f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f)).run_state).toBe("created");
+    const started = f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    expect(started.run_state).toBe("created");
+    expect(started.behavior?.run_id).toBe("toy-run");
+    expect(started.behavior?.mode).toBe("off");
+    expect(f.runner.status("toy-run").behavior?.binding_hash).toBe(started.behavior?.binding_hash);
+  });
+
+  test("start freezes the approved ticket and resume consumes that snapshot", () => {
+    const f = fixture();
+    const HASH = `sha256:${"a".repeat(64)}`;
+    const ticket = {
+      schema: "ticket",
+      schema_version: 1,
+      id: "toy-ticket",
+      project: { id: "toy" },
+      acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified.", surface: "none" }],
+      verification: [
+        {
+          id: "project-check",
+          check: "Run the project check.",
+          kind: "command",
+          supports: ["AC-1"],
+          behavior: {
+            evidence_layer: "implementation",
+            property_ids: ["every-configured-directory-is-read"],
+            property_types: { "every-configured-directory-is-read": "safety" },
+            contract: { id: "example-behavior-contract-1", schema: "behavior-contract", hash: HASH },
+          },
+        },
+      ],
+      approvals: [{ role: "human", approved_at: "2026-10-01T00:00:00Z" }],
+    };
+    writeFileSync(join(f.privateDir, "toy-ticket.json"), JSON.stringify(ticket));
+    f.charter.work_source = { kind: "ticket", ref: { id: "toy-ticket", schema: "ticket", hash: artifactHash(ticket) } };
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const approval = f.charter.approvals[0];
+    if (approval === undefined) throw new Error("toy charter approval missing");
+    approval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    const scratch = processScratch("ak-bv-runner-kb-");
+    const kb = join(scratch, "kb");
+    mkdirSync(join(kb, "projects", "toy", "runs"), { recursive: true });
+    git(kb, "init", "-q", "-b", "main");
+    const parsedProject: unknown = JSON.parse(readFileSync(join(root, "templates/project.example.json"), "utf8"));
+    if (!asJsonObject(parsedProject)) throw new Error("project example is not an object");
+    const project: JsonObject = parsedProject;
+    const identity = asJsonObject(project.identity) ? project.identity : {};
+    project.identity = { ...identity, id: "toy" };
+    project.review = { behavior: "on" };
+    const projectHash = artifactHash(project);
+    writeFileSync(
+      join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+      `${JSON.stringify({
+        record: {
+          ref: "run:bootstrap/project/toy",
+          content_hash: projectHash,
+          idempotency_key: projectHash,
+          links: [],
+        },
+        artifact: project,
+      })}\n`,
+    );
+    git(kb, "add", "-A");
+    git(kb, "commit", "-qm", "project");
+    writeFileSync(
+      join(f.worker, "ak.kb.yaml"),
+      "backend: local-git\nproject: toy\nlocator:\n  knowledgebase: fixture-kb\n",
+    );
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    const registry = join(scratch, "registry.json");
+    writeFileSync(registry, JSON.stringify({ knowledgebases: { "fixture-kb": { path: kb } } }));
+    const previousRegistry = process.env.AK_KB_REGISTRY;
+    process.env.AK_KB_REGISTRY = registry;
+    try {
+      const started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+      expect(started.behavior?.mode).toBe("on");
+      expect(started.behavior?.required_checks.map((check) => check.id)).toEqual(["project-check"]);
+      const resumed = new Runner(f.privateDir, f.worker, root).status("toy-run");
+      expect(resumed.behavior?.binding_hash).toBe(started.behavior?.binding_hash);
+      expect(resumed.behavior?.required_checks).toEqual(started.behavior?.required_checks);
+      expect(resumed.behavior?.mode).toBe("on");
+      expect(resumed.behavior?.ticket_hash).toBe(artifactHash(ticket));
+      expect(resumed.behavior?.ticket_resolution).toBeUndefined();
+      expect(resumed.run_state).toBe("created");
+      const classified = classifyRun(
+        {
+          run_id: "toy-run",
+          ticket: { id: "toy-ticket", hash: artifactHash(ticket) },
+          opened_at: "2026-09-29T00:00:00Z",
+          branch: "feature",
+          base: f.revision,
+        },
+        "toy-run",
+        ticket,
+      );
+      expect(classified.kind).toBe("incomplete");
+      expect(classified.kind === "incomplete" ? classified.reason : "").toContain("new enabled run");
+      expect(classified.kind === "incomplete" ? classified.reason : "").not.toContain("legacy");
+    } finally {
+      if (previousRegistry === undefined) delete process.env.AK_KB_REGISTRY;
+      else process.env.AK_KB_REGISTRY = previousRegistry;
+    }
+  });
+
+  test("CLI check refuses after stripping the freeze from a Runner.start store", () => {
+    const f = fixture();
+    const HASH = `sha256:${"a".repeat(64)}`;
+    const ticket = {
+      schema: "ticket",
+      schema_version: 1,
+      id: "toy-ticket",
+      project: { id: "toy" },
+      acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified.", surface: "none" }],
+      verification: [
+        {
+          id: "project-check",
+          check: "Run the project check.",
+          kind: "command",
+          supports: ["AC-1"],
+          behavior: {
+            evidence_layer: "implementation",
+            property_ids: ["every-configured-directory-is-read"],
+            property_types: { "every-configured-directory-is-read": "safety" },
+            contract: { id: "example-behavior-contract-1", schema: "behavior-contract", hash: HASH },
+          },
+        },
+      ],
+      approvals: [{ role: "human", approved_at: "2026-10-01T00:00:00Z" }],
+    };
+    writeFileSync(join(f.privateDir, "toy-ticket.json"), JSON.stringify(ticket));
+    f.charter.work_source = { kind: "ticket", ref: { id: "toy-ticket", schema: "ticket", hash: artifactHash(ticket) } };
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const approval = f.charter.approvals[0];
+    if (approval === undefined) throw new Error("toy charter approval missing");
+    approval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    const scratch = processScratch("ak-bv-runner-cli-strip-");
+    const kb = join(scratch, "kb");
+    mkdirSync(join(kb, "projects", "toy", "runs"), { recursive: true });
+    git(kb, "init", "-q", "-b", "main");
+    const parsedProject: unknown = JSON.parse(readFileSync(join(root, "templates/project.example.json"), "utf8"));
+    if (!asJsonObject(parsedProject)) throw new Error("project example is not an object");
+    const project: JsonObject = parsedProject;
+    const identity = asJsonObject(project.identity) ? project.identity : {};
+    project.identity = { ...identity, id: "toy" };
+    project.review = { behavior: "on" };
+    const projectHash = artifactHash(project);
+    writeFileSync(
+      join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+      `${JSON.stringify({
+        record: {
+          ref: "run:bootstrap/project/toy",
+          content_hash: projectHash,
+          idempotency_key: projectHash,
+          links: [],
+        },
+        artifact: project,
+      })}\n`,
+    );
+    git(kb, "add", "-A");
+    git(kb, "commit", "-qm", "project");
+    writeFileSync(
+      join(f.worker, "ak.kb.yaml"),
+      "backend: local-git\nproject: toy\nlocator:\n  knowledgebase: fixture-kb\n",
+    );
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    const registry = join(scratch, "registry.json");
+    writeFileSync(registry, JSON.stringify({ knowledgebases: { "fixture-kb": { path: kb } } }));
+    const previousRegistry = process.env.AK_KB_REGISTRY;
+    process.env.AK_KB_REGISTRY = registry;
+    const lifecycle = (...argv: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = runCli(["lifecycle", ...argv], {
+        cwd: f.worker,
+        io: { out: (l) => out.push(l), err: (l) => err.push(l) },
+      });
+      return { code, out: out.join("\n"), err: err.join("\n") };
+    };
+    try {
+      f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+      const evidence = join(f.privateDir, "evidence");
+      for (const gate of ["build-checks", "review-full", "review-readiness"] as const)
+        expect(lifecycle("record", "--dir", evidence, "--run", "toy-run", "--gate", gate).code).toBe(0);
+      const runPath = join(evidence, "runs", "toy-run", "run.json");
+      const runDoc: unknown = JSON.parse(readFileSync(runPath, "utf8"));
+      if (!asJsonObject(runDoc)) throw new Error("run.json is not an object");
+      delete runDoc.behavior;
+      delete runDoc.schema_version;
+      writeFileSync(runPath, `${JSON.stringify(runDoc, null, 2)}\n`);
+      const runnerPath = join(f.privateDir, "toy-run.json");
+      const runnerDoc: unknown = JSON.parse(readFileSync(runnerPath, "utf8"));
+      if (!asJsonObject(runnerDoc)) throw new Error("runner record is not an object");
+      delete runnerDoc.behavior;
+      writeFileSync(runnerPath, `${JSON.stringify(runnerDoc, null, 2)}\n`);
+      const checked = lifecycle("check", "--dir", evidence, "--run", "toy-run");
+      expect(checked.code).toBe(1);
+      expect(checked.err).toContain("no protected runner creation record");
+      expect(checked.err).not.toContain("legacy");
+    } finally {
+      if (previousRegistry === undefined) delete process.env.AK_KB_REGISTRY;
+      else process.env.AK_KB_REGISTRY = previousRegistry;
+    }
+  });
+
+  test("a malformed knowledgebase binding fails closed at start", () => {
+    const f = fixture();
+    writeFileSync(join(f.worker, "ak.kb.yaml"), "this is not: [valid\n");
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "malformed bind");
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "Not valid YAML",
+    );
+  });
+
+  test("an off charter with a non-ticket work source still starts", () => {
+    const f = fixture();
+    f.charter.work_source = {
+      kind: "plan",
+      ref: { id: "toy-plan", schema: "plan-record", hash: `sha256:${"a".repeat(64)}` },
+    };
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const approval = f.charter.approvals[0];
+    if (approval === undefined) throw new Error("toy charter approval missing");
+    approval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    const started = f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    expect(started.behavior?.mode).toBe("off");
+    expect(started.behavior?.required_checks).toEqual([]);
+  });
+
+  test("verify of a pre-feature run does not fail closed on a missing knowledgebase", () => {
+    const f = fixture();
+    f.charter.work_source = {
+      kind: "plan",
+      ref: { id: "toy-plan", schema: "plan-record", hash: `sha256:${"a".repeat(64)}` },
+    };
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const approval = f.charter.approvals[0];
+    if (approval === undefined) throw new Error("toy charter approval missing");
+    approval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const source = join(f.privateDir, "source.txt");
+    writeFileSync(source, "approved source");
+    f.runner.collect("toy-run", "e1", source, f.revision, "source");
+    for (const [id, operation, covers] of [
+      ["align", "align.run", "align-answer"],
+      ["bound", "bound.run", "spec-approval"],
+      ["build", "build.dispatch", "build-go"],
+    ] as const) {
+      card(f, id, operation, covers);
+      expect(f.runner.decide("toy-run", id).status).toBe("complete");
+    }
+    const verification = join(f.privateDir, "verification.txt");
+    writeFileSync(verification, "tests passed at current revision");
+    f.runner.collect("toy-run", "verify", verification, f.revision, "verify");
+    const path = join(f.privateDir, "toy-run.json");
+    const stored: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!asJsonObject(stored)) throw new Error("runner state is not an object");
+    delete stored.behavior;
+    writeFileSync(path, `${JSON.stringify(stored)}\n`);
+    writeFileSync(join(f.worker, "ak.kb.yaml"), "this is not: [valid\n");
+    expect(() => new Runner(f.privateDir, f.worker, root).verify("toy-run", "verify")).not.toThrow();
+  });
+
+  test("verify keeps a frozen on-mode binding when the worker-writable project file is gone", () => {
+    const f = fixture();
+    const HASH = `sha256:${"a".repeat(64)}`;
+    const ticket = {
+      schema: "ticket",
+      schema_version: 1,
+      id: "toy-ticket",
+      project: { id: "toy" },
+      acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified.", surface: "none" }],
+      verification: [
+        {
+          id: "project-check",
+          check: "Run the project check.",
+          kind: "command",
+          supports: ["AC-1"],
+          behavior: {
+            evidence_layer: "implementation",
+            property_ids: ["every-configured-directory-is-read"],
+            property_types: { "every-configured-directory-is-read": "safety" },
+            contract: { id: "example-behavior-contract-1", schema: "behavior-contract", hash: HASH },
+          },
+        },
+      ],
+      approvals: [{ role: "human", approved_at: "2026-10-01T00:00:00Z" }],
+    };
+    writeFileSync(join(f.privateDir, "toy-ticket.json"), JSON.stringify(ticket));
+    f.charter.work_source = { kind: "ticket", ref: { id: "toy-ticket", schema: "ticket", hash: artifactHash(ticket) } };
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const approval = f.charter.approvals[0];
+    if (approval === undefined) throw new Error("toy charter approval missing");
+    approval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    const scratch = processScratch("ak-bv-runner-verify-kb-");
+    const kb = join(scratch, "kb");
+    mkdirSync(join(kb, "projects", "toy", "runs"), { recursive: true });
+    git(kb, "init", "-q", "-b", "main");
+    const parsedProject: unknown = JSON.parse(readFileSync(join(root, "templates/project.example.json"), "utf8"));
+    if (!asJsonObject(parsedProject)) throw new Error("project example is not an object");
+    const project: JsonObject = parsedProject;
+    const identity = asJsonObject(project.identity) ? project.identity : {};
+    project.identity = { ...identity, id: "toy" };
+    project.review = { behavior: "on" };
+    const projectHash = artifactHash(project);
+    writeFileSync(
+      join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+      `${JSON.stringify({
+        record: {
+          ref: "run:bootstrap/project/toy",
+          content_hash: projectHash,
+          idempotency_key: projectHash,
+          links: [],
+        },
+        artifact: project,
+      })}\n`,
+    );
+    git(kb, "add", "-A");
+    git(kb, "commit", "-qm", "project");
+    writeFileSync(
+      join(f.worker, "ak.kb.yaml"),
+      "backend: local-git\nproject: toy\nlocator:\n  knowledgebase: fixture-kb\n",
+    );
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    const registry = join(scratch, "registry.json");
+    writeFileSync(registry, JSON.stringify({ knowledgebases: { "fixture-kb": { path: kb } } }));
+    const previousRegistry = process.env.AK_KB_REGISTRY;
+    process.env.AK_KB_REGISTRY = registry;
+    try {
+      const revision = workerHead(f.worker);
+      f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f));
+      const source = join(f.privateDir, "source.txt");
+      writeFileSync(source, "approved source");
+      f.runner.collect("toy-run", "e1", source, revision, "source");
+      for (const [id, operation, covers] of [
+        ["align", "align.run", "align-answer"],
+        ["bound", "bound.run", "spec-approval"],
+        ["build", "build.dispatch", "build-go"],
+      ] as const) {
+        card(f, id, operation, covers);
+        expect(f.runner.decide("toy-run", id).status).toBe("complete");
+      }
+      const verification = join(f.privateDir, "verification.txt");
+      writeFileSync(verification, "tests passed at current revision");
+      f.runner.collect("toy-run", "verify", verification, revision, "verify");
+      writeFileSync(join(f.worker, "ak.kb.yaml"), "");
+      const verified = new Runner(f.privateDir, f.worker, root).verify("toy-run", "verify");
+      expect(verified.run_state).toBe("verifying");
+      expect(verified.behavior?.required_checks.map((check) => check.id)).toEqual(["project-check"]);
+    } finally {
+      if (previousRegistry === undefined) delete process.env.AK_KB_REGISTRY;
+      else process.env.AK_KB_REGISTRY = previousRegistry;
+    }
+  });
+
+  test("lifecycle open refuses a Runner.start mandatory freeze; the freeze stays after live KB off", () => {
+    const f = fixture();
+    const HASH = `sha256:${"a".repeat(64)}`;
+    const ticket = {
+      schema: "ticket",
+      schema_version: 1,
+      id: "toy-ticket",
+      project: { id: "toy" },
+      acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified.", surface: "none" }],
+      verification: [
+        {
+          id: "project-check",
+          check: "Run the project check.",
+          kind: "command",
+          supports: ["AC-1"],
+          behavior: {
+            evidence_layer: "implementation",
+            property_ids: ["every-configured-directory-is-read"],
+            property_types: { "every-configured-directory-is-read": "safety" },
+            contract: { id: "example-behavior-contract-1", schema: "behavior-contract", hash: HASH },
+          },
+        },
+      ],
+      approvals: [{ role: "human", approved_at: "2026-10-01T00:00:00Z" }],
+    };
+    writeFileSync(join(f.privateDir, "toy-ticket.json"), JSON.stringify(ticket));
+    f.charter.work_source = { kind: "ticket", ref: { id: "toy-ticket", schema: "ticket", hash: artifactHash(ticket) } };
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const approval = f.charter.approvals[0];
+    if (approval === undefined) throw new Error("toy charter approval missing");
+    approval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    const scratch = processScratch("ak-bv-runner-delegated-kb-");
+    const kb = join(scratch, "kb");
+    mkdirSync(join(kb, "projects", "toy", "runs"), { recursive: true });
+    git(kb, "init", "-q", "-b", "main");
+    const parsedProject: unknown = JSON.parse(readFileSync(join(root, "templates/project.example.json"), "utf8"));
+    if (!asJsonObject(parsedProject)) throw new Error("project example is not an object");
+    const project: JsonObject = parsedProject;
+    const identity = asJsonObject(project.identity) ? project.identity : {};
+    project.identity = { ...identity, id: "toy" };
+    project.review = { behavior: "on" };
+    const projectHash = artifactHash(project);
+    writeFileSync(
+      join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+      `${JSON.stringify({
+        record: {
+          ref: "run:bootstrap/project/toy",
+          content_hash: projectHash,
+          idempotency_key: projectHash,
+          links: [],
+        },
+        artifact: project,
+      })}\n`,
+    );
+    git(kb, "add", "-A");
+    git(kb, "commit", "-qm", "project");
+    writeFileSync(
+      join(f.worker, "ak.kb.yaml"),
+      "backend: local-git\nproject: toy\nlocator:\n  knowledgebase: fixture-kb\n",
+    );
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    const registry = join(scratch, "registry.json");
+    writeFileSync(registry, JSON.stringify({ knowledgebases: { "fixture-kb": { path: kb } } }));
+    const previousRegistry = process.env.AK_KB_REGISTRY;
+    process.env.AK_KB_REGISTRY = registry;
+    try {
+      const started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+      expect(started.behavior?.required_checks).toHaveLength(1);
+      const weaker = { ...project, review: { behavior: "off" } };
+      const weakerHash = artifactHash(weaker);
+      writeFileSync(
+        join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+        `${JSON.stringify({
+          record: { ref: "run:weaken/project/toy", content_hash: weakerHash, idempotency_key: weakerHash, links: [] },
+          artifact: weaker,
+        })}\n`,
+      );
+      git(kb, "add", "-A");
+      git(kb, "commit", "-qm", "weaken");
+      writeFileSync(join(f.worker, "delegated.json"), JSON.stringify(ticket));
+      const opened = openRun({
+        dir: join(f.privateDir, "evidence"),
+        project: f.worker,
+        ticket: join(f.worker, "delegated.json"),
+        registry,
+      });
+      expect(opened.ok).toBe(false);
+      if (opened.ok) throw new Error("expected mandatory open refusal");
+      expect(opened.reason).toContain("cannot cancel those checks");
+      const resumed = new Runner(f.privateDir, f.worker, root).status("toy-run");
+      expect(resumed.behavior?.mode).toBe("on");
+      expect(resumed.behavior?.required_checks).toHaveLength(1);
+    } finally {
+      if (previousRegistry === undefined) delete process.env.AK_KB_REGISTRY;
+      else process.env.AK_KB_REGISTRY = previousRegistry;
+    }
+  });
+
+  test("ordinary ticket-kind start proceeds without a private ticket file when no project is bound", () => {
+    const f = fixture();
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    const spy = spyOn(process.stderr, "write");
+    let started;
+    let warning = "";
+    try {
+      started = f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+      warning = spy.mock.calls.map((call) => String(call[0])).join("");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(warning).toContain("Runner.start: ticket toy-ticket is unresolved");
+    expect(started.behavior?.mode).toBe("off");
+    expect(started.behavior?.required_checks).toEqual([]);
+    expect(started.behavior?.ticket_resolution).toBe("unresolved");
+    const later = {
+      schema: "ticket",
+      id: "toy-ticket",
+      acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified.", surface: "none" }],
+      verification: [
+        {
+          id: "project-check",
+          check: "Run the project check.",
+          supports: ["AC-1"],
+          behavior: {
+            evidence_layer: "implementation",
+            property_ids: ["every-configured-directory-is-read"],
+            property_types: { "every-configured-directory-is-read": "safety" },
+          },
+        },
+      ],
+    };
+    if (!asJsonObject(later)) throw new Error("later ticket is not an object");
+    const record: unknown = JSON.parse(
+      JSON.stringify({ schema_version: RUN_SCHEMA_VERSION, behavior: started.behavior }),
+    );
+    if (!asJsonObject(record)) throw new Error("run record is not an object");
+    const classified = classifyRun(record, "toy-run", later);
+    expect(classified.kind).toBe("incomplete");
+    expect(classified.kind === "incomplete" ? classified.reason : "").toContain("not frozen-clean");
+  });
+
+  test("ticket-kind start reads a committed KB ticket when the private file is absent", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = parsed;
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    const scratch = processScratch("ak-bv-runner-committed-ticket-");
+    const kb = join(scratch, "kb");
+    mkdirSync(join(kb, "projects", "toy", "runs"), { recursive: true });
+    git(kb, "init", "-q", "-b", "main");
+    const hash = artifactHash(ticket);
+    writeFileSync(
+      join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+      `${JSON.stringify({
+        record: { ref: "run:bootstrap/ticket/toy-ticket", content_hash: hash, idempotency_key: hash, links: [] },
+        artifact: ticket,
+      })}\n`,
+    );
+    git(kb, "add", "-A");
+    git(kb, "commit", "-qm", "ticket");
+    writeFileSync(
+      join(f.worker, "ak.kb.yaml"),
+      "backend: local-git\nproject: toy\nlocator:\n  knowledgebase: fixture-kb\n",
+    );
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    const registry = join(scratch, "registry.json");
+    writeFileSync(registry, JSON.stringify({ knowledgebases: { "fixture-kb": { path: kb } } }));
+    const previousRegistry = process.env.AK_KB_REGISTRY;
+    process.env.AK_KB_REGISTRY = registry;
+    try {
+      const started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+      expect(started.behavior?.mode).toBe("off");
+      expect(started.behavior?.ticket_hash).toBe(hash);
+    } finally {
+      if (previousRegistry === undefined) delete process.env.AK_KB_REGISTRY;
+      else process.env.AK_KB_REGISTRY = previousRegistry;
+    }
+  });
+
+  test("start freezes an on ticket from the knowledgebase after the worker deletes ak.kb.yaml", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const HASH = `sha256:${"a".repeat(64)}`;
+    const ticket = {
+      ...parsed,
+      acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified.", surface: "none" }],
+      verification: [
+        {
+          id: "project-check",
+          check: "Run the project check.",
+          kind: "command",
+          supports: ["AC-1"],
+          behavior: {
+            evidence_layer: "implementation",
+            property_ids: ["every-configured-directory-is-read"],
+            property_types: { "every-configured-directory-is-read": "safety" },
+            contract: { id: "example-behavior-contract-1", schema: "behavior-contract", hash: HASH },
+          },
+        },
+      ],
+    };
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    f.charter.work_source = { kind: "ticket", ref: { id: "toy-ticket", schema: "ticket", hash: artifactHash(ticket) } };
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const approval = f.charter.approvals[0];
+    if (approval === undefined) throw new Error("toy charter approval missing");
+    approval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    const scratch = processScratch("ak-bv-runner-deleted-yaml-");
+    const kb = join(scratch, "kb");
+    mkdirSync(join(kb, "projects", "toy", "runs"), { recursive: true });
+    git(kb, "init", "-q", "-b", "main");
+    const parsedProject: unknown = JSON.parse(readFileSync(join(root, "templates/project.example.json"), "utf8"));
+    if (!asJsonObject(parsedProject)) throw new Error("project example is not an object");
+    const project: JsonObject = parsedProject;
+    const identity = asJsonObject(project.identity) ? project.identity : {};
+    project.identity = { ...identity, id: "toy" };
+    project.review = { behavior: "on" };
+    const projectHash = artifactHash(project);
+    const ticketHash = artifactHash(ticket);
+    writeFileSync(
+      join(kb, "projects", "toy", "runs", "artifacts.jsonl"),
+      `${JSON.stringify({
+        record: {
+          ref: "run:bootstrap/project/toy",
+          content_hash: projectHash,
+          idempotency_key: projectHash,
+          links: [],
+        },
+        artifact: project,
+      })}\n${JSON.stringify({
+        record: {
+          ref: "run:bootstrap/ticket/toy-ticket",
+          content_hash: ticketHash,
+          idempotency_key: ticketHash,
+          links: [],
+        },
+        artifact: ticket,
+      })}\n`,
+    );
+    git(kb, "add", "-A");
+    git(kb, "commit", "-qm", "project-and-ticket");
+    writeFileSync(
+      join(f.worker, "ak.kb.yaml"),
+      "backend: local-git\nproject: toy\nlocator:\n  knowledgebase: fixture-kb\n",
+    );
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    unlinkSync(join(f.worker, "ak.kb.yaml"));
+    const revision = workerHead(f.worker);
+    const registry = join(scratch, "registry.json");
+    writeFileSync(registry, JSON.stringify({ knowledgebases: { "fixture-kb": { path: kb } } }));
+    const previousRegistry = process.env.AK_KB_REGISTRY;
+    process.env.AK_KB_REGISTRY = registry;
+    try {
+      const started = f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f));
+      expect(started.behavior?.mode).toBe("on");
+      expect(started.behavior?.required_checks).toHaveLength(1);
+    } finally {
+      if (previousRegistry === undefined) delete process.env.AK_KB_REGISTRY;
+      else process.env.AK_KB_REGISTRY = previousRegistry;
+    }
+  });
+
+  test("an uncommitted ak.kb.yaml retarget is ignored at start", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    const revision = workerHead(f.worker);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a worker commit that deletes or retargets ak.kb.yaml after start does not change resolution", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    const revision = workerHead(f.worker);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "retarget");
+    const resumed = new Runner(f.privateDir, f.worker, root).status("toy-run");
+    expect(resumed.behavior?.mode).toBe("on");
+    expect(resumed.behavior?.binding_hash).toBe(started.behavior?.binding_hash);
+    git(f.worker, "rm", "-q", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "unbind");
+    const afterDelete = new Runner(f.privateDir, f.worker, root).status("toy-run");
+    expect(afterDelete.behavior?.mode).toBe("on");
+    expect(afterDelete.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a nested project binding is read from its own folder", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    writeFileSync(join(nested, "ak.kb.yaml"), TOY_BINDING);
+    writeFileSync(join(nested, "nested.txt"), "nested\n");
+    git(f.worker, "add", "ak.kb.yaml", "app");
+    git(f.worker, "commit", "-qm", "nested bind");
+    const revision = workerHead(nested);
+    const runner = new Runner(f.privateDir, nested, root);
+    const started = withRegistry(planted.registry, () =>
+      runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a nested start with a planted gitfile still uses the nested binding", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    writeFileSync(join(nested, "ak.kb.yaml"), TOY_BINDING);
+    writeFileSync(join(nested, "nested.txt"), "nested\n");
+    git(f.worker, "add", "ak.kb.yaml", "app");
+    git(f.worker, "commit", "-qm", "nested bind");
+    writeFileSync(join(nested, ".git"), `gitdir: ${realpathSync(join(f.worker, ".git"))}\n`);
+    const revision = workerHead(nested);
+    const runner = new Runner(f.privateDir, nested, root);
+    const started = withRegistry(planted.registry, () =>
+      runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a nested start ignores an ancestor FIFO .git", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    const nested = join(f.worker, "app");
+    const deeper = join(nested, "sub");
+    mkdirSync(deeper, { recursive: true });
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    writeFileSync(join(nested, "ak.kb.yaml"), TOY_BINDING);
+    writeFileSync(join(deeper, "nested.txt"), "nested\n");
+    git(f.worker, "add", "ak.kb.yaml", "app");
+    git(f.worker, "commit", "-qm", "nested bind");
+    const fifo = join(nested, ".git");
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+    const revision = workerHead(f.worker);
+    const runner = new Runner(f.privateDir, deeper, root);
+    const started = withRegistry(planted.registry, () =>
+      runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  }, 30_000);
+
+  test("a nested project binding in a linked worktree is read from its own folder", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    writeFileSync(join(nested, "ak.kb.yaml"), TOY_BINDING);
+    writeFileSync(join(nested, "nested.txt"), "nested\n");
+    git(f.worker, "add", "ak.kb.yaml", "app");
+    git(f.worker, "commit", "-qm", "nested bind");
+    const linked = join(f.dir, "linked");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "worktree", "add", "-q", "--detach", linked]).exitCode).toBe(0);
+    const linkedNested = join(linked, "app");
+    const revision = workerHead(linkedNested);
+    const runner = new Runner(f.privateDir, linkedNested, root);
+    const started = withRegistry(planted.registry, () =>
+      runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a worker commit before start that deletes ak.kb.yaml still uses the base binding", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "base bind");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    git(f.worker, "rm", "-q", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "delete bind");
+    const revision = workerHead(f.worker);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a worker commit before start that retargets ak.kb.yaml still uses the base binding", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "base bind");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "retarget bind");
+    const revision = workerHead(f.worker);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("git replace of the binding blob cannot retarget start", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "base bind");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    const blob = gitText(f.worker, ["rev-parse", "HEAD:ak.kb.yaml"]);
+    const forgedPath = join(f.worker, "forged.kb.yaml");
+    writeFileSync(forgedPath, OTHER_BINDING);
+    const forged = gitText(f.worker, ["hash-object", "-w", forgedPath]);
+    unlinkSync(forgedPath);
+    git(f.worker, "replace", blob, forged);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("git replace of the binding tree cannot hide the committed binding", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "base bind");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    const base = gitText(f.worker, ["merge-base", "HEAD", "main"]);
+    const tree = gitText(f.worker, ["rev-parse", `${base}^{tree}`]);
+    const empty = gitText(f.worker, ["mktree"], "");
+    git(f.worker, "replace", tree, empty);
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("git grafts cannot retarget the merge-base binding", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "base bind");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    const featureSha = workerHead(f.worker);
+    const mainSha = gitText(f.worker, ["rev-parse", "main"]);
+    git(f.worker, "checkout", "--orphan", "forge");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "forged bind");
+    const forged = workerHead(f.worker);
+    git(f.worker, "checkout", "-q", "feature");
+    mkdirSync(join(f.worker, ".git", "info"), { recursive: true });
+    writeFileSync(join(f.worker, ".git", "info", "grafts"), `${featureSha} ${forged}\n${mainSha} ${forged}\n`);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("an uncommitted nested ak.kb.yaml does not override the committed root binding", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "root bind");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
+    writeFileSync(join(nested, "ak.kb.yaml"), OTHER_BINDING);
+    const runner = new Runner(f.privateDir, nested, root);
+    const started = withRegistry(planted.registry, () =>
+      runner.start("toy-run", f.path, "implementer-1", workerHead(nested), standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a worker branched before the binding existed cannot start unbound", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind after fork");
+    git(f.worker, "checkout", "feature");
+    if (existsSync(join(f.worker, "ak.kb.yaml"))) unlinkSync(join(f.worker, "ak.kb.yaml"));
+    let started: ReturnType<Runner["start"]> | undefined;
+    let error: string | undefined;
+    try {
+      started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+    expect(error).toBe("the charter base tip has a knowledgebase binding the merge-base does not");
+    expect(started).toBeUndefined();
+  });
+
+  test("a local branch named origin/main cannot retarget the merge-base binding", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "base bind");
+    const mainSha = workerHead(f.worker);
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    git(f.worker, "checkout", "--orphan", "forge");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), OTHER_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "forged bind");
+    const forged = workerHead(f.worker);
+    git(f.worker, "checkout", "-q", "feature");
+    git(f.worker, "update-ref", "refs/heads/origin/main", forged);
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+    expect(mainSha).not.toBe(forged);
+  });
+
+  test("a planted commit-graph file does not retarget the merge-base binding", () => {
+    // Does not pin core.commitGraph=false; the argv assertion does.
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "base bind");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take bind", "main");
+    mkdirSync(join(f.worker, ".git", "objects", "info"), { recursive: true });
+    writeFileSync(join(f.worker, ".git", "objects", "info", "commit-graph"), "forged-commit-graph\n");
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("merge-base git argv disables the commit graph", () => {
+    const argv = isolatedGitArgv(root, ["merge-base", "HEAD", "main"]);
+    expect(argv).toContain("core.commitGraph=false");
+    expect(argv).toContain("merge-base");
+    expect(argv.indexOf("-c")).toBeGreaterThanOrEqual(0);
+    expect(argv[argv.indexOf("core.commitGraph=false") - 1]).toBe("-c");
+  });
+
+  test("verify and ship use origin main when local main lags across a CI change", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const localMain = gitText(f.worker, ["rev-parse", "refs/heads/main"]);
+    git(f.worker, "checkout", "main");
+    mkdirSync(join(f.worker, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: current CI\n");
+    git(f.worker, "add", ".github/workflows/ci.yml");
+    git(f.worker, "commit", "-qm", "advance remote CI");
+    const remoteMain = workerHead(f.worker);
+    git(f.worker, "update-ref", "refs/remotes/origin/main", remoteMain);
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "branch", "-f", "main", localMain);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    reachShipReady(f, false);
+    expect(f.runner.status("toy-run").verified_base_revision).toBe(remoteMain);
+    f.runner.bindVerdict("toy-run");
+    expect(
+      new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run").verdict?.invalidated_by,
+    ).toBeUndefined();
+    expect(shipCard(f).id).toBe("ship");
+    expect(gitText(f.worker, ["rev-parse", "refs/heads/main"])).toBe(localMain);
+  });
+
+  test("an unreadable committed binding refuses run start", () => {
+    const f = fixture();
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind project");
+    const revision = workerHead(f.worker);
+    const oid = gitText(f.worker, ["rev-parse", "HEAD:ak.kb.yaml"]);
+    expect(gitText(f.worker, ["ls-tree", "HEAD", "ak.kb.yaml"])).toContain(oid);
+    rmSync(join(f.worker, ".git", "objects", oid.slice(0, 2), oid.slice(2)));
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f))).toThrow(
+      "cannot read committed knowledgebase binding",
+    );
+  });
+
+  test("an unreadable charter tip binding refuses an unbound merge-base start", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind after fork");
+    const oid = gitText(f.worker, ["rev-parse", "HEAD:ak.kb.yaml"]);
+    git(f.worker, "checkout", "feature");
+    rmSync(join(f.worker, ".git", "objects", oid.slice(0, 2), oid.slice(2)));
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f))).toThrow(
+      "cannot read committed knowledgebase binding",
+    );
+  });
+
+  for (const checkpoint of ["binding", "ship"])
+    test(`an origin main conflict refuses verdict ${checkpoint} while local main lags`, () => {
+      const f = patchVerdictFixture(false, false);
+      if (checkpoint === "ship") f.runner.bindVerdict("toy-run");
+      const localMain = gitText(f.worker, ["rev-parse", "refs/heads/main"]);
+      trunkCommit(f, "feature.txt", "remote conflict\n");
+      git(f.worker, "update-ref", "refs/remotes/origin/main", gitText(f.worker, ["rev-parse", "refs/heads/main"]));
+      git(f.worker, "branch", "-f", "main", localMain);
+      if (checkpoint === "binding")
+        expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+      else expect(() => shipCard(f)).toThrow("rebase onto main is required");
+    });
+
+  test("verdict patch identity excludes changes already on origin main while local main lags", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const remoteMain = f.revision;
+    git(f.worker, "update-ref", "refs/remotes/origin/main", remoteMain);
+    writeFileSync(join(f.worker, "feature.txt"), "feature with a follow-up\n");
+    git(f.worker, "commit", "-qam", "follow up feature");
+    f.revision = workerHead(f.worker);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    reachShipReady(f, false);
+    const patch = gitText(f.worker, ["diff", "--binary", remoteMain, f.revision, "--"]);
+    const expected = gitText(f.worker, ["patch-id", "--stable"], `${patch}\n`).split(" ")[0];
+    if (expected === undefined || expected === "") throw new Error("fixture patch has no stable identity");
+    expect(f.runner.bindVerdict("toy-run").patch_id).toBe(expected);
+    expect(shipCard(f).id).toBe("ship");
+  });
+
+  test("verify records the charter base commit, not a short rev-parse", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const mainSha = gitText(f.worker, ["rev-parse", "refs/heads/main"]);
+    git(f.worker, "tag", "main", f.revision);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    reachShipReady(f, false);
+    expect(f.runner.status("toy-run").verified_base_revision).toBe(mainSha);
+    expect(mainSha).not.toBe(f.revision);
+  });
+
+  test("a non-ticket charter with a committed binding and an unregistered knowledgebase is refused", () => {
+    const f = fixture();
+    if (!asJsonObject(f.charter.work_source)) throw new Error("toy work source is missing");
+    f.charter.work_source = {
+      kind: "plan",
+      ref: { id: "toy-plan", schema: "plan-record", hash: `sha256:${"a".repeat(64)}` },
+    };
+    f.charter.immutability.hash = artifactHash({
+      ...f.charter,
+      immutability: { ...f.charter.immutability, hash: "" },
+    });
+    const planApproval = f.charter.approvals[0];
+    if (planApproval === undefined) throw new Error("toy charter approval missing");
+    planApproval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "the authoritative project record is unavailable; missing project cannot turn this run off",
+    );
+  });
+
+  test("an unresolvable base branch does not record a planted working binding", () => {
+    const f = fixture();
+    if (!asJsonObject(f.charter.work_source)) throw new Error("toy work source is missing");
+    f.charter.work_source = {
+      kind: "plan",
+      ref: { id: "toy-plan", schema: "plan-record", hash: `sha256:${"a".repeat(64)}` },
+    };
+    f.charter.repos = [{ repo: "toy", base_branch: "missing-base", paths: ["src/**"] }];
+    f.charter.immutability.hash = artifactHash({
+      ...f.charter,
+      immutability: { ...f.charter.immutability, hash: "" },
+    });
+    const planApproval = f.charter.approvals[0];
+    if (planApproval === undefined) throw new Error("toy charter approval missing");
+    planApproval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    const started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+    expect(started.run_state).toBe("created");
+    expect(started.behavior?.mode).toBe("off");
+    expect(started.behavior?.policy_id).toBe(null);
+    expect(started.behavior?.required_checks).toEqual([]);
+  });
+
+  test("an uncomputable merge-base does not record a planted working binding", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    const planted = publishToyKb(ticket, "on");
+    if (!asJsonObject(f.charter.work_source)) throw new Error("toy work source is missing");
+    f.charter.work_source = {
+      kind: "plan",
+      ref: { id: "toy-plan", schema: "plan-record", hash: `sha256:${"a".repeat(64)}` },
+    };
+    f.charter.immutability.hash = artifactHash({
+      ...f.charter,
+      immutability: { ...f.charter.immutability, hash: "" },
+    });
+    const planApproval = f.charter.approvals[0];
+    if (planApproval === undefined) throw new Error("toy charter approval missing");
+    planApproval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "checkout", "--orphan", "orphan");
+    git(f.worker, "commit", "--allow-empty", "-qm", "orphan");
+    const started = withRegistry(planted.registry, () =>
+      f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f)),
+    );
+    expect(started.run_state).toBe("created");
+    expect(started.behavior?.mode).toBe("off");
+    expect(started.behavior?.policy_id).toBe(null);
+    expect(started.behavior?.required_checks).toEqual([]);
+  });
+
+  test("an in-repo worker commit that flips behavior still uses the base record", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    git(f.worker, "checkout", "main");
+    mkdirSync(join(f.worker, "wiki", "adr"), { recursive: true });
+    writeFileSync(join(f.worker, "wiki", "adr", ".gitkeep"), "");
+    mkdirSync(join(f.worker, "projects", "toy", "runs"), { recursive: true });
+    const onKb = publishToyKb(ticket, "on");
+    const offKb = publishToyKb(ticket, "off");
+    writeFileSync(
+      join(f.worker, "projects", "toy", "runs", "artifacts.jsonl"),
+      readFileSync(join(onKb.kb, "projects", "toy", "runs", "artifacts.jsonl")),
+    );
+    writeFileSync(join(f.worker, "ak.kb.yaml"), IN_REPO_BINDING);
+    git(f.worker, "add", "-A");
+    git(f.worker, "commit", "-qm", "in-repo on");
+    const mainSha = workerHead(f.worker);
+    git(f.worker, "update-ref", "refs/remotes/origin/main", mainSha);
+    git(f.worker, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "merge", "-q", "-m", "take in-repo", "main");
+    writeFileSync(
+      join(f.worker, "projects", "toy", "runs", "artifacts.jsonl"),
+      readFileSync(join(offKb.kb, "projects", "toy", "runs", "artifacts.jsonl")),
+    );
+    git(f.worker, "add", "projects/toy/runs/artifacts.jsonl");
+    git(f.worker, "commit", "-qm", "flip off");
+    git(f.worker, "update-ref", "refs/remotes/origin/main", mainSha);
+    git(f.worker, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    const started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a worker branched before the base turned behavior on cannot start with the stale record", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkStoreTicket(f, ticket);
+    const offKb = publishToyKb(ticket, "off");
+    const onKb = publishToyKb(ticket, "on");
+    forkFeatureFromOlderKb(
+      f,
+      projectOnlyJsonl(offKb.kb),
+      readFileSync(join(onKb.kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8"),
+    );
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "the charter base tip has a knowledgebase record the merge-base does not",
+    );
+  });
+
+  test("a worker branched before the base published artifacts cannot start with the stale record", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkStoreTicket(f, ticket);
+    const onKb = publishToyKb(ticket, "on");
+    forkFeatureFromOlderKb(f, null, readFileSync(join(onKb.kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8"));
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "the charter base tip has a knowledgebase record the merge-base does not",
+    );
+  });
+
+  for (const baseMode of ["off", "shadow"] as const) {
+    test(`a worker branched before the base left review.behavior ${baseMode} cannot start when the ticket already exists`, () => {
+      const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+      const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+      if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+      unlinkStoreTicket(f, parsed);
+      const atO = publishToyKb(parsed, baseMode);
+      const atT = publishToyKb(parsed, "on");
+      forkFeatureFromOlderKb(f, artifactsJsonl(atO.kb), artifactsJsonl(atT.kb));
+      expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+        "the charter base tip has a knowledgebase record the merge-base does not",
+      );
+    });
+  }
+
+  test("a worker branched before the base published the ticket cannot start when mode and project already match", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    unlinkStoreTicket(f, parsed);
+    const onKb = publishToyKb(parsed, "on");
+    forkFeatureFromOlderKb(f, projectOnlyJsonl(onKb.kb), artifactsJsonl(onKb.kb));
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "the charter base tip has a knowledgebase record the merge-base does not",
+    );
+  });
+
+  test("a worker branched before the base added ticket checks cannot start with the weaker freeze", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const older = parsed;
+    const newer = enabledToyTicket(parsed);
+    unlinkStoreTicket(f, older);
+    const atO = publishToyKb(older, "on");
+    const atT = publishToyKb(newer, "on");
+    forkFeatureFromOlderKb(
+      f,
+      readFileSync(join(atO.kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8"),
+      readFileSync(join(atT.kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8"),
+    );
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "the charter base tip has a knowledgebase record the merge-base does not",
+    );
+  });
+
+  test("a worker branched before a same-check ticket body edit still starts", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const older = enabledToyTicket(parsed);
+    const newer: JsonObject = {
+      ...older,
+      acceptance_criteria: [{ id: "AC-1", text: "The behavior is verified, with different prose.", surface: "none" }],
+    };
+    unlinkStoreTicket(f, older);
+    const atO = publishToyKb(older, "on");
+    const atT = publishToyKb(newer, "on");
+    forkFeatureFromOlderKb(
+      f,
+      readFileSync(join(atO.kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8"),
+      readFileSync(join(atT.kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8"),
+    );
+    const started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("a worker branched before the base added a freezeCheck reject cannot start with an unknown tip freeze", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const older = parsed;
+    const newer = freezeRejectingToyTicket(parsed);
+    unlinkStoreTicket(f, older);
+    const atO = publishToyKb(older, "on");
+    const atT = publishToyKb(newer, "on");
+    forkFeatureFromOlderKb(f, artifactsJsonl(atO.kb), artifactsJsonl(atT.kb));
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "the charter base tip has a knowledgebase record the merge-base does not",
+    );
+  });
+
+  for (const tipMode of ["off", "shadow"] as const) {
+    test(`a tip in ${tipMode} whose freeze fails still starts from the merge-base record`, () => {
+      const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+      const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+      if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+      const older = enabledToyTicket(parsed);
+      unlinkStoreTicket(f, older);
+      const atO = publishToyKb(older, "on");
+      const atT = publishToyKb(older, tipMode);
+      forkFeatureFromOlderKb(f, artifactsJsonl(atO.kb), artifactsJsonl(atT.kb));
+      const started = f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f));
+      expect(started.behavior?.mode).toBe("on");
+      expect(started.behavior?.required_checks).toHaveLength(1);
+    });
+  }
+
+  test("a worker branched before the base reworded a frozen check cannot start with the weaker freeze", () => {
+    const f = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const older = enabledToyTicket(parsed);
+    const newer = rewordedCheckToyTicket(parsed);
+    unlinkStoreTicket(f, older);
+    const atO = publishToyKb(older, "on");
+    const atT = publishToyKb(newer, "on");
+    forkFeatureFromOlderKb(f, artifactsJsonl(atO.kb), artifactsJsonl(atT.kb));
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f))).toThrow(
+      "the charter base tip has a knowledgebase record the merge-base does not",
+    );
+  });
+
+  test("approved ticket is absent from the runner store under W1 on", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    const planted = publishToyKb(ticket, "on");
+    const jsonl = readFileSync(join(planted.kb, "projects", "toy", "runs", "artifacts.jsonl"), "utf8");
+    const projectLine = jsonl
+      .split("\n")
+      .find((line) => line.includes('"schema":"project"') || line.includes('"schema": "project"'));
+    if (projectLine === undefined) throw new Error("published kb has no project record");
+    writeFileSync(join(planted.kb, "projects", "toy", "runs", "artifacts.jsonl"), `${projectLine}\n`);
+    git(planted.kb, "add", "-A");
+    git(planted.kb, "commit", "-qm", "drop ticket");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    expect(() =>
+      withRegistry(planted.registry, () =>
+        f.runner.start("toy-run", f.path, "implementer-1", workerHead(f.worker), standing(f)),
+      ),
+    ).toThrow("approved ticket is absent from the runner store");
+  });
+
+  test("Runner.start refusals name the exact charter and binding failures", () => {
+    const f = fixture();
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", "not-a-revision", standing(f))).toThrow(
+      "revision must be a full version-control object id",
+    );
+    expect(() =>
+      new Runner(f.privateDir, f.worker, root, true).start(
+        "toy-run",
+        f.path,
+        "implementer-1",
+        "a".repeat(40),
+        standing(f),
+      ),
+    ).toThrow("start revision differs from worker checkout");
+    f.charter.status = "revoked";
+    f.charter.immutability.hash = artifactHash({ ...f.charter, immutability: { ...f.charter.immutability, hash: "" } });
+    const revokedApproval = f.charter.approvals[0];
+    if (revokedApproval === undefined) throw new Error("toy charter approval missing");
+    revokedApproval.artifact_hash = f.charter.immutability.hash;
+    writeFileSync(f.path, JSON.stringify(f.charter));
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f))).toThrow(
+      "charter is inactive, moved or has a mismatched hash",
+    );
+    const moved = fixture();
+    const elsewhere = join(moved.privateDir, "elsewhere.json");
+    writeFileSync(elsewhere, readFileSync(moved.path));
+    expect(() => moved.runner.start("toy-run", elsewhere, "implementer-1", moved.revision, standing(moved))).toThrow(
+      "charter is inactive, moved or has a mismatched hash",
+    );
+    const humanFixture = fixture();
+    const humanParsed: unknown = JSON.parse(readFileSync(humanFixture.path, "utf8"));
+    if (!asJsonObject(humanParsed)) throw new Error("toy charter is not an object");
+    humanParsed.approvals = [];
+    expect(charterAllowsProtectedStart(humanParsed, humanFixture.charter.immutability.hash)).toEqual({
+      ok: false,
+      reason: "active charter lacks a human approval bound to its hash",
+    });
+    const sensitive = fixture();
+    const sensitiveParsed: unknown = JSON.parse(readFileSync(sensitive.path, "utf8"));
+    if (!asJsonObject(sensitiveParsed)) throw new Error("toy charter is not an object");
+    const sensitiveCharter = sensitiveParsed;
+    sensitiveCharter.sensitive_grants = [
+      {
+        action: "merge",
+        scope: "this toy run only",
+        approval: {
+          artifact_hash: `sha256:${"0".repeat(64)}`,
+          by: "human",
+          authority: "explicit",
+          at: "2026-10-01T00:00:00Z",
+        },
+      },
+    ];
+    if (!asJsonObject(sensitiveCharter.immutability)) throw new Error("charter immutability missing");
+    const sensitiveHash = artifactHash({
+      ...sensitiveCharter,
+      immutability: { ...sensitiveCharter.immutability, hash: "" },
+    });
+    sensitiveCharter.immutability.hash = sensitiveHash;
+    const sensitiveApproval = Array.isArray(sensitiveCharter.approvals) ? sensitiveCharter.approvals[0] : undefined;
+    if (!asJsonObject(sensitiveApproval)) throw new Error("toy charter approval missing");
+    sensitiveApproval.artifact_hash = sensitiveHash;
+    writeFileSync(sensitive.path, JSON.stringify(sensitiveCharter));
+    const sensitiveStanding = { ...standing(sensitive), charter_hash: sensitiveHash };
+    expect(() =>
+      sensitive.runner.start("toy-run", sensitive.path, "implementer-1", sensitive.revision, sensitiveStanding),
+    ).toThrow("sensitive grant lacks human approval bound to this charter");
+    const runId = fixture();
+    expect(() => runId.runner.start("other-run", runId.path, "implementer-1", runId.revision, standing(runId))).toThrow(
+      "run id does not match charter",
+    );
+    const exists = fixture();
+    exists.runner.start("toy-run", exists.path, "implementer-1", exists.revision, standing(exists));
+    expect(() =>
+      exists.runner.start("toy-run", exists.path, "implementer-1", exists.revision, standing(exists)),
+    ).toThrow("run already exists");
+    const base = fixture();
+    base.charter.repos = [{ repo: "toy", base_branch: "missing-base", paths: ["src/**"] }];
+    base.charter.immutability.hash = artifactHash({
+      ...base.charter,
+      immutability: { ...base.charter.immutability, hash: "" },
+    });
+    const baseApproval = base.charter.approvals[0];
+    if (baseApproval === undefined) throw new Error("toy charter approval missing");
+    baseApproval.artifact_hash = base.charter.immutability.hash;
+    writeFileSync(base.path, JSON.stringify(base.charter));
+    expect(() => base.runner.start("toy-run", base.path, "implementer-1", base.revision, standing(base))).toThrow(
+      "cannot resolve charter base branch missing-base",
+    );
+    const orphan = fixture();
+    git(orphan.worker, "checkout", "--orphan", "orphan");
+    git(orphan.worker, "commit", "--allow-empty", "-qm", "orphan");
+    expect(() =>
+      orphan.runner.start("toy-run", orphan.path, "implementer-1", workerHead(orphan.worker), standing(orphan)),
+    ).toThrow("cannot compute merge-base of the start revision and the charter base branch");
+    const planOrphan = fixture();
+    if (!asJsonObject(planOrphan.charter.work_source)) throw new Error("toy work source is missing");
+    planOrphan.charter.work_source = {
+      kind: "plan",
+      ref: { id: "toy-plan", schema: "plan-record", hash: `sha256:${"a".repeat(64)}` },
+    };
+    planOrphan.charter.immutability.hash = artifactHash({
+      ...planOrphan.charter,
+      immutability: { ...planOrphan.charter.immutability, hash: "" },
+    });
+    const planApproval = planOrphan.charter.approvals[0];
+    if (planApproval === undefined) throw new Error("toy charter approval missing");
+    planApproval.artifact_hash = planOrphan.charter.immutability.hash;
+    writeFileSync(planOrphan.path, JSON.stringify(planOrphan.charter));
+    git(planOrphan.worker, "checkout", "--orphan", "orphan");
+    git(planOrphan.worker, "commit", "--allow-empty", "-qm", "orphan");
+    const planStarted = planOrphan.runner.start(
+      "toy-run",
+      planOrphan.path,
+      "implementer-1",
+      workerHead(planOrphan.worker),
+      standing(planOrphan),
+    );
+    expect(planStarted.run_state).toBe("created");
+    const fromRevision = fixture(3, FEATURE_WORKER_TEMPLATE);
+    const featureSha = fromRevision.revision;
+    git(fromRevision.worker, "checkout", "--orphan", "orphan");
+    git(fromRevision.worker, "commit", "--allow-empty", "-qm", "orphan");
+    const startedFromRevision = fromRevision.runner.start(
+      "toy-run",
+      fromRevision.path,
+      "implementer-1",
+      featureSha,
+      standing(fromRevision),
+    );
+    expect(startedFromRevision.run_state).toBe("created");
+    const mismatch = fixture();
+    if (!asJsonObject(mismatch.charter.work_source) || !asJsonObject(mismatch.charter.work_source.ref))
+      throw new Error("toy work source is missing");
+    mismatch.charter.work_source.ref.hash = `sha256:${"0".repeat(64)}`;
+    mismatch.charter.immutability.hash = artifactHash({
+      ...mismatch.charter,
+      immutability: { ...mismatch.charter.immutability, hash: "" },
+    });
+    const mismatchApproval = mismatch.charter.approvals[0];
+    if (mismatchApproval === undefined) throw new Error("toy charter approval missing");
+    mismatchApproval.artifact_hash = mismatch.charter.immutability.hash;
+    writeFileSync(mismatch.path, JSON.stringify(mismatch.charter));
+    expect(() =>
+      mismatch.runner.start("toy-run", mismatch.path, "implementer-1", mismatch.revision, standing(mismatch)),
+    ).toThrow("approved ticket does not match the charter work source");
+    const malformed = fixture();
+    writeFileSync(join(malformed.privateDir, "toy-ticket.json"), "{");
+    expect(() =>
+      malformed.runner.start("toy-run", malformed.path, "implementer-1", malformed.revision, standing(malformed)),
+    ).toThrow("approved ticket is malformed");
+    const unavailable = fixture();
+    writeFileSync(join(unavailable.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(unavailable.worker, "add", "ak.kb.yaml");
+    git(unavailable.worker, "commit", "-qm", "bind");
+    expect(() =>
+      unavailable.runner.start(
+        "toy-run",
+        unavailable.path,
+        "implementer-1",
+        workerHead(unavailable.worker),
+        standing(unavailable),
+      ),
+    ).toThrow("the authoritative project record is unavailable; missing project cannot turn this run off");
+  });
+
+  test("Runner.load refuses a tampered behavior snapshot", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    git(f.worker, "add", "ak.kb.yaml");
+    git(f.worker, "commit", "-qm", "bind");
+    const revision = workerHead(f.worker);
+    withRegistry(planted.registry, () => f.runner.start("toy-run", f.path, "implementer-1", revision, standing(f)));
+    const path = join(f.privateDir, "toy-run.json");
+    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!asJsonObject(raw) || !asJsonObject(raw.behavior)) throw new Error("runner record has no behavior");
+    raw.behavior.binding_hash = `sha256:${"0".repeat(64)}`;
+    writeFileSync(path, JSON.stringify(raw));
+    expect(() => f.runner.status("toy-run")).toThrow("behavior policy snapshot is incomplete");
+    expect(() => f.runner.verify("toy-run", "e1")).toThrow("behavior policy snapshot is incomplete");
   });
 
   test("a charter cannot request unattended decisions without event-delivery authority", () => {
@@ -727,7 +2775,7 @@ describe("runner guards", () => {
       JSON.stringify({
         timeout_ms: 10_000,
         command: [
-          "bun",
+          process.execPath,
           "-e",
           "const e=JSON.parse(await Bun.stdin.text()); const t=process.argv[1]+'.tmp'; await Bun.write(t, JSON.stringify(e)); (await import('node:fs')).renameSync(t, process.argv[1]); console.log(JSON.stringify({run:e.run,key:e.key}));",
           log,
@@ -736,7 +2784,7 @@ describe("runner guards", () => {
     );
     const service = spawnLive(
       [
-        "bun",
+        process.execPath,
         "src/cli.ts",
         "runner",
         "serve",
@@ -802,7 +2850,7 @@ describe("runner guards", () => {
     );
     const service = spawnLive(
       [
-        "bun",
+        process.execPath,
         "src/cli.ts",
         "runner",
         "serve",
@@ -873,20 +2921,23 @@ describe("runner guards", () => {
     const workerToken = "b".repeat(48);
     writeFileSync(tokenFile, adminToken, { mode: 0o600 });
     // The first consumer never answers, so its timeout fails delivery however long the host takes to start it.
-    writeFileSync(eventConfig, JSON.stringify({ timeout_ms: 100, command: ["bun", "-e", "await Bun.sleep(60_000);"] }));
+    writeFileSync(
+      eventConfig,
+      JSON.stringify({ timeout_ms: 100, command: [process.execPath, "-e", "await Bun.sleep(60_000);"] }),
+    );
     writeFileSync(
       loopConfig,
       JSON.stringify({
         timeout_ms: 1000,
         command: [
-          "bun",
+          process.execPath,
           "-e",
           "const x=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({probed:x.delegates,progress:[]}));",
         ],
       }),
     );
     const launch = [
-      "bun",
+      process.execPath,
       "src/cli.ts",
       "runner",
       "serve",
@@ -932,7 +2983,7 @@ describe("runner guards", () => {
         JSON.stringify({
           timeout_ms: 10_000,
           command: [
-            "bun",
+            process.execPath,
             "-e",
             "const e=JSON.parse(await Bun.stdin.text()); await Bun.write(process.argv[1], e.key); console.log(JSON.stringify({run:e.run,key:e.key}));",
             delivered,
@@ -941,7 +2992,11 @@ describe("runner guards", () => {
       );
       service = spawnLive(launch, options);
       await waitForPath(socket, service);
-      await waitForPath(delivered, service);
+      await waitUntil(
+        "replayed wake-1 to be written",
+        () => existsSync(delivered) && readFileSync(delivered, "utf8") === "wake-1",
+        20_000,
+      );
       expect(readFileSync(delivered, "utf8")).toBe("wake-1");
       await waitUntil("the replayed event to be acknowledged", () => f.runner.pendingEvents("toy-run").length === 0);
     } finally {
@@ -949,6 +3004,444 @@ describe("runner guards", () => {
       await service.exited;
     }
   });
+
+  test("outage backoff acknowledges a recovered event after the first retry delay", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    const release = join(f.privateDir, "consumer-release");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); const started=process.argv[1]; const release=process.argv[2]; fs.appendFileSync(started,'x'); if(!fs.existsSync(release)) await Bun.sleep(60_000); const e=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({run:e.run,key:e.key}));",
+      started,
+      release,
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the event consumer to start", () => existsSync(started));
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(release, "go\n");
+      writeFileSync(clock, "5000\n");
+      await waitUntil("the retried event to be acknowledged", () => f.runner.pendingEvents("toy-run").length === 0);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("outage backoff names event-delivery-failed only after a retry and the window", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); await Bun.sleep(60_000);",
+      started,
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil(
+        "the event consumer to start",
+        () => existsSync(started) && readFileSync(started, "utf8").length >= 1,
+      );
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "5000\n");
+      await waitUntil("the event consumer to retry", () => readFileSync(started, "utf8").length >= 2);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      await waitUntil("status to report event-delivery-failed", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("event-delivery-failed"),
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["event-delivery-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a clock jump then freeze still retries a pending event inside the window", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const clock = join(f.privateDir, "clock");
+    const stamp = join(f.privateDir, "consumer-stamp");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); throw new Error('transient');",
+      stamp,
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil(
+        "the first failing consumer to run",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1,
+      );
+      await Bun.sleep(250);
+      writeFileSync(clock, "5000\n");
+      await waitUntil("the first backoff retry to run", () => readFileSync(stamp, "utf8").length >= 2);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      await waitUntil(
+        "the frozen clock to retry the pending event on real elapsed",
+        () => readFileSync(stamp, "utf8").length >= 3,
+        20_000,
+      );
+      expect(readFileSync(clock, "utf8").trim()).toBe("5000");
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  }, 25_000);
+
+  test("a pending event with a broken payload hash goes guided on the first failure", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.event("toy-run", "wake-1", "check");
+    const runPath = join(f.privateDir, "toy-run.json");
+    const run = parseJson(readFileSync(runPath, "utf8"));
+    if (!(run instanceof Object) || Array.isArray(run) || !("events" in run))
+      throw new Error("run state events missing");
+    const events = run.events;
+    if (!(events instanceof Object) || Array.isArray(events) || !("wake-1" in events))
+      throw new Error("wake-1 missing from run state");
+    const stored = events["wake-1"];
+    if (!(stored instanceof Object) || Array.isArray(stored)) throw new Error("wake-1 missing from run state");
+    stored.payload = "tampered";
+    writeFileSync(runPath, JSON.stringify(run));
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const { socket, service, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const e=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({run:e.run,key:e.key}));",
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      await waitUntil("status to name event-delivery-failed at clock 0", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("event-delivery-failed"),
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["event-delivery-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a recovered event delivery resets the delivery outage window", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    const release = join(f.privateDir, "consumer-release");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); const started=process.argv[1]; const release=process.argv[2]; fs.appendFileSync(started,'x'); if(!fs.existsSync(release)) await Bun.sleep(60_000); const e=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({run:e.run,key:e.key}));",
+      started,
+      release,
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "first" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the first event consumer to start", () => existsSync(started));
+      await Bun.sleep(250);
+      writeFileSync(release, "go\n");
+      writeFileSync(clock, "5000\n");
+      await waitUntil("the first event to be acknowledged", () => f.runner.pendingEvents("toy-run").length === 0);
+      unlinkSync(release);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-2", payload: "second" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the second event consumer to start", () => readFileSync(started, "utf8").length >= 3);
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      writeFileSync(clock, "300000\n");
+      await Bun.sleep(200);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "600000\n");
+      await waitUntil("status to name event-delivery-failed after the reset window", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("event-delivery-failed"),
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["event-delivery-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("an overlapping event during an in-flight timeout waits for the outage backoff", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(
+      f,
+      clock,
+      [
+        process.execPath,
+        "-e",
+        "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); await Bun.sleep(60_000);",
+        started,
+      ],
+      2_000,
+    );
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "first" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil(
+        "the first event consumer to start",
+        () => existsSync(started) && readFileSync(started, "utf8").length >= 1,
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-2", payload: "second" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await Bun.sleep(2_500);
+      expect(readFileSync(started, "utf8").length).toBe(1);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "5000\n");
+      await waitUntil("the backoff retry to spawn", () => readFileSync(started, "utf8").length >= 2);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test.each(["order", "code", "evidence"])("priority question continues with a supported %s answer", (kind) => {
+    const f = ready();
+    const answer = `answer from ${kind}\n`;
+    const before = f.runner.status("toy-run");
+    expect(
+      f.runner.question("toy-run", "q1", "Which command?", { text: answer, source: kind, ref: "source:42" }),
+    ).toEqual({
+      action: "continue",
+      answer,
+      evidence: "source:42",
+    });
+    const output: string[] = [];
+    f.runner.emitQuestionBlocker("toy-run", (text) => output.push(text), Date.now() + 600_000);
+    expect(output).toEqual([]);
+    expect(f.runner.status("toy-run").next_permitted_action).toBe(before.next_permitted_action);
+    expect(f.runner.status("toy-run").run_state).toBe(before.run_state);
+  });
+
+  test("priority question continues an order answer and emits the blocker at a fixed ten-minute deadline", () => {
+    const f = ready();
+    const start = Date.parse("2026-11-14T10:00:00.000Z");
+    const before = f.runner.status("toy-run");
+    const output: string[] = [];
+    expect(
+      f.runner.question(
+        "toy-run",
+        "answered",
+        "Which command?",
+        {
+          text: "bun test",
+          source: "order",
+          ref: "order:verification",
+        },
+        start,
+      ),
+    ).toEqual({ action: "continue", answer: "bun test", evidence: "order:verification" });
+    f.runner.emitQuestionBlocker("toy-run", (text) => output.push(text), start);
+    expect(output).toEqual([]);
+    expect(f.runner.status("toy-run").run_state).toBe(before.run_state);
+    expect(f.runner.status("toy-run").next_permitted_action).toBe(before.next_permitted_action);
+    const need = "Missing environment access\nScope: staging";
+    expect(f.runner.question("toy-run", "q1", need, undefined, start).action).toBe("investigate");
+    expect(f.runner.question("toy-run", "q1", need, undefined, start + 599_999).action).toBe("investigate");
+    expect(() => f.runner.question("toy-run", "q2", need, undefined, start + 599_999)).toThrow(
+      "open priority question",
+    );
+    expect(() => f.runner.question("toy-run", "q1", "replacement", undefined, start + 599_999)).toThrow("changed");
+    const restarted = new Runner(f.privateDir, f.worker, root);
+    restarted.emitQuestionBlocker("toy-run", (text) => output.push(text), start + 599_999);
+    expect(output).toEqual([]);
+    expect(restarted.question("toy-run", "q1", need, undefined, start + 600_000).action).toBe("blocked");
+    restarted.emitQuestionBlocker("toy-run", (text) => output.push(text), start + 600_000);
+    expect(output).toEqual([need]);
+  });
+
+  test("priority question resolution preserves approval stops and permits the next question", () => {
+    const f = ready();
+    const start = Date.now();
+    f.runner.question("toy-run", "q1", "Need command", undefined, start);
+    expect(split(f, "card-1", ["yes", "no"]).status).toBe("needs-input");
+    expect(
+      f.runner.question(
+        "toy-run",
+        "q1",
+        "Need command",
+        {
+          text: "bun test",
+          source: "code",
+          ref: "package.json:12",
+        },
+        start + 100,
+      ).action,
+    ).toBe("continue");
+    expect(f.runner.status("toy-run").run_state).toBe("needs-input");
+    expect(f.runner.status("toy-run").next_permitted_action).toBeNull();
+    expect(f.runner.questionDeadline("toy-run")).toBeNull();
+    f.runner.question("toy-run", "q2", "Need access", undefined, start + 200);
+    const output: string[] = [];
+    f.runner.emitQuestionBlocker("toy-run", (text) => output.push(text), start + 600_000);
+    expect(output).toEqual([]);
+    f.runner.emitQuestionBlocker("toy-run", (text) => output.push(text), start + 600_200);
+    expect(output).toEqual(["Need access"]);
+  });
+
+  test("priority question rejects unsupported answers without losing its deadline", () => {
+    const f = ready();
+    const start = Date.now();
+    f.runner.question("toy-run", "q1", "Need an answer", undefined, start);
+    for (const answer of [
+      { text: "", source: "code", ref: "file.ts:1" },
+      { text: "answer", source: "code", ref: "" },
+      { text: "answer", source: "guess", ref: "unsupported" },
+    ]) {
+      expect(() => f.runner.question("toy-run", "q1", "Need an answer", answer)).toThrow("priority answer needs");
+    }
+    expect(f.runner.questionDeadline("toy-run")).toBe(start + 600_000);
+  });
+
+  test("priority question service emits once despite status requests, question retries and audit ticks", async () => {
+    const f = fixture();
+    withAuditCadence(f);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3600);
+    const loopConfig = join(f.privateDir, "loop.json");
+    writeFileSync(
+      loopConfig,
+      JSON.stringify({
+        timeout_ms: 2000,
+        command: [
+          "bun",
+          "-e",
+          `const input=JSON.parse(await Bun.stdin.text());
+        console.log(JSON.stringify({probed:input.delegates,
+          progress:[{delegate:input.delegates[0],kind:"store-report",ref:"probe-"+Date.now()}]}));`,
+        ],
+      }),
+    );
+    const need = "Exact priority blocker";
+    f.runner.question("toy-run", "q1", need, undefined, Date.now() - 598_000);
+    const socket = join(f.privateDir, "runner.sock");
+    const tokenFile = join(f.privateDir, "admin.token");
+    writeFileSync(tokenFile, "a".repeat(48), { mode: 0o600 });
+    const service = spawnLive(
+      [
+        "bun",
+        "src/cli.ts",
+        "runner",
+        "serve",
+        "--socket",
+        socket,
+        "--state-dir",
+        f.privateDir,
+        "--worker-root",
+        f.worker,
+        "--run-id",
+        "toy-run",
+        "--admin-token-file",
+        tokenFile,
+        "--loop-config",
+        loopConfig,
+      ],
+      { cwd: root, env: { ...process.env, AK_RUNNER_WORKER_TOKEN: "b".repeat(48) } },
+    );
+    const reader = service.stderr.getReader();
+    try {
+      await waitForPath(socket, service);
+      const request = join(f.requestDir, "question.json");
+      writeFileSync(request, JSON.stringify({ run: "toy-run", id: "q1", source: need }));
+      expect(callRunnerCli("question", request, socket, "b".repeat(48)).exitCode).toBe(0);
+      const output = await reader.read();
+      expect(new TextDecoder().decode(output.value).trim()).toBe(need);
+      const probesBefore = f.runner.status("toy-run").delegates?.["owner-1"]?.progress.length ?? 0;
+      const statusRequest = join(f.requestDir, "status.json");
+      writeFileSync(statusRequest, JSON.stringify({ run: "toy-run" }));
+      expect(callRunnerCli("status", statusRequest, socket, "b".repeat(48)).exitCode).toBe(0);
+      expect(callRunnerCli("status", statusRequest, socket, "b".repeat(48)).exitCode).toBe(0);
+      expect(callRunnerCli("question", request, socket, "b".repeat(48)).exitCode).toBe(0);
+      await waitUntil(
+        "another audit probe",
+        () => (f.runner.status("toy-run").delegates?.["owner-1"]?.progress.length ?? 0) > probesBefore,
+      );
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+    const remaining: string[] = [];
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      remaining.push(new TextDecoder().decode(chunk.value));
+    }
+    reader.releaseLock();
+    expect(remaining.join("")).toBe("");
+  }, 30_000);
 
   test("audit replaces silent owners and stalled replacements, then drains only after children finish", () => {
     const f = fixture();
@@ -997,9 +3490,198 @@ describe("runner guards", () => {
     expect(f.runner.status("toy-run").delegates?.["child-3"]?.state).toBe("active");
   });
 
-  test("live charter tick calls the supervisor adapter to replace an overdue delegate", async () => {
+  // GAP-20 closed for audit-cadence runs; residue: a run without audit_cadence_seconds never
+  // re-checks its recorded bundle procedure, and nothing else does. policies/invocation.yaml
+  // is an unhashed input the captain can choose to add later.
+  test("an audit tick stops when the recorded bundle procedure changes", () => {
+    const f = procedureKit();
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const before = f.runner.auditTick("toy-run");
+    expect(before.procedure.bundle_version).toBeDefined();
+    expect(before.procedure.hash).toMatch(/^sha256:[a-f0-9]{64}$/);
+    upgradeProcedure(f.kit);
+    expect(() => f.runner.auditTick("toy-run")).toThrow("recorded bundle procedure changed; audit cannot continue");
+    expect(f.runner.status("toy-run").procedure).toEqual(before.procedure);
+  });
+
+  test("an audit tick stops when only the recorded bundle version changes", () => {
+    const f = procedureKit();
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const before = f.runner.auditTick("toy-run");
+    const skillPath = join(f.kit, "skills/autopilot/SKILL.md");
+    const skillBefore = readFileSync(skillPath, "utf8");
+    upgradeProcedure(f.kit, { skill: false });
+    expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
+    expect(() => f.runner.auditTick("toy-run")).toThrow("recorded bundle procedure changed; audit cannot continue");
+    expect(f.runner.status("toy-run").procedure).toEqual(before.procedure);
+  });
+
+  test("an audit tick stops when the recorded skill changes without a version bump", () => {
+    const f = procedureKit();
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const before = f.runner.auditTick("toy-run");
+    const upgraded = upgradeProcedure(f.kit, { version: false });
+    expect(readFileSync(upgraded.manifestPath, "utf8")).toBe(upgraded.originalManifest);
+    expect(() => f.runner.auditTick("toy-run")).toThrow("recorded bundle procedure changed; audit cannot continue");
+    expect(f.runner.status("toy-run").procedure).toEqual(before.procedure);
+  });
+
+  // The kit root is the bundle directory that holds bin/ak, so for Cursor it is `.cursor`, while the
+  // manifest ships beside it in `.cursor-plugin/`. A built bundle, not a copied kit, is what shows it.
+  test("every host's built autonomy bundle records its version from the kit root bin/ak runs in", () => {
+    const { catalog } = loadCatalog(root);
+    if (catalog === null) throw new Error("no catalog");
+    for (const host of HOST_IDS) {
+      const bundle = mkdtempSync(join(scratchRoot, `ak-${host}-bundle-`));
+      for (const file of planBundle({ root, catalog }, host, { profile: "autonomy" }).files.values()) {
+        mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
+        writeFileSync(join(bundle, file.path), file.contents);
+      }
+      const kit = dirname(dirname(join(bundle, relocateForHost(host, "bin/ak"))));
+      const f = fixture();
+      withAuditCadence(f);
+      const runner = new Runner(f.privateDir, f.worker, kit);
+      let recorded: string;
+      try {
+        runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+        recorded = runner.status("toy-run").procedure?.bundle_version ?? "no procedure";
+      } catch (error) {
+        recorded = String(error);
+      }
+      expect(`${host}:${recorded}`).toBe(`${host}:${catalog.package.version}`);
+    }
+  });
+
+  // The Cursor manifest is the one version source outside the kit root, so it gets the kit root's own
+  // checks: not worker-writable, not in the shared git directory, and inside the installation it ships in.
+  test("a Cursor runner refuses a bundle manifest that resolves outside the installation it ships in", () => {
+    const { catalog } = loadCatalog(root);
+    if (catalog === null) throw new Error("no catalog");
+    const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
+    for (const file of planBundle({ root, catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+      mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
+      writeFileSync(join(bundle, file.path), file.contents);
+    }
+    const kit = dirname(dirname(join(bundle, relocateForHost("cursor", "bin/ak"))));
+    const manifest = join(bundle, ".cursor-plugin", "plugin.json");
+    const forged = readFileSync(manifest, "utf8").replace(/"version":\s*"[^"]*"/, '"version": "9.9.9-forged"');
+    expect(forged).toContain("9.9.9-forged");
+    const recordedWith = (target: (f: ReturnType<typeof fixture>) => string) => {
+      const f = fixture();
+      withAuditCadence(f);
+      const at = target(f);
+      writeFileSync(at, forged);
+      rmSync(manifest);
+      symlinkSync(at, manifest);
+      try {
+        const runner = new Runner(f.privateDir, f.worker, kit);
+        runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+        return runner.status("toy-run").procedure?.bundle_version ?? "no procedure";
+      } catch (error) {
+        return String(error);
+      }
+    };
+    expect(recordedWith((f) => join(f.worker, "plugin.json"))).toContain("worker-writable");
+    expect(recordedWith(() => join(mkdtempSync(join(scratchRoot, "ak-elsewhere-")), "plugin.json"))).toContain(
+      "outside the bundle installation",
+    );
+  });
+
+  test("a Cursor runner records the version from the manifest it checked, not one swapped in after the check", () => {
+    const { catalog } = loadCatalog(root);
+    if (catalog === null) throw new Error("no catalog");
+    const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
+    for (const file of planBundle({ root, catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+      mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
+      writeFileSync(join(bundle, file.path), file.contents);
+    }
+    const kit = dirname(dirname(join(bundle, relocateForHost("cursor", "bin/ak"))));
+    const manifest = join(bundle, ".cursor-plugin", "plugin.json");
+    const checked = join(bundle, ".cursor-plugin", "checked.json");
+    const original = readFileSync(manifest, "utf8");
+    renameSync(manifest, checked);
+    symlinkSync(checked, manifest);
     const f = fixture();
     withAuditCadence(f);
+    const forgedAt = join(f.worker, "plugin.json");
+    writeFileSync(forgedAt, original.replace(/"version":\s*"[^"]*"/, '"version": "9.9.9-forged"'));
+    // The link moves to the worker's copy the moment the check has resolved it, as a racing writer would.
+    const realpath = fs.realpathSync;
+    function racing(path: fs.PathLike, options?: fs.EncodingOption): string;
+    function racing(path: fs.PathLike, options: fs.BufferEncodingOption): Buffer<ArrayBuffer>;
+    function racing(path: fs.PathLike, options?: fs.EncodingOption): string | Buffer<ArrayBuffer>;
+    function racing(
+      path: fs.PathLike,
+      options?: fs.EncodingOption | fs.BufferEncodingOption,
+    ): string | Buffer<ArrayBuffer> {
+      const resolved = realpath(path);
+      if (path === manifest) {
+        unlinkSync(manifest);
+        symlinkSync(forgedAt, manifest);
+      }
+      const asBuffer = options === "buffer" || (options instanceof Object && options.encoding === "buffer");
+      return asBuffer ? Buffer.from(resolved) : resolved;
+    }
+    racing.native = realpath.native;
+    const swap = spyOn(fs, "realpathSync").mockImplementation(racing);
+    try {
+      const runner = new Runner(f.privateDir, f.worker, kit);
+      runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+      expect(swap).toHaveBeenCalledWith(manifest);
+      expect(runner.status("toy-run").procedure?.bundle_version).not.toBe("9.9.9-forged");
+    } finally {
+      swap.mockRestore();
+    }
+  });
+
+  test("an audit tick stops when only the recorded checkpoints procedure changes", () => {
+    const f = procedureKit();
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const before = f.runner.auditTick("toy-run");
+    const skillPath = join(f.kit, "skills/autopilot/SKILL.md");
+    const skillBefore = readFileSync(skillPath, "utf8");
+    const manifestPath = join(f.kit, "package.json");
+    const manifestBefore = readFileSync(manifestPath, "utf8");
+    const checkpointsPath = join(f.kit, "skills/autopilot/references/checkpoints.md");
+    writeFileSync(checkpointsPath, `${readFileSync(checkpointsPath, "utf8")}\n# upgraded checkpoints\n`);
+    expect(readFileSync(skillPath, "utf8")).toBe(skillBefore);
+    expect(readFileSync(manifestPath, "utf8")).toBe(manifestBefore);
+    expect(() => f.runner.auditTick("toy-run")).toThrow("recorded bundle procedure changed; audit cannot continue");
+    expect(f.runner.status("toy-run").procedure).toEqual(before.procedure);
+  });
+
+  test("an audit stop for a changed procedure does not rewrite blocked decisions or evidence", () => {
+    const f = procedureKit();
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const log = join(f.privateDir, "log.txt");
+    writeFileSync(log, "independently collected verification");
+    f.runner.collect("toy-run", "e1", log, f.revision, "source");
+    expect(split(f, "split", ["yes", "no"]).status).toBe("needs-input");
+    const decisionFile = join(f.privateDir, "toy-run-split.decision.json");
+    const blocked = parseJson(readFileSync(decisionFile, "utf8"));
+    if (!(blocked instanceof Object) || Array.isArray(blocked)) throw new Error("expected decision object");
+    expect(blocked).toMatchObject({ status: "blocked" });
+    const evidence = f.runner.status("toy-run").evidence["e1"];
+    expect(evidence?.hash).toMatch(/^sha256:[a-f0-9]{64}$/);
+    const recorded = f.runner.status("toy-run").procedure;
+    if (recorded === undefined) throw new Error("run recorded no procedure");
+    const upgraded = upgradeProcedure(f.kit);
+    expect(() => f.runner.auditTick("toy-run")).toThrow("recorded bundle procedure changed; audit cannot continue");
+    expect(f.runner.status("toy-run").run_state).toBe("needs-input");
+    expect(f.runner.status("toy-run").evidence["e1"]).toEqual(evidence);
+    expect(JSON.parse(readFileSync(decisionFile, "utf8"))).toMatchObject({ status: "blocked" });
+    writeFileSync(upgraded.skillPath, upgraded.originalSkill);
+    writeFileSync(upgraded.manifestPath, upgraded.originalManifest);
+    const resumed = f.runner.auditTick("toy-run");
+    expect(resumed.procedure).toEqual(recorded);
+    expect(f.runner.status("toy-run").run_state).toBe("needs-input");
+    expect(f.runner.status("toy-run").evidence["e1"]).toEqual(evidence);
+    expect(JSON.parse(readFileSync(decisionFile, "utf8"))).toMatchObject({ status: "blocked" });
+  });
+
+  test("live charter tick calls the supervisor adapter to replace an overdue delegate", async () => {
+    const f = fixture();
+    withAuditCadence(f, 3);
     f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
     f.runner.registerDelegate("toy-run", "owner-1", 1, undefined, Date.now() - 3_000);
     const socket = join(f.privateDir, "runner.sock");
@@ -1013,7 +3695,7 @@ describe("runner guards", () => {
       JSON.stringify({
         timeout_ms: 10_000,
         command: [
-          "bun",
+          process.execPath,
           "-e",
           "const e=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({run:e.run,key:e.key}));",
         ],
@@ -1024,16 +3706,16 @@ describe("runner guards", () => {
       JSON.stringify({
         timeout_ms: 10_000,
         command: [
-          "bun",
+          process.execPath,
           "-e",
-          "const x=JSON.parse(await Bun.stdin.text()); if(x.action==='probe') console.log(JSON.stringify({probed:x.delegates,progress:[]})); else { await Bun.write(process.argv[1],JSON.stringify(x)); console.log(JSON.stringify({stood_down:true,replacement:'owner-2',expected_runtime_seconds:10,key:x.key})); }",
+          "const x=JSON.parse(await Bun.stdin.text()); if(x.action==='probe') console.log(JSON.stringify({probed:x.delegates,progress:[]})); else { await Bun.write(process.argv[1],JSON.stringify(x)); console.log(JSON.stringify({stood_down:true,replacement:'owner-2',expected_runtime_seconds:3600,key:x.key})); }",
           replacementLog,
         ],
       }),
     );
     const service = spawnLive(
       [
-        "bun",
+        process.execPath,
         "src/cli.ts",
         "runner",
         "serve",
@@ -1069,9 +3751,1277 @@ describe("runner guards", () => {
       );
       expect(f.runner.status("toy-run").delegates?.["owner-1"]?.state).toBe("replaced");
       expect(f.runner.status("toy-run").delegates?.["owner-2"]?.state).toBe("active");
+      expect(autonomyOf(callRunnerCli("status", request, socket, "b".repeat(48)))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
     } finally {
       service.kill("SIGTERM");
       await service.exited;
+    }
+  });
+
+  test("one probe failure followed by a successful retry keeps autonomous mode", async () => {
+    const f = fixture();
+    withAuditCadence(f, 20);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "probe-attempt");
+    const release = `${stamp}.release`;
+    const script = [
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "const fs=await import('node:fs');",
+      "const stamp=process.argv[1];",
+      "if(x.action!=='probe') process.exit(2);",
+      "if(!fs.existsSync(stamp)) fs.writeFileSync(stamp,'failed');",
+      "if(!fs.existsSync(stamp+'.release')){",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+      "}",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[{delegate:'owner-1',kind:'store-report',ref:'observed-report'}]}));",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the failed probe to be spent",
+        () => (f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0) >= 1,
+      );
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.progress ?? []).toEqual([]);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(release, "go\n");
+      await waitUntil(
+        "the retry to record the observed report",
+        () =>
+          f.runner
+            .status("toy-run")
+            .delegates?.["owner-1"]?.progress.some((entry) => entry.ref === "observed-report") === true,
+      );
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.progress.map((entry) => entry.ref)).toEqual([
+        "observed-report",
+      ]);
+      const spent = f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0;
+      expect(spent).toBeGreaterThanOrEqual(1);
+      expect(spent).toBeLessThan(20);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a probe reply with one unobserved side effect records none of its progress", async () => {
+    const f = fixture();
+    withAuditCadence(f, 20);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const script = [
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[",
+      "{delegate:'owner-1',kind:'store-report',ref:'r1'},",
+      "{delegate:'owner-1',kind:'commit',ref:'0000000000000000000000000000000000000000'}]}));",
+    ].join("");
+    const { socket, service } = serveLoop(f, script, join(f.privateDir, "unused"));
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the partly invalid probe to be spent",
+        () => (f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0) >= 1,
+      );
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.progress ?? []).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a zero replacement cap still probes until the first failure", async () => {
+    const f = fixture();
+    withAuditCadence(f, 0);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const script = [
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[{delegate:'owner-1',kind:'store-report',ref:'seen'}]}));",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, join(f.privateDir, "unused"));
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the probe to record progress",
+        () => (f.runner.status("toy-run").delegates?.["owner-1"]?.progress.length ?? 0) > 0,
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("exhausting delegate-replacements leaves a guided stop that names the cap", async () => {
+    const f = fixture();
+    withAuditCadence(f, 1);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "probe-fail");
+    const script = [
+      "const fs=await import('node:fs');",
+      "fs.appendFileSync(process.argv[1],'x');",
+      "console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the replacement cap to be spent",
+        () => (f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0) >= 1,
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["delegate-replacements"],
+      });
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.state).toBe("active");
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.progress ?? []).toEqual([]);
+      expect(f.runner.status("toy-run").run_state).not.toBe("cap-reached");
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a charter without a replacement cap goes guided on the first loop failure and names audit-failed", async () => {
+    const f = fixture();
+    withAuditCadence(f);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "probe-fail");
+    const script = [
+      "const fs=await import('node:fs');",
+      "fs.appendFileSync(process.argv[1],'x');",
+      "console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the failed probe to run", () => existsSync(stamp));
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      await waitUntil("status to name audit-failed", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+      expect(f.runner.status("toy-run").budget_consumption["delegate_replacements"]).toBeUndefined();
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.state).toBe("active");
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.progress ?? []).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("outage backoff keeps a recovered loop probe autonomous across the window", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const stamp = join(f.privateDir, "probe-attempt");
+    const release = `${stamp}.release`;
+    const script = [
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "const fs=await import('node:fs');",
+      "const stamp=process.argv[1];",
+      "if(x.action!=='probe') process.exit(2);",
+      "fs.appendFileSync(stamp,'x');",
+      "if(!fs.existsSync(stamp+'.release')){",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+      "}",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[{delegate:'owner-1',kind:'store-report',ref:'observed-report'}]}));",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the failed probe to run", () => existsSync(stamp));
+      await Bun.sleep(300);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(release, "go\n");
+      writeFileSync(clock, "5000\n");
+      await waitUntil(
+        "the retry to record the observed report",
+        () =>
+          f.runner
+            .status("toy-run")
+            .delegates?.["owner-1"]?.progress.some((entry) => entry.ref === "observed-report") === true,
+      );
+      unlinkSync(release);
+      writeFileSync(clock, "10000\n");
+      await waitUntil("the second failure to run", () => readFileSync(stamp, "utf8").length >= 3);
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      await Bun.sleep(200);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "600000\n");
+      await waitUntil("status to name audit-failed after the reset window", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("outage backoff names audit-failed only after the window", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const stamp = join(f.privateDir, "probe-fail");
+    const script = [
+      "const fs=await import('node:fs');",
+      "fs.appendFileSync(process.argv[1],'x');",
+      "console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the failed probe to run", () => existsSync(stamp));
+      await Bun.sleep(300);
+      expect(readFileSync(stamp, "utf8").length).toBe(1);
+      await Bun.sleep(1_500);
+      expect(readFileSync(stamp, "utf8").length).toBe(1);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "299999\n");
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a clock rollback cannot un-name audit-failed", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const stamp = join(f.privateDir, "probe-fail");
+    const script = [
+      "const fs=await import('node:fs');",
+      "fs.appendFileSync(process.argv[1],'x');",
+      "console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the failed probe to run", () => existsSync(stamp));
+      await Bun.sleep(300);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      writeFileSync(clock, "300000\n");
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+      writeFileSync(clock, "0\n");
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a loop-probe outage with a replacement cap still names audit-failed after the window", async () => {
+    const f = fixture();
+    withAuditCadence(f, 30, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const stamp = join(f.privateDir, "probe-fail-cap");
+    const script = [
+      "const fs=await import('node:fs');",
+      "fs.appendFileSync(process.argv[1],'x');",
+      "console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the failed probe to run", () => existsSync(stamp));
+      await Bun.sleep(300);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "299999\n");
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+      expect(f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0).toBeGreaterThan(0);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("once audit-failed is visible a replacement cap refuses decide as guided", async () => {
+    const f = fixture();
+    withAuditCadence(f, 30, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const stamp = join(f.privateDir, "probe-fail-cap-decide");
+    const script = [
+      "const fs=await import('node:fs');",
+      "fs.appendFileSync(process.argv[1],'x');",
+      "console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the failed probe to run", () => existsSync(stamp));
+      await Bun.sleep(300);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      writeFileSync(clock, "300000\n");
+      await waitUntil("status to name audit-failed", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("guided mode");
+      expect(refused.stderr.toString()).not.toContain("audit retry in progress");
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a refused auditTick after a successful probe goes guided at clock 0", async () => {
+    const f = procedureKit();
+    withAuditCadence(f, 30, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const mutate = join(f.privateDir, "mutate-kit");
+    writeFileSync(mutate, "1");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const skill = join(f.kit, "skills/autopilot/SKILL.md");
+    const script = [
+      "const fs=await import('node:fs');",
+      "const stamp=process.argv[1];",
+      "const skill=process.argv[2];",
+      "const mutate=stamp.replace('loop-stamp','mutate-kit');",
+      "fs.appendFileSync(stamp,'x');",
+      "if(fs.existsSync(mutate)){ fs.writeFileSync(skill, '# drifted\\n'); fs.unlinkSync(mutate); }",
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[]}));",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock, f.kit, [skill]);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the drifting probe to return",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1 && !existsSync(mutate),
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      await waitUntil(
+        "status to name audit-failed before the next cadence tick",
+        () => autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+        800,
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+      expect(f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0).toBe(0);
+      const probes = readFileSync(stamp, "utf8").length;
+      await Bun.sleep(1_500);
+      expect(readFileSync(stamp, "utf8").length).toBe(probes);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a restarted serve refuses decide as guided after a refused auditTick", async () => {
+    const f = procedureKit();
+    withAuditCadence(f, 30, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const mutate = join(f.privateDir, "mutate-kit");
+    writeFileSync(mutate, "1");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const skill = join(f.kit, "skills/autopilot/SKILL.md");
+    const script = [
+      "const fs=await import('node:fs');",
+      "const stamp=process.argv[1];",
+      "const skill=process.argv[2];",
+      "const mutate=stamp.replace('loop-stamp','mutate-kit');",
+      "fs.appendFileSync(stamp,'x');",
+      "if(fs.existsSync(mutate)){ fs.writeFileSync(skill, '# drifted\\n'); fs.unlinkSync(mutate); }",
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[]}));",
+    ].join("");
+    let { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock, f.kit, [skill]);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the drifting probe to return",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1 && !existsSync(mutate),
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      await waitUntil(
+        "status to name audit-failed before the next cadence tick",
+        () => autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+        800,
+      );
+      expect(f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0).toBe(0);
+      service.kill("SIGTERM");
+      await service.exited;
+      ({ socket, service, workerToken, request } = serveLoop(f, script, stamp, clock, f.kit, [skill]));
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("guided mode");
+      expect(refused.stderr.toString()).not.toContain("audit retry in progress");
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+      expect(f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0).toBe(0);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a run file with audit_tick_halted false fails closed on decide", async () => {
+    const f = procedureKit();
+    withAuditCadence(f, 30, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const mutate = join(f.privateDir, "mutate-kit");
+    writeFileSync(mutate, "1");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const skill = join(f.kit, "skills/autopilot/SKILL.md");
+    const script = [
+      "const fs=await import('node:fs');",
+      "const stamp=process.argv[1];",
+      "const skill=process.argv[2];",
+      "const mutate=stamp.replace('loop-stamp','mutate-kit');",
+      "fs.appendFileSync(stamp,'x');",
+      "if(fs.existsSync(mutate)){ fs.writeFileSync(skill, '# drifted\\n'); fs.unlinkSync(mutate); }",
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[]}));",
+    ].join("");
+    let { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock, f.kit, [skill]);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the drifting probe to return",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1 && !existsSync(mutate),
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      await waitUntil(
+        "status to name audit-failed before the next cadence tick",
+        () => autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+        800,
+      );
+      service.kill("SIGTERM");
+      await service.exited;
+      const path = join(f.privateDir, "toy-run.json");
+      const stored: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (!asJsonObject(stored)) throw new Error("run file is not an object");
+      expect(stored.audit_tick_halted).toBe(true);
+      stored.audit_tick_halted = false;
+      writeFileSync(path, `${JSON.stringify(stored, null, 2)}\n`);
+      ({ socket, service, workerToken, request } = serveLoop(f, script, stamp, clock, f.kit, [skill]));
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("runner state is invalid");
+      const after: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (!asJsonObject(after)) throw new Error("run file is not an object");
+      expect(after.decisions).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a persisted halt wins over a spent replacement cap on restart", async () => {
+    const f = fixture();
+    withAuditCadence(f, 30, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const path = join(f.privateDir, "toy-run.json");
+    const stored: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!asJsonObject(stored)) throw new Error("run file is not an object");
+    stored.audit_tick_halted = true;
+    if (!asJsonObject(stored.budget_consumption)) throw new Error("budget_consumption is not an object");
+    stored.budget_consumption.delegate_replacements = 30;
+    writeFileSync(path, `${JSON.stringify(stored, null, 2)}\n`);
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); await Bun.sleep(60_000);",
+      started,
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the event consumer to start", () => existsSync(started));
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("guided mode");
+      expect(refused.stderr.toString()).not.toContain("event delivery retry in progress");
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("bundle drift after a successful probe spends the cap and stays autonomous when outage backoff is absent", async () => {
+    const f = procedureKit();
+    withAuditCadence(f, 30);
+    expect(f.charter.limits.outage_backoff_seconds).toBeUndefined();
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const mutate = join(f.privateDir, "mutate-kit");
+    writeFileSync(mutate, "1");
+    const skill = join(f.kit, "skills/autopilot/SKILL.md");
+    const script = [
+      "const fs=await import('node:fs');",
+      "const stamp=process.argv[1];",
+      "const skill=process.argv[2];",
+      "const mutate=stamp.replace('loop-stamp','mutate-kit');",
+      "fs.appendFileSync(stamp,'x');",
+      "if(fs.existsSync(mutate)){ fs.writeFileSync(skill, '# drifted\\n'); fs.unlinkSync(mutate); }",
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "console.log(JSON.stringify({probed:x.delegates,progress:[]}));",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp, undefined, f.kit, [skill]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      await waitUntil(
+        "the drifting probe to return",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1 && !existsSync(mutate),
+      );
+      let spent = 0;
+      let autonomy: ReturnType<typeof autonomyOf> = { mode: "guided", missing: ["audit-failed"] };
+      await waitUntil("the refused tick to spend one replacement while remaining autonomous", () => {
+        const response = callRunnerCli("status", request, socket, workerToken);
+        if (response.exitCode !== 0) return false;
+        const body: unknown = JSON.parse(response.stdout.toString());
+        if (!isAutonomyStatus(body) || !asJsonObject(body)) return false;
+        const consumption = body["budget_consumption"];
+        const raw = asJsonObject(consumption) ? consumption["delegate_replacements"] : 0;
+        spent = Number.isSafeInteger(raw) ? Number(raw) : 0;
+        autonomy = body.autonomy;
+        return spent >= 1 && autonomy.mode === "autonomous" && autonomy.missing.length === 0;
+      });
+      expect(spent).toBe(1);
+      expect(autonomy).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      await waitUntil(
+        "the next cadence's first auditTick to halt as audit-failed",
+        () => autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+        2_000,
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+      expect(f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0).toBe(1);
+      const probes = readFileSync(stamp, "utf8").length;
+      await Bun.sleep(1_500);
+      expect(readFileSync(stamp, "utf8").length).toBe(probes);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("outage backoff waits only the remaining window on the last retry", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const { socket, service, workerToken, request } = serveLoop(
+      f,
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); throw new Error('transient');",
+      stamp,
+      clock,
+    );
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the first failing probe to run",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1,
+      );
+      await Bun.sleep(250);
+      writeFileSync(clock, "299000\n");
+      await waitUntil("the second failing probe to run", () => readFileSync(stamp, "utf8").length >= 2);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      await waitUntil("the remaining-window retry to run", () => readFileSync(stamp, "utf8").length >= 3);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a frozen file clock still names the outage when real time reaches the window", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0 0\n");
+    const { socket, service, workerToken, request } = serveLoop(
+      f,
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); throw new Error('transient');",
+      stamp,
+      clock,
+    );
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the first failing probe to run",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1,
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      await waitUntil("the frozen clock to retry on real elapsed", () => readFileSync(stamp, "utf8").length >= 2);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      expect(readFileSync(clock, "utf8").trim()).toBe("0 0");
+      await waitUntil(
+        "status to name audit-failed from real elapsed",
+        () => autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+        400_000,
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+      expect(readFileSync(clock, "utf8").trim()).toBe("0 0");
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  }, 420_000);
+
+  test("a frozen file clock with a replacement cap names audit-failed from real elapsed", async () => {
+    const f = fixture();
+    withAuditCadence(f, 30, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const { socket, service, workerToken, request } = serveLoop(
+      f,
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); throw new Error('transient');",
+      stamp,
+      clock,
+    );
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the first failing probe to run",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1,
+      );
+      const outageStarted = Date.now();
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      await waitUntil("the frozen clock to retry on real elapsed", () => readFileSync(stamp, "utf8").length >= 2);
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      expect(readFileSync(clock, "utf8").trim()).toBe("0");
+      const remaining = 305_000 - (Date.now() - outageStarted);
+      if (remaining > 0) await Bun.sleep(remaining);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+      expect(f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0).toBeLessThan(30);
+      expect(readFileSync(clock, "utf8").trim()).toBe("0");
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  }, 420_000);
+
+  test("an unreadable clock file names the outage without throwing from a timer", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const { socket, service, workerToken, request } = serveLoop(
+      f,
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); throw new Error('transient');",
+      stamp,
+      clock,
+    );
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the first failing probe to run", () => existsSync(stamp));
+      unlinkSync(clock);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      await waitUntil("status to name audit-failed from a broken clock", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a charter outage backoff above a day is refused at start", () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 86401);
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f))).toThrow(
+      "invalid charter",
+    );
+  });
+
+  test("a charter outage backoff under five minutes is refused at start", () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 299);
+    expect(() => f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f))).toThrow(
+      "invalid charter",
+    );
+  });
+
+  test("outage backoff names both audit-failed and event-delivery-failed after both windows", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    const stamp = join(f.privateDir, "loop-stamp");
+    writeFileSync(clock, "0\n");
+    const hangEvent = [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); await Bun.sleep(60_000);",
+      started,
+    ];
+    const failLoop = [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); throw new Error('transient');",
+      stamp,
+    ];
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, hangEvent, 100, failLoop);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the event consumer to start", () => existsSync(started));
+      await waitUntil("the failing probe to run", () => existsSync(stamp));
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      await waitUntil("status to name both outages", () => {
+        const missing = autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing;
+        return missing.includes("audit-failed") && missing.includes("event-delivery-failed");
+      });
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["event-delivery-failed", "audit-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a visible event-delivery-failed outage alone leaves the run guided", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); await Bun.sleep(60_000);",
+      started,
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the event consumer to start", () => existsSync(started));
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      await waitUntil("status to name only event-delivery-failed", () => {
+        const autonomy = autonomyOf(callRunnerCli("status", request, socket, workerToken));
+        return autonomy.mode === "guided" && autonomy.missing.includes("event-delivery-failed");
+      });
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["event-delivery-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a hidden event-delivery outage refuses decide until a successful ack", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    const clock = join(f.privateDir, "clock");
+    const started = join(f.privateDir, "consumer-started");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(f, clock, [
+      process.execPath,
+      "-e",
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); await Bun.sleep(60_000);",
+      started,
+    ]);
+    try {
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the event consumer to start", () => existsSync(started));
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("event delivery retry in progress");
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("decide is guided when audit-failed is visible and event delivery is still hidden", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const clock = join(f.privateDir, "clock");
+    const stamp = join(f.privateDir, "probe-fail");
+    const started = join(f.privateDir, "consumer-started");
+    writeFileSync(clock, "0\n");
+    const { socket, service, adminToken, workerToken, request } = serveEvents(
+      f,
+      clock,
+      [
+        process.execPath,
+        "-e",
+        "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); await Bun.sleep(60_000);",
+        started,
+      ],
+      100,
+      [
+        process.execPath,
+        "-e",
+        "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]})); process.exit(1);",
+        stamp,
+      ],
+    );
+    try {
+      await waitForPath(socket, service);
+      await waitUntil("the failed probe to run", () => existsSync(stamp));
+      await Bun.sleep(300);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      writeFileSync(clock, "300000\n");
+      await waitUntil("status to name audit-failed", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+      );
+      writeFileSync(request, JSON.stringify({ run: "toy-run", key: "wake-1", payload: "check" }));
+      expect(callRunnerCli("event", request, socket, adminToken).exitCode).toBe(0);
+      await waitUntil("the event consumer to start", () => existsSync(started));
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("guided mode");
+      expect(refused.stderr.toString()).not.toContain("event delivery retry in progress");
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a serve restart starts a new outage window", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const script =
+      "const fs=await import('node:fs'); fs.appendFileSync(process.argv[1],'x'); throw new Error('transient');";
+    let { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the first failing probe to run",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1,
+      );
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "300000\n");
+      service.kill("SIGTERM");
+      await service.exited;
+      const firstFails = readFileSync(stamp, "utf8").length;
+      ({ socket, service, workerToken, request } = serveLoop(f, script, stamp, clock));
+      await waitForPath(socket, service);
+      await waitUntil("the restarted serve to fail again", () => readFileSync(stamp, "utf8").length > firstFails);
+      await Bun.sleep(250);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "autonomous",
+        missing: [],
+      });
+      writeFileSync(clock, "600000\n");
+      await waitUntil("the fresh window to name audit-failed", () =>
+        autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+      );
+      expect(autonomyOf(callRunnerCli("status", request, socket, workerToken))).toEqual({
+        mode: "guided",
+        missing: ["audit-failed"],
+      });
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a restarted serve refuses decide before the next probe after an audit failure", async () => {
+    const f = fixture();
+    withAuditCadence(f, undefined, 300);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "loop-stamp");
+    const clock = join(f.privateDir, "clock");
+    writeFileSync(clock, "0\n");
+    const script = [
+      "const fs=await import('node:fs');",
+      "fs.appendFileSync(process.argv[1],'x');",
+      "console.log(JSON.stringify({probed:[],progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    let { socket, service, workerToken, request } = serveLoop(f, script, stamp, clock);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the first failing probe to run",
+        () => existsSync(stamp) && readFileSync(stamp, "utf8").length >= 1,
+      );
+      await Bun.sleep(250);
+      service.kill("SIGTERM");
+      await service.exited;
+      ({ socket, service, workerToken, request } = serveLoop(f, script, stamp, clock));
+      await waitForPath(socket, service);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("audit retry in progress");
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("a failed loop adapter approves no checkpoint", async () => {
+    const f = fixture();
+    withAuditCadence(f, 30);
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    card(f, "audit-align");
+    f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+    const stamp = join(f.privateDir, "probe-refuse");
+    const script = [
+      "const x=JSON.parse(await Bun.stdin.text());",
+      "const fs=await import('node:fs');",
+      "if(!fs.existsSync(process.argv[1])) fs.writeFileSync(process.argv[1],'failed');",
+      "console.log(JSON.stringify({ok:true,approved:true,probed:x.delegates,progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+      "process.exit(1);",
+    ].join("");
+    const { socket, service, workerToken, request } = serveLoop(f, script, stamp);
+    try {
+      await waitForPath(socket, service);
+      await waitUntil(
+        "the failed adapter attempt to be recorded",
+        () => (f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0) >= 1,
+      );
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+      const refused = callRunnerCli("decide", request, socket, workerToken);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain("checkpoint not approved");
+      expect(refused.stderr.toString()).toContain("retry decide after the next tick");
+      expect(f.runner.status("toy-run").decisions).toEqual([]);
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.state).toBe("active");
+      expect(f.runner.status("toy-run").delegates?.["owner-1"]?.progress ?? []).toEqual([]);
+      writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+      const autonomy = autonomyOf(callRunnerCli("status", request, socket, workerToken));
+      expect(autonomy.mode).toBe("autonomous");
+      expect(autonomy.missing).not.toContain("delegate-replacements");
+    } finally {
+      service.kill("SIGTERM");
+      await service.exited;
+    }
+  });
+
+  test("decide refuses a hidden failed audit whether or not a replacement cap is set", async () => {
+    const rows: {
+      name: string;
+      cap: number | undefined;
+      backoff: number | undefined;
+      status: { mode: "autonomous" | "guided"; missing: string[] };
+      decide: string;
+    }[] = [
+      {
+        name: "no cap, backoff 300",
+        cap: undefined,
+        backoff: 300,
+        status: { mode: "autonomous", missing: [] },
+        decide: "audit retry in progress",
+      },
+      {
+        name: "no cap, backoff absent",
+        cap: undefined,
+        backoff: undefined,
+        status: { mode: "guided", missing: ["audit-failed"] },
+        decide: "guided mode",
+      },
+      {
+        name: "cap 30, backoff absent",
+        cap: 30,
+        backoff: undefined,
+        status: { mode: "autonomous", missing: [] },
+        decide: "audit retry in progress",
+      },
+    ];
+    for (const row of rows) {
+      const f = fixture();
+      withAuditCadence(f, row.cap, row.backoff);
+      f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+      const receipt = join(f.privateDir, "source.txt");
+      writeFileSync(receipt, "source evidence");
+      f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+      card(f, "audit-align");
+      f.runner.registerDelegate("toy-run", "owner-1", 3_600);
+      const stamp = join(f.privateDir, "probe-refuse");
+      const clock = join(f.privateDir, "clock");
+      if (row.backoff !== undefined) writeFileSync(clock, "0\n");
+      const script = [
+        "const x=JSON.parse(await Bun.stdin.text());",
+        "const fs=await import('node:fs');",
+        "if(!fs.existsSync(process.argv[1])) fs.writeFileSync(process.argv[1],'failed');",
+        "console.log(JSON.stringify({ok:true,approved:true,probed:x.delegates,progress:[{delegate:'owner-1',kind:'store-report',ref:'forged'}]}));",
+        "process.exit(1);",
+      ].join("");
+      const { socket, service, workerToken, request } = serveLoop(
+        f,
+        script,
+        stamp,
+        row.backoff !== undefined ? clock : undefined,
+      );
+      try {
+        await waitForPath(socket, service);
+        await waitUntil(`the failed adapter attempt for ${row.name}`, () => existsSync(stamp));
+        if (row.cap !== undefined) {
+          await waitUntil(
+            `the spent cap for ${row.name}`,
+            () => (f.runner.status("toy-run").budget_consumption["delegate_replacements"] ?? 0) >= 1,
+          );
+        } else if (row.backoff === undefined) {
+          writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+          await waitUntil(`status to name audit-failed for ${row.name}`, () =>
+            autonomyOf(callRunnerCli("status", request, socket, workerToken)).missing.includes("audit-failed"),
+          );
+        } else {
+          await Bun.sleep(250);
+        }
+        writeFileSync(request, JSON.stringify({ run: "toy-run" }));
+        expect({ row: row.name, ...autonomyOf(callRunnerCli("status", request, socket, workerToken)) }).toEqual({
+          row: row.name,
+          ...row.status,
+        });
+        expect(f.runner.status("toy-run").next_permitted_action).toBe("align.run");
+        writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "audit-align" }));
+        const refused = callRunnerCli("decide", request, socket, workerToken);
+        expect({ row: row.name, exit: refused.exitCode }).toEqual({ row: row.name, exit: 1 });
+        expect(refused.stderr.toString()).toContain(row.decide);
+        expect(f.runner.status("toy-run").decisions).toEqual([]);
+        expect(f.runner.status("toy-run").next_permitted_action).toBe("align.run");
+      } finally {
+        service.kill("SIGTERM");
+        await service.exited;
+      }
     }
   });
 
@@ -1102,6 +5052,37 @@ describe("runner guards", () => {
     expect(after.verdict?.invalidated_by).toBe("patch-changed");
   });
 
+  test("a gitlink bump voids a verdict even when diff ignores submodules", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      const sub = join(worker, "vendor");
+      mkdirSync(sub);
+      git(sub, "init", "-q");
+      writeFileSync(join(sub, "lib.ts"), "export const v = 1;\n");
+      git(sub, "add", ".");
+      git(sub, "commit", "-qm", "nested");
+      writeFileSync(
+        join(worker, ".gitmodules"),
+        `[submodule "vendor"]\n\tpath = vendor\n\turl = ./vendor\n\tignore = all\n`,
+      );
+      git(worker, "add", "vendor", ".gitmodules");
+      git(worker, "commit", "-qm", "add gitlink");
+    });
+    const verdict = f.runner.bindVerdict("toy-run");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.ignoreSubmodules", "all"]).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.submodule", "log"]).exitCode).toBe(0);
+    writeFileSync(join(f.worker, "vendor", "lib.ts"), "export const v = 2;\n");
+    git(join(f.worker, "vendor"), "commit", "-qam", "bump nested");
+    git(f.worker, "add", "--force", "vendor");
+    git(f.worker, "commit", "-qm", "bump gitlink");
+    const head = Bun.spawnSync(["git", "-C", f.worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+    const context = resolveRunnerGit(f.worker);
+    expect(patchIdentity(context, f.worker, "main", head)).not.toBe(
+      patchIdentity(context, f.worker, "main", verdict.head_revision),
+    );
+    const after = f.runner.revision("toy-run", head);
+    expect(after.verdict?.invalidated_by).toBe("patch-changed");
+  });
+
   test("an uncommitted edit cannot inherit a patch-id verdict", () => {
     const f = patchVerdictFixture();
     f.runner.bindVerdict("toy-run");
@@ -1120,14 +5101,155 @@ describe("runner guards", () => {
     expect(after.verdict?.invalidated_by).toBe("patch-changed");
   });
 
-  test("trunk CI configuration drift voids a verdict even when the patch is identical", () => {
-    const f = patchVerdictFixture();
+  test("a trunk gitlink bump at .github/workflows voids a verdict", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      git(worker, "checkout", "main");
+      const sub = join(worker, ".github", "workflows");
+      mkdirSync(sub, { recursive: true });
+      git(sub, "init", "-q");
+      writeFileSync(join(sub, "ci.yml"), "name: a\n");
+      git(sub, "add", ".");
+      git(sub, "commit", "-qm", "ci a");
+      writeFileSync(
+        join(worker, ".gitmodules"),
+        `[submodule ".github/workflows"]\n\tpath = .github/workflows\n\turl = ./.github/workflows\n\tignore = all\n`,
+      );
+      git(worker, "add", ".github/workflows", ".gitmodules");
+      git(worker, "commit", "-qm", "add workflows gitlink");
+      git(worker, "checkout", "feature");
+      git(worker, "merge", "--no-edit", "-q", "main");
+    });
     f.runner.bindVerdict("toy-run");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.ignoreSubmodules", "all"]).exitCode).toBe(0);
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: b\n");
+    git(join(f.worker, ".github", "workflows"), "commit", "-qam", "ci b");
+    git(f.worker, "add", "--force", ".github/workflows");
+    git(f.worker, "commit", "-qm", "bump workflows gitlink");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "rebase", "main");
+    const after = new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run");
+    expect(after.run_state).toBe("repairing");
+    expect(after.verdict?.invalidated_by).toBe("ci-config-drift");
+  });
+
+  test("a trunk gitlink bump at .github voids a verdict", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      git(worker, "checkout", "main");
+      const sub = join(worker, ".github");
+      mkdirSync(sub);
+      git(sub, "init", "-q");
+      mkdirSync(join(sub, "workflows"));
+      writeFileSync(join(sub, "workflows", "ci.yml"), "name: a\n");
+      git(sub, "add", ".");
+      git(sub, "commit", "-qm", "ci a");
+      writeFileSync(
+        join(worker, ".gitmodules"),
+        `[submodule ".github"]\n\tpath = .github\n\turl = ./.github\n\tignore = all\n`,
+      );
+      git(worker, "add", ".github", ".gitmodules");
+      git(worker, "commit", "-qm", "add github gitlink");
+      git(worker, "checkout", "feature");
+      git(worker, "merge", "--no-edit", "-q", "main");
+    });
+    f.runner.bindVerdict("toy-run");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.ignoreSubmodules", "all"]).exitCode).toBe(0);
+    git(f.worker, "checkout", "main");
+    writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: b\n");
+    git(join(f.worker, ".github"), "commit", "-qam", "ci b");
+    git(f.worker, "add", "--force", ".github");
+    git(f.worker, "commit", "-qm", "bump github gitlink");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "rebase", "main");
+    const after = new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run");
+    expect(after.run_state).toBe("repairing");
+    expect(after.verdict?.invalidated_by).toBe("ci-config-drift");
+  });
+
+  test("nested cwd and worker diff.relative cannot hide CI or patch drift", () => {
+    const f = patchVerdictFixture();
+    const verdict = f.runner.bindVerdict("toy-run");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.relative", "true"]).exitCode).toBe(0);
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
     git(f.worker, "checkout", "main");
     mkdirSync(join(f.worker, ".github", "workflows"), { recursive: true });
     writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: changed\n");
     git(f.worker, "add", ".github/workflows/ci.yml");
     git(f.worker, "commit", "-qm", "change CI");
+    writeFileSync(join(f.worker, "README.md"), "also patch\n");
+    git(f.worker, "add", "README.md");
+    git(f.worker, "commit", "-qm", "change patch");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "rebase", "main");
+    writeFileSync(join(f.worker, "feature.txt"), "feature changed\n");
+    git(f.worker, "add", "feature.txt");
+    git(f.worker, "commit", "-qm", "change feature");
+    const head = workerHead(f.worker);
+    const context = resolveRunnerGit(nested);
+    expect(ciConfigDrift(context, nested, verdict.verified_base_revision, "main")).toBe(true);
+    expect(patchIdentity(context, nested, "main", head)).not.toBe(verdict.patch_id);
+  });
+
+  test("trunk CI configuration drift voids a verdict even when the patch is identical", () => {
+    const f = patchVerdictFixture();
+    f.runner.bindVerdict("toy-run");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.ignoreSubmodules", "all"]).exitCode).toBe(0);
+    git(f.worker, "checkout", "main");
+    mkdirSync(join(f.worker, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: changed\n");
+    git(f.worker, "add", ".github/workflows/ci.yml");
+    git(f.worker, "commit", "-qm", "change CI");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "rebase", "main");
+    const after = new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run");
+    expect(after.run_state).toBe("repairing");
+    expect(after.verdict?.invalidated_by).toBe("ci-config-drift");
+  });
+
+  test("trunk CI drift does not run worker diff.external or textconv", () => {
+    const f = patchVerdictFixture();
+    f.runner.bindVerdict("toy-run");
+    const extMarker = join(f.privateDir, "ci-ext.marker");
+    const tcMarker = join(f.privateDir, "ci-tc.marker");
+    const ext = join(f.privateDir, "ci-ext.sh");
+    const tc = join(f.privateDir, "ci-tc.sh");
+    writeFileSync(ext, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(extMarker)}\nexit 0\n`);
+    writeFileSync(tc, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(tcMarker)}\ncat\n`);
+    chmodSync(ext, 0o700);
+    chmodSync(tc, 0o700);
+    writeFileSync(join(f.worker, ".git", "info", "attributes"), ".github/workflows/ci.yml diff=lie\n");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.external", ext]).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.lie.textconv", tc]).exitCode).toBe(0);
+    git(f.worker, "checkout", "main");
+    mkdirSync(join(f.worker, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: changed\n");
+    git(f.worker, "add", ".github/workflows/ci.yml");
+    git(f.worker, "commit", "-qm", "change CI");
+    git(f.worker, "checkout", "feature");
+    git(f.worker, "rebase", "main");
+    const after = new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run");
+    expect(existsSync(extMarker)).toBe(false);
+    expect(existsSync(tcMarker)).toBe(false);
+    expect(after.run_state).toBe("repairing");
+    expect(after.verdict?.invalidated_by).toBe("ci-config-drift");
+  });
+
+  test("renaming a CI workflow off the CI path voids a verdict", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      git(worker, "checkout", "main");
+      mkdirSync(join(worker, ".github", "workflows"), { recursive: true });
+      writeFileSync(join(worker, ".github", "workflows", "ci.yml"), "name: ci\n");
+      git(worker, "add", ".github/workflows/ci.yml");
+      git(worker, "commit", "-qm", "add CI");
+      git(worker, "checkout", "feature");
+      git(worker, "rebase", "main");
+    });
+    f.runner.bindVerdict("toy-run");
+    git(f.worker, "checkout", "main");
+    mkdirSync(join(f.worker, "docs"), { recursive: true });
+    git(f.worker, "mv", ".github/workflows/ci.yml", "docs/ci.yml");
+    git(f.worker, "commit", "-qm", "rename CI off path");
     git(f.worker, "checkout", "feature");
     git(f.worker, "rebase", "main");
     const after = new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run");
@@ -1242,7 +5364,7 @@ describe("runner guards", () => {
     writeFileSync(join(f.worker, "feature.txt"), "amended feature\n");
     git(f.worker, "commit", "-q", "--amend", "-am", "amend feature");
     expect(runner().syncRevision("toy-run").verdict?.invalidated_by).toBe("patch-changed");
-    f.revision = Bun.spawnSync(["git", "-C", f.worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+    f.revision = workerHead(f.worker);
     const verification = join(f.privateDir, "verification-2.txt");
     writeFileSync(verification, "tests passed on the amended patch");
     f.runner.collect("toy-run", "verify-2", verification, f.revision, "verify");
@@ -1273,6 +5395,594 @@ describe("runner guards", () => {
     expect(reverted.verdict?.reused_from).toBeUndefined();
   });
 
+  test("verdict patch identity does not run worker textconv", () => {
+    const f = patchVerdictFixture();
+    const marker = join(f.privateDir, "textconv.marker");
+    const script = join(f.privateDir, "textconv.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(marker)}\ncat\n`);
+    chmodSync(script, 0o700);
+    writeFileSync(join(f.worker, ".git", "info", "attributes"), "feature.txt diff=lie\n");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.lie.textconv", script]).exitCode).toBe(0);
+    let failed = false;
+    try {
+      f.runner.bindVerdict("toy-run");
+    } catch {
+      failed = true;
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(failed).toBe(false);
+  });
+
+  test("verdict patch identity does not run worker diff.external", () => {
+    const f = patchVerdictFixture();
+    const marker = join(f.privateDir, "diff-external.marker");
+    const script = join(f.privateDir, "diff-external.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(marker)}\nexit 0\n`);
+    chmodSync(script, 0o700);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.external", script]).exitCode).toBe(0);
+    let failed = false;
+    try {
+      f.runner.bindVerdict("toy-run");
+    } catch {
+      failed = true;
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(failed).toBe(false);
+  });
+
+  test("verdict cleanliness does not run worker clean filters", () => {
+    const f = patchVerdictFixture();
+    const marker = join(f.privateDir, "clean-filter.marker");
+    const script = join(f.privateDir, "clean-filter.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(marker)}\ncat\n`);
+    chmodSync(script, 0o700);
+    writeFileSync(join(f.worker, ".git", "info", "exclude"), ".gitattributes\n");
+    writeFileSync(join(f.worker, ".gitattributes"), "feature.txt filter=lie\n");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "filter.lie.clean", script]).exitCode).toBe(0);
+    const feature = join(f.worker, "feature.txt");
+    const past = new Date("2020-01-01T00:00:00Z");
+    utimesSync(feature, past, past);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "update-index", "--refresh"]).exitCode).toBe(0);
+    if (existsSync(marker)) unlinkSync(marker);
+    writeFileSync(feature, readFileSync(feature));
+    Bun.spawnSync(["git", "-C", f.worker, "status", "--porcelain"]);
+    expect(existsSync(marker)).toBe(true);
+    unlinkSync(marker);
+    let failed = false;
+    try {
+      f.runner.bindVerdict("toy-run");
+    } catch {
+      failed = true;
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(failed).toBe(false);
+  });
+
+  test("verdict cleanliness does not run committed merge-base filters or textconv", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      git(worker, "checkout", "main");
+      writeFileSync(join(worker, ".gitattributes"), "feature.txt filter=lie diff=lie\n");
+      git(worker, "add", ".gitattributes");
+      git(worker, "commit", "-qm", "merge-base filters");
+      git(worker, "checkout", "feature");
+      git(worker, "merge", "--no-edit", "-q", "main");
+    });
+    const marker = join(f.privateDir, "merge-base-filter.marker");
+    const script = join(f.privateDir, "merge-base-filter.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(marker)}\ncat\n`);
+    chmodSync(script, 0o700);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "filter.lie.clean", script]).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.lie.textconv", script]).exitCode).toBe(0);
+    const feature = join(f.worker, "feature.txt");
+    const past = new Date("2020-01-01T00:00:00Z");
+    utimesSync(feature, past, past);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "update-index", "--refresh"]).exitCode).toBe(0);
+    if (existsSync(marker)) unlinkSync(marker);
+    writeFileSync(feature, readFileSync(feature));
+    Bun.spawnSync(["git", "-C", f.worker, "status", "--porcelain"]);
+    expect(existsSync(marker)).toBe(true);
+    unlinkSync(marker);
+    let failed = false;
+    try {
+      f.runner.bindVerdict("toy-run");
+    } catch {
+      failed = true;
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(failed).toBe(false);
+  });
+
+  test("verdict cleanliness recurses into a dirty gitlink", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      const sub = join(worker, "vendor");
+      mkdirSync(sub);
+      git(sub, "init", "-q");
+      writeFileSync(join(sub, "lib.ts"), "export const v = 1;\n");
+      git(sub, "add", ".");
+      git(sub, "commit", "-qm", "nested");
+      git(worker, "add", "vendor");
+      git(worker, "commit", "-qm", "add gitlink");
+    });
+    writeFileSync(join(f.worker, "vendor", "lib.ts"), "export const v = 2;\n");
+    writeFileSync(join(f.worker, "vendor", "extra.ts"), "export const extra = true;\n");
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("verdict needs a clean committed worktree");
+  });
+
+  test("verdict cleanliness does not honor worker core.worktree", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      const sub = join(worker, "vendor");
+      mkdirSync(sub);
+      git(sub, "init", "-q");
+      writeFileSync(join(sub, "lib.ts"), "export const v = 1;\n");
+      git(sub, "add", ".");
+      git(sub, "commit", "-qm", "nested");
+      git(worker, "add", "vendor");
+      git(worker, "commit", "-qm", "add gitlink");
+    });
+    const decoy = join(f.privateDir, "decoy-worktree");
+    cpSync(f.worker, decoy, { recursive: true });
+    const decoyRoot = realpathSync(decoy);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "core.worktree", decoyRoot]).exitCode).toBe(0);
+    expect(
+      Bun.spawnSync(["git", "-C", join(f.worker, "vendor"), "config", "core.worktree", join(decoyRoot, "vendor")])
+        .exitCode,
+    ).toBe(0);
+    writeFileSync(join(f.worker, "loose.txt"), "untracked in real worktree\n");
+    writeFileSync(join(f.worker, "vendor", "loose.ts"), "untracked in gitlink\n");
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("verdict needs a clean committed worktree");
+  });
+
+  test("verdict merge-tree scratch is outside the worker root", async () => {
+    const f = patchVerdictFixture(false, true, conflictingReadme);
+    const log = join(f.privateDir, "scratch-seen.log");
+    const child = Bun.spawn(
+      [
+        "bash",
+        "-c",
+        `home=$1; gitdir=$2; log=$3
+         : > "$log"
+         while [ ! -f "$log.stop" ]; do
+           for d in "$home"/ak-merge-*; do
+             [ -d "$d" ] && printf 'home %s\\n' "$d" >> "$log"
+           done
+           for d in "$gitdir"/ak-merge-*; do
+             [ -d "$d" ] && printf 'worker %s\\n' "$d" >> "$log"
+           done
+         done`,
+        "bash",
+        f.privateDir,
+        join(f.worker, ".git"),
+        log,
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    try {
+      await Bun.sleep(20);
+      expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+    } finally {
+      writeFileSync(`${log}.stop`, "");
+      child.kill();
+      await child.exited;
+    }
+    const lines = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+    expect(lines.some((line) => line.startsWith("home "))).toBe(true);
+    expect(lines.some((line) => line.startsWith("worker "))).toBe(false);
+    const workerRoot = realpathSync(f.worker);
+    for (const line of lines) {
+      if (!line.startsWith("home ")) continue;
+      expect(relative(workerRoot, line.slice(5)).startsWith("..")).toBe(true);
+    }
+  });
+
+  test("verdict merge-tree throws when the branches have no merge-base", () => {
+    const f = patchVerdictFixture();
+    git(f.worker, "checkout", "--orphan", "unrelated");
+    git(f.worker, "commit", "-qm", "unrelated root");
+    git(f.worker, "branch", "-M", "main");
+    git(f.worker, "checkout", "feature");
+    const context = resolveRunnerGit(f.worker);
+    expect(() => mergeTreeClean(context, f.worker, "main", workerHead(f.worker))).toThrow("cannot inspect merge tree");
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("cannot inspect merge tree");
+  });
+
+  test("a nested git init does not make a parent merge conflict look clean", () => {
+    const f = patchVerdictFixture(false, true, conflictingReadme);
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
+    git(nested, "init", "-q");
+    writeFileSync(join(nested, "decoy.txt"), "decoy\n");
+    git(nested, "add", ".");
+    git(nested, "commit", "-qm", "decoy");
+    const context = { ...resolveRunnerGit(f.worker), home: f.privateDir };
+    expect(mergeTreeClean(context, f.worker, "main", f.revision)).toBe(false);
+    let nestedClean = false;
+    try {
+      nestedClean = mergeTreeClean(context, nested, "main", f.revision);
+    } catch {
+      nestedClean = false;
+    }
+    expect(nestedClean).toBe(false);
+  });
+
+  test("a bare workerRoot refuses verdict-bearing git", () => {
+    const bare = mkdtempSync(join(scratchRoot, "ak-bare-"));
+    git(bare, "init", "--bare", "-q");
+    const context = resolveRunnerGit(bare);
+    expect(context.gitDir).toBeUndefined();
+    expect(context.workTree).toBeUndefined();
+    expect(() => cleanCommittedTree(context, bare)).toThrow("git layout is not pinned");
+    expect(() => patchIdentity(context, bare, "HEAD", "HEAD")).toThrow("git layout is not pinned");
+    expect(() => mergeTreeClean(context, bare, "HEAD", "HEAD")).toThrow("git layout is not pinned");
+    expect(() => ciConfigDrift(context, bare, "a", "b")).toThrow("git layout is not pinned");
+  });
+
+  test("a planted gitfile after bind cannot hide dirt or reuse a verdict", () => {
+    const f = patchVerdictFixture();
+    const head = workerHead(f.worker);
+    expect(f.runner.bindVerdict("toy-run").patch_id).toBeDefined();
+    const decoy = mkdtempSync(join(scratchRoot, "ak-decoy-"));
+    git(decoy, "init", "-q", "-b", "main");
+    writeFileSync(join(decoy, "decoy.txt"), "decoy\n");
+    git(decoy, "add", ".");
+    git(decoy, "commit", "-qm", "decoy");
+    rmSync(join(f.worker, ".git"), { recursive: true });
+    writeFileSync(join(f.worker, ".git"), `gitdir: ${realpathSync(join(decoy, ".git"))}\n`);
+    writeFileSync(join(f.worker, "loose.txt"), "untracked\n");
+    expect(() => f.runner.revision("toy-run", head)).toThrow("git layout changed since start");
+  });
+
+  test("a planted nested gitfile cannot make a merge conflict look clean", () => {
+    const f = patchVerdictFixture(false, true, conflictingReadme);
+    const context = { ...resolveRunnerGit(f.worker), home: f.privateDir };
+    const decoy = mkdtempSync(join(scratchRoot, "ak-decoy-"));
+    git(decoy, "init", "-q", "-b", "main");
+    writeFileSync(join(decoy, "decoy.txt"), "decoy\n");
+    git(decoy, "add", ".");
+    git(decoy, "commit", "-qm", "decoy");
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
+    writeFileSync(join(nested, ".git"), `gitdir: ${realpathSync(join(decoy, ".git"))}\n`);
+    writeFileSync(join(f.worker, "loose.txt"), "untracked\n");
+    let clean = false;
+    try {
+      clean = mergeTreeClean(context, f.worker, "main", f.revision);
+    } catch {
+      clean = false;
+    }
+    expect(clean).toBe(false);
+    expect(cleanCommittedTree(context, f.worker)).toBe(false);
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("verdict needs a clean committed worktree");
+  });
+
+  test("a .git symlink is the project repo, not a wrapping parent", () => {
+    const f = patchVerdictFixture(false, true, conflictingReadme);
+    const stored = join(f.dir, "real.git");
+    renameSync(join(f.worker, ".git"), stored);
+    symlinkSync(stored, join(f.worker, ".git"));
+    git(f.dir, "init", "-q", "-b", "main");
+    writeFileSync(join(f.dir, "outer.txt"), "outer\n");
+    git(f.dir, "add", "outer.txt");
+    git(f.dir, "commit", "-qm", "outer");
+    const context = { ...resolveRunnerGit(f.worker), home: f.privateDir };
+    expect(mergeTreeClean(context, f.worker, "main", f.revision)).toBe(false);
+    expect(() => new Runner(f.privateDir, f.worker, root).bindVerdict("toy-run")).toThrow(
+      "merge-tree reports a conflict",
+    );
+  });
+
+  test("bindVerdict on a linked worktree uses the common object directory", () => {
+    const f = patchVerdictFixture();
+    const linked = join(f.dir, "linked");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "worktree", "add", "-q", "--detach", linked]).exitCode).toBe(0);
+    const linkedRunner = new Runner(f.privateDir, linked, root);
+    expect(linkedRunner.bindVerdict("toy-run").patch_id).toBeDefined();
+  });
+
+  test("a conflicting linked worktree reports a merge-tree conflict", () => {
+    const f = patchVerdictFixture(false, true, conflictingReadme);
+    const linked = join(f.dir, "linked");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "worktree", "add", "-q", "--detach", linked]).exitCode).toBe(0);
+    expect(() => new Runner(f.privateDir, linked, root).bindVerdict("toy-run")).toThrow(
+      "merge-tree reports a conflict",
+    );
+  });
+
+  test("git submodule add gitfile work tree stays clean", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      const src = mkdtempSync(join(scratchRoot, "ak-subsrc-"));
+      git(src, "init", "-q", "-b", "main");
+      writeFileSync(join(src, "lib.ts"), "export const v = 1;\n");
+      git(src, "add", ".");
+      git(src, "commit", "-qm", "nested");
+      git(worker, "-c", "protocol.file.allow=always", "submodule", "add", src, "vendor");
+      git(worker, "commit", "-qm", "add submodule");
+    });
+    const context = resolveRunnerGit(f.worker);
+    const vendorGit = join(f.worker, "vendor", ".git");
+    expect(lstatSync(vendorGit).isFile()).toBe(true);
+    expect(readFileSync(vendorGit, "utf8")).toContain(".git/modules/");
+    expect(cleanCommittedTree(context, f.worker)).toBe(true);
+    expect(f.runner.bindVerdict("toy-run").patch_id).toBeDefined();
+  });
+
+  test("a nested start with a gitfile to a different repo still uses the parent binding", () => {
+    const f = fixture();
+    const parsed: unknown = JSON.parse(readFileSync(join(f.privateDir, "toy-ticket.json"), "utf8"));
+    if (!asJsonObject(parsed)) throw new Error("toy ticket is not an object");
+    const ticket = enabledToyTicket(parsed);
+    unlinkSync(join(f.privateDir, "toy-ticket.json"));
+    retargetCharterTicket(f, ticket);
+    const planted = publishToyKb(ticket, "on");
+    const nested = join(f.worker, "app");
+    mkdirSync(nested);
+    writeFileSync(join(f.worker, "ak.kb.yaml"), TOY_BINDING);
+    writeFileSync(join(nested, "nested.txt"), "nested\n");
+    git(f.worker, "add", "ak.kb.yaml", "app");
+    git(f.worker, "commit", "-qm", "parent bind");
+    const decoy = mkdtempSync(join(scratchRoot, "ak-decoy-"));
+    git(decoy, "init", "-q", "-b", "main");
+    writeFileSync(join(decoy, "decoy.txt"), "decoy\n");
+    git(decoy, "add", ".");
+    git(decoy, "commit", "-qm", "decoy");
+    writeFileSync(join(nested, ".git"), `gitdir: ${realpathSync(join(decoy, ".git"))}\n`);
+    const revision = workerHead(f.worker);
+    const runner = new Runner(f.privateDir, nested, root);
+    const started = withRegistry(planted.registry, () =>
+      runner.start("toy-run", f.path, "implementer-1", revision, standing(f)),
+    );
+    expect(started.behavior?.mode).toBe("on");
+    expect(started.behavior?.required_checks).toHaveLength(1);
+  });
+
+  test("verdict merge-tree uses one merge-base tree when the history is criss-cross", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      git(worker, "checkout", "main");
+      const ancestor = Bun.spawnSync(["git", "-C", worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+      writeFileSync(join(worker, "left.txt"), "B\n");
+      git(worker, "add", "left.txt");
+      git(worker, "commit", "-qm", "B");
+      const b = Bun.spawnSync(["git", "-C", worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+      git(worker, "checkout", "-qb", "right", ancestor);
+      writeFileSync(join(worker, "right.txt"), "C\n");
+      git(worker, "add", "right.txt");
+      git(worker, "commit", "-qm", "C");
+      git(worker, "checkout", "-B", "feature", b);
+      git(worker, "merge", "--no-edit", "-q", "right");
+      git(worker, "checkout", "-B", "main", "right");
+      git(worker, "merge", "--no-edit", "-q", b);
+      git(worker, "checkout", "feature");
+    });
+    const all = Bun.spawnSync(["git", "-C", f.worker, "merge-base", "--all", "main", "HEAD"]);
+    expect(all.exitCode).toBe(0);
+    expect(all.stdout.toString().trim().split("\n")).toHaveLength(2);
+    const one = Bun.spawnSync(["git", "-C", f.worker, "merge-base", "main", "HEAD"]);
+    expect(one.exitCode).toBe(0);
+    expect(all.stdout.toString()).toContain(one.stdout.toString().trim());
+    expect(f.runner.bindVerdict("toy-run").head_revision).toBe(f.revision);
+  });
+
+  test("verdict merge-tree does not honor worker merge.default union", () => {
+    const f = patchVerdictFixture(false, true, conflictingReadme);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "merge.default", "union"]).exitCode).toBe(0);
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+  });
+
+  test("verdict merge-tree does not honor .git/info/attributes merge=union", () => {
+    const f = patchVerdictFixture(false, true, conflictingReadme);
+    writeFileSync(join(f.worker, ".git", "info", "attributes"), "README.md merge=union\n");
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+  });
+
+  test("verdict merge-tree does not run a worker merge driver", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      conflictingReadme(worker);
+      writeFileSync(join(worker, ".gitattributes"), "README.md merge=lie\n");
+      git(worker, "add", ".gitattributes");
+      git(worker, "commit", "-qm", "feature merge attr");
+      git(worker, "checkout", "main");
+      writeFileSync(join(worker, ".gitattributes"), "README.md merge=lie\n");
+      git(worker, "add", ".gitattributes");
+      git(worker, "commit", "-qm", "main merge attr");
+      git(worker, "checkout", "feature");
+    });
+    const marker = join(f.privateDir, "merge-driver.marker");
+    const script = join(f.privateDir, "merge-driver.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(marker)}\nexit 0\n`);
+    chmodSync(script, 0o700);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "merge.lie.driver", `${script} %O %A %B`]).exitCode).toBe(0);
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("verdict merge-tree keeps a merge-base binary attribute as a conflict", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      commitOnMergeBaseThenDiverge(
+        worker,
+        {
+          ".gitattributes": "*.dat binary\n",
+          "file.dat": "line1\nline2\nline3\nline4\nline5\n",
+        },
+        { "file.dat": "line1\nFEATURE\nline3\nline4\nline5\n" },
+        { "file.dat": "line1\nline2\nline3\nMAIN\nline5\n" },
+      );
+    });
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+  });
+
+  test("verdict merge-tree does not honor ancestor-only merge=union", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      commitOnMergeBaseThenDiverge(
+        worker,
+        {
+          ".gitattributes": "file.dat merge=union\n",
+          "file.dat": "line1\nBASE\nline3\n",
+        },
+        {
+          ".gitattributes": "file.dat merge=text\n",
+          "file.dat": "line1\nFEATURE\nline3\n",
+        },
+        {
+          ".gitattributes": "file.dat merge=text\n",
+          "file.dat": "line1\nMAIN\nline3\n",
+        },
+      );
+    });
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+  });
+
+  test("verdict merge-tree does not honor merge-base merge=union", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      commitOnMergeBaseThenDiverge(
+        worker,
+        {
+          ".gitattributes": "file.dat merge=union\n",
+          "file.dat": "line1\nBASE\nline3\n",
+        },
+        { "file.dat": "line1\nFEATURE\nline3\n" },
+        { "file.dat": "line1\nMAIN\nline3\n" },
+      );
+    });
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+  });
+
+  test("verdict merge-tree does not honor union planted on local main", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      git(worker, "checkout", "main");
+      writeFileSync(join(worker, ".gitattributes"), "file.dat merge=union\n");
+      writeFileSync(join(worker, "file.dat"), "line1\nBASE\nline3\n");
+      git(worker, "add", ".gitattributes", "file.dat");
+      git(worker, "commit", "-qm", "plant union on main");
+      git(worker, "checkout", "feature");
+      git(worker, "merge", "--no-edit", "-q", "main");
+      writeFileSync(join(worker, "file.dat"), "line1\nFEATURE\nline3\n");
+      git(worker, "add", "file.dat");
+      git(worker, "commit", "-qm", "feature side");
+      git(worker, "checkout", "main");
+      writeFileSync(join(worker, "file.dat"), "line1\nMAIN\nline3\n");
+      git(worker, "add", "file.dat");
+      git(worker, "commit", "-qm", "main side");
+      git(worker, "checkout", "feature");
+    });
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+  });
+
+  test("verdict merge-tree does not honor merge-base * merge=union on add/add", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      git(worker, "checkout", "main");
+      writeFileSync(join(worker, ".gitattributes"), "* merge=union\n");
+      git(worker, "add", ".gitattributes");
+      git(worker, "commit", "-qm", "star union");
+      git(worker, "checkout", "feature");
+      git(worker, "merge", "--no-edit", "-q", "main");
+      writeFileSync(join(worker, "added.txt"), "FEATURE\n");
+      git(worker, "add", "added.txt");
+      git(worker, "commit", "-qm", "feature add");
+      git(worker, "checkout", "main");
+      writeFileSync(join(worker, "added.txt"), "MAIN\n");
+      git(worker, "add", "added.txt");
+      git(worker, "commit", "-qm", "main add");
+      git(worker, "checkout", "feature");
+    });
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+  });
+
+  test("verdict merge-tree does not run a merge-base worker merge driver", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      commitOnMergeBaseThenDiverge(
+        worker,
+        {
+          ".gitattributes": "file.dat merge=lie\n",
+          "file.dat": "base\n",
+        },
+        { "file.dat": "feature\n" },
+        { "file.dat": "main\n" },
+      );
+    });
+    const marker = join(f.privateDir, "merge-base-driver.marker");
+    const script = join(f.privateDir, "merge-base-driver.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(marker)}\nexit 0\n`);
+    chmodSync(script, 0o700);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "merge.lie.driver", `${script} %O %A %B`]).exitCode).toBe(0);
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("merge-tree reports a conflict");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test.skipIf(!SHA256_SUPPORTED)("verdict merge-tree honors a sha256 worker object format", () => {
+    const worker = mkdtempSync(join(scratchRoot, "ak-sha256-feature-"));
+    writeFileSync(join(worker, ".gitignore"), ".runner-requests/\n");
+    writeFileSync(join(worker, "README.md"), "toy worktree\n");
+    expect(Bun.spawnSync(["git", "init", "-q", "--object-format=sha256", worker]).exitCode).toBe(0);
+    git(worker, "add", ".");
+    git(worker, "commit", "-qm", "Create toy charter worktree");
+    git(worker, "branch", "-M", "main");
+    git(worker, "checkout", "-qb", "feature");
+    writeFileSync(join(worker, "feature.txt"), "feature\n");
+    git(worker, "add", "feature.txt");
+    git(worker, "commit", "-qm", "add feature");
+    mkdirSync(join(worker, ".runner-requests"));
+    const revision = Bun.spawnSync(["git", "-C", worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+    const f = fixture(3, { worker, revision });
+    f.runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f));
+    const receipt = join(f.privateDir, "source.txt");
+    writeFileSync(receipt, "source evidence");
+    f.runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    reachShipReady(f);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "rev-parse", "--show-object-format"]).stdout.toString().trim()).toBe(
+      "sha256",
+    );
+    expect(f.runner.bindVerdict("toy-run").head_revision).toBe(f.revision);
+  });
+
+  test("verdict ls-files diff-index hash-object and rev-parse do not run worker programs", () => {
+    const f = patchVerdictFixture();
+    const marker = join(f.privateDir, "other-git.marker");
+    const script = join(f.privateDir, "other-git.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf ran\\n > ${JSON.stringify(marker)}\ncat\n`);
+    chmodSync(script, 0o700);
+    writeFileSync(join(f.worker, ".git", "info", "exclude"), ".gitattributes\n");
+    writeFileSync(join(f.worker, ".gitattributes"), "feature.txt filter=lie merge=lie diff=lie\n");
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "filter.lie.clean", script]).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "filter.lie.smudge", script]).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "merge.lie.driver", `${script} %O %A %B`]).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "-C", f.worker, "config", "diff.lie.textconv", script]).exitCode).toBe(0);
+    let failed = false;
+    try {
+      f.runner.bindVerdict("toy-run");
+    } catch {
+      failed = true;
+    }
+    expect(existsSync(marker)).toBe(false);
+    expect(failed).toBe(false);
+  });
+
+  test("verdict cleanliness treats a group-exec worktree bit as executable", () => {
+    const f = patchVerdictFixture();
+    chmodSync(join(f.worker, "feature.txt"), 0o650);
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("verdict needs a clean committed worktree");
+  });
+
+  test("verdict cleanliness allows a tracked ..foo path", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      writeFileSync(join(worker, "..foo"), "inside\n");
+      git(worker, "add", "--", "..foo");
+      git(worker, "commit", "-qm", "dotdotfoo");
+    });
+    expect(f.runner.bindVerdict("toy-run").head_revision).toBe(f.revision);
+  });
+
+  test("verdict cleanliness treats eol=crlf checkout bytes that differ from the blob as dirty", () => {
+    const f = patchVerdictFixture(false, true, (worker) => {
+      writeFileSync(join(worker, ".gitattributes"), "feature.txt text eol=crlf\n");
+      git(worker, "add", ".gitattributes");
+      git(worker, "commit", "-qm", "crlf attr");
+      unlinkSync(join(worker, "feature.txt"));
+      git(worker, "checkout", "--", "feature.txt");
+    });
+    expect(Bun.spawnSync(["git", "-C", f.worker, "status", "--porcelain"]).stdout.toString().trim()).toBe("");
+    expect(readFileSync(join(f.worker, "feature.txt")).includes(0x0d)).toBe(true);
+    expect(() => f.runner.bindVerdict("toy-run")).toThrow("verdict needs a clean committed worktree");
+  });
+
   test(
     "charter-bound live smoke wakes through an event and reaches a local ready branch",
     async () => {
@@ -1284,7 +5994,7 @@ describe("runner guards", () => {
       writeFileSync(join(f.worker, "feature.txt"), "ready branch\n");
       git(f.worker, "add", "feature.txt");
       git(f.worker, "commit", "-qm", "prepare feature");
-      const head = Bun.spawnSync(["git", "-C", f.worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+      const head = workerHead(f.worker);
       const socket = join(f.privateDir, "runner.sock");
       const tokenFile = join(f.privateDir, "admin.token");
       const eventConfig = join(f.privateDir, "event.json");
@@ -1305,22 +6015,25 @@ describe("runner guards", () => {
             actor: `supervisor-${seat}`,
             lineage: [`supervisor-${seat}`],
             command: [
-              "bun",
+              process.execPath,
               "-e",
               "const p=JSON.parse(await Bun.stdin.text());console.log(JSON.stringify({choice:p.card.approve,rationale:'charter and evidence agree'}));",
             ],
           })),
         }),
       );
-      writeFileSync(verifyConfig, JSON.stringify({ command: ["bun", "-e", "console.log('scratch behavior passed')"] }));
+      writeFileSync(
+        verifyConfig,
+        JSON.stringify({ command: [process.execPath, "-e", "console.log('scratch behavior passed')"] }),
+      );
       writeFileSync(
         eventConfig,
         JSON.stringify({
           timeout_ms: LIVE_SMOKE_WAIT_MS,
           command: [
-            "bun",
+            process.execPath,
             "-e",
-            "const e=JSON.parse(await Bun.stdin.text());await Bun.write(process.argv[1],JSON.stringify({run:e.run,card_id:'align'}));const p=Bun.spawnSync(['bun',process.argv[2],'runner','call','decide','--json',process.argv[1],'--socket',process.env.AK_RUNNER_SOCKET],{env:process.env,stdout:'pipe',stderr:'pipe'});if(p.exitCode!==0)throw new Error(p.stderr.toString());console.log(JSON.stringify({run:e.run,key:e.key}));",
+            "const e=JSON.parse(await Bun.stdin.text());await Bun.write(process.argv[1],JSON.stringify({run:e.run,card_id:'align'}));const p=Bun.spawnSync([process.execPath,process.argv[2],'runner','call','decide','--json',process.argv[1],'--socket',process.env.AK_RUNNER_SOCKET],{env:process.env,stdout:'pipe',stderr:'pipe'});if(p.exitCode!==0)throw new Error(p.stderr.toString());console.log(JSON.stringify({run:e.run,key:e.key}));",
             consumerRequest,
             cliEntry,
           ],
@@ -1331,7 +6044,7 @@ describe("runner guards", () => {
         JSON.stringify({
           timeout_ms: LIVE_SMOKE_WAIT_MS,
           command: [
-            "bun",
+            process.execPath,
             "-e",
             "const x=JSON.parse(await Bun.stdin.text());if(x.action!=='probe')process.exit(2);await Bun.write(process.argv[1],JSON.stringify(x));console.log(JSON.stringify({probed:x.delegates,progress:[]}));",
             loopLog,
@@ -1340,7 +6053,7 @@ describe("runner guards", () => {
       );
       const service = spawnLive(
         [
-          "bun",
+          process.execPath,
           cliEntry,
           "runner",
           "serve",
@@ -1488,18 +6201,21 @@ describe("runner guards", () => {
             seat: "seat-a",
             actor: "supervisor-1",
             lineage: ["supervisor-1"],
-            command: ["bun", "-e", judgeScript, launches],
+            command: [process.execPath, "-e", judgeScript, launches],
           },
           {
             seat: "seat-b",
             actor: "supervisor-2",
             lineage: ["supervisor-2"],
-            command: ["bun", "-e", judgeScript, launches],
+            command: [process.execPath, "-e", judgeScript, launches],
           },
         ],
       }),
     );
-    writeFileSync(verifyConfig, JSON.stringify({ command: ["bun", "-e", "console.log('verification passed')"] }));
+    writeFileSync(
+      verifyConfig,
+      JSON.stringify({ command: [process.execPath, "-e", "console.log('verification passed')"] }),
+    );
     writeFileSync(
       effectConfig,
       JSON.stringify({
@@ -1507,12 +6223,18 @@ describe("runner guards", () => {
           {
             effect: "pr-open",
             read_back: [
-              "bun",
+              process.execPath,
               "-e",
               "const f=process.argv[1]; if (await Bun.file(f).exists()) process.stdout.write(await Bun.file(f).text());",
               remote,
             ],
-            perform: ["bun", "-e", "await Bun.write(process.argv[1], process.argv[2]);", remote, "{input_hash}"],
+            perform: [
+              process.execPath,
+              "-e",
+              "await Bun.write(process.argv[1], process.argv[2]);",
+              remote,
+              "{input_hash}",
+            ],
           },
         ],
       }),
@@ -1522,7 +6244,7 @@ describe("runner guards", () => {
     const adminTokenFile = join(f.privateDir, "admin.token");
     writeFileSync(adminTokenFile, adminToken, { mode: 0o600 });
     const launch = [
-      "bun",
+      process.execPath,
       "src/cli.ts",
       "runner",
       "serve",
@@ -1703,7 +6425,7 @@ describe("runner guards", () => {
           effect: "pr-open",
           target: "toy/pr",
           input_hash: inputHash,
-          perform: ["bun", "-e", "process.exit(1)"],
+          perform: [process.execPath, "-e", "process.exit(1)"],
         }),
       );
       expect(call("effect", adminToken).exitCode).toBe(1);
@@ -2201,7 +6923,7 @@ describe("runner guards", () => {
     writeFileSync(adminTokenFile, adminToken, { mode: 0o600 });
     const server = spawnLive(
       [
-        "bun",
+        process.execPath,
         join(root, "src", "cli.ts"),
         "runner",
         "serve",
@@ -2317,7 +7039,7 @@ describe("runner guards", () => {
     git(f.worker, "add", "sub");
     git(f.worker, "commit", "-qm", "Add gitlink");
     const other = nested("other");
-    const revision = Bun.spawnSync(["git", "-C", f.worker, "rev-parse", "HEAD"]).stdout.toString().trim();
+    const revision = workerHead(f.worker);
     const runner = new Runner(f.privateDir, f.worker, root, true);
     const before = runner.start("toy-run", f.path, "implementer-1", revision, standing(f)).diff_hash;
     writeFileSync(join(sub, "lib.ts"), "export const v = 2;\n");
@@ -3162,7 +7884,7 @@ describe("runner guards", () => {
           seat,
           actor: `supervisor-${seat}`,
           lineage: [`supervisor-${seat}`],
-          command: ["bun", seatScript, seat],
+          command: [process.execPath, seatScript, seat],
         })),
       }),
     );
@@ -3172,7 +7894,7 @@ describe("runner guards", () => {
     writeFileSync(adminTokenFile, adminToken, { mode: 0o600 });
     const server = spawnLive(
       [
-        "bun",
+        process.execPath,
         join(root, "src", "cli.ts"),
         "runner",
         "serve",
@@ -3248,7 +7970,9 @@ describe("runner guards", () => {
       const fakeBun = join(workerBin, "bun");
       writeFileSync(fakeBun, '#!/bin/sh\nprintf \'%s\\n\' \'{"choice":"yes","rationale":"worker path"}\'\n');
       chmodSync(fakeBun, 0o755);
-      expect(Bun.spawnSync(["git", "-C", f.worker, "status", "--porcelain"]).stdout.toString()).toBe("");
+      const status = Bun.spawnSync(["git", "-C", f.worker, "status", "--porcelain"]);
+      expect(status.exitCode).toBe(0);
+      expect(status.stdout.toString()).toBe("");
       expect(prepare("after-attack", "c").exitCode).toBe(0);
       const second = call("decide", workerToken, { ...run, card_id: "after-attack" });
       expect(JSON.parse(second.stdout.toString())).toMatchObject({
@@ -3285,7 +8009,7 @@ describe("runner guards", () => {
             actor: "supervisor-1",
             lineage: ["supervisor-1"],
             command: [
-              "bun",
+              process.execPath,
               "-e",
               "await Bun.stdin.text(); console.log(JSON.stringify({choice:'yes',rationale:'ok'}));",
             ],
@@ -3295,7 +8019,7 @@ describe("runner guards", () => {
             actor: "supervisor-2",
             lineage: ["supervisor-2"],
             command: [
-              "bun",
+              process.execPath,
               "-e",
               "require('node:fs').appendFileSync(process.argv[1], 'crash\\n'); console.error('seat crashed'); process.exit(7);",
               crashes,
@@ -3306,7 +8030,7 @@ describe("runner guards", () => {
     );
     const server = spawnLive(
       [
-        "bun",
+        process.execPath,
         "src/cli.ts",
         "runner",
         "serve",
@@ -3423,6 +8147,61 @@ describe("runner guards", () => {
     );
   });
 
+  test("a state dir named ..foo under the worker is rejected", () => {
+    const f = fixture();
+    expect(() => new Runner(join(f.worker, "..foo"), f.worker, root)).toThrow("runner state is worker-writable");
+  });
+
+  test("readAdminToken refuses a ..foo path under the worker root", () => {
+    const f = fixture();
+    const sneak = join(f.worker, "..foo");
+    mkdirSync(sneak);
+    const tokenFile = join(sneak, "admin.token");
+    writeFileSync(tokenFile, "a".repeat(48), { mode: 0o600 });
+    chmodSync(tokenFile, 0o600);
+    expect(() => readAdminToken(tokenFile, f.worker)).toThrow(
+      "runner admin token file must live outside the Firstmate home, the worker root and any git checkout",
+    );
+  });
+
+  test("PATH with a worker dir named ..foo still selects git outside the worker", () => {
+    const f = fixture();
+    const workerGitDir = join(f.worker, "..foo");
+    mkdirSync(workerGitDir);
+    const fake = join(workerGitDir, "git");
+    writeFileSync(fake, "#!/bin/sh\nexit 1\n");
+    chmodSync(fake, 0o700);
+    const previous = process.env["PATH"];
+    process.env["PATH"] = `${workerGitDir}:${previous ?? ""}`;
+    try {
+      const resolved = resolveRunnerGit(f.worker);
+      expect(resolved.binary).not.toBe(realpathSync(fake));
+      expect(workerControlledPath(resolved.binary, f.worker)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env["PATH"];
+      else process.env["PATH"] = previous;
+    }
+  });
+
+  test("PATH with an outside dir holding git still selects /usr/bin or /bin", () => {
+    const f = fixture();
+    const outside = mkdtempSync(join(scratchRoot, "ak-outside-git-"));
+    const fake = join(outside, "git");
+    writeFileSync(fake, "#!/bin/sh\nexit 1\n");
+    chmodSync(fake, 0o700);
+    const previous = process.env["PATH"];
+    process.env["PATH"] = `${outside}:${previous ?? ""}`;
+    try {
+      const resolved = resolveRunnerGit(f.worker);
+      expect(resolved.binary).not.toBe(realpathSync(fake));
+      expect(resolved.path).toBe("/usr/bin:/bin");
+      expect(workerControlledPath(resolved.binary, f.worker)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env["PATH"];
+      else process.env["PATH"] = previous;
+    }
+  });
+
   test("a symlink cannot redirect the runner evidence backend into worker scope", () => {
     const dir = mkdtempSync(join(scratchRoot, "ak-runner-link-"));
     const worker = join(dir, "worker");
@@ -3436,7 +8215,7 @@ describe("runner guards", () => {
 
 describe("unknown runner selectors", () => {
   test("the installed command exposes the runner service entrypoint", () => {
-    const command = Bun.spawnSync(["bun", "src/maintenance/cli.ts", "runner"], { cwd: root });
+    const command = Bun.spawnSync([process.execPath, "src/maintenance/cli.ts", "runner"], { cwd: root });
     expect(command.exitCode).toBe(2);
     expect(command.stderr.toString()).toContain("ak runner serve");
   });
@@ -3659,7 +8438,7 @@ describe("council blind veto", () => {
           actor: `supervisor-${seat}`,
           lineage: [`supervisor-${seat}`],
           command: [
-            "bun",
+            process.execPath,
             "-e",
             "const p=JSON.parse(await Bun.stdin.text());console.log(JSON.stringify({choice:p.card.approve,rationale:'agree'}));",
           ],
@@ -3675,11 +8454,16 @@ describe("council blind veto", () => {
             {
               actor: "veto-1",
               lineage: ["veto-1"],
-              command: ["bun", "-e", "process.exit(3)"],
+              command: [process.execPath, "-e", "process.exit(3)"],
               requested: "first-label",
             },
-            { actor: "veto-2", lineage: ["veto-2"], command: ["bun", "-e", answer("yes")], requested: "second-label" },
-            { actor: "veto-3", lineage: ["veto-3"], command: ["bun", "-e", answer("no")] },
+            {
+              actor: "veto-2",
+              lineage: ["veto-2"],
+              command: [process.execPath, "-e", answer("yes")],
+              requested: "second-label",
+            },
+            { actor: "veto-3", lineage: ["veto-3"], command: [process.execPath, "-e", answer("no")] },
           ],
         },
       }),
@@ -3691,7 +8475,7 @@ describe("council blind veto", () => {
     writeFileSync(adminTokenFile, adminToken, { mode: 0o600 });
     const server = spawnLive(
       [
-        "bun",
+        process.execPath,
         join(root, "src", "cli.ts"),
         "runner",
         "serve",
@@ -3824,7 +8608,7 @@ describe("council blind veto", () => {
     writeFileSync(adminTokenFile, adminToken, { mode: 0o600 });
     const server = spawnLive(
       [
-        "bun",
+        process.execPath,
         join(root, "src", "cli.ts"),
         "runner",
         "serve",
@@ -3910,7 +8694,7 @@ describe("council blind veto", () => {
     writeFileSync(adminTokenFile, "a".repeat(48), { mode: 0o600 });
     const server = Bun.spawnSync(
       [
-        "bun",
+        process.execPath,
         join(root, "src", "cli.ts"),
         "runner",
         "serve",

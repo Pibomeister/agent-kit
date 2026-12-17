@@ -1,4 +1,6 @@
 import type { VetoRecord } from "../council/rule.ts";
+import type { BehaviorBinding } from "../lifecycle/behavior-policy.ts";
+import type { IsolationObservation } from "../lifecycle/protected-command.ts";
 
 export interface Grant {
   charter_hash: string;
@@ -77,6 +79,10 @@ export interface Charter {
     fix_cycles: number;
     ci_repair_attempts: number;
     resource_units?: number;
+    /** Failed loop-probe or stand-down-replace attempts this run may spend before status goes guided. */
+    delegate_replacements?: number;
+    /** Seconds a transient loop-probe or event-delivery failure may last before status goes guided. Naming uses a high-water elapsed mark. A restart starts a new naming window; an open audit-adapter failure is restored so decide stays refused. */
+    outage_backoff_seconds?: number;
   };
 }
 
@@ -169,9 +175,23 @@ export interface Run {
   procedure?: ProcedureIdentity;
   verified_base_revision?: string;
   verdict?: PatchVerdict;
+  priority_question?: {
+    id: string;
+    need: string;
+    started_at: string;
+    answer?: { text: string; source: string; ref: string };
+  };
   open_escalation: Escalation | null;
   cancellation?: { by: string; rationale: string; at: string };
   resume?: { run_state: string; next_permitted_action: string | null };
+  /** Frozen behavior policy; written at start from the KB/runner project binding. */
+  behavior?: BehaviorBinding;
+  /** Present when the run started without protected isolation (shadow mode on macOS). */
+  isolation_observation?: IsolationObservation;
+  /** Last loop-adapter failure while outage backoff is configured; cleared after a successful tick. */
+  audit_adapter_failure?: { started_at: number; real_started_at: number };
+  /** Halted refused auditTick while outage backoff is configured; restored before listen. Absent otherwise. */
+  audit_tick_halted?: true;
 }
 
 export interface RunLedger {

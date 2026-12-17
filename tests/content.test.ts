@@ -140,13 +140,14 @@ describe("model and pricing denylist", () => {
 
   test("the review persona tiers this repo declares are not routing tiers", () => {
     // policies/review.yaml carries twenty-odd `tier:` keys whose values are
-    // always-on, conditional, stack-conditional, standards-gate. The rule
+    // always-on, standards-gate, generic-conditional, conditional,
+    // stack-conditional and single-reviewer. The rule
     // enumerates ladder values on purpose so those stay legal: measured across
     // the whole repository, the assignment form matches zero existing lines.
     const ctx = ctxFor({
       "skills/alpha/SKILL.md": HEAD,
       "policies/review.yaml":
-        "personas:\n  - id: a\n    tier: always-on\n  - id: b\n    tier: conditional\n  - id: c\n    tier: stack-conditional\n",
+        "personas:\n  - id: a\n    tier: always-on\n  - id: b\n    tier: conditional\n  - id: c\n    tier: stack-conditional\n  - id: d\n    tier: single-reviewer\n",
     });
     expect(checkContent(ctx).filter((i) => i.rule === "content.denylist")).toEqual([]);
   });

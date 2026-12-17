@@ -144,8 +144,7 @@ donors:
     license: MIT
     copyright: "Copyright (c) 2026 Denver Technologies, Inc."
     license_file: provenance/licenses/warpdotdev_common-skills.LICENSE
-  # Research pin. The review-isolation probe adapts child-session joining from
-  # tests/integration/test_claude.py and test_codex.py; no EGM plugin ships.
+  # Catalog donor, no EGM plugin, probe plus comprehension and cold read.
   - id: egm
     repo: google/elephant-goldfish-model
     url: https://github.com/google/elephant-goldfish-model
@@ -422,6 +421,16 @@ local_sources:
     lines: 22
     license: MIT
     copyright: "Copyright (c) 2026 Eduardo Picazo"
-    # policies/review.yaml cites the three semaphore bullets (lines 19-22) through an anchored
-    # `local:` row.
+    # policies/review.yaml cites the three semaphore bullets (lines 19-22), and
+    # roles/code-review/generalist/ROLE.md cites the five review bullets (lines 7-11) and the
+    # green bullet (line 19), each through an anchored `local:` row.
+    cited_in_adaptations: true
+  - id: gs017-behavior-verification-prd
+    description: GS-017 behavior-verification PRD. The T01 contract, intent, and policy-binding requirements.
+    original_path: agent-kit-behavior-verification-prd.md
+    working_copy: research/sources/gs017-behavior-verification-prd.md
+    sha256: 9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3
+    lines: 550
+    license: MIT
+    copyright: "Copyright (c) 2026 Eduardo Picazo"
     cited_in_adaptations: true

@@ -2,7 +2,7 @@
 # Prose mirror: skills/super-review/SKILL.md (AUTHORING.md §4.1).
 
 id: super-review
-version: 0.3.0
+version: 0.3.1
 kind: lifecycle
 invocation: M
 summary: >-
@@ -113,7 +113,7 @@ inputs:
       missing required kind, or a missing runner attestation where the build gate records an
       implementer seat or the run ever held a grant, makes the verification lane unavailable. Under
       the unattended policy (ADR-0014) a host-unattested verifier distinct from the implementer counts
-      with its recorded note; a self-verification is still refused.
+      with its recorded note, whose boundary is the declared run supervisor; a self-verification is still refused.
 
 outputs:
   - id: review-record
@@ -211,9 +211,12 @@ hard_gates:
     evidence plus a policy rule saying that evidence suffices for it; confidence stays advisory.
   - At most two fix-and-verify cycles follow the first pass; the third stops with an explicit
     blocked-or-replan decision carrying the open findings (ruling `two-fix-cycles-then-stop`). With
-    only P3 findings open it recommends merge with them as follow-ups and may approve; when two consecutive cycles
-    reopened the same theme it is a design decision. A cycle a human authorizes after it is recorded
-    in fix_cycles.extensions as authorized by human (operator-attested) and reviewed as a delta that may approve, never a new full; an unrecorded one is refused.
+    only P3 findings open it recommends merge with them as follow-ups and approves once each is
+    filed; when two consecutive cycles reopened the same theme it is a design decision. A
+    cycle a human authorizes after it is recorded in fix_cycles.extensions as authorized by human
+    (operator-attested) and reviewed as a delta, never a new full; an unrecorded one is refused.
+    At the cap, including after that extension round, it approves only with no blocking row and
+    every deferred row filed as a follow-up.
   - A material change to architecture, requirements, the comparison base or the affected surface
     invalidates the affected approvals (ruling `delta-baseline-reset-not-third-loop`) and
     establishes a new baseline with its own pass 1, never an unbounded third delta loop.
@@ -235,8 +238,8 @@ hard_gates:
   - Readiness never substitutes review judgment for a verifier-seat attestation the recorded build
     seat or a run that ever held a grant requires, or a project-declared surface evidence kind; it names the
     criterion and gap as unavailable. Under the unattended policy (ADR-0014) the attestation it
-    requires is met by a distinct host-unattested verifier with its recorded note, never by
-    self-verification.
+    requires is met by a distinct host-unattested verifier with its recorded note, whose boundary is
+    the declared run supervisor, never by self-verification.
 
 stop_conditions:
   - complete when every selected lane has a state, every required lane is covered, the

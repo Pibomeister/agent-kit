@@ -3,18 +3,45 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runCouncil } from "../../src/council/cli.ts";
+import type { QuotaReport } from "../../src/council/quota.ts";
 import { parseJson, updated, type JsonValue } from "../helpers/json.ts";
+import { MIXED_ENDING_REJECT, MIXED_JSON_PLUS_VERDICT } from "../helpers/mixed-stdout.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
 
-const transcriptLauncher = (actor: string) => ({
+const transcriptLauncher = (actor: string, body: string) => ({
   actor,
   lineage: [actor],
-  command: [
-    "bun",
-    "-e",
-    "console.log('This looks WORTHY at first glance.\\nThe constructed failure still stands.\\nVERDICT: REJECT')",
-  ],
+  command: ["bun", "-e", `console.log(${JSON.stringify(body)})`],
+  family: `family-${actor}`,
+  runner: `runner-${actor}`,
 });
+
+const rejectTranscript = "This looks WORTHY at first glance.\nThe constructed failure still stands.\nVERDICT: REJECT";
+const worthyTranscript = "Careful review, no blocking findings.\nVERDICT: WORTHY";
+
+async function runTranscriptCouncil(
+  body: string,
+  cardBody = { id: "q2", question: "Merge it?", options: ["WORTHY", "REJECT"], approve: "WORTHY" },
+) {
+  const dir = processScratch("ak-council-verdict-");
+  const config = join(dir, "council.json");
+  writeFileSync(
+    config,
+    JSON.stringify({
+      pair: [
+        { seat: "primary-a", chain: [transcriptLauncher("a", body)] },
+        { seat: "primary-b", chain: [transcriptLauncher("b", body)] },
+      ],
+      veto: { seat: "veto", chain: [transcriptLauncher("v", body)] },
+    }),
+    { mode: 0o600 },
+  );
+  const card = join(dir, "card.json");
+  writeFileSync(card, JSON.stringify(cardBody));
+  const out = join(dir, "record.json");
+  const result = await run(["run", "--card", card, "--council-config", config, "--out", out]);
+  return { result, out };
+}
 
 const answer = (choice: string, log: string) =>
   `const p=JSON.parse(await Bun.stdin.text());require('node:fs').appendFileSync(${JSON.stringify(log)},process.argv[1]+' '+Object.keys(p).sort().join(',')+'\\n');console.log(JSON.stringify({choice:${JSON.stringify(choice)},rationale:'blind',model_served:'served-'+process.argv[1]}));`;
@@ -26,6 +53,8 @@ function setup(vetoChoice = "yes", pairChoice = "yes") {
     actor,
     lineage: [actor],
     command: ["bun", "-e", answer(choice, log), actor],
+    family: `family-${actor}`,
+    runner: `runner-${actor}`,
   });
   const config = join(dir, "council.json");
   writeFileSync(
@@ -38,8 +67,14 @@ function setup(vetoChoice = "yes", pairChoice = "yes") {
       veto: {
         seat: "veto",
         chain: [
-          { actor: "v0", lineage: ["v0"], command: ["bun", "-e", "process.exit(4)"] },
-          launcher("v1", vetoChoice),
+          {
+            actor: "v0",
+            lineage: ["v0"],
+            command: ["bun", "-e", "process.exit(4)"],
+            family: "family-v0",
+            runner: "runner-v",
+          },
+          { ...launcher("v1", vetoChoice), family: "family-v", runner: "runner-v" },
         ],
       },
     }),
@@ -52,10 +87,32 @@ function setup(vetoChoice = "yes", pairChoice = "yes") {
   return { dir, log, config, card, context, out: join(dir, "record.json") };
 }
 
-async function run(argv: string[]) {
+function spareReport(runners = ["runner-a", "runner-b", "runner-v"]): QuotaReport {
+  return {
+    providers: runners.map((provider) => ({
+      provider,
+      state: { status: "fresh" },
+      windows: [{ percentRemaining: 40 }],
+    })),
+  };
+}
+
+function quotaPath(quota: QuotaReport | Error): string {
+  const dir = processScratch("ak-council-quota-");
+  const body =
+    quota instanceof Error ? `echo ${shQuote(quota.message)} >&2\nexit 1` : `echo ${shQuote(JSON.stringify(quota))}`;
+  writeFileSync(join(dir, "quota-axi"), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  return dir;
+}
+
+async function run(argv: string[], quota: QuotaReport | Error = spareReport()) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await runCouncil(argv, { out: (line) => out.push(line), err: (line) => err.push(line) });
+  const code = await runCouncil(
+    argv,
+    { out: (line) => out.push(line), err: (line) => err.push(line) },
+    { PATH: quotaPath(quota) },
+  );
   return { code, out, err };
 }
 
@@ -159,30 +216,146 @@ describe("ak council run", () => {
     ]);
   });
 
-  test("a non-JSON transcript ending VERDICT: <option> is not a council answer, so the seats escalate", async () => {
-    const dir = processScratch("ak-council-verdict-");
-    const config = join(dir, "council.json");
-    writeFileSync(
-      config,
-      JSON.stringify({
-        pair: [
-          { seat: "primary-a", chain: [transcriptLauncher("a")] },
-          { seat: "primary-b", chain: [transcriptLauncher("b")] },
+  for (const body of ["{{{ not json and not a verdict", "", "Looks fine. Ship it."]) {
+    test(`seats escalate for a transcript without a verdict: ${JSON.stringify(body)}`, async () => {
+      const { result, out } = await runTranscriptCouncil(body);
+      expect(result.code).toBe(1);
+      expect(record(out)).toMatchObject({
+        outcome: "escalate",
+        choice: null,
+        causes: ["a primary seat was unavailable"],
+        seats: [
+          { seat: "primary-a", choice: null },
+          { seat: "primary-b", choice: null },
         ],
-        veto: { seat: "veto", chain: [transcriptLauncher("v")] },
-      }),
-      { mode: 0o600 },
-    );
-    const card = join(dir, "card.json");
-    writeFileSync(
-      card,
-      JSON.stringify({ id: "q2", question: "Merge it?", options: ["WORTHY", "REJECT"], approve: "WORTHY" }),
-    );
-    const out = join(dir, "record.json");
-    const result = await run(["run", "--card", card, "--council-config", config, "--out", out]);
+      });
+    });
+  }
+
+  test("a valid final VERDICT: WORTHY from every seat escalates rather than approving", async () => {
+    const { result, out } = await runTranscriptCouncil(worthyTranscript);
     expect(result.code).toBe(1);
-    expect(record(out)).toMatchObject({ outcome: "escalate", choice: null });
     expect(record(out)).toMatchObject({
+      outcome: "escalate",
+      choice: null,
+      causes: ["a primary seat was unavailable"],
+    });
+  });
+
+  test("a pure JSON WORTHY from every seat approves", async () => {
+    const body = JSON.stringify({ choice: "WORTHY", rationale: "evidence holds" });
+    const { result, out } = await runTranscriptCouncil(body);
+    expect(result.code).toBe(0);
+    expect(record(out)).toMatchObject({ outcome: "approve", choice: "WORTHY" });
+  });
+
+  test("a pure JSON REJECT from every seat declines", async () => {
+    const body = JSON.stringify({ choice: "REJECT", rationale: "the constructed failure stands" });
+    const { result, out } = await runTranscriptCouncil(body);
+    expect(result.code).toBe(0);
+    expect(record(out)).toMatchObject({ outcome: "decline", choice: "REJECT" });
+  });
+
+  for (const [name, body] of MIXED_JSON_PLUS_VERDICT) {
+    test(`mixed JSON-plus-VERDICT stdout from every seat escalates: ${name}`, async () => {
+      const { result, out } = await runTranscriptCouncil(body);
+      expect(result.code, name).toBe(1);
+      expect(record(out), name).toMatchObject({
+        outcome: "escalate",
+        choice: null,
+        causes: ["a primary seat was unavailable"],
+        seats: [
+          { seat: "primary-a", choice: null },
+          { seat: "primary-b", choice: null },
+        ],
+      });
+    });
+  }
+
+  test("a 3-seat council with a prefixed JSON REJECT then VERDICT: WORTHY escalates", async () => {
+    const body = 'INFO: {"choice":"REJECT","rationale":"x"}\nVERDICT: WORTHY\n';
+    const { result, out } = await runTranscriptCouncil(body);
+    expect(result.code).toBe(1);
+    expect(record(out)).toMatchObject({
+      outcome: "escalate",
+      choice: null,
+      causes: ["a primary seat was unavailable"],
+      seats: [
+        { seat: "primary-a", choice: null },
+        { seat: "primary-b", choice: null },
+      ],
+    });
+  });
+
+  test("a yes/no card with a well-formed VERDICT: WORTHY escalates rather than recording WORTHY", async () => {
+    const { result, out } = await runTranscriptCouncil(worthyTranscript, {
+      id: "q2",
+      question: "Adopt it?",
+      options: ["yes", "no"],
+      approve: "yes",
+    });
+    expect(result.code).toBe(1);
+    expect(record(out)).toMatchObject({
+      outcome: "escalate",
+      choice: null,
+      causes: ["a primary seat was unavailable"],
+    });
+  });
+
+  test("early WORTHY prose with a final VERDICT: REJECT declines as REJECT", async () => {
+    const { result, out } = await runTranscriptCouncil(rejectTranscript);
+    expect(result.code).toBe(0);
+    expect(record(out)).toMatchObject({
+      outcome: "decline",
+      choice: "REJECT",
+      seats: [
+        { seat: "primary-a", choice: "REJECT" },
+        { seat: "primary-b", choice: "REJECT" },
+      ],
+    });
+  });
+
+  for (const [name, body] of MIXED_ENDING_REJECT) {
+    test(`mixed stdout ending VERDICT: REJECT declines as REJECT: ${name}`, async () => {
+      const { result, out } = await runTranscriptCouncil(body);
+      expect(result.code, name).toBe(0);
+      expect(record(out), name).toMatchObject({
+        outcome: "decline",
+        choice: "REJECT",
+        seats: [
+          { seat: "primary-a", choice: "REJECT" },
+          { seat: "primary-b", choice: "REJECT" },
+        ],
+      });
+    });
+  }
+
+  test("a transcript WORTHY when REJECT is the card approve option escalates", async () => {
+    const { result, out } = await runTranscriptCouncil(worthyTranscript, {
+      id: "q2",
+      question: "Merge it?",
+      options: ["WORTHY", "REJECT"],
+      approve: "REJECT",
+    });
+    expect(result.code).toBe(1);
+    expect(record(out)).toMatchObject({
+      outcome: "escalate",
+      choice: null,
+      causes: ["a primary seat was unavailable"],
+    });
+  });
+
+  test("a transcript REJECT when REJECT is the card approve option escalates", async () => {
+    const { result, out } = await runTranscriptCouncil(rejectTranscript, {
+      id: "q2",
+      question: "Merge it?",
+      options: ["WORTHY", "REJECT"],
+      approve: "REJECT",
+    });
+    expect(result.code).toBe(1);
+    expect(record(out)).toMatchObject({
+      outcome: "escalate",
+      choice: null,
       causes: ["a primary seat was unavailable"],
       seats: [
         { seat: "primary-a", choice: null },
@@ -314,12 +487,15 @@ describe("ak council run", () => {
         {
           actor: "a",
           lineage: ["a"],
+          family: "family-a",
+          runner: "runner-a",
           command: ["sh", "-c", `node ${shQuote(hang)} ${shQuote(pidFile)} ${process.pid} & wait`],
         },
       ]);
       writeFileSync(s.config, JSON.stringify(hung), { mode: 0o600 });
       const child = Bun.spawn(["bun", "src/cli.ts", "council", "run", "--card", s.card, "--council-config", s.config], {
         cwd: join(import.meta.dir, "..", ".."),
+        env: { ...process.env, PATH: `${quotaPath(spareReport())}:${process.env.PATH}` },
         stdout: "ignore",
         stderr: "ignore",
       });
@@ -350,6 +526,175 @@ describe("ak council run", () => {
     const result = await run(["run", "--card", s.card, "--council-config", s.config]);
     expect(result.code).toBe(2);
     expect(result.err.join("\n")).toContain("owner only");
+  });
+
+  for (const [path, problem] of [
+    [["pair", 0, "chain", 0, "family"], "primary-a launcher a missing family"],
+    [["pair", 1, "chain", 0, "runner"], "primary-b launcher b missing runner"],
+    [["veto", "chain", 0, "runner"], "veto launcher v0 missing runner"],
+    [["veto", "chain", 1, "family"], "veto launcher v1 missing family"],
+  ] as const) {
+    test(`rejects an incomplete roster before reading quota when ${problem}`, async () => {
+      const s = setup();
+      const incomplete = updated(record(s.config), [...path], () => undefined);
+      writeFileSync(s.config, JSON.stringify(incomplete));
+      const result = await run(["run", "--card", s.card, "--council-config", s.config], new Error("quota offline"));
+      expect(result.code).toBe(2);
+      expect(result.err.join("\n")).toContain(`invalid council configuration: seat ${problem}`);
+      expect(existsSync(s.log)).toBe(false);
+    });
+  }
+
+  test("three spare families cannot fill two primaries that both require the same family", async () => {
+    const s = setup();
+    const conflict = updated(record(s.config), ["pair", 1, "chain", 0, "family"], () => "family-a");
+    writeFileSync(s.config, JSON.stringify(conflict));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(2);
+    expect(result.err).toEqual([
+      "ak council: no distinct three-seat assignment with spare quota; missing seats: primary-b (family already seated)",
+    ]);
+    expect(existsSync(s.log)).toBe(false);
+    expect(existsSync(s.out)).toBe(false);
+  });
+
+  test("primaries [A], [B,C] leave B for veto [A,B] and approve in A/C/B order", async () => {
+    const s = setup();
+    const candidate = (actor: string, family: string, runner: string) => ({
+      actor,
+      lineage: [actor],
+      family,
+      runner,
+      command: ["bun", "-e", answer("yes", s.log), actor],
+    });
+    const roster = {
+      pair: [
+        { seat: "primary-a", chain: [candidate("first-a", "A", "runner-a")] },
+        { seat: "primary-b", chain: [candidate("second-b", "B", "runner-b"), candidate("second-c", "C", "runner-v")] },
+      ],
+      veto: { seat: "veto", chain: [candidate("veto-a", "A", "runner-a"), candidate("veto-b", "B", "runner-b")] },
+    };
+    writeFileSync(s.config, JSON.stringify(roster));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(0);
+    expect(record(s.out)).toMatchObject({
+      outcome: "approve",
+      seats: [{ actor: "first-a" }, { actor: "second-c" }, { actor: "veto-b" }],
+    });
+    expect(
+      readFileSync(s.log, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.split(" ")[0]),
+    ).toEqual(["first-a", "second-c", "veto-b"]);
+  });
+
+  test("a shared primary family waits for the first answer and excludes that family from the second", async () => {
+    const s = setup();
+    const requireFirst = `if (!require("node:fs").existsSync(${JSON.stringify(s.log)})) process.exit(1);`;
+    const roster = updated(record(s.config), ["pair", 1, "chain"], () =>
+      ["a", "b"].map((family) => ({
+        actor: `second-${family}`,
+        lineage: [`second-${family}`],
+        family: `family-${family}`,
+        runner: `runner-${family}`,
+        command: ["bun", "-e", requireFirst + answer("yes", s.log), `second-${family}`],
+      })),
+    );
+    writeFileSync(s.config, JSON.stringify(roster));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(0);
+    expect(record(s.out)).toMatchObject({
+      outcome: "approve",
+      seats: [{ actor: "a" }, { actor: "second-b", attempts: [{ actor: "second-b" }] }, { actor: "v1" }],
+    });
+  });
+
+  test("a failed second primary can use the first primary's unused substitute family", async () => {
+    const s = setup();
+    const backup = (actor: string) => ({
+      actor,
+      lineage: [actor],
+      command: ["bun", "-e", answer("yes", s.log), actor],
+      family: "shared",
+      runner: "runner-b",
+    });
+    const append = (actor: string) => (chain: JsonValue | undefined) => {
+      if (!Array.isArray(chain)) throw new Error("expected a primary chain");
+      return [...chain, backup(actor)];
+    };
+    const first = updated(record(s.config), ["pair", 0, "chain"], append("a1"));
+    const second = updated(first, ["pair", 1, "chain"], append("b1"));
+    const roster = updated(second, ["pair", 1, "chain", 0, "command"], () => ["bun", "-e", "process.exit(4)"]);
+    writeFileSync(s.config, JSON.stringify(roster));
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+    expect(result.code).toBe(0);
+    expect(record(s.out)).toMatchObject({
+      outcome: "approve",
+      seats: [{ actor: "a" }, { actor: "b1", attempts: [{ actor: "b" }, { actor: "b1" }] }, { actor: "v1" }],
+    });
+  });
+
+  for (const primary of [0, 1]) {
+    for (const fails of [false, true]) {
+      test(`veto skips only the family that answered primary ${primary} when its holder fails: ${fails}`, async () => {
+        const s = setup();
+        const holder = primary === 0 ? "a" : "b";
+        const candidate = (actor: string, family: string, fail = false) => ({
+          actor,
+          lineage: [actor],
+          family,
+          runner: "runner-v",
+          command: fail ? ["bun", "-e", "process.exit(4)"] : ["bun", "-e", answer("yes", s.log), actor],
+        });
+        const pair = updated(record(s.config), ["pair", primary, "chain"], () => [
+          candidate(holder, "holder", fails),
+          candidate("sub", "shared"),
+        ]);
+        const roster = updated(pair, ["veto", "chain"], () => [
+          candidate("v0", "independent", true),
+          candidate("v1", "shared"),
+          candidate("v2", "holder"),
+        ]);
+        writeFileSync(s.config, JSON.stringify(roster));
+        const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out]);
+        expect(result.code).toBe(0);
+        const veto = fails ? "v2" : "v1";
+        expect(record(s.out)).toMatchObject({
+          outcome: "approve",
+          seats: [
+            { role: "primary" },
+            { role: "primary" },
+            { actor: veto, attempts: [{ actor: "v0" }, { actor: veto }] },
+          ],
+        });
+      });
+    }
+  }
+
+  test("fewer than 3 families with spare quota refuses before any seat starts and names the missing seat", async () => {
+    const s = setup();
+    const dry = spareReport();
+    dry.providers[1] = { provider: "runner-b", state: { status: "fresh" }, windows: [{ percentRemaining: 0 }] };
+    const result = await run(["run", "--card", s.card, "--council-config", s.config, "--out", s.out], dry);
+    expect(result.code).toBe(2);
+    expect(result.err.join("\n")).toContain("missing seats: primary-b (no spare quota)");
+    expect(existsSync(s.log)).toBe(false);
+    expect(existsSync(s.out)).toBe(false);
+  });
+
+  test("a quota read failure refuses before any seat starts and names every seat", async () => {
+    const s = setup();
+    const result = await run(
+      ["run", "--card", s.card, "--council-config", s.config, "--out", s.out],
+      new Error("down"),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err.join("\n")).toContain(
+      "quota preflight failed: quota-axi exited 1: down; missing seats: primary-a, primary-b, veto",
+    );
+    expect(existsSync(s.log)).toBe(false);
+    expect(existsSync(s.out)).toBe(false);
   });
 
   test("a roster whose veto shares a lineage with the pair is refused", async () => {

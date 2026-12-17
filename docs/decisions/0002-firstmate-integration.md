@@ -99,8 +99,8 @@ backing a publish.
 policy, the runner contract's idempotency rule (§5), `compileSchemas`, the packaging and adapter
 machinery, Firstmate's status verbs.
 
-**Changed:** `schemas/common` (`diff_hash`, `$defs.child`, capability `firstmate-supervision`),
-`schemas/review` (`raw_output`), the new binding schema; `super-review`, `super-verify`, `super-ship`
+**Changed:** `schemas/common.schema.json` (`diff_hash`, `$defs.child`, capability `firstmate-supervision`),
+`schemas/review.schema.json` (`raw_output`), the new binding schema; `super-review`, `super-verify`, `super-ship`
 (+ transport reference), `babysit-pr`, `receiving-review`; three rulings; the Claude Code host table;
 `src/firstmate/` and `ak firstmate`.
 
@@ -300,15 +300,51 @@ The first follow-up above is closed this way:
   its branch (no `--run` and no opened run), "in the head's history" stops at the fork point: an
   earlier record counts only if its snapshot is not already on the default branch
   (`origin/HEAD`, else `main`, else `master`; ancestor-only when none resolves). A record at the head's
-  own revision always counts. Such a run shares its name with any earlier task on the branch, so
-  without this a branch reused after a merge would inherit the old run's `build-checks`. Work with
-  the default branch itself checked out has no fork point, and stays ancestor-only. The bound's known
+  own revision always counts once the fork-point probes succeed or return an absent answer.
+  A missing ref, including a dangling `origin/HEAD`, allows the next candidate. A spawn error,
+  a Git fatal, or exit 0 without required output refuses the check rather than removing the bound;
+  the refusal includes the failed call's diagnostic. Such a run shares its name with any earlier
+  task on the branch, so without this a branch reused after a merge would inherit the old run's
+  `build-checks`. Work with the default branch itself checked out has no fork point, and stays
+  ancestor-only. The bound's known
   limit after a squash or rebase merge, and the task-bound run `open` mints to close it, are described
   in the header of `src/lifecycle/gate.ts`. An explicit run id, `--run`
   or the binding's `run_id` in the Firstmate audit, is unique to its run and opts out of the bound:
   ancestry alone, so a run the supervisor has since merged still verifies. The pre-ship default checks
   `build-checks, verify, review-full, review-readiness`, since `ship-preflight` does not exist yet
   when super-ship checks.
+- A `review-full` record with no `verdict` field still counts as approved. `readRecords` treats
+  `verdict === undefined` as well-formed (`src/lifecycle/gate.ts:1351`). The CLI usage text says to
+  leave `--verdict` out for an approved full review (`src/lifecycle/gate.ts:2639`). Existing
+  records stay valid. No migration is needed.
+- Issue #147 reported that a changes-requested full review left no `review-full` record, because
+  super-review recorded the gate only on `approved`. The same claim is in
+  `research/reviews/verification-receipts/01-full-review.md:53`. What was measured at 0.1.37 is
+  separate. The skill at `e2cab1b6` (`skills/super-review/SKILL.md:161-163`) said to record the gate
+  "On `approved`, and only then". The check at `e2cab1b6` (`src/lifecycle/gate.ts:1150-1152`) refuses
+  a gate with no record and does not read `review-delta` for that refusal. A `review-delta` at the
+  head makes an earlier `review-full` record count at `e2cab1b6` (`src/lifecycle/gate.ts:1174-1178`).
+  The current step 12 wording is enforced by `tests/super-review-wording.test.ts`.
+  Super-review workflow step 12: a changes-requested full review is recorded with
+  `--verdict changes-requested`. The 0.1.37 wording recorded the gate only on approved.
+  Everything before Hard gates is frozen to main's bytes. The lock reads SKILL.md
+  after CRLF-to-LF only and compares every byte from the start of the file through
+  the line before the first `## Hard gates` line to a golden copy of origin/main
+  0c91b031. `## Hard gates` is the sentinel. After the prefix, the suffix is
+  parsed with CommonMark (parser only). Raw HTML is refused except a node that
+  is exactly one HTML comment. A heading may contain only text, code, emphasis,
+  strong, softbreak and linebreak. A heading with a link, image or html child
+  is refused. A heading whose text, or any segment separated by a softbreak, a
+  linebreak, or any line terminator, equals `workflow` after NFKC, stripping
+  `\p{Cf}` and `\p{Default_Ignorable_Code_Point}`, trim and lowercase is
+  refused.
+  A heading whose text contains a bidi control (U+200E, U+200F, U+202A-U+202E,
+  U+2066-U+2069) is refused.
+  Homoglyph confusables, U+2800 braille blank, GFM strikethrough, and tables
+  are out of scope. Otherwise Hard gates body prose is not pinned.
+  `- Workflow notes` and prose that mentions workflow stay green. Fenced,
+  indented and inline-code examples stay green. Editing anything above Hard
+  gates needs a golden update in review.
 - `bind` adds `build-checks` to `required_gates`. `ak firstmate status complete` audits before it
   prints `done`: the same core check over the binding's store and gates, against the head the latest
   `ship-preflight` record names, then the grant audit ADR-0004 describes. `status --verify` runs the

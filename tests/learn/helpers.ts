@@ -58,13 +58,15 @@ const projectScratches: string[] = [];
 const projectScratchBase =
   process.platform === "darwin"
     ? run(["getconf", "DARWIN_USER_TEMP_DIR"]).stdout.trim()
-    : join(import.meta.dir, "..", "..", ".work");
+    : process.platform === "linux"
+      ? "/dev/shm"
+      : join(import.meta.dir, "..", "..", ".work");
 
 /**
  * A fixture project that discovery must find. On macOS use the native user
  * temporary directory, outside managed gate paths even when TMPDIR is /tmp.
- * Elsewhere use `.work/`: discovery skips Linux's /tmp. Remove with
- * `removeProjectScratch`.
+ * On Linux use shared-memory scratch: discovery skips /tmp and managed
+ * worktrees. Other platforms use `.work/`. Remove with `removeProjectScratch`.
  */
 export function projectScratch(): string {
   const base = projectScratchBase;
@@ -171,6 +173,13 @@ export function testContext(
     FACTORY_HOME_OVERRIDE: "",
     GROK_HOME: "",
     KIMI_CODE_HOME: "",
+    FM_BOARD_CLI: "",
+    FM_BOARD_URL: "",
+    AK_LEARN_BOARD_CLI: "",
+    AK_LEARN_BOARD_CHANNEL: "",
+    BOARD_URL: "",
+    BOARD_TOKEN: "",
+    BOARD_PROFILE: "",
     CLAUDE_CONFIG_DIR: join(base, "config"),
     AK_LEARN_MEM_DB: join(base, "no-claude-mem.db"),
     AK_LEARN_CODEX_HOMES: join(base, "no-codex"),

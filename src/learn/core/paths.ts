@@ -31,9 +31,10 @@ export function reflectFolderName(path: string): string {
  */
 export function mainRepoRoot(cwd: string): string | null {
   const result = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs: 10_000 });
-  if (result.code !== 0) return null;
-  const common = result.stdout.trim();
-  if (common === "") return null;
+  const common = result.code === 0 ? result.stdout.trim() : "";
+  // A linked worktree made by Windows git names its gitdir `C:/...`, which git under WSL cannot follow;
+  // the pointer read with `hostPath` still finds the main root.
+  if (common === "") return linkedWorktree(cwd)?.root ?? null;
   return common.endsWith("/.git") || common.endsWith("\\.git") ? dirname(common) : common;
 }
 
@@ -115,10 +116,10 @@ export function linkedWorktree(
       if (!canRead(pointer)) return null;
       const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(pointer, "utf8"))?.[1];
       if (gitdir === undefined) return null;
-      const administrative = resolve(worktree, gitdir.trim());
+      const administrative = resolve(worktree, hostPath(gitdir.trim()));
       const commonPath = join(administrative, "commondir");
       if (!canRead(commonPath)) return null;
-      const common = resolve(administrative, readFileSync(commonPath, "utf8").trim());
+      const common = resolve(administrative, hostPath(readFileSync(commonPath, "utf8").trim()));
       if (!canRead(common)) return null;
       return { worktree, root: common.endsWith(`${sep}.git`) ? dirname(common) : common };
     } catch {
@@ -126,6 +127,26 @@ export function linkedWorktree(
     }
   }
   return null;
+}
+
+/**
+ * A path another host on the same machine recorded, as this host spells it. Under WSL, Windows
+ * agents record `C:\Users\x` and `\\wsl.localhost\<distro>\home\x`; the Linux side sees those as
+ * `/mnt/c/Users/x` and `/home/x`. Text only, never a stat. Unchanged on Windows and for any path
+ * that is neither form. The drive mount root is `AK_LEARN_WSL_MOUNT` when set, else `/mnt`.
+ */
+export function hostPath(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+  mount: string = process.env.AK_LEARN_WSL_MOUNT?.trim() || "/mnt",
+): string {
+  if (platform === "win32") return path;
+  const unc = /^[\\/]{2}wsl(?:\.localhost|\$)[\\/][^\\/]+(?:[\\/](.*))?$/i.exec(path);
+  if (unc !== null) return `/${(unc[1] ?? "").replace(/\\/g, "/")}`.replace(/(.)\/+$/, "$1");
+  const drive = /^([A-Za-z]):(?:[\\/](.*))?$/.exec(path);
+  if (drive === null) return path;
+  const rest = (drive[2] ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return `${mount.replace(/\/+$/, "")}/${(drive[1] ?? "").toLowerCase()}${rest === "" ? "" : `/${rest}`}`;
 }
 
 /** `<configDir>/projects/<folder>/agent-kit`. */

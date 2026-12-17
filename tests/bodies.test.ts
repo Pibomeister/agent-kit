@@ -7,6 +7,7 @@ import {
   ANTI_RATIONALIZATION_HEADER,
   AUTHORSHIP_CONVERSE_ROW,
   MANDATORY_NEVER_RULINGS,
+  NAMED_STANDARDS_SEATS,
   PACK_FORBIDDEN,
   PACK_SECTIONS,
   PRODUCING_SEATS,
@@ -21,6 +22,7 @@ import {
   counterpartFamilies,
 } from "../src/validation/bodies.ts";
 import { checkCompleteness } from "../src/validation/completeness.ts";
+import type { Issue } from "../src/validation/types.ts";
 import { makeTree } from "./helpers/tree.ts";
 
 const CATALOG_HEAD = `schema_version: 1
@@ -100,7 +102,7 @@ function roleTree(extra: Record<string, string> = {}, sections?: ReadonlyArray<s
   });
 }
 
-const errors = (issues: ReturnType<typeof checkBodyShapes>) => issues.filter((i) => i.severity === "error");
+const errors = (issues: ReadonlyArray<Issue>) => issues.filter((i) => i.severity === "error");
 
 describe("protocol body shape (AUTHORING 12.1)", () => {
   test("a protocol carrying all ten sections with Invoked by passes", () => {
@@ -1069,6 +1071,19 @@ describe("the conditional authorship row (AUTHORING 12.2)", () => {
   });
 });
 
+/** The standards-row mismatches for `code-review/generalist` with its real tier and the given rows. */
+function generalistMismatches(never: string) {
+  return errors(
+    checkBodyShapes(
+      ctxFor({
+        "catalog.yaml": `${CATALOG_HEAD}roles:\n  - id: code-review/generalist\n    status: authored\n    tier: single-reviewer\n${CATALOG_TWINS}`,
+        "AUTHORING.md": CONTRACT,
+        "roles/code-review/generalist/ROLE.md": seatBody(never),
+      }),
+    ),
+  ).filter((i) => i.rule === "role.standards-row-mismatch");
+}
+
 describe("the conditional standards-grounding row (AUTHORING 12.2)", () => {
   const withStandards = neverSection([CLOSURE_ROW, UNAVAILABLE_ROW, PLAIN_AUTHORSHIP_ROW, STANDARDS_ROW]);
 
@@ -1096,6 +1111,20 @@ describe("the conditional standards-grounding row (AUTHORING 12.2)", () => {
     const issue = errors(checkBodyShapes(ctx)).find((i) => i.rule === "role.standards-row-mismatch");
     expect(issue?.severity).toBe("error");
     expect(issue?.message).toContain("code-review/newcomer");
+  });
+
+  test("code-review/generalist is a standards seat although its tier is single-reviewer", () => {
+    // Its tier does not imply standards, so it is reached only through
+    // NAMED_STANDARDS_SEATS. Without that name the row reads as one that
+    // belongs to another seat and raises the mismatch.
+    expect(NAMED_STANDARDS_SEATS).toContain("code-review/generalist");
+    expect(generalistMismatches(withStandards)).toEqual([]);
+  });
+
+  test("code-review/generalist without the standards row is an error", () => {
+    const [issue] = generalistMismatches(COMPLIANT_JUDGING_SEAT);
+    expect(issue?.severity).toBe("error");
+    expect(issue?.message).toContain("code-review/generalist");
   });
 
   test("a standards seat missing the row is an error", () => {
@@ -1177,23 +1206,23 @@ describe("the gate against the real contract and the real seats", () => {
       bodies += 1;
     }
     // The denominator this gate is measured on. §12.2 mandates the universal
-    // rows in thirty-nine seats and `required-lane-failure-is-unavailable`
-    // binds exactly thirty-nine role ids.
-    expect(bodies).toBe(39);
+    // rows in forty seats and `required-lane-failure-is-unavailable`
+    // binds exactly forty role ids.
+    expect(bodies).toBe(40);
     return ctxFor(files);
   }
 
-  test("all thirty-nine authored bodies carry the contract's rows exactly", () => {
+  test("all forty authored bodies carry the contract's rows exactly", () => {
     const issues = checkBodyShapes(realTree()).filter((i) => i.rule.startsWith("role.never-row"));
     expect(issues).toEqual([]);
   });
 
-  test("the census over the real tree names 39, 36 and 3", () => {
+  test("the census over the real tree names 40, 37, 3 and 3", () => {
     const census = checkBodyShapes(realTree()).find((i) => i.rule === "role.mandated-row-population");
-    expect(census?.message).toContain("39 for each universal row");
-    expect(census?.message).toContain("36 for the plain authorship row");
+    expect(census?.message).toContain("40 for each universal row");
+    expect(census?.message).toContain("37 for the plain authorship row");
     expect(census?.message).toContain("3 for the converse");
-    expect(census?.message).toContain("2 for standards grounding");
+    expect(census?.message).toContain("3 for standards grounding");
   });
 
   test("narrowing one real body's row 2 by one clause is caught, naming that body", () => {

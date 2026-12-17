@@ -2,7 +2,8 @@
  * `ak council run`: ask the council one question outside a runner and write
  * down what each seat answered (ADR-0015).
  *
- * The two primary seats answer the same blind payload. When they agree to
+ * The primary seats answer the same blind payload in sequence. The second
+ * seat leaves a distinct family for the veto. When both primaries
  * approve, the blind veto seat answers that same payload. All three must
  * approve before the record says `approve`; any other result is `decline`
  * when the pair agreed not to approve, and otherwise one escalation. The
@@ -11,6 +12,10 @@
  *
  * The record grants no authority. It is evidence an owner or a runner may
  * read; it approves no checkpoint, ticket, merge or deploy.
+ *
+ * The command requires family and runner on every launcher, including
+ * substitutes. It reads quota-axi and refuses before launch if it cannot
+ * assign three distinct families with spare quota, naming the missing seats.
  */
 
 import { createHash } from "node:crypto";
@@ -22,13 +27,14 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import { DEFAULT_TIMEOUT_MS, readCouncilConfig, rosterProblems, type CouncilSeat } from "./config.ts";
 import { checkOutbound, describeRefusals, type OutboundItem } from "./outbound.ts";
+import { assertStandaloneRoster, availableSeat, readQuotaAxi, selectCouncilSeats, type QuotaReport } from "./quota.ts";
 import { councilOutcome, type CouncilResult } from "./rule.ts";
 import {
   collectDetached,
-  killGroup,
   launchSeat,
   UNSPECIFIED,
   UNVERIFIED,
+  watchCouncilSignals,
   type Attempt,
   type SeatResult,
   type Spawn,
@@ -157,16 +163,35 @@ function parseArgs(argv: readonly string[]): Parsed {
   return { ok: true, args: { card, config, context, out } };
 }
 
-async function run(args: RunArgs, io: Io): Promise<number> {
+async function run(args: RunArgs, io: Io, env: NodeJS.ProcessEnv): Promise<number> {
   const config = readCouncilConfig(args.config);
   const pair = config.pair;
   if (pair === undefined) throw new Error("a standalone council needs a pair in its council configuration");
   const problems = rosterProblems([...pair, config.veto]);
   if (problems.length > 0) throw new Error(`invalid council configuration: ${problems.join("; ")}`);
+  const [primaryA, primaryB] = pair;
+  if (primaryA === undefined || primaryB === undefined)
+    throw new Error("a standalone council needs a pair in its council configuration");
+  const offered = [primaryA, primaryB, config.veto] as const;
+  assertStandaloneRoster(offered);
   const cardValue: unknown = JSON.parse(readFileSync(args.card, "utf8"));
   if (!isCouncilCard(cardValue)) throw new Error(`invalid card: ${JSON.stringify(isCouncilCard.errors)}`);
   const card = cardValue;
   if (!card.options.includes(card.approve)) throw new Error("the card's approving option is not one of its options");
+  let quota: QuotaReport;
+  try {
+    quota = await readQuotaAxi(env);
+  } catch (cause) {
+    const names = offered.map((item) => item.seat).join(", ");
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`quota preflight failed: ${message}; missing seats: ${names}`, { cause });
+  }
+  const selected = selectCouncilSeats(offered, quota);
+  if (!selected.ok) {
+    const names = selected.missing.map((item) => `${item.seat} (${item.reason})`).join(", ");
+    throw new Error(`no distinct three-seat assignment with spare quota; missing seats: ${names}`);
+  }
+  const [seatedA, primaryCandidates, vetoCandidates] = selected.seats;
 
   const context = args.context.map((path) => ({ path, name: basename(path), text: readFileSync(path, "utf8") }));
   const items: OutboundItem[] = [
@@ -184,33 +209,33 @@ async function run(args: RunArgs, io: Io): Promise<number> {
   if (refusals.length === 0) {
     const scratch = mkdtempSync(join(tmpdir(), "ak-council-"));
     const live = new Set<number>();
-    const stopOn = (code: number) => () => {
-      for (const pid of live) killGroup(pid);
-      rmSync(scratch, { recursive: true, force: true });
-      process.exit(code);
-    };
-    const stops = [
-      ["SIGHUP", stopOn(129)],
-      ["SIGINT", stopOn(130)],
-      ["SIGTERM", stopOn(143)],
-    ] as const;
-    for (const [signal, stop] of stops) process.once(signal, stop);
+    const cleanup = () => rmSync(scratch, { recursive: true, force: true });
+    const unwatch = watchCouncilSignals(live, cleanup);
     try {
       const spawn = spawner(scratch, live);
-      const results = await Promise.all(pair.map((seat) => launchSeat(seat, payload, card.options, spawn)));
-      seats.push(...pair.map((seat, i) => seatEntry("primary", seat, results[i] ?? { ok: false, attempts: [] })));
+      const used = new Set<string>();
+      const launch = async (seat: CouncilSeat) => {
+        const result = await launchSeat(seat, payload, card.options, spawn, card.approve);
+        if (result.ok && result.launcher.family !== undefined) used.add(result.launcher.family);
+        return result;
+      };
+      const a = await launch(seatedA);
+      const seatedB = availableSeat(primaryCandidates, [vetoCandidates], used);
+      const b = await launch(seatedB);
+      seats.push(seatEntry("primary", seatedA, a), seatEntry("primary", seatedB, b));
       const choices = seats.map((entry) => entry.choice);
       let veto: string | null | undefined;
       if (choices.every((choice) => choice === card.approve)) {
-        const result = await launchSeat(config.veto, payload, card.options, spawn);
-        const entry = seatEntry("veto", config.veto, result);
+        const seatedVeto = availableSeat(vetoCandidates, [], used);
+        const result = await launch(seatedVeto);
+        const entry = seatEntry("veto", seatedVeto, result);
         seats.push(entry);
         veto = entry.choice;
       }
       decided = councilOutcome(card.approve, choices, veto);
     } finally {
-      for (const [signal, stop] of stops) process.off(signal, stop);
-      rmSync(scratch, { recursive: true, force: true });
+      unwatch();
+      cleanup();
     }
   }
   const disclosed =
@@ -249,7 +274,11 @@ async function run(args: RunArgs, io: Io): Promise<number> {
   return record.outcome === "approve" || record.outcome === "decline" ? 0 : 1;
 }
 
-export async function runCouncil(argv: readonly string[], io: Io): Promise<number> {
+export async function runCouncil(
+  argv: readonly string[],
+  io: Io,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<number> {
   if (argv[0] !== "run") {
     io.err(USAGE);
     return 2;
@@ -261,7 +290,7 @@ export async function runCouncil(argv: readonly string[], io: Io): Promise<numbe
     return 2;
   }
   try {
-    return await run(parsed.args, io);
+    return await run(parsed.args, io, env);
   } catch (cause) {
     io.err(`ak council: ${cause instanceof Error ? cause.message : String(cause)}`);
     return 2;

@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { unknownSelector } from "../util/suggest.ts";
 import { sha256Hex } from "../util/hash.ts";
@@ -13,6 +13,9 @@ import { checkOutbound, describeRefusals } from "../council/outbound.ts";
 import { workerVeto } from "../council/rule.ts";
 import { chainFailures, collectDetached, killGroup, launchSeat, UNSPECIFIED, UNVERIFIED } from "../council/seat.ts";
 import { workerControlledPath, workerFreePath } from "./path.ts";
+import { protectedStateProblem } from "../lifecycle/protected-command.ts";
+import { isolatedEvidenceStore } from "../lifecycle/gate.ts";
+import { lifecycleConfigProblems, runLifecycleVerify } from "./lifecycle-verify.ts";
 import { readAdminToken } from "./token.ts";
 import {
   isArgs,
@@ -30,6 +33,7 @@ import {
   type EffectAdapter,
   type RunnerArgs,
   type SeatLauncher,
+  type VerifyConfig,
 } from "./wire.ts";
 
 type Io = { out: (line: string) => void; err: (line: string) => void };
@@ -50,7 +54,7 @@ const ADMIN = new Set([
   "finish",
   "verdict",
 ]);
-const WORKER = new Set(["status", "ledger", "packet", "prepare", "decide", "sync", "run-verify"]);
+const WORKER = new Set(["status", "ledger", "packet", "question", "prepare", "decide", "sync", "run-verify"]);
 type StringKey =
   | "run"
   | "charter"
@@ -72,7 +76,8 @@ type StringKey =
   | "target"
   | "input_hash"
   | "limit"
-  | "parent";
+  | "parent"
+  | "check";
 type ArrayKey = "excluded_actors" | "input_dispatches" | "lineage";
 
 function equal(a: string, b: string): boolean {
@@ -114,6 +119,7 @@ function childEnv() {
   delete env["AK_RUNNER_WORKER_TOKEN"];
   delete env["AK_RUNNER_TOKEN"];
   delete env["AK_RUNNER_SOCKET"];
+  delete env["AK_RUNNER_CLOCK"];
   return env;
 }
 
@@ -132,6 +138,7 @@ function privateChildEnv(runner: Runner) {
     if (value !== undefined && workerControlledPath(value, runner.workerRoot)) env[key] = runner.stateDir;
   }
   env["PATH"] = workerFreePath(env["PATH"], runner.workerRoot);
+  delete env["AK_RUNNER_CLOCK"];
   return env;
 }
 
@@ -209,9 +216,15 @@ async function dispatchVeto(
     });
     return;
   }
-  const options = runner.status(runId).cards[cardId]?.options ?? [];
-  const result = await launchSeat(council.veto, packet, options, (launcher, stdin) =>
-    spawnPiped(launcher.command, runner.stateDir, stdin, privateChildEnv(runner), activeChildren, DEFAULT_TIMEOUT_MS),
+  const card = runner.status(runId).cards[cardId];
+  const options = card?.options ?? [];
+  const result = await launchSeat(
+    council.veto,
+    packet,
+    options,
+    (launcher, stdin) =>
+      spawnPiped(launcher.command, runner.stateDir, stdin, privateChildEnv(runner), activeChildren, DEFAULT_TIMEOUT_MS),
+    card?.approve ?? "",
   );
   if (!result.ok) {
     runner.veto(runId, cardId, {
@@ -290,11 +303,14 @@ async function execute(
   allowedRun: string,
   launchers: SeatLauncher[],
   council: CouncilConfig | null,
-  verifyCommand: string[] | null,
+  verifyConfig: VerifyConfig | null,
   effectAdapters: Map<string, EffectAdapter>,
   decisions: Map<string, Promise<unknown>>,
   activeChildren: Set<number>,
   autonomousAvailable: boolean,
+  auditRetryOpen: boolean,
+  deliveryRetryOpen: boolean,
+  protectedEndpoint: boolean,
 ) {
   const admin = equal(request.token, adminToken);
   if (!admin && !equal(request.token, workerToken)) throw new Error("unauthorized runner request");
@@ -378,11 +394,33 @@ async function execute(
     case "sync":
       return seen(runner.syncRevision(str(a, "run")));
     case "run-verify": {
-      if (verifyCommand === null) throw new Error("runner verification command is unconfigured");
+      if (verifyConfig === null) throw new Error("runner verification command is unconfigured");
       const runId = str(a, "run");
+      const protectedStore = isolatedEvidenceStore(join(runner.stateDir, "evidence"));
+      if (protectedStore) {
+        if (!protectedEndpoint) throw new Error("restart the verifier endpoint inside the protected state");
+        if (!admin) throw new Error("protected verification is restricted to the supervisor endpoint");
+        const problem = protectedStateProblem(runner.stateDir, runner.workerRoot);
+        if (problem !== undefined) throw new Error(problem);
+      }
+      if ("lifecycle" in verifyConfig)
+        return runLifecycleVerify({
+          stateDir: runner.stateDir,
+          workerRoot: runner.workerRoot,
+          runId,
+          config: verifyConfig.lifecycle,
+          check: str(a, "check"),
+          receiptId: a.receipt_id,
+          env: privateChildEnv(runner),
+          spawn: async (argv, cwd, env, timeoutMs) =>
+            await spawnPiped(argv, cwd, undefined, env, activeChildren, timeoutMs),
+        });
+      const verifyCommand = verifyConfig.command;
       const before = runner.syncRevision(runId);
       if (before.next_permitted_action !== "verify.record")
         throw new Error("verification is not the next permitted action");
+      if (protectedStore)
+        throw new Error("protected verification requires lifecycle checks executed on isolated exports");
       const result = await spawnPiped(verifyCommand, runner.workerRoot, undefined, childEnv(), activeChildren);
       const after = runner.syncRevision(runId);
       if (before.revision !== after.revision || before.diff_hash !== after.diff_hash)
@@ -397,6 +435,13 @@ async function execute(
       return runner.ledger(str(a, "run"));
     case "packet":
       return runner.packet(str(a, "run"), str(a, "card_id"));
+    case "question": {
+      const answer =
+        a.rationale === undefined && a.kind === undefined && a.evidence === undefined
+          ? undefined
+          : { text: str(a, "rationale"), source: str(a, "kind"), ref: str(a, "evidence") };
+      return runner.question(str(a, "run"), str(a, "id"), str(a, "source"), answer);
+    }
     case "prepare": {
       if (a.card === undefined) throw new Error("card is required");
       const card = runner.prepare(str(a, "run"), a.card);
@@ -407,8 +452,13 @@ async function execute(
       if (
         charter.audit_cadence_seconds !== undefined &&
         (!autonomousAvailable || !charter.allowed_capabilities.includes("event-delivery"))
-      )
+      ) {
+        if (auditRetryOpen && charter.allowed_capabilities.includes("event-delivery"))
+          throw new Error("audit retry in progress; checkpoint not approved; retry decide after the next tick");
+        if (deliveryRetryOpen && charter.allowed_capabilities.includes("event-delivery"))
+          throw new Error("event delivery retry in progress; checkpoint not approved; retry decide after the next ack");
         throw new Error("guided mode: event delivery or supervisor loop is unavailable; use explicit invocation");
+      }
       const cardId = str(a, "card_id");
       const pending =
         decisions.get(cardId) ??
@@ -428,6 +478,49 @@ function flag(argv: readonly string[], name: string): string | undefined {
   return index < 0 ? undefined : argv[index + 1];
 }
 
+function auditFailure(cause: unknown): string {
+  return `ak runner: audit tick failed: ${cause instanceof Error ? cause.message : String(cause)}`;
+}
+
+const OUTAGE_BACKOFF_INITIAL_MS = 5_000;
+
+function outageWindowMs(seconds: number | undefined): number | undefined {
+  if (seconds === undefined || !Number.isSafeInteger(seconds)) return undefined;
+  return seconds * 1000;
+}
+
+function isRefusedAuditTick(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    (cause.message === "audit loop is not configured for this charter" ||
+      cause.message === "recorded bundle procedure changed; audit cannot continue")
+  );
+}
+
+function isEventIntegrityFailure(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    (cause.message === "event payload is missing or changed" ||
+      cause.message.endsWith("cannot be delivered: payload is missing or changed"))
+  );
+}
+
+function wallNow(): number {
+  return Date.now();
+}
+
+function monotonicNow(): number {
+  return performance.now();
+}
+
+function outageRetryDelayMs(attempts: number, elapsedMs: number, windowMs: number): number {
+  const remaining = windowMs - elapsedMs;
+  if (remaining <= 0) return 0;
+  const shift = attempts < 8 ? attempts : 8;
+  const delay = OUTAGE_BACKOFF_INITIAL_MS * 2 ** shift;
+  return delay < remaining ? delay : remaining;
+}
+
 async function serve(argv: readonly string[], io: Io): Promise<number> {
   const socket = flag(argv, "socket");
   const state = flag(argv, "state-dir");
@@ -442,6 +535,7 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
   const loopConfigPath = flag(argv, "loop-config");
   const adminTokenFile = flag(argv, "admin-token-file");
   const kitRootFlag = flag(argv, "kit-root");
+  const clockPath = flag(argv, "clock");
   const workerToken = process.env["AK_RUNNER_WORKER_TOKEN"] ?? "";
   if (!socket || !state || !worker || !runId || !adminTokenFile || workerToken.length < 32 || !/^(600|660)$/.test(mode))
     throw new Error(
@@ -478,6 +572,29 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
   const runner = new Runner(state, workerRoot, kitRoot, true);
   runner.assertPrivatePath(socketPath);
   runner.assertPrivatePath(adminTokenFile);
+  if (clockPath !== undefined) runner.assertPrivatePath(resolve(clockPath));
+  const protectedStore = isolatedEvidenceStore(join(state, "evidence"));
+  if (protectedStore) {
+    const problem = protectedStateProblem(runner.stateDir, workerRoot);
+    if (problem !== undefined) throw new Error(problem);
+    for (const path of [
+      socketParent,
+      realpathSync(adminTokenFile),
+      ...[
+        verifyConfigPath,
+        seatConfigPath,
+        councilConfigPath,
+        effectConfigPath,
+        eventConfigPath,
+        loopConfigPath,
+        clockPath,
+      ].flatMap((configPath) => (configPath === undefined ? [] : [realpathSync(configPath)])),
+    ]) {
+      const rel = relative(runner.stateDir, path);
+      if (isAbsolute(rel) || rel === ".." || rel.startsWith("../"))
+        throw new Error("protected adapter configurations, admin token and socket must be inside private runner state");
+    }
+  }
   const adminToken = readAdminToken(adminTokenFile, workerRoot);
   if (adminToken === workerToken) throw new Error("admin and worker tokens must differ");
   let launchers: SeatLauncher[] = [];
@@ -508,14 +625,18 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
     const problems = rosterProblems([...pairSeats, council.veto]);
     if (problems.length > 0) throw new Error(`invalid council configuration: ${problems.join("; ")}`);
   }
-  let verifyCommand: string[] | null = null;
+  let verifyConfig: VerifyConfig | null = null;
   if (verifyConfigPath !== undefined) {
     const configPath = realpathSync(verifyConfigPath);
     runner.assertPrivatePath(configPath);
     const configValue: unknown = JSON.parse(readFileSync(configPath, "utf8"));
     if (!isVerifyConfig(configValue))
       throw new Error(`invalid verification configuration: ${JSON.stringify(isVerifyConfig.errors)}`);
-    verifyCommand = configValue.command;
+    if ("lifecycle" in configValue) {
+      const problems = lifecycleConfigProblems(configValue.lifecycle);
+      if (problems.length > 0) throw new Error(`invalid verification configuration: ${problems.join("; ")}`);
+    }
+    verifyConfig = configValue;
   }
   let eventCommand: string[] | null = null;
   let eventTimeoutMs: number | null = null;
@@ -556,8 +677,123 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
   let delivering = false;
   let rescanEvents = false;
   let deliveryHealthy = true;
-  const wakeEvents = () => {
+  let open = true;
+  let clockBroken = false;
+  const readClockFile = (): { now: number } | null => {
+    if (clockPath === undefined) return null;
+    try {
+      const parts = readFileSync(clockPath, "utf8").trim().split(/\s+/);
+      const n = Number(parts[0]);
+      if (!Number.isFinite(n)) return null;
+      return { now: n };
+    } catch {
+      return null;
+    }
+  };
+  const now = (): number => {
+    if (clockPath === undefined) return wallNow();
+    const read = readClockFile();
+    if (read === null) {
+      clockBroken = true;
+      return wallNow();
+    }
+    return read.now;
+  };
+  const wait = (ms: number): Promise<void> => {
+    if (clockPath === undefined) return new Promise((done) => setTimeout(done, ms));
+    const fileStart = now();
+    const realStart = monotonicNow();
+    return new Promise((done) => {
+      const poll = () => {
+        if (!open) {
+          done();
+          return;
+        }
+        const read = readClockFile();
+        if (read === null) {
+          clockBroken = true;
+          done();
+          return;
+        }
+        if (read.now - fileStart >= ms || monotonicNow() - realStart >= ms) {
+          done();
+          return;
+        }
+        setTimeout(poll, 5);
+      };
+      poll();
+    });
+  };
+  type OutageStreak = {
+    startedAt: number;
+    realStartedAt: number;
+    attempts: number;
+    retryAt: number;
+    elapsedHighWater: number;
+  };
+  let auditOutage: OutageStreak | null = null;
+  let deliveryOutage: OutageStreak | null = null;
+  const outageElapsedMs = (streak: OutageStreak): number => {
+    const fileElapsed = now() - streak.startedAt;
+    const realElapsed = monotonicNow() - streak.realStartedAt;
+    const observed = fileElapsed > realElapsed ? fileElapsed : realElapsed;
+    const elapsed = observed > streak.elapsedHighWater ? observed : streak.elapsedHighWater;
+    streak.elapsedHighWater = elapsed;
+    return elapsed;
+  };
+  const outageDue = (streak: OutageStreak): boolean => {
+    const fileDue = now() >= streak.retryAt;
+    const realDue = monotonicNow() - streak.realStartedAt >= streak.retryAt - streak.startedAt;
+    return fileDue || realDue;
+  };
+  const outageRemainingMs = (streak: OutageStreak): number => {
+    const fileLeft = streak.retryAt - now();
+    const realLeft = streak.retryAt - streak.startedAt - (monotonicNow() - streak.realStartedAt);
+    return fileLeft < realLeft ? fileLeft : realLeft;
+  };
+  const startOutage = (): OutageStreak => ({
+    startedAt: now(),
+    realStartedAt: monotonicNow(),
+    attempts: 0,
+    retryAt: 0,
+    elapsedHighWater: 0,
+  });
+  const outageWindow = (): number | undefined => {
+    try {
+      return outageWindowMs(runner.status(runId).charter.limits.outage_backoff_seconds);
+    } catch {
+      return undefined;
+    }
+  };
+  const deliveryFailedVisible = (): boolean => {
+    if (deliveryHealthy) return false;
+    if (clockBroken) return true;
+    const windowMs = outageWindow();
+    if (windowMs === undefined || deliveryOutage === null) return true;
+    return outageElapsedMs(deliveryOutage) >= windowMs;
+  };
+  const wakeEvents = (fromBackoff = false) => {
     if (eventCommand === null) return;
+    if (deliveryOutage !== null && !outageDue(deliveryOutage)) {
+      if (!fromBackoff) return;
+      const left = outageRemainingMs(deliveryOutage);
+      if (left > 0) {
+        const attempts = deliveryOutage.attempts;
+        const startedAt = deliveryOutage.startedAt;
+        void wait(left).then(() => {
+          if (
+            !open ||
+            deliveryOutage === null ||
+            deliveryOutage.startedAt !== startedAt ||
+            deliveryOutage.attempts !== attempts
+          )
+            return undefined;
+          wakeEvents(true);
+          return undefined;
+        });
+        return;
+      }
+    }
     if (delivering) {
       rescanEvents = true;
       return;
@@ -566,7 +802,16 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
     void (async () => {
       do {
         rescanEvents = false;
-        for (const event of runner.pendingEvents(runId)) {
+        let pending: { key: string; payload: string }[];
+        try {
+          pending = runner.pendingEvents(runId);
+        } catch (cause) {
+          deliveryHealthy = false;
+          deliveryOutage = null;
+          io.err(`ak runner: event delivery stopped: ${cause instanceof Error ? cause.message : String(cause)}`);
+          return;
+        }
+        for (const event of pending) {
           try {
             const delivered = await spawnPiped(
               eventCommand,
@@ -583,89 +828,294 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
             runner.ackEvent(runId, event.key);
           } catch (cause) {
             deliveryHealthy = false;
+            if (isEventIntegrityFailure(cause)) deliveryOutage = null;
+            else if (deliveryOutage === null) deliveryOutage = startOutage();
             io.err(
               `ak runner: event ${event.key} remains pending: ${cause instanceof Error ? cause.message : String(cause)}`,
             );
           }
         }
-      } while (rescanEvents);
-      if (runner.pendingEvents(runId).length === 0) deliveryHealthy = true;
+      } while (rescanEvents && (outageWindow() === undefined || deliveryOutage === null));
+      let remaining: { key: string; payload: string }[];
+      try {
+        remaining = runner.pendingEvents(runId);
+      } catch (cause) {
+        deliveryHealthy = false;
+        deliveryOutage = null;
+        io.err(`ak runner: event delivery stopped: ${cause instanceof Error ? cause.message : String(cause)}`);
+        return;
+      }
+      if (remaining.length === 0) {
+        deliveryHealthy = true;
+        deliveryOutage = null;
+      } else if (!deliveryHealthy && deliveryOutage !== null) scheduleDeliveryBackoff();
     })()
-      .catch((cause) => {
-        if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) {
-          deliveryHealthy = false;
+      .catch((cause: unknown) => {
+        if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return;
+        deliveryHealthy = false;
+        if (isEventIntegrityFailure(cause)) {
+          deliveryOutage = null;
           io.err(`ak runner: event delivery stopped: ${cause instanceof Error ? cause.message : String(cause)}`);
+          return;
         }
+        if (deliveryOutage === null) deliveryOutage = startOutage();
+        io.err(`ak runner: event delivery stopped: ${cause instanceof Error ? cause.message : String(cause)}`);
+        scheduleDeliveryBackoff();
       })
       .finally(() => {
         delivering = false;
       });
   };
-  let auditTimer: ReturnType<typeof setInterval> | null = null;
-  let auditRunning = false;
-  let auditHealthy = true;
-  const runAudit = async () => {
-    if (loopCommand === null || auditRunning) return;
-    auditRunning = true;
+  const scheduleDeliveryBackoff = () => {
+    const windowMs = outageWindow();
+    if (windowMs === undefined) return;
+    if (deliveryOutage === null) deliveryOutage = startOutage();
+    const elapsed = outageElapsedMs(deliveryOutage);
+    const delay = outageRetryDelayMs(deliveryOutage.attempts, elapsed, windowMs);
+    deliveryOutage.attempts += 1;
+    if (delay <= 0) return;
+    const attempts = deliveryOutage.attempts;
+    const startedAt = deliveryOutage.startedAt;
+    deliveryOutage.retryAt = startedAt + elapsed + delay;
+    void wait(delay).then(() => {
+      if (
+        !open ||
+        deliveryOutage === null ||
+        deliveryOutage.startedAt !== startedAt ||
+        deliveryOutage.attempts !== attempts
+      )
+        return undefined;
+      wakeEvents(true);
+      return undefined;
+    });
+  };
+  let questionAlarm: ReturnType<typeof setTimeout> | null = null;
+  const armQuestionAlarm = () => {
+    if (questionAlarm !== null) clearTimeout(questionAlarm);
+    questionAlarm = null;
     try {
-      const before = runner.auditTick(runId);
-      if (before.drained) {
-        if (auditTimer !== null) clearInterval(auditTimer);
-        auditTimer = null;
+      const deadline = runner.questionDeadline(runId);
+      if (deadline === null) return;
+      if (deadline <= Date.now()) {
+        runner.emitQuestionBlocker(runId, io.err);
         return;
       }
-      const probe = await spawnPiped(
-        loopCommand,
-        runner.stateDir,
-        JSON.stringify({ action: "probe", run: runId, delegates: before.active, procedure: before.procedure }),
-        privateChildEnv(runner),
-        activeChildren,
-        loopTimeoutMs ?? undefined,
-      );
-      if (probe.exitCode !== 0) throw new Error(`audit probe exited ${probe.exitCode}`);
-      const observed: unknown = JSON.parse(probe.stdout.toString());
-      if (!isAuditProbeReply(observed) || JSON.stringify(observed.probed) !== JSON.stringify(before.active))
-        throw new Error("audit probe did not cover every active delegate");
-      for (const progress of observed.progress) {
-        runner.recordProgress(runId, progress.delegate, progress.kind, progress.ref);
+      questionAlarm = setTimeout(armQuestionAlarm, Math.max(1, deadline - Date.now()));
+    } catch (cause) {
+      if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
+        io.err(`ak runner: priority alarm failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  };
+  let auditTimer: ReturnType<typeof setTimeout> | null = null;
+  let auditRunning = false;
+  let auditHalted = false;
+  let auditBlock: "ok" | "retry" | "cap" | "failed" = "ok";
+  const auditFailedVisible = (): boolean => {
+    if (auditBlock === "cap") return false;
+    const windowMs = outageWindow();
+    if (windowMs !== undefined && auditOutage !== null && outageElapsedMs(auditOutage) >= windowMs) return true;
+    if (auditBlock !== "failed") return false;
+    if (auditHalted || clockBroken) return true;
+    if (windowMs === undefined || auditOutage === null) return true;
+    return outageElapsedMs(auditOutage) >= windowMs;
+  };
+  const recoveryBudget = () => {
+    try {
+      const run = runner.status(runId);
+      return {
+        cap: run.charter.limits.delegate_replacements,
+        spent: run.budget_consumption["delegate_replacements"] ?? 0,
+      };
+    } catch {
+      return { cap: undefined, spent: 0 };
+    }
+  };
+  const haltAudit = (block: "cap" | "failed") => {
+    auditBlock = block;
+    auditHalted = true;
+    if (auditTimer !== null) clearTimeout(auditTimer);
+    auditTimer = null;
+    if (block === "failed" && outageWindow() !== undefined) {
+      try {
+        runner.recordAuditTickHalt(runId);
+      } catch {
+        // The run may have been cancelled while the tick was in flight.
       }
-      const tick = runner.auditTick(runId);
-      for (const delegate of tick.replace) {
-        const key = sha256Hex(`${runId}\0replace\0${delegate}`);
-        const replaced = await spawnPiped(
+    }
+  };
+  const haltAuditWithoutRecord = (cause: unknown): boolean => {
+    if (outageWindow() === undefined) return false;
+    haltAudit("failed");
+    io.err(auditFailure(cause));
+    return true;
+  };
+  const applyPersistedCap = () => {
+    const { cap, spent } = recoveryBudget();
+    if (cap !== undefined && spent > 0 && spent >= cap) haltAudit("cap");
+  };
+  const scheduleAuditBackoff = () => {
+    const windowMs = outageWindow();
+    if (windowMs === undefined) return;
+    if (auditOutage === null) auditOutage = startOutage();
+    const elapsed = outageElapsedMs(auditOutage);
+    const delay = outageRetryDelayMs(auditOutage.attempts, elapsed, windowMs);
+    auditOutage.attempts += 1;
+    if (delay <= 0) return;
+    const attempts = auditOutage.attempts;
+    const startedAt = auditOutage.startedAt;
+    auditOutage.retryAt = startedAt + elapsed + delay;
+    void wait(delay).then(() => {
+      if (!open || auditOutage === null || auditOutage.startedAt !== startedAt || auditOutage.attempts !== attempts)
+        return undefined;
+      void runAudit(true);
+      return undefined;
+    });
+  };
+  const runAudit = async (fromBackoff = false) => {
+    if (loopCommand === null || auditRunning || auditHalted || !open) return;
+    if (auditOutage !== null && !outageDue(auditOutage)) {
+      if (!fromBackoff) return;
+      const left = outageRemainingMs(auditOutage);
+      if (left > 0) {
+        const attempts = auditOutage.attempts;
+        const startedAt = auditOutage.startedAt;
+        void wait(left).then(() => {
+          if (!open || auditOutage === null || auditOutage.startedAt !== startedAt || auditOutage.attempts !== attempts)
+            return undefined;
+          void runAudit(true);
+          return undefined;
+        });
+        return;
+      }
+    }
+    auditRunning = true;
+    try {
+      applyPersistedCap();
+      if (auditHalted) return;
+      let before: ReturnType<Runner["auditTick"]>;
+      try {
+        before = runner.auditTick(runId);
+      } catch (cause) {
+        haltAudit("failed");
+        io.err(auditFailure(cause));
+        return;
+      }
+      if (before.drained) {
+        if (auditTimer !== null) clearTimeout(auditTimer);
+        auditTimer = null;
+        auditBlock = "ok";
+        auditOutage = null;
+        try {
+          runner.clearAuditAdapterFailure(runId);
+        } catch {
+          // The run may have been cancelled while the tick was in flight.
+        }
+        return;
+      }
+      try {
+        const probe = await spawnPiped(
           loopCommand,
           runner.stateDir,
-          JSON.stringify({ action: "stand-down-replace", run: runId, delegate, key }),
+          JSON.stringify({ action: "probe", run: runId, delegates: before.active, procedure: before.procedure }),
           privateChildEnv(runner),
           activeChildren,
           loopTimeoutMs ?? undefined,
         );
-        if (replaced.exitCode !== 0) throw new Error(`replacement adapter exited ${replaced.exitCode}`);
-        const value: unknown = JSON.parse(replaced.stdout.toString());
-        if (!isAuditReplacementReply(value) || value.key !== key)
-          throw new Error("replacement lacked matching read-back");
-        runner.replaceDelegate(runId, delegate, value.replacement, value.expected_runtime_seconds);
+        if (probe.exitCode !== 0) throw new Error(`audit probe exited ${probe.exitCode}`);
+        const observed: unknown = JSON.parse(probe.stdout.toString());
+        if (!isAuditProbeReply(observed) || JSON.stringify(observed.probed) !== JSON.stringify(before.active))
+          throw new Error("audit probe did not cover every active delegate");
+        runner.recordProgressBatch(runId, observed.progress);
+        let tick: ReturnType<Runner["auditTick"]>;
+        try {
+          tick = runner.auditTick(runId);
+        } catch (cause) {
+          if (haltAuditWithoutRecord(cause)) return;
+          throw cause;
+        }
+        for (const delegate of tick.replace) {
+          const key = sha256Hex(`${runId}\0replace\0${delegate}`);
+          const replaced = await spawnPiped(
+            loopCommand,
+            runner.stateDir,
+            JSON.stringify({ action: "stand-down-replace", run: runId, delegate, key }),
+            privateChildEnv(runner),
+            activeChildren,
+            loopTimeoutMs ?? undefined,
+          );
+          if (replaced.exitCode !== 0) throw new Error(`replacement adapter exited ${replaced.exitCode}`);
+          const value: unknown = JSON.parse(replaced.stdout.toString());
+          if (!isAuditReplacementReply(value) || value.key !== key)
+            throw new Error("replacement lacked matching read-back");
+          try {
+            runner.replaceDelegate(runId, delegate, value.replacement, value.expected_runtime_seconds);
+          } catch (cause) {
+            if (isRefusedAuditTick(cause) && haltAuditWithoutRecord(cause)) return;
+            throw cause;
+          }
+        }
+        auditBlock = "ok";
+        auditOutage = null;
+        try {
+          runner.clearAuditAdapterFailure(runId);
+        } catch {
+          // The run may have been cancelled while the tick was in flight.
+        }
+      } catch (cause) {
+        if (isRefusedAuditTick(cause) && haltAuditWithoutRecord(cause)) return;
+        if (auditOutage === null) auditOutage = startOutage();
+        try {
+          const outcome = runner.recordAuditAdapterFailure(runId, {
+            startedAt: auditOutage.startedAt,
+            realStartedAt: auditOutage.realStartedAt,
+          });
+          if (outcome.cap !== undefined && !outcome.exhausted) auditBlock = "retry";
+          else if (outcome.cap !== undefined) haltAudit("cap");
+          else auditBlock = "failed";
+        } catch (recordCause) {
+          haltAudit("failed");
+          io.err(
+            `ak runner: audit failure was not recorded: ${recordCause instanceof Error ? recordCause.message : String(recordCause)}`,
+          );
+        }
+        io.err(auditFailure(cause));
+        if (!auditHalted) scheduleAuditBackoff();
       }
-      auditHealthy = true;
-    } catch (cause) {
-      auditHealthy = false;
-      io.err(`ak runner: audit tick failed: ${cause instanceof Error ? cause.message : String(cause)}`);
     } finally {
       auditRunning = false;
     }
   };
   const armAudit = () => {
-    if (loopCommand === null || auditTimer !== null) return;
+    if (auditHalted || loopCommand === null || auditTimer !== null || auditRunning) return;
+    applyPersistedCap();
+    if (auditHalted) return;
     try {
       const run = runner.status(runId);
+      const cadenceSeconds = run.charter.audit_cadence_seconds;
       if (
-        run.charter.audit_cadence_seconds === undefined ||
+        cadenceSeconds === undefined ||
         !Object.values(run.delegates ?? {}).some((delegate) => delegate.state === "active")
       )
         return;
-      auditTimer = setInterval(() => {
-        void runAudit();
-      }, run.charter.audit_cadence_seconds * 1000);
+      const tick = () => {
+        auditTimer = null;
+        void runAudit().finally(() => {
+          if (auditHalted || !open || auditTimer !== null) return;
+          try {
+            const live = runner.status(runId);
+            if (
+              live.charter.audit_cadence_seconds === undefined ||
+              !Object.values(live.delegates ?? {}).some((delegate) => delegate.state === "active")
+            )
+              return;
+            auditTimer = setTimeout(tick, live.charter.audit_cadence_seconds * 1000);
+          } catch (cause) {
+            if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
+              io.err(`ak runner: cannot arm audit: ${cause instanceof Error ? cause.message : String(cause)}`);
+          }
+        });
+      };
+      auditTimer = setTimeout(tick, cadenceSeconds * 1000);
     } catch (cause) {
       if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
         io.err(`ak runner: cannot arm audit: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -680,6 +1130,19 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
         const requestValue: unknown = JSON.parse(line);
         if (!isRequest(requestValue)) throw new Error(`invalid request: ${JSON.stringify(isRequest.errors)}`);
         const request = requestValue;
+        const questionDeadline = request.verb === "question" ? runner.questionDeadline(runId) : null;
+        const adaptersPresent = eventCommand !== null && loopCommand !== null;
+        const adaptersReady = adaptersPresent && !deliveryFailedVisible();
+        const deliveryRetryOpen =
+          adaptersPresent &&
+          outageWindow() !== undefined &&
+          (delivering || !deliveryHealthy) &&
+          !deliveryFailedVisible() &&
+          !auditFailedVisible();
+        const auditRetryOpen =
+          adaptersReady &&
+          !auditFailedVisible() &&
+          (auditBlock === "retry" || (auditBlock === "failed" && !auditHalted));
         const result = await execute(
           runner,
           request,
@@ -688,24 +1151,33 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
           runId,
           launchers,
           council,
-          verifyCommand,
+          verifyConfig,
           effectAdapters,
           decisions,
           activeChildren,
-          eventCommand !== null && loopCommand !== null && deliveryHealthy && auditHealthy,
+          adaptersReady && !deliveryRetryOpen && auditBlock === "ok",
+          auditRetryOpen,
+          deliveryRetryOpen,
+          protectedStore,
         );
-        const missing = [
-          eventCommand === null ? "event-adapter" : null,
-          !deliveryHealthy ? "event-delivery-failed" : null,
-          loopCommand === null ? "loop-adapter" : null,
-          !runner.status(runId).charter.allowed_capabilities.includes("event-delivery")
-            ? "charter-event-delivery"
-            : null,
-          loopCommand !== null && runner.status(runId).charter.audit_cadence_seconds === undefined
-            ? "charter-cadence"
-            : null,
-          !auditHealthy ? "audit-failed" : null,
-        ].filter((part): part is string => part !== null);
+        // Only status presents autonomy, and a lifecycle-verify endpoint serves a run with no autopilot state.
+        const missing = (
+          request.verb !== "status"
+            ? []
+            : [
+                eventCommand === null ? "event-adapter" : null,
+                deliveryFailedVisible() ? "event-delivery-failed" : null,
+                loopCommand === null ? "loop-adapter" : null,
+                !runner.status(runId).charter.allowed_capabilities.includes("event-delivery")
+                  ? "charter-event-delivery"
+                  : null,
+                loopCommand !== null && runner.status(runId).charter.audit_cadence_seconds === undefined
+                  ? "charter-cadence"
+                  : null,
+                auditBlock === "cap" ? "delegate-replacements" : null,
+                auditFailedVisible() ? "audit-failed" : null,
+              ]
+        ).filter((part): part is string => part !== null);
         const visibleStatus = () => {
           const run = runner.status(runId);
           return equal(request.token, adminToken) ? run : workerRun(run);
@@ -717,6 +1189,13 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
         connection.end(`${JSON.stringify({ ok: true, result: presented })}\n`);
         if (request.verb === "event" || request.verb === "start") wakeEvents();
         if (request.verb === "delegate" || request.verb === "start") armAudit();
+        if (
+          request.verb === "start" ||
+          request.verb === "cancel" ||
+          request.verb === "complete" ||
+          (request.verb === "question" && questionDeadline !== runner.questionDeadline(runId))
+        )
+          armQuestionAlarm();
       } catch (cause) {
         connection.end(
           `${JSON.stringify({ ok: false, error: cause instanceof Error ? cause.message : String(cause) })}\n`,
@@ -733,14 +1212,41 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
       void respond(body.slice(0, newline));
     });
   });
+  const restorePersistedAudit = () => {
+    try {
+      const run = runner.status(runId);
+      if (outageWindow() !== undefined && run.audit_tick_halted === true) {
+        haltAudit("failed");
+        return;
+      }
+    } catch {
+      // Invalid state fails closed on the first request.
+    }
+    applyPersistedCap();
+    if (auditHalted) return;
+    if (outageWindow() === undefined) return;
+    try {
+      if (runner.status(runId).audit_adapter_failure === undefined) return;
+    } catch {
+      return;
+    }
+    if (auditOutage === null) auditOutage = startOutage();
+    const { cap } = recoveryBudget();
+    if (cap !== undefined) auditBlock = "retry";
+    else auditBlock = "failed";
+  };
+  restorePersistedAudit();
   server.listen(socketPath, () => {
     chmodSync(socketPath, Number.parseInt(mode, 8));
     io.out(`ak runner: listening on ${socketPath}`);
     wakeEvents();
     armAudit();
+    armQuestionAlarm();
   });
   const close = () => {
-    if (auditTimer !== null) clearInterval(auditTimer);
+    open = false;
+    if (questionAlarm !== null) clearTimeout(questionAlarm);
+    if (auditTimer !== null) clearTimeout(auditTimer);
     for (const pid of activeChildren) killGroup(pid);
     if (existsSync(socketPath)) unlinkSync(socketPath);
     process.exit(0);
@@ -804,7 +1310,7 @@ export async function runRunner(argv: readonly string[], io: Io): Promise<number
     if (argv[0] === "call") return call(argv.slice(1), io);
     if (argv[0] !== undefined) io.err(`ak runner: ${unknownSelector("subcommand", argv[0], ["serve", "call"])}`);
     io.err(
-      "usage: ak runner serve --socket <path> --state-dir <path> --worker-root <path> --run-id <id> --admin-token-file <path> [--kit-root <bundle>] [--seat-config <path>] [--council-config <path>] [--verify-config <path>] [--effect-config <path>] [--event-config <path>] [--loop-config <path>] [--socket-mode 600|660]",
+      "usage: ak runner serve --socket <path> --state-dir <path> --worker-root <path> --run-id <id> --admin-token-file <path> [--kit-root <bundle>] [--seat-config <path>] [--council-config <path>] [--verify-config <path>] [--effect-config <path>] [--event-config <path>] [--loop-config <path>] [--clock <path>] [--socket-mode 600|660]",
     );
     io.err("       ak runner call <verb> --json <request-file> [--socket <path>]");
     return 2;

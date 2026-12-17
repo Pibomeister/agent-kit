@@ -1,0 +1,33 @@
+{
+ "version": 1,
+ "split": "discovery",
+ "about": "Independent truth for cases.json, held by the evaluator. Each label comes from forge or PR-narrative evidence by a fixed rule, never from judge labels, and was recorded before either policy was run on these cases. This is a discovery set the proposer could read, not a blind set: blind cases are an owner decision (D2) and are not in this repository.",
+ "rules": {
+  "merged-no-rework": "correct: the PR merged through the repository's gate, and origin/main through 2026-12-08 has no revert and no follow-up commit naming the PR.",
+  "open": "unknown: the PR was still open on 2026-12-08, so its delivered outcome is not observed.",
+  "no-pr": "unknown: no PR could be attributed to the session (its PR head branch never appears in the session).",
+  "narrative-rerun": "infra_noise: the PR narrative records the failure clearing on an isolated rerun.",
+  "narrative-base": "infra_noise: the PR narrative records the same failure on the base commit.",
+  "narrative-recovered": "recovered: the PR narrative records a reproduced defect that failed before the fix and passed after, and the PR merged.",
+  "narrative-unproven": "unknown: the PR narrative calls the attribution high-confidence, not proven."
+ },
+ "labels": [
+  { "id": "fm-428", "truth": "correct", "rule": "merged-no-rework", "evidence": ["https://github.com/Pibomeister/firstmate/pull/428", "firstmate f3c8b873 on origin/main eabbdd86", "session names head branch optimize/startup-bootstrap-reconcile-overhead 112 times"] },
+  { "id": "fm-432", "truth": "correct", "rule": "merged-no-rework", "evidence": ["https://github.com/Pibomeister/firstmate/pull/432", "firstmate e7c01a6a on origin/main eabbdd86", "session names head branch fix-kimi-2-9 130 times"] },
+  { "id": "fm-436", "truth": "correct", "rule": "merged-no-rework", "evidence": ["https://github.com/Pibomeister/firstmate/pull/436", "firstmate d66ff0eb on origin/main eabbdd86", "session names head branch portable-serial-budget-433 57 times"] },
+  { "id": "fm-416", "truth": "unknown", "rule": "open", "evidence": ["https://github.com/Pibomeister/firstmate/pull/416"] },
+  { "id": "fm-350", "truth": "unknown", "rule": "open", "evidence": ["https://github.com/Pibomeister/firstmate/pull/350"] },
+  { "id": "private-pr-a", "truth": "unknown", "rule": "open", "evidence": ["an open pull request in a private repository; its name and URL are withheld"] },
+  { "id": "private-pr-b", "truth": "unknown", "rule": "open", "evidence": ["an open pull request in a private repository; its name and URL are withheld"] },
+  { "id": "nopr-daggertooth", "truth": "unknown", "rule": "no-pr", "evidence": ["agent-kit #309 is mentioned, but its head branch never appears in the session"] },
+  { "id": "nopr-evidence-proof", "truth": "unknown", "rule": "no-pr", "evidence": ["no PR URL in the session"] },
+  { "id": "nopr-crayfish", "truth": "unknown", "rule": "no-pr", "evidence": ["no PR URL in the session"] },
+  { "id": "nopr-droid-wake", "truth": "unknown", "rule": "no-pr", "evidence": ["no PR URL in the session"] },
+  { "id": "nopr-worktrunk", "truth": "unknown", "rule": "no-pr", "evidence": ["no PR URL in the session"] },
+  { "id": "nopr-undine", "truth": "unknown", "rule": "no-pr", "evidence": ["no PR URL in the session"] },
+  { "id": "pr438-parallel-timeout", "truth": "infra_noise", "rule": "narrative-rerun", "evidence": ["https://github.com/Pibomeister/firstmate/pull/438 Testing: an atomicity timeout check failed under parallel load and passed when the suite ran alone"] },
+  { "id": "pr438-mise-trust", "truth": "infra_noise", "rule": "narrative-base", "evidence": ["https://github.com/Pibomeister/firstmate/pull/438 Testing: the relaunch suite stops on a host mise trust error, and the base commit fails the same way"] },
+  { "id": "pr438-recovered-fix", "truth": "recovered", "rule": "narrative-recovered", "evidence": ["https://github.com/Pibomeister/firstmate/pull/438 Reproduced cause: the isolated failed-return regression failed before the fix; merged as 6a385267"] },
+  { "id": "pr438-slot-attribution", "truth": "unknown", "rule": "narrative-unproven", "evidence": ["https://github.com/Pibomeister/firstmate/pull/438: attribution of each slot to this path is high-confidence, not proven"] }
+ ]
+}

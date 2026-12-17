@@ -17,6 +17,7 @@ import { readJsonl } from "../../src/learn/core/store.ts";
 import { parseTraceparent, SPAN_FILE, span, type SpanRow } from "../../src/learn/core/trace.ts";
 import { rollbackWiki } from "../../src/learn/memory/cli.ts";
 import { UNDONE_RUNS_FILE } from "../../src/learn/memory/episodes.ts";
+import { ALERT_FILE, readHealth, recordTick } from "../../src/learn/memory/health.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS } from "../../src/learn/memory/ledger.ts";
 import { tick } from "../../src/learn/memory/tick.ts";
 import { appendEvents } from "../../src/learn/review/events.ts";
@@ -156,6 +157,25 @@ describe("memory spans", () => {
     const ctx = testContext();
     expect(tick(ctx)).toBe(0);
     expect(named(ctx, "memory.tick")[0]).toMatchObject({ status: "failed", reason: "no-source" });
+  });
+
+  test("consecutive failed ticks raise the alert file at the threshold, and a good tick clears it", () => {
+    const ctx = testContext();
+    const alert = join(ctx.config.runtimeDir, ALERT_FILE);
+    expect(tick(ctx)).toBe(0);
+    expect(readHealth(ctx.config)).toMatchObject({ last_status: "failed", consecutive_failures: 1, alert: false });
+    expect(existsSync(alert)).toBe(false);
+    expect(tick(ctx)).toBe(0);
+    expect(readHealth(ctx.config)).toMatchObject({ consecutive_failures: 2, alert: true, last_ok_at: null });
+    expect(readFileSync(alert, "utf8")).toContain("2 consecutive failed ticks");
+    expect(readFileSync(tickLogPath(ctx.config), "utf8")).toContain("ALERT: 2 consecutive failed ticks");
+    expect(recordTick(ctx.config, { status: "locked", reason: "lock-held", projects: 0 }, 2)).not.toBeNull();
+    expect(readHealth(ctx.config)?.consecutive_failures).toBe(2);
+    expect(recordTick(ctx.config, { status: "ok", reason: null, projects: 1 }, 2)).toBe("alert cleared: tick ok");
+    expect(existsSync(alert)).toBe(false);
+    const health = readHealth(ctx.config);
+    expect(health).toMatchObject({ consecutive_failures: 0, failing_since: null, alert: false });
+    expect(Object.values(health?.daily ?? {}).reduce((sum, day) => sum + (day.failed ?? 0), 0)).toBe(2);
   });
 
   test("memory run writes memory.tick (force) and a job span per job, failed reflect included", async () => {

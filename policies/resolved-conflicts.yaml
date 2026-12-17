@@ -13,7 +13,8 @@
 # raised by a reproduced failure: a lifecycle run in a task copy that could reach no knowledgebase.
 # Row 34 is the first raised by publishing with no supervisor and no gate at all. Row 35 keeps the
 # implementer's work trail, an account, from every seat that judges the change. Rows 36-37
-# are the comprehension seat: it stays naive, and a gap is not contestable on the author's word.
+# are the comprehension seat and the ticket cold reader: both stay naive, and a
+# comprehension gap is not contestable on the author's word.
 # Row 38 is the first raised by an owner decision on review cost: review depth follows the class.
 #
 # Machine-read by `ak validate`, which checks that every `binds` id exists in catalog.yaml, that
@@ -182,9 +183,10 @@
 #              A kind listed here asserts "every entry of this kind, including ones not yet
 #              written". `binds` still enumerates them, so the forward check keeps working
 #              today; the enumeration is the machine's copy of the claim, not the claim.
-#              `ak validate` should enforce the pair: for each kind in `universal`, the
-#              matching `binds` group set-equals that section in catalog.yaml. A role added
-#              in a later batch then fails validation until it is covered, rather than
+#              `ak validate` enforces the pair (`rulings.universal-binds-mismatch`,
+#              `rulings.unknown-universal-kind` in `src/validation/rulings.ts`): for each kind in
+#              `universal`, the matching `binds` group set-equals that section in catalog.yaml. A
+#              role added in a later batch then fails validation until it is covered, rather than
 #              silently falling outside a ruling that governs it.
 #   scenario   the numbered release scenario from plan §10 that tests it
 #   coverage   `direct` when that scenario tests this ruling head-on, `indirect` when it
@@ -326,7 +328,7 @@ conflicts:
     binds:
       skills: [super-verify, super-review, diagnose, super-build, ultraqa]
       protocols: [apply-findings, review-delta, tdd]
-      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
+      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/generalist, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
       schemas: [finding, verification, review]
       policies: [review, authority-defaults]
       doctrine: [AUTHORING.md]
@@ -604,8 +606,9 @@ conflicts:
       established. That is a new review scope with its own pass 1, not an unbounded third delta
       loop. A review run records its comparison base, its reviewed head and the last head
       verified in the delta loop, so the three are never conflated. The fix commits, a reached
-      cap, a replan, or a rebase that leaves the patch and the requirements unchanged are not a
-      material change.
+      cap, or a replan or rebase that leaves the accepted requirements, the relevant architecture
+      and the patch all unchanged are not a material change, nor is a same-finding replan that
+      changes only the patch while no trigger applies.
     discharged_in: [workflow, outputs]
     binds:
       skills: [super-review, super-verify]
@@ -672,7 +675,7 @@ conflicts:
     discharged_in: [hard-gates, outputs]
     binds:
       skills: [super-review, receiving-review]
-      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
+      roles: [supervisor, implementer, verifier, reviewer-spec, reviewer-standards, trail-auditor, plan-review/planner, plan-review/architect, plan-review/critic, code-review/correctness, code-review/generalist, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, doc-review/coherence, doc-review/feasibility, doc-review/product-lens, doc-review/design-lens, doc-review/security-lens, doc-review/scope-guardian, doc-review/adversarial-document, doc-review/comprehension, learn/pattern-maintainer, learn/reflector, learn/consolidator, learn/lesson-merger, learn/skill-scout, learn/session-scorer, learn/skill-doctor]
       protocols: [review-delta]
       schemas: [review]
       policies: [review, authority-defaults]
@@ -750,7 +753,7 @@ conflicts:
     binds:
       skills: [super-review, doc-review, receiving-review, super-build]
       protocols: [apply-findings]
-      roles: [code-review/correctness, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, reviewer-spec, reviewer-standards, doc-review/coherence]
+      roles: [code-review/correctness, code-review/generalist, code-review/project-standards, code-review/testing, code-review/maintainability, code-review/agent-native, code-review/learnings, code-review/security, code-review/performance, code-review/api-contract, code-review/data-migration, code-review/reliability, code-review/adversarial, code-review/previous-comments, code-review/frontend-races, code-review/swift-ios, reviewer-spec, reviewer-standards, doc-review/coherence]
       packs: [pack-secure, pack-perf]
       schemas: [finding]
       policies: [review]
@@ -1119,8 +1122,9 @@ conflicts:
       The reference learning stack picks a named model for each background job, and this catalog
       strips model selection, effort and routing from every file it ships.
     ruling: >-
-      Every judgement the learning runtime needs goes through one configurable judge command,
-      bound by whoever runs the runtime through `AK_LEARN_JUDGE`, with hooks disabled in the
+      Every judgement the learning runtime needs goes through configured judge commands,
+      bound by whoever runs the runtime through `AK_LEARN_JUDGE` and optional ordered
+      `AK_LEARN_JUDGE_FALLBACKS`, with hooks disabled in the
       judge's own session. The repository names no model, tier or effort for any learn role. The
       judge receives a role prompt read verbatim from roles/learn/, followed by an output contract
       and the inputs, both appended by the runtime. The judge never sets counts, status, ids or
@@ -1430,33 +1434,36 @@ conflicts:
     source:
       plan: "§5.6, §6.2, §7.3, §8"
 
+  # ak-egm-begin
   - id: comprehension-seat-stays-naive
     tension: >-
       Continuity makes closure checks cheaper, but a reader who has seen the earlier gap cannot
       test whether a newcomer would find it.
     ruling: >-
-      The comprehension seat gets no prior-finding packet and no earlier paraphrase. Each round
-      is a new instance. Independence from the author and a fresh context are both required for
-      this seat. Continuity still holds for every other seat. A comprehension finding closes when
-      a later fresh read produces a paraphrase the human accepts as matching intent, recorded as
-      verification kind `manual`.
+      The comprehension seat and the ticket cold reader get no prior-finding packet and no
+      earlier paraphrase. Each round is a new instance. Independence from the author and a
+      fresh context are both required for these two seats. Continuity still holds for every
+      other seat. A comprehension finding closes when a later fresh read produces a paraphrase
+      the human accepts as matching intent, recorded as verification kind `manual`.
     discharged_in: [workflow, inputs]
     overrides:
       source: conversation
       locator: G:L580
       position: "Subsequent reviews buy closure by keeping the finding list, not by reseating a fresh reader"
       reason: >-
-        Continuity still holds for every other seat. A comprehension reader that has seen the
-        earlier gap is no longer naive, so this seat is the scoped exception.
+        Continuity still holds for every other seat. A comprehension reader or cold reader that
+        has seen the earlier gap is no longer naive, so these two seats are the scoped exception.
     binds:
-      skills: [doc-review]
+      skills: [doc-review, super-bound]
       roles: [doc-review/comprehension]
       policies: [review]
+      schemas: [finding]
+      references: [delegation]
     scenario: 9
     coverage: indirect
     note: >-
       Scenario 9 tests that moving a line neither duplicates nor suppresses a finding, which is
-      the continuity packet's identity half. This row exercises the other half on one seat: the
+      the continuity packet's identity half. This row exercises the other half on two seats: the
       packet is withheld so the reader stays naive. Rejected `authority`, which continuity already
       uses for independence from the author; this row does not change who may fill the seat.
       Rejected `hard-gates`: a packet that arrived is a caller error, returned `unavailable`,
@@ -1482,6 +1489,7 @@ conflicts:
       skills: [doc-review]
       roles: [doc-review/comprehension]
       policies: [review]
+      schemas: [finding]
     scenario: 3
     coverage: indirect
     note: >-
@@ -1489,9 +1497,11 @@ conflicts:
       rejection of a comprehension gap. Rejected `authority`: rejection is a human disposition,
       not a grant this skill issues. Rejected `outputs`: the four resolutions are refusals and
       routes, not a new artifact. `hard-gates` is the refusal of author contest; `workflow` is
-      that synthesis must not settle the finding by picking a side.
+      that synthesis must not settle the finding by picking a side. `finding` is the
+      adjudication outcome that may not become rejected on the author's word.
     source:
       plan: "§6.5"
+  # ak-egm-end
 
   - id: review-depth-follows-delegation-class
     tension: >-
@@ -1510,6 +1520,7 @@ conflicts:
     discharged_in: [inputs, workflow]
     binds:
       policies: [review]
+      roles: [code-review/generalist]
     scenario: 1
     coverage: indirect
     note: >-
@@ -1518,8 +1529,8 @@ conflicts:
       of its own. `inputs` carries the class and the depth, which the first pass receives;
       `workflow` carries the selection step. Rejected `hard-gates`, the near miss: the never-drop
       rule reads as a gate, but the row decides a selection. The binding is the policy record
-      alone; the review skill and the generalist seat join the row when the changes that
-      implement it land, rather than receiving citations first.
+      and the generalist seat; the review skill joins the row when the change that implements it
+      lands, rather than receiving a citation first.
     source:
       plan: "§6.1"
       adr: docs/decisions/0017-review-depth-follows-delegation-class.md

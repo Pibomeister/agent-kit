@@ -33,7 +33,11 @@ worker worktree and Git common directory.
 
 Use `ak firstmate brief` to render an Agent Kit section into a normal Firstmate brief. Spawn the
 task with its existing `--mode no-mistakes`, `direct-PR` or `local-only`. Firstmate's own status,
-inbox, recovery and merge policy remain authoritative. Dispatch both supervisor seats as separate
+inbox, recovery and merge policy remain authoritative. Immediately assign each P0 or prioritized
+order a dedicated end-to-end worker and watch it every cycle; other lanes continue in parallel.
+Relay the runner's exact priority blocker text from stderr to the visible status surface, including
+while a worker is investigating. These are outer-supervisor duties (ruling
+`firstmate-outer-loop-agent-kit-inner`). Dispatch both supervisor seats as separate
 ordinary crewmates, never as children of the implementing worker, and submit their judgments to
 the runner. A seat launcher may automate that dispatch through stock Firstmate commands.
 
@@ -80,8 +84,8 @@ The commands below document existing patched-home installations. Stock Firstmate
 ## What your binding grants
 
 See [CONTRACT.md §6](CONTRACT.md#6-deprecated-legacy-binding-delegated-authority) for binding grants
-and validation. For review starts and grant refusals, follow
-[super-review authority](../../skills/super-review/SKILL.md#authority).
+and validation. ADR-0013 governs review starts. A delegated controller uses the operations
+and grant checks in the runner contract.
 
 The binding remains the grant for the three operations in this adapter. For a charter-bound
 autopilot run, start the separate `ak runner` service with the charter, private state, two seat
@@ -131,6 +135,35 @@ only, until it expires (12 hours by default and at most). It starts phases only:
 `needs-decision` for every approval inside them — the design yes, the specification and ticket
 approvals, and every push, pull request or publish — and you answer each one. It never covers merge
 or deploy. Delete the file to revoke it. ADR-0008 has the design and its trust limit.
+
+## Declaring Firstmate as the run supervisor
+
+Under the unattended policy Firstmate is the run supervisor (`adapters/supervisor/CONTRACT.md`). Name it with
+`AK_LIFECYCLE_SUPERVISOR=firstmate`. Write the declaration below to a path outside every checkout of every
+project the worker can reach, for example a per-task folder under the user's home directory such as
+`~/.firstmate-supervisor/<task-id>/`, and set `AK_LIFECYCLE_SUPERVISOR_DECLARATION` to its absolute path. The
+path must also be outside every repository that encloses the project: on a machine whose home directory is a
+work tree holding the project, pick a folder outside the home directory. The Firstmate repository's own home,
+including its `data/` folder, sits inside a worktree: it must hold neither the declaration nor the
+attestation. Each worker is started with both variables.
+
+```json
+{
+  "contract": "agent-kit/supervisor-contract@1",
+  "supervisor": "firstmate",
+  "obligations": {
+    "launch-and-watch": "Firstmate spawns each crewmate from its own home and watches its status and inbox until the task ends.",
+    "validation-gate": "The no-mistakes pipeline re-runs test and lint on the pushed head, and Firstmate reads its result before attesting.",
+    "independent-review": "Firstmate dispatches a reviewer crewmate that wrote none of the change and relays its verdict at the head.",
+    "seat-separation": "Firstmate dispatches the implementer, verifier and reviewer seats as separate crewmates with their own worktrees.",
+    "head-bound-evidence": "Every receipt and verdict Firstmate relays names the head commit it covers.",
+    "disclosure": "Firstmate opens each pull request body with the disclosure sentence as its first paragraph and checks it before the final ship record."
+  }
+}
+```
+
+At final ship Firstmate writes the attestation to the same kind of per-task folder, outside every checkout, and
+passes its absolute path with the body file to `record --gate ship-preflight` (CONTRACT.md has the full command). Firstmate does not merge on agent-kit's behalf.
 
 ## What the worker sends back
 
