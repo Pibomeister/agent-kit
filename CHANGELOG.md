@@ -12,6 +12,7 @@ child. Existing evidence requires replay under the new boundary.
 Bypass checks treat a folder whose name starts with `..` as inside the worktree.
 On a case-insensitive volume, a differently cased spelling of a path inside the
 worktree resolves to the path on disk.
+Supervisors reissue any grant written by 0.1.168 or earlier: the upgraded check can refuse it.
 
 ## 0.1.168
 

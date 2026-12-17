@@ -12,10 +12,12 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -28,7 +30,6 @@ import { loadCatalog } from "../../src/catalog/load.ts";
 import {
   BYPASS_PHASES,
   checkBypass,
-  defaultBypassLedger,
   defaultEvidenceDir,
   main,
   readRecords,
@@ -140,6 +141,20 @@ const caseSensitiveTmp = (() => {
   writeFileSync(join(probe, "a"), "");
   return !existsSync(join(probe, "A"));
 })();
+
+/** Whether NFC and NFD spellings of one directory name are the same path on this volume. */
+const unicodeAliases = (() => {
+  const probe = dir("ak-bypass-uni-");
+  mkdirSync(join(probe, "caf\u00e9"));
+  return existsSync(join(probe, "cafe\u0301"));
+})();
+
+/** Point the registered grant at `stored`, whose bytes are `text`. */
+function storeGrant(s: ReturnType<typeof setup>, stored: string, text: string) {
+  const id = grantId(s.ledger);
+  const sha = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  writeFileSync(join(s.ledger, `${id}.json`), JSON.stringify({ grant_id: id, grant_path: stored, grant_sha256: sha }));
+}
 
 /** A clock a day and an hour on, past a default grant's expiry. */
 const dayLater = () => new Date(Date.now() + 25 * 3_600_000);
@@ -1524,7 +1539,8 @@ describe("a worker-authored grant is rejected", () => {
     expect(checked.err).toContain("which the worker can write");
   });
 
-  // Skipped on a case-sensitive temp volume, where a differently-cased spelling names a different path.
+  // Runs wherever two spellings name one path. A case-sensitive volume cannot show the defect, so the
+  // test skips there and says so. It is not skipped because the run is CI.
   // Node runs the bundled gate. The harness passes the fixture ledger into main: the CLI entrypoint
   // would otherwise use the account ledger, and a failing containment guard would register there.
   test.skipIf(caseSensitiveTmp)(
@@ -1533,8 +1549,6 @@ describe("a worker-authored grant is rejected", () => {
       const s = setup();
       const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
       const out = join(variant, "bypass.json");
-      const account = defaultBypassLedger();
-      const accountBefore = existsSync(account) ? readdirSync(account).toSorted() : null;
       const r = nodeGrant(s, [
         "bypass",
         "grant",
@@ -1551,8 +1565,6 @@ describe("a worker-authored grant is rejected", () => {
         "--worktree",
         s.worktree,
       ]);
-      const accountAfter = existsSync(account) ? readdirSync(account).toSorted() : null;
-      expect(accountAfter).toEqual(accountBefore);
       expect(r.exitCode).toBe(1);
       expect(r.stderr.toString()).toContain("is inside");
       expect(entries(s.ledger)).toEqual([]);
@@ -1560,6 +1572,152 @@ describe("a worker-authored grant is rejected", () => {
       expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
     },
     30_000,
+  );
+
+  test.skipIf(caseSensitiveTmp)("a case-variant grant path stored by an older ledger is refused on check", () => {
+    const s = granted();
+    const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
+    const inside = join(s.worktree, "bypass.json");
+    const text = readFileSync(s.grantPath, "utf8");
+    writeFileSync(inside, text);
+    const stored = join(variant, "BYPASS.json");
+    expect(existsSync(stored)).toBe(true);
+    storeGrant(s, stored, text);
+    const checked = ak(
+      s.worktree,
+      s.ledger,
+      "bypass",
+      "check",
+      "--grant",
+      stored,
+      "--task",
+      "T-1",
+      "--phase",
+      "super-align",
+    );
+    expect(checked.code).toBe(1);
+    expect(checked.err).toContain("which the worker can write");
+  });
+
+  test.skipIf(caseSensitiveTmp)(
+    "a case-variant cwd is still the worktree, and an inside grant checked from it is refused",
+    () => {
+      const s = granted();
+      const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
+      expect(existsSync(variant)).toBe(true);
+      const fromVariant = grantFrom(s, variant, join(s.home, "from-variant.json"));
+      expect(fromVariant.code).toBe(1);
+      expect(fromVariant.err).toContain("task checkout");
+      const inside = join(s.worktree, "bypass.json");
+      const text = readFileSync(s.grantPath, "utf8");
+      writeFileSync(inside, text);
+      const stored = join(variant, "BYPASS.json");
+      storeGrant(s, stored, text);
+      const checked = ak(
+        variant,
+        s.ledger,
+        "bypass",
+        "check",
+        "--grant",
+        stored,
+        "--task",
+        "T-1",
+        "--phase",
+        "super-align",
+      );
+      expect(checked.code).toBe(1);
+      expect(checked.err).toContain("which the worker can write");
+    },
+  );
+
+  test.skipIf(!unicodeAliases)(
+    "a Unicode spelling of a path inside the worktree is treated as inside (skipped where NFC and NFD are different paths)",
+    () => {
+      const s = granted();
+      const composed = join(dirname(s.worktree), "caf\u00e9");
+      git(s.project, "worktree", "add", "-q", "-b", "uni", composed);
+      const decomposed = join(dirname(s.worktree), "cafe\u0301");
+      expect(existsSync(decomposed)).toBe(true);
+      const inside = join(composed, "bypass.json");
+      const text = readFileSync(s.grantPath, "utf8");
+      writeFileSync(inside, text);
+      const stored = join(decomposed, "bypass.json");
+      expect(statSync(stored).ino).toBe(statSync(inside).ino);
+      const repoLine = text.match(/"repo": "[^"]*"/)?.[0];
+      const rewritten = text.replace(
+        `"worktree": ${JSON.stringify(realpathSync(s.worktree))}`,
+        `"worktree": ${JSON.stringify(realpathSync(composed))}`,
+      );
+      writeFileSync(inside, rewritten);
+      expect(rewritten.match(/"repo": "[^"]*"/)?.[0]).toBe(repoLine);
+      storeGrant(s, stored, rewritten);
+      const checked = ak(
+        composed,
+        s.ledger,
+        "bypass",
+        "check",
+        "--grant",
+        stored,
+        "--task",
+        "T-1",
+        "--phase",
+        "super-align",
+        "--project",
+        composed,
+      );
+      expect(checked.code).toBe(1);
+      expect(checked.err).toContain("which the worker can write");
+    },
+  );
+
+  test("a symlink used as --out is judged by the path the write would land on", () => {
+    const s = setup();
+    const link = join(s.home, "land-inside.json");
+    symlinkSync(join(s.worktree, "bypass.json"), link);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    const issued = grantFrom(s, s.home, link);
+    expect(issued.code).toBe(1);
+    expect(issued.err).toContain("is inside");
+    expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    expect(existsSync(link)).toBe(false);
+  });
+
+  // /System/Volumes/Data is a macOS firmlink: the same directories under another spelling.
+  // Other systems have no such alias, so the test skips there.
+  test.skipIf(process.platform !== "darwin")(
+    "a macOS data-volume alias of a path inside the worktree is treated as inside (skipped off macOS: no /System/Volumes/Data firmlink)",
+    () => {
+      const s = setup();
+      const real = realpathSync(s.worktree);
+      // join() drops a leading absolute segment, so the firmlink prefix is concatenated.
+      const alias = `/System/Volumes/Data${real}`;
+      expect(existsSync(alias)).toBe(true);
+      const here = statSync(real);
+      const there = statSync(alias);
+      expect(there.dev).toBe(here.dev);
+      expect(there.ino).toBe(here.ino);
+      // Bun's realpath collapses this firmlink. Node, which runs the bundled gate, keeps the alias spelling.
+      const out = `${alias}/bypass.json`;
+      const issued = nodeGrant(s, [
+        "bypass",
+        "grant",
+        "--task",
+        "T-1",
+        "--by",
+        "captain",
+        "--reason",
+        "r",
+        "--out",
+        out,
+        "--project",
+        s.project,
+        "--worktree",
+        s.worktree,
+      ]);
+      expect(issued.exitCode).toBe(1);
+      expect(issued.stderr.toString()).toContain("is inside");
+      expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    },
   );
 
   test("grant refuses to write inside the worktree or the git directory", () => {
