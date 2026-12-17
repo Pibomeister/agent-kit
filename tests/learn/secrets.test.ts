@@ -226,6 +226,11 @@ describe("home paths", () => {
     ["Windows, in prose: copy C:\\Users\\bob to D:\\backup", `Windows, in prose: copy ${H} to D:\\backup`],
     ["Windows, in a command: cd C:/Users/bob && ls src/x", `Windows, in a command: cd ${H} && ls src/x`],
     ["Windows, quoted: 'C:\\Users\\bob' 'src\\x'", `Windows, quoted: '${H}' 'src\\x'`],
+    ["next argument, relative: cp -r /mnt/c/Users/bob ./backup/x", `next argument, relative: cp -r ${H} ./backup/x`],
+    ["next argument, hidden: cp C:/Users/bob .config/x", `next argument, hidden: cp ${H} .config/x`],
+    ["next argument, option: ls C:/Users/bob -I/x", `next argument, option: ls ${H} -I/x`],
+    ["next argument, other separator: cp C:\\Users\\bob src/app", `next argument, other separator: cp ${H} src/app`],
+    ["next argument, ambiguous: rsync C:/Users/bob src/app", `next argument, ambiguous: rsync ${H}/app`],
     ["WSL mount, spaced name: /mnt/c/Users/John Smith/x.ts", `WSL mount, spaced name: ${H}/x.ts`],
     ["Linux, accented name: /home/josé/x", `Linux, accented name: ${H}/x`],
     ["macOS, accented name: /Users/zoë/x", `macOS, accented name: ${H}/x`],
@@ -270,6 +275,21 @@ describe("home paths", () => {
     expect(JSON.parse(text)).toEqual({
       cwd: "[redacted:home-path]\\app",
       log: "saved\n[redacted:home-path]\nthen [redacted:home-path]\\x",
+    });
+  });
+
+  test("an escape after a bare Windows home ends no account name, so the words before it stay", () => {
+    const row = {
+      slashes: "ls C:/Users/bob src\nbun test",
+      backslashes: "open C:\\Users\\bob then rerun\nthe failing test",
+      quoted: 'say "C:\\Users\\bob is home"\tdone',
+      spaced: "C:\\Users\\John Smith\\notes.md",
+    };
+    expect(JSON.parse(scrubJsonText(JSON.stringify(row)).text)).toEqual({
+      slashes: "ls [redacted:home-path] src\nbun test",
+      backslashes: "open [redacted:home-path] then rerun\nthe failing test",
+      quoted: 'say "[redacted:home-path] is home"\tdone',
+      spaced: "[redacted:home-path]\\notes.md",
     });
   });
 

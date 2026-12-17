@@ -15,7 +15,6 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Ledger } from "../core/ledger.ts";
-import { OUTPUT_CONTRACT_HEADING } from "../core/roles.ts";
 import { hostPath, inProtectedFolder, linkedWorktree } from "../core/paths.ts";
 import { sid8 } from "../memory/ledger.ts";
 import { RawStore } from "../memory/raw-store.ts";
@@ -187,8 +186,8 @@ const CODEX_INJECTED = /^\s*(?:# AGENTS\.md instructions\b|<environment_context>
 const WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebookedit)/i;
 /** The blocks Droid injects into a user message. */
 const DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
-/** The reminder blocks Claude Code injects into a user message. */
-const CLAUDE_INJECTED = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+/** The blocks Claude Code and its IDE extensions inject into a user message. */
+const CLAUDE_INJECTED = /<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
 /** A user row that holds no prompt: a finished background task, or a `!` shell command and what it printed. */
 const CLAUDE_NOTICE = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr)>/;
 /** The notice that the user stopped the turn. */
@@ -819,8 +818,7 @@ interface ClaudeProgress {
  * Text the host wrote in the model's place, an API error or a `<synthetic>` placeholder, is no reply
  * and opens no turn; a tool call it wrote there is kept, and the turn goes on.
  * Rows of a sub-agent (`isSidechain`), rows copied from a forked session, host rows (`isMeta`), the
- * summary that opens a compacted context and messages from anyone but the user are not prompts. A
- * session the learning runtime's own judge left behind is not captured.
+ * summary that opens a compacted context and messages from anyone but the user are not prompts.
  */
 export function parseClaudeSession(path: string, now = Date.now()): CapturedSession | null {
   const rows = readJsonLines(path).filter((row) => row.isSidechain !== true && object(row.forkedFrom) === null);
@@ -866,8 +864,7 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
             string(part.tool_use_id),
           );
       if (row.isMeta === true || row.isCompactSummary === true) continue;
-      const raw = rawPublicText(parts.filter((part) => part.type === "text"));
-      if (log.turns.length === 0 && raw.includes(OUTPUT_CONTRACT_HEADING)) return null;
+      const raw = rawPublicText(parts.filter((part) => part.type === "text")).replace(CLAUDE_INJECTED, "");
       const name = CLAUDE_COMMAND.exec(raw)?.[1];
       if (CLAUDE_INTERRUPT.test(raw)) close("");
       else if (CLAUDE_COMMAND_OUTPUT.test(raw)) open.command = null;

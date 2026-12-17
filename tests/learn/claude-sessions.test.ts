@@ -9,7 +9,6 @@ import { copyFileSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from 
 import { basename, dirname, join } from "node:path";
 import { Ledger } from "../../src/learn/core/ledger.ts";
 import { projectFolderName, registryPath } from "../../src/learn/core/paths.ts";
-import { assemblePrompt } from "../../src/learn/core/roles.ts";
 import { writeJson } from "../../src/learn/core/store.ts";
 import { loadEpisodes } from "../../src/learn/memory/episodes.ts";
 import { ensureMemoryLedger, memoryDir } from "../../src/learn/memory/ledger.ts";
@@ -271,6 +270,27 @@ describe("Claude Code transcript parser", () => {
     expect(session.completed_at_epoch).not.toBeNull();
   });
 
+  test("what an IDE extension adds ahead of the user's text is not part of the prompt", () => {
+    const opened = { type: "text", text: "<ide_opened_file>The user opened src/checkout.ts.</ide_opened_file>" };
+    const selected = { type: "text", text: "<ide_selection>The user selected line 4.</ide_selection>" };
+    const session = parsed([
+      user([opened, selected, { type: "text", text: "fix the cart" }]),
+      say("m1", "fixed"),
+      user([opened, { type: "text", text: "<command-name>/verify</command-name>" }]),
+      say("m2", "verified"),
+      user([opened, { type: "text", text: "<bash-input>git status</bash-input>" }]),
+      user([opened]),
+      queued("<ide_selection>line 9</ide_selection>now the tax", { origin: { kind: "human" } }),
+      say("m3", "taxed"),
+    ]);
+    expect(session.request).toBe("fix the cart");
+    expect(texts(session)).toEqual([
+      "prompt: fix the cart\nreply: fixed",
+      "prompt: /verify\nreply: verified",
+      "prompt: now the tax\nreply: taxed",
+    ]);
+  });
+
   test("a prompt that quotes a command tag keeps its own words", () => {
     const quoted = "why does <command-name>/foo</command-name> fail?";
     expect(parsed([user(quoted), say("m1", "a typo")]).request).toBe(quoted);
@@ -346,11 +366,7 @@ describe("Claude Code transcript parser", () => {
     expect(stored.capture([second]).observations).toBe(1);
   });
 
-  test("a transcript of the runtime's own judge is not captured, nor is one that names no cwd", () => {
-    const prompt = assemblePrompt("seat", "contract", []);
-    expect(
-      parseClaudeSession(writeClaude(scratch("ak-claude-judge-"), "judge", CWD, [user(prompt), say("m", "{}")])),
-    ).toBeNull();
+  test("a transcript that names no cwd is not captured", () => {
     const path = join(scratch("ak-claude-bare-"), "bare.jsonl");
     writeFileSync(path, JSON.stringify(user("hello")));
     expect(parseClaudeSession(path)).toBeNull();
