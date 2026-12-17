@@ -174,6 +174,9 @@ const FALSE_POSITIVES: readonly string[] = [
   "$HOME/.config/agent-kit",
   "/homepage and /home and /home/ alone",
   "/Users/Shared/Logs/build.log",
+  "C:\\Users\\Shared\\build.log and /mnt/c/Users/Shared/build.log",
+  "C:\\code\\shop\\src\\cart.ts and /mnt/c/code/shop",
+  "https://example.com/c/Users/list",
   "/rootfs/etc/hosts",
   "/var/lib/app/data.db",
   "src/home/view.ts and ./home/alice/notes.md",
@@ -208,6 +211,16 @@ describe("home paths", () => {
       `bracketed: (${H}/x) [${H}/y] {${H}/z} <${H}/w>`,
     ],
     ["listed: /home/alice/a,/home/bob/b;/Users/carol/c|/Users/dan/d", `listed: ${H}/a,${H}/b;${H}/c|${H}/d`],
+    ["Windows: C:\\Users\\alice\\notes.md", `Windows: ${H}\\notes.md`],
+    ["Windows, lower case: c:\\users\\alice", `Windows, lower case: ${H}`],
+    ["Windows, short name: C:\\Users\\ALICES~1\\AppData", `Windows, short name: ${H}\\AppData`],
+    ["Windows, escaped: C:\\\\Users\\\\alice\\\\notes.md", `Windows, escaped: ${H}\\\\notes.md`],
+    ["Windows, slashes: C:/Users/alice/notes.md", `Windows, slashes: ${H}/notes.md`],
+    ["Windows file URL: file:///C:/Users/alice/notes.md", `Windows file URL: file://${H}/notes.md`],
+    ["WSL mount: /mnt/c/Users/alice/code/x.ts", `WSL mount: ${H}/code/x.ts`],
+    ["Git Bash: /c/Users/alice/code/x.ts", `Git Bash: ${H}/code/x.ts`],
+    ["WSL share: \\\\wsl.localhost\\Ubuntu\\home\\alice\\x", `WSL share: ${H}\\x`],
+    ["WSL share, older: \\\\wsl$\\Ubuntu-24.04\\root\\x", `WSL share, older: ${H}\\x`],
     ["first line\n/home/alice/x at a line start", `first line\n${H}/x at a line start`],
   ];
   for (const [input, expected] of PATHS) {
@@ -237,6 +250,15 @@ describe("home paths", () => {
       }),
     );
     expect(found).toEqual({ "home-path": 4 });
+  });
+
+  test("serialized Windows homes lose the account name and stay JSON", () => {
+    const row = { cwd: "C:\\Users\\alice\\app", log: "saved\nC:\\Users\\alice\nthen \\\\wsl$\\Ubuntu\\home\\bob\\x" };
+    const { text } = scrubJsonText(JSON.stringify(row));
+    expect(JSON.parse(text)).toEqual({
+      cwd: "[redacted:home-path]\\app",
+      log: "saved\n[redacted:home-path]\nthen [redacted:home-path]\\x",
+    });
   });
 
   test("a match never spans two JSON values", () => {

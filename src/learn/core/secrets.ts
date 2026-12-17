@@ -18,7 +18,10 @@
  *
  * A home path keeps everything after the user's directory, so
  * `/home/alice/src/app.ts` becomes `[redacted:home-path]/src/app.ts`: the
- * account name goes, the place in the project stays. A path counts only where
+ * account name goes, the place in the project stays. A Windows home counts in
+ * each spelling a session records: `C:\Users\alice` with its backslashes single
+ * or escaped, `C:/Users/alice`, `/mnt/c/Users/alice`, `/c/Users/alice`, and a
+ * WSL home as `\\wsl.localhost\<distro>\home\alice`. A path counts only where
  * one can start (line start, whitespace, a quote or bracket, `=`, `:`, or
  * `file://`, or an escaped `\n`, `\r` or `\t`), so `/home/` inside a URL path
  * is left alone.
@@ -59,6 +62,12 @@ interface SecretRule {
 /** End of a token: the next character cannot continue it. */
 const END = String.raw`(?![A-Za-z0-9_-])`;
 const PEM_LABEL = String.raw`(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?`;
+
+/** A separator in a Windows path: a slash, or a backslash escaped any number of times. */
+const SEP = String.raw`(?:\\+|/)`;
+const USERS_ACCOUNT = String.raw`(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+`;
+const DRIVE_HOME = String.raw`(?:/?[A-Za-z]:|(?:/mnt)?/[A-Za-z])${SEP}[Uu]sers${SEP}${USERS_ACCOUNT}(?:~[0-9]+)?`;
+const WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}[A-Za-z0-9._-]+${SEP}(?:home${SEP}[A-Za-z0-9._-]+|root)`;
 
 /**
  * In order: a later rule never sees what an earlier one replaced, so a JWT
@@ -121,7 +130,7 @@ const RULES: readonly SecretRule[] = [
     kind: "home-path",
     pattern: new RegExp(
       String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` +
-        String.raw`(?:/(?:var/)?home/[A-Za-z0-9._-]+|/Users/(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+|/root)` +
+        String.raw`(?:/(?:var/)?home/[A-Za-z0-9._-]+|/Users/${USERS_ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` +
         String.raw`(?![A-Za-z0-9._-])`,
       "gm",
     ),
