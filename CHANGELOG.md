@@ -7,6 +7,11 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.170
+
+`ak learn doctor` no longer fails a session on writing style. Verbosity is still scored, but
+only efficiency, code quality and procedure compliance can fail a session (Issue #253).
+
 ## 0.1.169
 
 Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held

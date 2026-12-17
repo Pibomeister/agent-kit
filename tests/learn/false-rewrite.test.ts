@@ -36,14 +36,21 @@ function input(judge: JudgeLabels | null, outcome: OutcomeSnapshot | null, skill
 }
 
 describe("named cases", () => {
-  test("a correct, merged session judged only verbose: today fails it and can rewrite from it, the candidate does not", () => {
+  test("a correct, merged session judged only verbose: neither policy fails it, both flag style", () => {
     const verbose = input({ ...CLEAN, verbosity: "verbose" }, MERGED);
-    expect(decideToday(verbose)).toMatchObject({ verdict: "failed", rewrite: true, style_flag: true });
+    expect(decideToday(verbose)).toMatchObject({ verdict: "not_failed", rewrite: false, style_flag: true });
     expect(decideOutcomeAware(verbose)).toMatchObject({ verdict: "not_failed", rewrite: false, style_flag: true });
   });
 
-  test("terse fails today too: the style rubric alone is below the threshold", () => {
-    expect(decideToday(input({ ...CLEAN, verbosity: "terse" }, MERGED)).verdict).toBe("failed");
+  test("terse alone does not fail today either, while a low non-style rubric still fails today and not the candidate", () => {
+    expect(decideToday(input({ ...CLEAN, verbosity: "terse" }, MERGED))).toMatchObject({
+      verdict: "not_failed",
+      rewrite: false,
+      style_flag: true,
+    });
+    const inefficient = input({ ...CLEAN, efficiency: "mostly_inefficient" }, MERGED);
+    expect(decideToday(inefficient)).toMatchObject({ verdict: "failed", rewrite: true, style_flag: false });
+    expect(decideOutcomeAware(inefficient)).toMatchObject({ verdict: "not_failed", rewrite: false, style_flag: false });
     expect(decideToday(input(CLEAN, MERGED)).verdict).toBe("not_failed");
   });
 
@@ -66,7 +73,7 @@ describe("named cases", () => {
   });
 
   test("a failure in a session that used no skill cannot support a rewrite, under either policy", () => {
-    expect(decideToday(input({ ...CLEAN, verbosity: "verbose" }, MERGED, []))).toMatchObject({
+    expect(decideToday(input({ ...CLEAN, efficiency: "mostly_inefficient" }, MERGED, []))).toMatchObject({
       verdict: "failed",
       rewrite: false,
     });
@@ -116,14 +123,14 @@ function scored(id: string, judge: JudgeLabels, outcome: OutcomeSnapshot | null)
 
 describe("the evaluator", () => {
   const cases: Case[] = [
-    scored("verbose-correct", { ...CLEAN, verbosity: "verbose" }, MERGED),
+    scored("inefficient-correct", { ...CLEAN, efficiency: "mostly_inefficient" }, MERGED),
     scored("clean-correct", CLEAN, MERGED),
     scored("approved-defect", CLEAN, CI_FAILED),
     scored("blocked-defect", { ...CLEAN, code_quality: "block" }, CI_FAILED),
     scored("open", CLEAN, null),
   ];
   const labels: Label[] = [
-    { id: "verbose-correct", truth: "correct", rule: "t", evidence: [] },
+    { id: "inefficient-correct", truth: "correct", rule: "t", evidence: [] },
     { id: "clean-correct", truth: "correct", rule: "t", evidence: [] },
     { id: "approved-defect", truth: "defect", rule: "t", evidence: [] },
     { id: "blocked-defect", truth: "defect", rule: "t", evidence: [] },
@@ -152,7 +159,7 @@ describe("the evaluator", () => {
       defects_caught: 2,
       abstained: 1,
     });
-    expect(result.discordant.toSorted()).toEqual(["approved-defect", "verbose-correct"]);
+    expect(result.discordant.toSorted()).toEqual(["approved-defect", "inefficient-correct"]);
     expect(result.verdict).toBe("candidate favored on this discovery set (not a release decision)");
   });
 
@@ -176,7 +183,7 @@ describe("the evaluator", () => {
     );
     expect(result.problems).toEqual(
       expect.arrayContaining([
-        "case verbose-correct has no label",
+        "case inefficient-correct has no label",
         "label ghost names no case",
         "case pending has a judge pass pending",
         "today executed 5 of 6 declared cases",
@@ -229,7 +236,7 @@ describe("the evaluator", () => {
       ...scored("twice", CLEAN, MERGED),
       judge: {
         status: "scored",
-        passes: [CLEAN, { ...CLEAN, verbosity: "verbose", code_quality: "insufficient_evidence" }],
+        passes: [CLEAN, { ...CLEAN, efficiency: "mostly_inefficient", code_quality: "insufficient_evidence" }],
       },
     };
     const steady: Case = { ...scored("steady", CLEAN, MERGED), judge: { status: "scored", passes: [CLEAN, CLEAN] } };
@@ -240,7 +247,7 @@ describe("the evaluator", () => {
     expect(compare([twice, steady], labelsFor).judge_flips).toEqual({
       cases: 2,
       flipped: 1,
-      label_changes: { efficiency: 0, code_quality: 1, procedure_compliance: 0, verbosity: 1 },
+      label_changes: { efficiency: 1, code_quality: 1, procedure_compliance: 0, verbosity: 0 },
     });
   });
 
@@ -339,7 +346,7 @@ describe("review round 2 guards", () => {
 });
 
 describe("review round 3 guards", () => {
-  const pair = [scored("b1", { ...CLEAN, verbosity: "verbose" }, MERGED), scored("d1", CLEAN, CI_FAILED)];
+  const pair = [scored("b1", { ...CLEAN, efficiency: "mostly_inefficient" }, MERGED), scored("d1", CLEAN, CI_FAILED)];
   const truths: Label[] = [
     { id: "b1", truth: "correct", rule: "t", evidence: [] },
     { id: "d1", truth: "defect", rule: "t", evidence: [] },
@@ -465,7 +472,7 @@ describe("review round 5 guards", () => {
       decide: () => ({ verdict: "not_failed" as const, rewrite: false, style_flag: false, reason: "t" }),
     };
     const set = [
-      scored("b1", { ...CLEAN, verbosity: "verbose" }, MERGED),
+      scored("b1", { ...CLEAN, procedure_compliance: "noncompliant" }, MERGED),
       scored("b2", { ...CLEAN, efficiency: "mostly_inefficient" }, MERGED),
       scored("d1", CLEAN, CI_FAILED),
     ];

@@ -40,6 +40,7 @@ export function decideToday(input: PolicyInput): Decision {
   if (score.status !== "scored")
     return { verdict: "unknown", rewrite: false, style_flag: style, reason: score.why ?? "unscored" };
   const low = SCORERS.filter((scorer) => {
+    if (scorer === "verbosity") return false;
     const value = score.results[scorer]?.score;
     return value !== null && value !== undefined && value < FAIL_BELOW;
   });
@@ -47,7 +48,9 @@ export function decideToday(input: PolicyInput): Decision {
     verdict: score.failed ? "failed" : "not_failed",
     rewrite: score.failed && input.skills_used.length > 0,
     style_flag: style,
-    reason: score.failed ? `below ${FAIL_BELOW} on ${low.join(", ")}` : `every rubric at or above ${FAIL_BELOW}`,
+    reason: score.failed
+      ? `below ${FAIL_BELOW} on ${low.join(", ")}`
+      : `every failure rubric at or above ${FAIL_BELOW}`,
   };
 }
 
