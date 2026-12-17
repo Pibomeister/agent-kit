@@ -255,7 +255,7 @@ describe("setup wire", () => {
     wire(ctx, deps, { host: "codex" });
     const doc = readDoc(codex);
     expect(commands(doc, "SessionStart")).toEqual([`${AK} session-start --source codex`]);
-    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
+    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt`]);
     expect(commands(doc, "Stop")).toEqual([`${AK} stop --source codex`]);
   });
 
@@ -274,17 +274,6 @@ describe("setup wire", () => {
     expect(commands(readDoc(codex), "SessionStart")).toEqual([`${AK} session-start --source codex`]);
   });
 
-  test("a Codex prompt hook wired before it carried its source is updated in place, beside another tool's", () => {
-    const deps = fakeDeps();
-    const ctx = context(deps);
-    const codex = join(deps.home, ".codex", "hooks.json");
-    mkdirSync(join(deps.home, ".codex"), { recursive: true });
-    const before = [{ hooks: [{ type: "command", command: "echo theirs" }] }, { hooks: [{ command: `${AK} prompt` }] }];
-    writeFileSync(codex, JSON.stringify({ hooks: { UserPromptSubmit: before } }));
-    wire(ctx, deps);
-    expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual(["echo theirs", `${AK} prompt --source codex`]);
-  });
-
   test("Claude gets one prompt hook beside another tool's, kept on a second wire and removed by uninstall", () => {
     const deps = fakeDeps();
     const ctx = context(deps);
@@ -294,7 +283,7 @@ describe("setup wire", () => {
     writeFileSync(settings, JSON.stringify({ hooks: { UserPromptSubmit: theirs } }));
     wire(ctx, deps, { host: "claude", noMem: true });
     wire(ctx, deps, { host: "claude", noMem: true });
-    expect(commands(readDoc(settings), "UserPromptSubmit")).toEqual(["echo theirs", `${AK} prompt`]);
+    expect(commands(readDoc(settings), "UserPromptSubmit")).toEqual(["echo theirs", `${AK} prompt --machine-only`]);
     uninstall(ctx, deps);
     expect(commands(readDoc(settings), "UserPromptSubmit")).toEqual(["echo theirs"]);
   });
@@ -304,7 +293,7 @@ describe("setup wire", () => {
     const elsewhere = scratch("ak-codex-");
     const ctx = context(deps, { CODEX_HOME: elsewhere });
     wire(ctx, deps);
-    expect(countHook(readDoc(join(elsewhere, "hooks.json")), "UserPromptSubmit", "prompt --source codex")).toBe(1);
+    expect(countHook(readDoc(join(elsewhere, "hooks.json")), "UserPromptSubmit", "prompt")).toBe(1);
   });
 
   test("claude-mem gets the mode file and a budget of 25, and nothing is restarted without the flag", () => {

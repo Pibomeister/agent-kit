@@ -255,16 +255,16 @@ Without a help token, unknown flags (including `--help=x`) and unexpected positi
 print a usage error to stderr and exit 2 before reading or changing configuration.
 
 Under the opt-in `learning` profile, `ak learn setup wire` registers three hooks in the operator's
-host settings: `ak learn hook session-start` on `SessionStart`, `ak learn hook prompt` on
-`UserPromptSubmit` and `ak learn hook stop` on `Stop`. They inject the working memory and active
+host settings: `ak learn hook session-start` on `SessionStart`, `ak learn hook prompt --machine-only`
+on `UserPromptSubmit` and `ak learn hook stop` on `Stop`. They inject the working memory and active
 guardrails at session start, record corrections from submitted prompts and queue ingestion when a
 session ends. This bundle ships none of them: no skill in it requires a hook, every skill behaves the
 same with them absent, and `ak learn setup uninstall` removes what `wire` added.
 
-The prompt hook keeps a person's correction with its text; claude-reflect's queue is still read, and
-one correction seen by both is one event. A machine's correction, such as a nag about a stalled item
-or a relayed hold, is kept by class, task and a fingerprint, never its text, and no judge sees it. The
-scope below covers this hook too.
+The prompt hook records only a machine's correction, such as a nag about a stalled item or a relayed
+hold, by class, task and a fingerprint, never its text, and no judge sees it. It records nothing a
+person types: a person's corrections still reach the runtime on this host from claude-reflect's
+per-project queue, read-only, where that plugin is installed. The scope below covers this hook too.
 
 The bundle's one hook is not a learning hook. `hooks/hooks.json` runs
 `"${CLAUDE_PLUGIN_ROOT}/bin/ak" semantic-lint hook` on `Stop` with a 30-second timeout. It is the

@@ -1,5 +1,5 @@
 {
-  "note": "Synthetic prompts and findings written by hand from the shapes in the roadmap's trace census. Not recorded traffic: a score on this set says the matchers do what they claim, not how they do on real sessions.",
+  "note": "Synthetic prompts and findings written by hand from the shapes in the roadmap's trace census. Not recorded traffic: a score on this set says the matchers do what they claim, not how they do on real sessions. The roadmap's measurement, 100 hand-labeled events and this week's 54 recorded nags replayed, is a follow-up on independently labeled real data.",
   "prompts": [
     {
       "id": "nag-bare",

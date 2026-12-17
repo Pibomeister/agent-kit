@@ -29186,6 +29186,9 @@ function eventsFromKbFindings(kbRoot, project) {
   return events;
 }
 function correctionEvent(text, ts, project, platform, extra = {}) {
+  const body = text.trim();
+  const parsed = Date.parse(ts);
+  const day = Number.isNaN(parsed) ? ts.slice(0, 10) : new Date(parsed).toISOString().slice(0, 10);
   const event = makeEvent({
     source: "correction",
     kind: "correction",
@@ -29196,14 +29199,14 @@ function correctionEvent(text, ts, project, platform, extra = {}) {
     severity: null,
     path: null,
     line: null,
-    text,
+    text: body,
     url: null,
     ts,
     platform
-  }, `${ts.slice(0, 10)}|${text.slice(0, 200)}`);
+  }, `${day}|${body.slice(0, 200)}`);
   return { ...event, ...extra };
 }
-function eventsFromReflectQueue(ctx, root, project) {
+function eventsFromReflectQueue(ctx, root, project, recorded = new Set) {
   const folder = reflectFolderName(root);
   const bases = [...new Set([ctx.config.configDir, join25(homedir3(), ".claude")])];
   const events = [];
@@ -29214,7 +29217,10 @@ function eventsFromReflectQueue(ctx, root, project) {
     for (const item of items) {
       if (item.sentiment !== "correction" || typeof item.message !== "string" || item.message.trim() === "")
         continue;
-      events.push(correctionEvent(item.message, item.timestamp ?? nowIso(), project, "claude"));
+      const ts = item.timestamp ?? nowIso();
+      if (recorded.has(eventHash("correction", `${ts.slice(0, 10)}|${item.message.slice(0, 200)}`)))
+        continue;
+      events.push(correctionEvent(item.message, ts, project, "claude"));
     }
   }
   return events;
@@ -29273,9 +29279,10 @@ function ingest(ctx, ledger, root, options = {}) {
     unavailable2.push("kb-finding");
     ctx.io.err(`ak learn review: review source kb-finding unavailable: ${kb.issues.map((issue) => issue.message).join("; ")}`);
   }
+  const logged = loadEvents(ledger);
   if (options.source !== "codex")
-    events.push(...eventsFromReflectQueue(ctx, root, project));
-  events.push(...repeatedFindings([...loadEvents(ledger), ...events]));
+    events.push(...eventsFromReflectQueue(ctx, root, project, new Set(logged.map((event) => event.hash))));
+  events.push(...repeatedFindings([...logged, ...events]));
   if (ctx.config.dryRun)
     return { events, fresh: 0, unavailable: unavailable2, deferred: deferred.length };
   const fresh = appendEvents(ledger, events);
@@ -38608,9 +38615,9 @@ function hookCommands(deps) {
     codexSessionStart: `${base} session-start --source codex`,
     droidSessionStart: `${base} session-start --source droid`,
     claudeStop: `${base} stop`,
-    claudePrompt: `${base} prompt`,
+    claudePrompt: `${base} prompt --machine-only`,
     codexStop: `${base} stop --source codex`,
-    codexPrompt: `${base} prompt --source codex`,
+    codexPrompt: `${base} prompt`,
     grokContext: `${base} session-start --host grok`,
     grokArm: `${base} session-start --host grok --arm`,
     kimiContext: `${base} session-start --host kimi`,
@@ -38761,7 +38768,7 @@ function hostHooks(commands) {
     ],
     codex: [
       { event: "SessionStart", command: commands.codexSessionStart, supersedes: "session-start" },
-      { event: "UserPromptSubmit", command: commands.codexPrompt, supersedes: "prompt" },
+      { event: "UserPromptSubmit", command: commands.codexPrompt },
       { event: "Stop", command: commands.codexStop, timeout: 30 }
     ],
     droid: [{ event: "SessionStart", command: commands.droidSessionStart, supersedes: "session-start" }],
@@ -40859,7 +40866,7 @@ function verifyChecks(ctx, deps, repo) {
   const claude = readJson(claudeSettingsPath(ctx), {});
   for (const [event, verb] of [
     ["SessionStart", "session-start"],
-    ["UserPromptSubmit", "prompt"],
+    ["UserPromptSubmit", "prompt --machine-only"],
     ["Stop", "stop"]
   ]) {
     const n = countHook(claude, event, verb);
@@ -40872,7 +40879,7 @@ function verifyChecks(ctx, deps, repo) {
     hookLines.push(...ourHookCommands(codex));
     for (const [event, verb] of [
       ["SessionStart", "session-start --source codex"],
-      ["UserPromptSubmit", "prompt --source codex"],
+      ["UserPromptSubmit", "prompt"],
       ["Stop", "stop --source codex"]
     ]) {
       const n = countHook(codex, event, verb);
@@ -41330,7 +41337,7 @@ function promptHook(ctx, payload, args) {
   if (prompt === "")
     return;
   const machine = detectMachineCorrections(prompt);
-  const human = machine.length > 0 ? null : humanCorrection(prompt);
+  const human = machine.length > 0 || args.flags.has("machine-only") ? null : humanCorrection(prompt);
   if (machine.length === 0) {
     if (human === null)
       return;
@@ -41697,7 +41704,7 @@ var init_hooks2 = __esm(() => {
         run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args))
       },
       prompt: {
-        usage: "hook prompt [--source codex]  capture a correction from a submitted prompt: a person's with its text, a machine's by class and fingerprint",
+        usage: "hook prompt [--machine-only]  capture a correction from a submitted prompt: a person's with its text, unless --machine-only; a machine's by class and fingerprint",
         run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args))
       }
     }

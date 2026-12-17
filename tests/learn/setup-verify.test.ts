@@ -365,7 +365,7 @@ describe("setup verify", () => {
           JSON.stringify({
             hooks: {
               SessionStart: [hook("ak learn hook session-start --source codex")],
-              UserPromptSubmit: [hook("ak learn hook prompt --source codex")],
+              UserPromptSubmit: [hook("ak learn hook prompt")],
               Stop: [stop, stop],
             },
           }),

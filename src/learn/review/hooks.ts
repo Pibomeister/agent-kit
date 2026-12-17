@@ -6,7 +6,7 @@
  * judge call. Prompt: a submitted prompt that reads as a correction of the
  * agent is appended to the raw layer as a `correction` event. One that a
  * machine sent (`machine.ts`) is recorded by class and fingerprint, without
- * its text.
+ * its text. Under `--machine-only` a person's correction is not recorded.
  *
  * Correction detection is ported from claude-reflect's `detect_patterns`
  * (`scripts/lib/reflect_utils.py`), pattern tables and thresholds unchanged.
@@ -332,7 +332,8 @@ function humanCorrection(prompt: string): Detection | null {
 /**
  * Prompt hook. Detection runs first, so a prompt that is not a correction costs no git call and no
  * write. Under a repo scope the hook entry resolves the root before this runs, one git call a prompt.
- * A machine correction is recorded without its text; only a person's correction keeps it.
+ * A machine correction is recorded without its text; only a person's correction keeps it, and only
+ * without `--machine-only`.
  */
 export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
   const raw =
@@ -346,7 +347,7 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   ctx.span?.attr("captured", false);
   if (prompt === "") return;
   const machine = detectMachineCorrections(prompt);
-  const human = machine.length > 0 ? null : humanCorrection(prompt);
+  const human = machine.length > 0 || args.flags.has("machine-only") ? null : humanCorrection(prompt);
   if (machine.length === 0) {
     if (human === null) return;
     ctx.span?.attr("detection", human.type ?? "none");

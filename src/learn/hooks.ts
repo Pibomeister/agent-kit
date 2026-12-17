@@ -341,7 +341,7 @@ export const hookArea: LearnArea = {
     },
     prompt: {
       usage:
-        "hook prompt [--source codex]  capture a correction from a submitted prompt: a person's with its text, a machine's by class and fingerprint",
+        "hook prompt [--machine-only]  capture a correction from a submitted prompt: a person's with its text, unless --machine-only; a machine's by class and fingerprint",
       run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args)),
     },
   },

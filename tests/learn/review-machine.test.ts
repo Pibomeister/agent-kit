@@ -177,6 +177,17 @@ describe("prompt hook", () => {
     ]);
   });
 
+  test("under --machine-only a person's correction is not recorded, and a machine's still is", () => {
+    const repo = gitRepo(join(scratch(), "app"));
+    const ctx = testContext();
+    const machineOnly = parseLearnArgs(["--machine-only"]);
+    promptHook(ctx, { cwd: repo, prompt: "no, leave the config file alone" }, machineOnly);
+    expect(loadEvents(reviewLedger(ctx.config, repo))).toEqual([]);
+    promptHook(ctx, { cwd: repo, prompt: NAG }, machineOnly);
+    expect(loadEvents(reviewLedger(ctx.config, repo))).toMatchObject([{ source: "orca", class: "C2", text: "" }]);
+    expect(readFileSync(reviewLedger(ctx.config, repo).path(EVENTS_FILE), "utf8")).not.toContain("config file");
+  });
+
   test("a dry run records nothing", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const dry = testContext({ env: { AK_LEARN_DRY_RUN: "1" } });
@@ -187,8 +198,8 @@ describe("prompt hook", () => {
 
 const at = (minute: number, second = 0) => new Date(Date.UTC(2026, 11, 8, 0, minute, second)).toISOString();
 
-describe("replay", () => {
-  test("the same nag every 25 minutes is one event each; the same delivery seen twice is one", () => {
+describe("dedup key", () => {
+  test("54 deliveries of one synthetic nag 25 minutes apart stay 54 events; the same delivery seen twice is one", () => {
     const seen = { text: NAG, project: "app", platform: "claude", session: "s" };
     const [nag] = detectMachineCorrections(NAG);
     if (nag === undefined) throw new Error("the nag was not detected");

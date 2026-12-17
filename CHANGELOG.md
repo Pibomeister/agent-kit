@@ -11,10 +11,10 @@ child. Existing evidence requires replay under the new boundary.
 reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
 raised again in a later round. Each is a review-ledger event with a class, a task when known and a
 fingerprint, never the text, and none reaches the pattern maintainer. `ak learn setup wire` now
-gives Claude the prompt hook Codex already had, so it also starts recording the text of a person's
-corrections there; `ak learn setup scope` keeps a repository out. Codex's prompt hook now carries
-`--source codex`. Both hosts need `ak learn setup wire` again, `ak learn setup verify` reports them
-until then, and Codex skips the changed hook until it is trusted in `/hooks`.
+gives Claude a prompt hook, `ak learn hook prompt --machine-only`, which records only these machine
+corrections and never a person's prompt. Claude needs `ak learn setup wire` again, and
+`ak learn setup verify` reports it until then. Codex's prompt hook is unchanged. The detectors are
+scored on a synthetic labeled set; measuring them on real traffic is a follow-up.
 
 ## 0.1.173
 
