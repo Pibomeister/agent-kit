@@ -291,6 +291,21 @@ describe("Claude Code transcript parser", () => {
     ]);
   });
 
+  test("a reminder the host adds to a tool result is not stored as its output", () => {
+    const session = parsed([
+      user("read both"),
+      call("m1", "a", "Read", { file_path: `${CWD}/a.ts` }),
+      result("a", "short file\n<system-reminder>\nhidden note\n</system-reminder>"),
+      call("m1", "b", "Bash", { command: "cat notes" }),
+      result("b", `<system-reminder>${"hidden ".repeat(2_000)}</system-reminder><ide_selection>kept</ide_selection>`),
+      say("m2", "read"),
+    ]);
+    expect(session.observations[0]?.detail?.calls[0]?.output).toBe("short file");
+    expect(texts(session)[0]).toContain('{"command":"cat notes"} -> <ide_selection>kept</ide_selection>');
+    expect(JSON.stringify(session)).not.toContain("hidden");
+    expect(JSON.stringify(session)).not.toContain("system-reminder");
+  });
+
   test("a prompt that quotes a command tag keeps its own words", () => {
     const quoted = "why does <command-name>/foo</command-name> fail?";
     expect(parsed([user(quoted), say("m1", "a typo")]).request).toBe(quoted);

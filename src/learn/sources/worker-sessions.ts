@@ -191,6 +191,8 @@ const WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebo
 const DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
 /** The blocks Claude Code and its IDE extensions inject into a user message. */
 const CLAUDE_INJECTED = /<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+/** The block Claude Code injects into a tool result. */
+const CLAUDE_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 /** A user row that holds no prompt: a finished background task, or a `!` shell command and what it printed. */
 const CLAUDE_NOTICE = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr)>/;
 /** The notice that the user stopped the turn. */
@@ -862,7 +864,11 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
         if (part.type === "tool_result")
           // Claude Code flags a failed result; one with no flag succeeded, whatever it says.
           log.output(
-            { text: publicText(part.content), failed: part.is_error === true, fidelity: "observed" },
+            {
+              text: clipped(rawPublicText(part.content).replace(CLAUDE_REMINDER, "")),
+              failed: part.is_error === true,
+              fidelity: "observed",
+            },
             at,
             string(part.tool_use_id),
           );
