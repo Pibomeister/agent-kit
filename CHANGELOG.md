@@ -7,6 +7,17 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.174
+
+`ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
+corrections by class, its tokens with cache reads apart, and its outcome. It also reports the share
+of a week's tasks whose row is complete. A session start records the salted key of its task, from
+`AK_LEARN_TASK_ID` or Firstmate's `FM_TASK_ID`. The prompt hook's span names its session. An
+episode row keeps its session key, which gives `Episode.shown` a reader. Captured worker sessions
+keep a `token_split` when the host reports its cache counters. Outcomes are read in place from the
+Firstmate fleet ledger that `AK_LEARN_FLEET_LEDGER` names. Without it, every outcome is reported as
+missing.
+
 ## 0.1.173
 
 A partial amend of a terminal commit is counted by the lines that changed,

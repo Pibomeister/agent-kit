@@ -16,6 +16,7 @@ import { judgeRows } from "./core/judge.ts";
 import { mainRepoRoot } from "./core/paths.ts";
 import { projectKey, spanRows, type SpanRow } from "./core/trace.ts";
 import { unknownRepo } from "./memory/registry.ts";
+import { renderTaskLedger, taskLedger } from "./task-ledger.ts";
 import {
   exportReplayInput,
   parseReplayInput,
@@ -296,9 +297,9 @@ function badFlags(args: LearnArgs, allowed: readonly string[], valued: readonly 
   return empty.length > 0 ? `${empty.map((name) => `--${name}`).join(", ")} wants a value` : null;
 }
 
-function daysOf(args: LearnArgs): number | null {
+function daysOf(args: LearnArgs, fallback = DEFAULT_DAYS): number | null {
   const raw = flag(args, "days");
-  const days = raw === undefined ? DEFAULT_DAYS : Number(raw);
+  const days = raw === undefined ? fallback : Number(raw);
   return Number.isInteger(days) && days > 0 && days <= MAX_DAYS ? days : null;
 }
 
@@ -355,6 +356,26 @@ function cohort(args: LearnArgs, ctx: LearnContext): number {
   return 0;
 }
 
+const TASKS_USAGE =
+  "stats tasks [--days N] [--json]   one row per task started in the last N days (default 7): arm, ids shown, corrections, tokens, outcome, and the share of complete rows";
+
+function tasks(args: LearnArgs, ctx: LearnContext): number {
+  const bad = badFlags(args, ["days", "json"], ["days"]);
+  const days = daysOf(args, 7);
+  if (bad !== null || days === null) {
+    ctx.io.err(`ak learn stats tasks: ${bad ?? "--days wants a whole number of days"}; usage: ak learn ${TASKS_USAGE}`);
+    return 2;
+  }
+  const report = taskLedger(ctx.config, Date.now(), days);
+  if (report === null) {
+    ctx.io.err("ak learn stats tasks: the install salt is unreadable, so no session can be joined to its task");
+    return 1;
+  }
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(report, null, 2));
+  else for (const line of renderTaskLedger(report)) ctx.io.out(line);
+  return 0;
+}
+
 function exportReplay(args: LearnArgs, ctx: LearnContext): number {
   const bad = badFlags(args, ["out", "days"], ["out", "days"]);
   const out = flag(args, "out");
@@ -378,7 +399,7 @@ function exportReplay(args: LearnArgs, ctx: LearnContext): number {
 }
 
 export const statsArea: LearnArea = {
-  summary: "cost, latency, failure and status tables, judge work accounting and policy replay",
+  summary: "cost, latency, failure and status tables, judge work accounting, policy replay and the per-task ledger",
   default: "show",
   verbs: {
     show: {
@@ -389,5 +410,6 @@ export const statsArea: LearnArea = {
     replay: { usage: REPLAY_USAGE, run: replay },
     "replay-export": { usage: EXPORT_USAGE, run: exportReplay },
     cohort: { usage: COHORT_USAGE, run: cohort },
+    tasks: { usage: TASKS_USAGE, run: tasks },
   },
 };

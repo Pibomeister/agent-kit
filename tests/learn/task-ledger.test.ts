@@ -1,0 +1,345 @@
+import { describe, expect, test } from "bun:test";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { runLearn } from "../../src/learn/cli.ts";
+import { SPAN_FILE, sessionKey } from "../../src/learn/core/trace.ts";
+import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
+import { ledgerId, OUTCOMES_FILE, taskKey } from "../../src/learn/memory/outcomes.ts";
+import { RawStore } from "../../src/learn/memory/raw-store.ts";
+import { registerRoot } from "../../src/learn/memory/registry.ts";
+import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
+import { readFleetLedger } from "../../src/learn/sources/fleet-ledger.ts";
+import { taskLedger } from "../../src/learn/task-ledger.ts";
+import { gitRepo, scratch, testContext, type TestContext } from "./helpers.ts";
+
+const DAY_MS = 86_400_000;
+const SPLIT = { input_uncached: 10, cache_read: 90, cache_write: 5, output: 7 };
+
+interface Shop {
+  ctx: TestContext;
+  root: string;
+  /** The memory ledger and its id. */
+  dir: string;
+  id: string;
+  fleetPath: string;
+}
+
+function shop(env: Record<string, string> = {}): Shop {
+  const root = gitRepo(join(scratch(), "shop"));
+  const fleetPath = join(scratch(), "fleet-memory.jsonl");
+  const ctx = testContext({ cwd: root, env: { AK_LEARN_FLEET_LEDGER: fleetPath, ...env } });
+  registerRoot(ctx.config, root);
+  const memory = ensureMemoryLedger(memoryDir(ctx.config, root));
+  writeFileSync(memory.path("memory.md"), `${SECTIONS.join("\n")}\n`);
+  writeLesson(
+    memory.path("lessons", "ls-001.md"),
+    { id: "ls-001", statement: "run bun test before pushing", status: "confirmed", confidence: "0.9" },
+    "\n",
+  );
+  writeFileSync(reviewLedger(ctx.config, root).path("guardrails.md"), "# Guardrails\n\n- [rp-001] read the diff\n");
+  writeFileSync(fleetPath, "");
+  return { ctx, root, dir: memory.dir, id: ledgerId(memory.dir), fleetPath };
+}
+
+async function hook(at: Shop, verb: string, session: string, env: Record<string, string>, prompt?: string) {
+  const code = await runLearn(["hook", verb], {
+    cwd: at.root,
+    io: { out: () => undefined, err: (line) => at.ctx.err.push(line) },
+    env: { ...at.ctx.env, ...env },
+    judge: at.ctx.judge,
+    stdin: JSON.stringify({ cwd: at.root, session_id: session, prompt }),
+  });
+  expect(code).toBe(0);
+}
+
+/** One worker session on `task`: its start hook, then one prompt hook per prompt. */
+async function work(at: Shop, name: string, task: string, prompts: readonly string[] = ["add the cart page"]) {
+  await hook(at, "session-start", name, { FM_TASK_ID: task });
+  for (const prompt of prompts) await hook(at, "prompt", name, { FM_TASK_ID: task }, prompt);
+}
+
+interface FleetLine {
+  event: string;
+  task: string;
+  ts?: number;
+  event_id?: string;
+  [member: string]: string | number | null | undefined;
+}
+
+function fleet(at: Shop, ...lines: FleetLine[]): void {
+  const ts = Math.floor(Date.now() / 1000);
+  appendFileSync(at.fleetPath, lines.map((entry) => `${JSON.stringify({ v: 1, ts, ...entry })}\n`).join(""));
+}
+
+const dispatched = (task: string, kind = "ship") => ({ event: "task.dispatched", task, kind, project: "client-x" });
+const merged = (task: string) => ({
+  event: "task.verified_outcome",
+  task,
+  outcome: "merged",
+  checker: "fm-merge-outcome",
+});
+
+/** The session record a capture would store, with the cache split its host reported. */
+function captured(at: Shop, name: string, token_split: typeof SPLIT | null = SPLIT): void {
+  const row = { memory_session_id: `mem-${name}`, native_id: name, ...(token_split !== null && { token_split }) };
+  RawStore.of(at.dir).addWorkers([], [row], at.dir);
+}
+
+function report(at: Shop, days = 7, now = Date.now()) {
+  const found = taskLedger(at.ctx.config, now, days);
+  if (found === null) throw new Error("the fixture has a salt");
+  return found;
+}
+
+describe("ak learn stats tasks", () => {
+  test("a task's row joins arm, shown ids, corrections, tokens and the verified outcome", async () => {
+    const at = shop();
+    await work(at, "s-1", "fix-login", ["add the cart page", "no, use the shared button component"]);
+    await work(at, "s-2", "fix-login");
+    captured(at, "s-1");
+    captured(at, "s-2");
+    fleet(
+      at,
+      dispatched("fix-login"),
+      { event: "task.finished", task: "fix-login", outcome: "done" },
+      merged("fix-login"),
+    );
+    const found = report(at);
+    expect(found).toMatchObject({ tasks: 1, complete: 1, completeness_pct: 100, open: 0 });
+    expect(found.rows).toEqual([
+      {
+        task: taskKey(at.ctx.config, "fix-login") ?? "",
+        kind: "ship",
+        started_at: found.rows[0]?.started_at ?? "",
+        open: false,
+        sessions: 2,
+        arm: "treated",
+        shown: [`${at.id}:ls-001`, `${at.id}:rp-001`],
+        corrections: { C1: 1 },
+        tokens: { input_uncached: 20, cache_read: 180, cache_write: 10, output: 14 },
+        outcome: { claimed: "done", verified: { outcome: "merged", checker: "fm-merge-outcome" } },
+        missing: [],
+      },
+    ]);
+    // Nothing that names the task, its project or what was typed leaves the report.
+    expect(JSON.stringify(found)).not.toMatch(/fix-login|client-x|shared button|s-1/);
+  });
+
+  test("with no fleet ledger named, the outcome is missing and nothing is guessed", async () => {
+    const at = shop({ AK_LEARN_FLEET_LEDGER: "" });
+    await work(at, "s-1", "fix-login");
+    captured(at, "s-1");
+    const found = report(at);
+    expect(found.fleet_ledger.state).toBe("not-configured");
+    expect(found.rows[0]).toMatchObject({ outcome: null, missing: ["outcome"], open: false });
+    expect(found).toMatchObject({ tasks: 1, complete: 0, completeness_pct: 0 });
+  });
+
+  test("a worker's done is a claim until it is verified; its failed needs no check", async () => {
+    const at = shop();
+    for (const task of ["claimed", "failed"]) {
+      await work(at, `s-${task}`, task);
+      captured(at, `s-${task}`);
+      fleet(at, dispatched(task));
+    }
+    fleet(at, { event: "task.finished", task: "claimed", outcome: "done" });
+    fleet(at, { event: "task.finished", task: "failed", outcome: "failed" });
+    const rows = new Map(report(at).rows.map((row) => [row.task, row]));
+    expect(rows.get(taskKey(at.ctx.config, "claimed") ?? "")).toMatchObject({
+      outcome: { claimed: "done", verified: null },
+      missing: ["outcome"],
+      open: true,
+    });
+    expect(rows.get(taskKey(at.ctx.config, "failed") ?? "")).toMatchObject({ missing: [], open: false });
+  });
+
+  test("a dispatched task no session ever joined counts against completeness", async () => {
+    const at = shop();
+    await work(at, "s-1", "seen");
+    captured(at, "s-1");
+    fleet(
+      at,
+      dispatched("seen"),
+      merged("seen"),
+      dispatched("unseen"),
+      merged("unseen"),
+      dispatched("mate", "secondmate"),
+    );
+    const found = report(at);
+    expect(found).toMatchObject({ tasks: 2, complete: 1, completeness_pct: 50 });
+    expect(found.excluded.secondmates).toBe(1);
+    expect(found.rows.find((row) => row.sessions === 0)?.missing).toEqual(["arm", "shown", "corrections", "tokens"]);
+  });
+
+  test("one unobserved session leaves the task's counts missing, not low", async () => {
+    const at = shop();
+    await work(at, "s-1", "half");
+    // The second session ran where no prompt hook is wired, on a host that reports no cache counters.
+    await work(at, "s-2", "half", []);
+    captured(at, "s-1");
+    captured(at, "s-2", null);
+    fleet(at, dispatched("half"), merged("half"));
+    expect(report(at).rows[0]).toMatchObject({
+      sessions: 2,
+      corrections: null,
+      tokens: null,
+      missing: ["corrections", "tokens"],
+    });
+  });
+
+  test("Episode.shown names the guardrails once the start spans have rotated away", async () => {
+    const at = shop();
+    await work(at, "s-1", "fix-login");
+    const spans = join(at.ctx.config.runtimeDir, SPAN_FILE);
+    const kept = readFileSync(spans, "utf8")
+      .split("\n")
+      .filter((text) => !text.includes("hook.session-start"));
+    writeFileSync(spans, kept.join("\n"));
+    // The start's row counts one guardrail no source names, so the ids are incomplete.
+    expect(report(at).rows[0]?.shown).toBeNull();
+    const key = sessionKey(at.ctx.config, "s-1");
+    const episode = { sid: "mem-s-1", obs: 1, session: key, shown: ["rp-001", "ls-001"] };
+    RawStore.of(at.dir).putEpisodes([episode], at.dir);
+    expect(report(at).rows[0]?.shown).toEqual([`${at.id}:ls-001`, `${at.id}:rp-001`]);
+  });
+
+  test("a correction another detector recorded is counted under its own source", async () => {
+    const at = shop();
+    await work(at, "s-1", "fix-login");
+    captured(at, "s-1");
+    const path = reviewLedger(at.ctx.config, at.root).path(EVENTS_FILE);
+    const event = { kind: "correction", source: "stall-nag", session: sessionKey(at.ctx.config, "s-1") };
+    const rows = [
+      event,
+      { ...event, session: "mem-s-1" },
+      { ...event, session: "elsewhere" },
+      { ...event, kind: "finding" },
+    ];
+    appendFileSync(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\nnot json\n`);
+    expect(report(at).rows[0]?.corrections).toEqual({ C1: 0, "stall-nag": 2 });
+  });
+
+  test("sessions of one task in different arms leave the arm mixed and the row incomplete", async () => {
+    const at = shop();
+    await work(at, "s-1", "split");
+    const path = join(at.dir, OUTCOMES_FILE);
+    const [first = ""] = readFileSync(path, "utf8").split("\n");
+    appendFileSync(path, `${first.replace('"arm":"treated"', '"arm":"control"')}\n`);
+    expect(report(at).rows[0]).toMatchObject({ arm: "mixed", sessions: 1 });
+    expect(report(at).rows[0]?.missing).toContain("arm");
+  });
+
+  test("the runner's own task id wins over Firstmate's, and a session naming none is counted apart", async () => {
+    const at = shop();
+    await hook(at, "session-start", "s-1", { FM_TASK_ID: "fleet", AK_LEARN_TASK_ID: " runner " });
+    await hook(at, "session-start", "s-2", {});
+    const found = report(at);
+    expect(found.rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "runner") ?? ""]);
+    expect(found.excluded.sessions_without_task).toBe(1);
+  });
+
+  test("a task belongs to the window it started in", async () => {
+    const at = shop();
+    const now = Date.now();
+    const old = Math.floor((now - 8 * DAY_MS) / 1000);
+    fleet(at, { ...dispatched("old"), ts: old }, merged("old"), dispatched("new"));
+    expect(report(at, 7, now + 1000).rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "new") ?? ""]);
+    expect(report(at, 9, now + 1000).tasks).toBe(2);
+  });
+
+  test("a reused task id keeps the earlier dispatch's sessions out of the later one", async () => {
+    const at = shop();
+    await work(at, "s-1", "again");
+    const later = Math.floor(Date.now() / 1000) + 60;
+    fleet(at, dispatched("again"), merged("again"), { event: "task.cleaned_up", task: "again", ts: later });
+    fleet(at, { ...dispatched("again"), ts: later + 60 });
+    const found = report(at, 7, (later + 120) * 1000);
+    expect(found.rows).toHaveLength(1);
+    expect(found.rows[0]).toMatchObject({ sessions: 0, outcome: null, open: true });
+  });
+
+  test("the verb prints rows and refuses a bad window", async () => {
+    const at = shop();
+    await work(at, "s-1", "fix-login");
+    fleet(at, dispatched("fix-login"));
+    const run = async (...argv: string[]) => {
+      const out: string[] = [];
+      const io = { out: (text: string) => out.push(text), err: (text: string) => out.push(text) };
+      const code = await runLearn(["stats", "tasks", ...argv], {
+        cwd: at.root,
+        io,
+        env: at.ctx.env,
+        judge: at.ctx.judge,
+      });
+      return { code, text: out.join("\n") };
+    };
+    const shown = await run();
+    expect(shown.code).toBe(0);
+    expect(shown.text).toContain("complete rows: 0 of 1 (0%; target 80%), 1 still open");
+    expect(shown.text).toContain("shown 2; corrections C1:0; tokens -; outcome -; missing tokens, outcome (open)");
+    expect(JSON.parse((await run("--json")).text)).toMatchObject({ tasks: 1, target_pct: 80 });
+    expect((await run("--days", "0")).code).toBe(2);
+    expect((await run("--repo", "x")).code).toBe(2);
+  });
+
+  test("an unreadable install salt is an error, not an empty week", () => {
+    const at = shop();
+    mkdirSync(at.ctx.config.runtimeDir, { recursive: true });
+    writeFileSync(join(at.ctx.config.runtimeDir, ".salt"), "short");
+    expect(taskLedger(at.ctx.config, Date.now(), 7)).toBeNull();
+  });
+});
+
+function fleetFile(text: string): string {
+  const path = join(scratch(), "fleet-ledger.jsonl");
+  writeFileSync(path, text);
+  return path;
+}
+
+function record(row: Record<string, string | number>): string {
+  return `${JSON.stringify({ v: 1, ts: 100, task: "t", ...row })}\n`;
+}
+
+describe("the fleet ledger reader", () => {
+  test("an absent file is unreadable and an unset path is not configured", () => {
+    expect(readFleetLedger(join(scratch(), "none.jsonl"))).toEqual({ state: "unreadable" });
+    expect(readFleetLedger(null)).toEqual({ state: "not-configured" });
+  });
+
+  test("the latest claim and the latest verified outcome stand, apart", () => {
+    const path = fleetFile(
+      record({ event: "task.dispatched", kind: "ship", event_id: "a:1" }) +
+        record({ event: "task.finished", outcome: "failed", event_id: "a:2" }) +
+        record({ event: "task.finished", outcome: "done", event_id: "a:3" }) +
+        record({ event: "task.finished", outcome: "failed", event_id: "a:2" }) +
+        record({ event: "task.verified_outcome", outcome: "pr_ready", checker: "fm-pr-check" }) +
+        record({ event: "task.verified_outcome", outcome: "merged", checker: "fm-merge-outcome" }),
+    );
+    expect(readFleetLedger(path)).toEqual({
+      state: "read",
+      malformed: 0,
+      tasks: [
+        {
+          id: "t",
+          kind: "ship",
+          started: 100_000,
+          after: 0,
+          cleanedUp: null,
+          claimed: "done",
+          verified: { outcome: "merged", checker: "fm-merge-outcome" },
+        },
+      ],
+    });
+  });
+
+  test("unknown events are ignored, bad records counted, and a half-written last line is neither", () => {
+    const path = fleetFile(
+      record({ event: "task.invented", extra: 1 }) +
+        record({ event: "task.finished", outcome: "shipped the thing, see notes" }) +
+        record({ event: "task.verified_outcome", outcome: "a whole sentence", checker: "x" }) +
+        record({ v: 2, event: "task.finished", outcome: "done" }) +
+        'not json\n{"v":1,"ts":100,"event":"task.fin',
+    );
+    expect(readFleetLedger(path)).toMatchObject({ malformed: 4, tasks: [{ claimed: null, verified: null }] });
+  });
+});

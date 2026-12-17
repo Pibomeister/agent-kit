@@ -53,6 +53,11 @@ export interface LearnConfig {
   traceMaxBytes: number;
   /** claude-mem's SQLite database, opened read-only. */
   memDb: string;
+  /**
+   * `AK_LEARN_FLEET_LEDGER`: Firstmate's fleet activity ledger, read in place for task outcomes
+   * (`sources/fleet-ledger.ts`) and never copied. Null when the operator names none.
+   */
+  fleetLedger: string | null;
   /** Review loop: events needed before a pattern is active, and before it is promoted. */
   activeAt: number;
   promoteAt: number;
@@ -288,6 +293,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     traceMaxBytes: 10 * 1024 * 1024,
     memDb:
       env.AK_LEARN_MEM_DB && env.AK_LEARN_MEM_DB.trim() !== "" ? env.AK_LEARN_MEM_DB : join(memDir, "claude-mem.db"),
+    fleetLedger:
+      env.AK_LEARN_FLEET_LEDGER && env.AK_LEARN_FLEET_LEDGER.trim() !== "" ? env.AK_LEARN_FLEET_LEDGER.trim() : null,
     activeAt: int(env, "AK_LEARN_ACTIVE_AT", 2),
     promoteAt: int(env, "AK_LEARN_PROMOTE_AT", 3),
     idleS: int(env, "AK_LEARN_IDLE_S", 300),

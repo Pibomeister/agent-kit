@@ -116,6 +116,18 @@ it gets the guardrails and the skill roster, with no working memory and no lesso
 compaction keeps the session's arm. Each start appends one row of ids and counts to the memory
 ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
 
+`ak learn stats tasks [--days N] [--json]` prints one row per task started in the last N days
+(default 7). Each row holds the task's arm, the guardrail and lesson ids its sessions were shown,
+its corrections by class, its tokens with cache reads apart, and its outcome. The report also gives
+the share of rows that are complete. A session start names its task from `AK_LEARN_TASK_ID`, else
+from the `FM_TASK_ID` that Firstmate gives each worker. Only `AK_LEARN_TASK_ID` makes the task the
+holdout unit. Outcomes come from Firstmate's fleet ledger, named by `AK_LEARN_FLEET_LEDGER`
+(`<firstmate home>/state/fleet-ledger.jsonl`, which the home's `config/fleet-ledger` flag turns on).
+The report reads that file in place and copies nothing from it. A worker's `done` counts as a claim
+until Firstmate verifies it. Without the ledger every outcome is reported as missing. A field is
+filled only when every session of the task has its evidence; otherwise it is reported as missing.
+The report carries salted keys, ids and counts. It holds no task id, project, prompt or path.
+
 `ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
 the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly and
 weekly runs per ledger, pending judge work, and alerts. The alert fires on consecutive failed ticks,
