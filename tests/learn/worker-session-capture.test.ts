@@ -13,10 +13,11 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { type LearnContext, parseLearnArgs } from "../../src/learn/core/context.ts";
 import { Ledger, RAW_STORE_FILE } from "../../src/learn/core/ledger.ts";
 import { inProtectedFolder, projectFolderName, registryPath } from "../../src/learn/core/paths.ts";
@@ -1013,6 +1014,36 @@ describe("memory tick worker capture", () => {
     const guard = { home: scratch("ak-fake-home-") };
     expect(workerRootResolver({ other: { ...entry, root: "/code/other" } }, {}, guard)(linked)).toBeNull();
     expect(workerRootResolver({ main: { ...entry, root: main } }, {}, guard)(join(linked, "src"))).toBe(main);
+  });
+
+  test("a Windows-spelled cwd and gitdir pointer resolve to the registered root under WSL", () => {
+    if (process.platform === "win32") return;
+    const { main, linked } = linkedRepo();
+    // The fixture's parent folder stands in for drive C: through a symlinked mount root.
+    const mount = scratch("ak-wsl-mount-");
+    symlinkSync(dirname(main), join(mount, "c"));
+    const winMain = join(mount, "c", basename(main));
+    const pointer = join(linked, ".git");
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(pointer, "utf8"))?.[1]?.trim() ?? "";
+    const winGitdir = `C:\\${basename(main)}\\${relative(main, gitdir).replaceAll("/", "\\")}`;
+    writeFileSync(pointer, `gitdir: ${winGitdir}\n`);
+    const previous = process.env.AK_LEARN_WSL_MOUNT;
+    process.env.AK_LEARN_WSL_MOUNT = mount;
+    try {
+      const rootFor = workerRootResolver(
+        { main: { root: winMain, mem_project: "main", last_seen: 1 } },
+        {},
+        {
+          home: scratch("ak-fake-home-"),
+          platform: "linux",
+        },
+      );
+      expect(rootFor(`C:\\${basename(main)}\\src`)).toBe(winMain);
+      expect(rootFor(join(linked, "src"))).toBe(winMain);
+    } finally {
+      if (previous === undefined) delete process.env.AK_LEARN_WSL_MOUNT;
+      else process.env.AK_LEARN_WSL_MOUNT = previous;
+    }
   });
 
   test("a removed worktree's sessions still reach its project, and unplaced sessions are counted in one line", () => {

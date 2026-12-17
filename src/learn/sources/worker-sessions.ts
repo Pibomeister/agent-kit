@@ -15,7 +15,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Ledger } from "../core/ledger.ts";
-import { inProtectedFolder, linkedWorktree } from "../core/paths.ts";
+import { hostPath, inProtectedFolder, linkedWorktree } from "../core/paths.ts";
 import { sid8 } from "../memory/ledger.ts";
 import { RawStore } from "../memory/raw-store.ts";
 import { scrubCaptured } from "../memory/redact.ts";
@@ -1175,7 +1175,7 @@ export function workerRootResolver(
     }
   };
   return (cwd) => {
-    const path = resolve(cwd);
+    const path = resolve(hostPath(cwd));
     const placed = places.find(([place]) => path === place || path.startsWith(`${place}${sep}`))?.[1];
     if (placed !== undefined) return placed;
     let protectedRead = false;

@@ -25,7 +25,14 @@ import { commandDistiller } from "../core/distill.ts";
 import { acquireLock, Ledger } from "../core/ledger.ts";
 import { tickLogPath } from "../core/paths.ts";
 import { gateText, nowIso, nowMs, readText, todayLocal } from "../core/store.ts";
-import { appendCapped, span, type SpanReason, type SpanStatus, type SpanTrigger } from "../core/trace.ts";
+import {
+  appendCapped,
+  span,
+  type SpanHandle,
+  type SpanReason,
+  type SpanStatus,
+  type SpanTrigger,
+} from "../core/trace.ts";
 import { loadEvents } from "../review/events.ts";
 import { deferredObservationIds } from "../review/ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "../review/ledger.ts";
@@ -43,6 +50,7 @@ import {
 } from "../sources/worker-sessions.ts";
 import { consolidate, readyEpisodes } from "./consolidate.ts";
 import { deep } from "./deep.ts";
+import { alertAfter, recordTick, type TickOutcome } from "./health.ts";
 import { buildEpisodes, type EpisodeEvent, unconsolidatedEpisodes } from "./episodes.ts";
 import { shownLookup } from "./exposure.ts";
 import { appendRun, ensureMemoryLedger, logLine, type MemoryState, memoryDir, readState } from "./ledger.ts";
@@ -415,7 +423,37 @@ function tickLog(ctx: LearnContext, line: string): void {
  * Returns 0 in every case, including a held lock: the loser exits quietly.
  */
 export function tick(ctx: LearnContext, options: { only?: string; job?: Job | "all"; force?: boolean } = {}): number {
-  return span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => tickRun(inner, options));
+  const outcome: TickOutcome = { status: "ok", reason: null, projects: 0 };
+  const code = span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => {
+    const handle = inner.span;
+    if (handle === undefined) return tickRun(inner, options);
+    const watched: SpanHandle = {
+      ...handle,
+      status: (status, reason = null) => {
+        outcome.status = status;
+        outcome.reason = reason;
+        handle.status(status, reason);
+      },
+      attr: (key, value) => {
+        if (key === "projects") outcome.projects = Number(value) || 0;
+        handle.attr(key, value);
+      },
+    };
+    return tickRun({ ...inner, span: watched }, options);
+  });
+  // A scoped `memory run --repo` is not the scheduled pass; only the scheduled pass feeds the health file.
+  if (options.only === undefined) {
+    try {
+      const line = recordTick(ctx.config, outcome, alertAfter(ctx.env));
+      if (line !== null) {
+        tickLog(ctx, line);
+        if (line.startsWith("ALERT")) ctx.io.err(`ak learn tick: ${line}`);
+      }
+    } catch (error) {
+      ctx.io.err(`tick: could not record health: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return code;
 }
 
 function tickRun(ctx: LearnContext, options: { only?: string; job?: Job | "all"; force?: boolean }): number {

@@ -65,7 +65,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
 import { exportProtectedRevision } from "./protected-export.ts";
-import { protectedActivationProblem, protectedCommand, protectedStateProblem } from "./protected-command.ts";
+import {
+  protectedActivation,
+  protectedCommand,
+  protectedStateProblem,
+  type IsolationObservation,
+} from "./protected-command.ts";
 import { structuredOutcome } from "../runner/structured-result.ts";
 import { writeReviewerEvidence, type ReviewerContext, type ReviewerEvidenceInput } from "./reviewer-evidence.ts";
 import { readLedger } from "../review/ledger.ts";
@@ -743,6 +748,8 @@ export interface RunRecord {
   schema_version?: typeof RUN_SCHEMA_VERSION;
   /** Frozen behavior policy. Absent only on pre-feature runs. */
   behavior?: BehaviorBinding;
+  /** Present when the run opened without protected isolation (shadow mode on macOS). */
+  isolation_observation?: IsolationObservation;
 }
 
 /** The supervisor declaration a run was stamped with at `open --ticket`. */
@@ -1026,7 +1033,7 @@ export function runnerOwnedEvidence(evidenceDir: string): boolean {
   return false;
 }
 
-/** Protect every command sharing a store enrolled for structured evidence. */
+/** Protect every command sharing a store with an isolated structured run. */
 export function isolatedEvidenceStore(evidenceDir: string): boolean {
   const state = dirname(evidenceDir);
   if (!existsSync(state)) return false;
@@ -1035,6 +1042,12 @@ export function isolatedEvidenceStore(evidenceDir: string): boolean {
     const raw = readObject(join(state, name));
     if (raw === undefined || !nonempty(raw.charter_path)) return false;
     const binding = parseBehaviorBinding(asJsonObject(raw.behavior) ? raw.behavior : undefined);
+    if (
+      process.platform === "darwin" &&
+      binding?.mode === "shadow" &&
+      object(raw.isolation_observation)?.kind === "darwin-unisolated"
+    )
+      return false;
     return (
       binding !== undefined &&
       binding.mode !== "off" &&
@@ -1419,8 +1432,9 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
         "lifecycle open cannot start enabled mandatory behavior checks; only the protected runner can freeze them",
     };
   if (protectedChild && monitored) {
-    const unavailable = protectedActivationProblem(dirname(a.dir), a.project);
-    if (unavailable !== undefined) return { ok: false, reason: unavailable };
+    const activation = protectedActivation(dirname(a.dir), a.project, boundPolicy.binding.mode);
+    if (!activation.ok) return { ok: false, reason: activation.reason };
+    if (activation.observation !== undefined) run.isolation_observation = activation.observation;
   }
   run.behavior = parent === undefined ? boundPolicy.binding : rebindSnapshot(parent, runId);
   atomicJson(runRecordPath(a.dir, runId), run);
@@ -3901,7 +3915,8 @@ interface FinalShipOutput {
 /**
  * Ship-preflight under the unattended policy. Without flags: the declaration in force must match the run's stamp
  * and the pre-ship gates must hold; only then does the record close the run. With `--attestation` and `--body-file`:
- * final ship, appended to the closing record once the supervisor's attestation, the head and the body check out.
+ * final ship, appended to the closing record once the supervisor's attestation, the head, the body and the
+ * commits after the shipped revision check out.
  */
 function shipUnattended(
   io: Io,
@@ -4018,13 +4033,43 @@ function shipUnattended(
       false,
     );
   }
-  const commits = gitFinal(project, ["log", "--no-show-signature", "--format=%H%x09%s", `${shippedRevision}..${head}`])
-    .text.split("\n")
-    .filter((line) => line !== "")
-    .map((line) => {
-      const [sha = "", ...subject] = line.split("\t");
-      return { sha, subject: subject.join("\t") };
-    });
+  // Exit 0 with no stdout has been seen from git log on a loaded host. An empty list is success only
+  // when rev-list --count agrees the range is empty; a failure or a higher count hides commits.
+  const range = `${shippedRevision}..${head}`;
+  const logArgs = ["log", "--no-show-signature", "--format=%H%x09%s", range];
+  const logged = gitFinal(project, logArgs);
+  if (logged.code !== 0) {
+    const detail = logged.stderr === "" ? "" : `: ${logged.stderr}`;
+    return deny(
+      `cannot read the commits after ${shippedRevision}: git ${logArgs.join(" ")} exited ${logged.code}${detail}`,
+      false,
+    );
+  }
+  let commits: { sha: string; subject: string }[];
+  if (logged.text === "") {
+    const countArgs = ["rev-list", "--count", range];
+    const counted = gitFinal(project, countArgs);
+    const named = `git ${countArgs.join(" ")}`;
+    if (counted.code !== 0 || counted.text !== "0") {
+      const detail =
+        counted.code !== 0
+          ? `${named} exited ${counted.code}${counted.stderr === "" ? "" : `: ${counted.stderr}`}`
+          : `${named} printed ${counted.text === "" ? "nothing" : counted.text}`;
+      return deny(
+        `cannot read the commits after ${shippedRevision}: git ${logArgs.join(" ")} printed nothing and ${detail}`,
+        false,
+      );
+    }
+    commits = [];
+  } else {
+    commits = logged.text
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => {
+        const [sha = "", ...subject] = line.split("\t");
+        return { sha, subject: subject.join("\t") };
+      });
+  }
   const at = new Date().toISOString();
   const output: FinalShipOutput = {
     head,

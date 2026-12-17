@@ -7,10 +7,38 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.162
+## 0.1.169
 
 `ak learn doctor` no longer fails a session on writing style. Verbosity is still scored, but
 only efficiency, code quality and procedure compliance can fail a session (Issue #253).
+
+## 0.1.168
+
+On macOS, lifecycle runs in shadow mode can open without OS isolation.
+They record a `darwin-unisolated` observation. Enforced mode still requires isolation.
+
+## 0.1.166
+
+The review ledger records a merge-only trunk-sync event. An allowlisted trunk merge
+advances `covered_head` and the base without a review round or an extension.
+
+## 0.1.165
+
+Nightly OrcaBot memory and goals upkeep (`ak learn memory tidy`) proposes
+validated merge, retire and demote ops, writes one undoable history row, and
+can post a Board message when the CLI and URL are set.
+
+## 0.1.164
+
+Runner wire responses, council rule outcomes, and review decisions are discriminated unions. A state that mixes success with an error, or a verdict with a seat it cannot carry, fails closed at runtime.
+
+## 0.1.163
+
+`ak learn` maps a Windows-spelled path onto the WSL mount, reads a Windows-made linked worktree when git cannot follow it, and records each tick in a health file.
+
+## 0.1.162
+
+Final ship refuses when the commits-after list cannot be read. A `git log` that exits non-zero is a refusal. An empty log is also a refusal when `git rev-list --count` fails or prints anything other than `0`.
 
 ## 0.1.160
 
