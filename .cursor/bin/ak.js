@@ -30783,22 +30783,26 @@ function parseClaudeSession(path, now = Date.now()) {
       }
     } else if (row.type === "assistant") {
       const id = string(message.id) ?? "";
+      const calls = parts.filter((part) => part.type === "tool_use");
+      const hostWritten = row.isApiErrorMessage === true || message.model === "<synthetic>";
       if (open.command !== null)
         prompt(open.command.text, open.command.at);
-      else if (open.closedBy !== null && (id === "" || id !== open.closedBy))
+      else if (open.closedBy !== null && (id === "" || id !== open.closedBy)) {
+        if (hostWritten && calls.length === 0)
+          continue;
         prompt("", at);
+      }
       const usage3 = id === "" ? claudeUsage(message.usage) : usages.get(id);
       usages.delete(id);
       if (usage3 !== undefined && usage3 !== null && usage3.tokensIn + usage3.tokensOut > 0)
         log.usage(usage3.tokensIn, usage3.tokensOut, "incremental", at);
-      const text3 = row.isApiErrorMessage === true ? "" : messageText(parts);
+      const text3 = hostWritten ? "" : messageText(parts);
       if (text3 !== "")
         log.reply(text3, at);
-      for (const part of parts)
-        if (part.type === "tool_use")
-          log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
+      for (const part of calls)
+        log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
       const stop = string(message.stop_reason);
-      if (stop !== null && stop !== "tool_use" && stop !== "pause_turn")
+      if (calls.length === 0 && stop !== null && stop !== "tool_use" && stop !== "pause_turn")
         close(id);
     }
   }
@@ -31726,9 +31730,9 @@ var init_worker_sessions = __esm(() => {
   WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebookedit)/i;
   DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
   CLAUDE_INJECTED = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
-  CLAUDE_NOTICE = /^\s*<task-notification>/;
+  CLAUDE_NOTICE = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr)>/;
   CLAUDE_INTERRUPT = /^\s*\[Request interrupted by user/;
-  CLAUDE_COMMAND = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
+  CLAUDE_COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
   CLAUDE_COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
   CLAUDE_COMMAND_OUTPUT = /^\s*<local-command-(?:stdout|stderr)>/;
   DROID_EXIT = /\[Process exited with code (-?\d+)\]\s*$/;
