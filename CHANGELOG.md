@@ -7,6 +7,8 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.174
+
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
 reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
 raised again in a later round. Each is a review-ledger event with a class, a task when known and a
