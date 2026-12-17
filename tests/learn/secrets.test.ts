@@ -257,16 +257,29 @@ describe("home paths", () => {
     ["ls ~/.claude/projects/-home-alice-code src/app", `ls ~/.claude/projects/${H} src/app`],
     ["see ~/.claude/projects/-home-alice-code.", `see ~/.claude/projects/${H}.`],
     ["cat '/root/.claude/projects/-home-alice'", `cat '${H}/.claude/projects/${H}'`],
+    ["~/.claude/projects/-srv-app/memory/a.md", `~/.claude/projects/${H}/memory/a.md`],
+    ["~/.claude/projects//-home-alice-code/x", `~/.claude/projects//${H}/x`],
+    ["/tmp/claude-1000/-home-alice-code-shop/0000/tasks/b1.output", `/tmp/claude-1000/${H}/0000/tasks/b1.output`],
+    ["/private/tmp/claude-501/-Users-alice-code/0000/n.md", `/private/tmp/claude-501/${H}/0000/n.md`],
+    [
+      "C:\\Users\\alice\\AppData\\Local\\Temp\\claude\\C--Users-alice-code\\n.md",
+      `${H}\\AppData\\Local\\Temp\\claude\\${H}\\n.md`,
+    ],
+    ["/isolated/cfg/projects/-home-alice-code/memory/a.md", `/isolated/cfg/projects/${H}/memory/a.md`],
+    ["/isolated/cfg/projects/-mnt-c-Users-alice-code/a.md", `/isolated/cfg/projects/${H}/a.md`],
+    ["/isolated/cfg/projects/--wsl-localhost-Ubuntu-home-alice-x/a.md", `/isolated/cfg/projects/${H}/a.md`],
+    ["-home-alice-code\n-home-alice-shop\nc--Users-alice-x", `${H}\n${H}\n${H}`],
   ])("a Claude Code project folder named after a home is replaced whole: %s", (text, expected) => {
     expect(scrubSecrets(text).text).toBe(expected);
     expect(scrubSecrets(expected)).toEqual({ text: expected, found: {} });
   });
 
   test.each([
-    "src/-home-alice-code/a.ts and projects/-home-alice/b.ts",
+    "src/my-home-page/a.ts and projects/all-Users-list/b.ts",
+    "/tmp/claude-1000/-srv-app/a.md and run --home-dir x",
     ".claude/projects/notes.md and .claude/projects/my-app/a.md",
     "ls ~/.claude/projects/ -la",
-    ".claude/skills/-home-x/SKILL.md",
+    ".claude/skills/home-x/SKILL.md",
   ])("a path that holds no Claude Code project folder name stays: %s", (text) => {
     expect(scrubSecrets(text)).toEqual({ text, found: {} });
   });
@@ -278,6 +291,7 @@ describe("home paths", () => {
       lines: "cd ~/.claude/projects/-home-alice-code\nbun test",
       quoted: 'cd "/home/alice/.claude/projects/-home-alice-code" next',
       flag: "ls C:\\Users\\alice\\.claude\\projects\n--all and ~/.claude/projects\n--all",
+      listed: "total 2\n-home-alice-code\n--Users-x",
     };
     expect(JSON.parse(scrubJsonText(JSON.stringify(row)).text)).toEqual({
       file: `${H}\\.claude\\projects\\${H}\\memory\\a.md`,
@@ -285,6 +299,7 @@ describe("home paths", () => {
       lines: `cd ~/.claude/projects/${H}\nbun test`,
       quoted: `cd "${H}/.claude/projects/${H}" next`,
       flag: `ls ${H}\\.claude\\projects\n--all and ~/.claude/projects\n--all`,
+      listed: `total 2\n${H}\n--Users-x`,
     });
   });
 

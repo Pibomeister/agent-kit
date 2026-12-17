@@ -352,6 +352,7 @@ describe("Claude Code transcript parser", () => {
   test.each([
     [CWD, "/home/alice/.claude/projects/-home-alice-shop/memory/a.md", "[redacted:home-path]/.claude/projects/"],
     [CWD, "C:\\Users\\alice\\.claude\\projects\\C--Users-alice-shop\\memory\\a.md", ""],
+    [CWD, "/tmp/claude-1000/-home-alice-shop/0000/memory/a.md", "/tmp/claude-1000/"],
     ["/home/alice", "/home/alice/.claude/projects/-home-alice/memory/a.md", ".claude/projects/"],
   ])("a memory file written from %s to %s stores no account name", (cwd, file, before) => {
     const path = writeClaude(scratch("ak-claude-"), "session", cwd, [

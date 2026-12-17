@@ -24971,7 +24971,7 @@ function scrubJsonText(json) {
   });
   return { text, found };
 }
-var SECRET_KINDS, END, PEM_LABEL, SEP, NAME_CHARS, ACCOUNT, NOT_SHARED, WINDOWS_WORD, WINDOWS_ACCOUNT, DRIVE_HOME, WSL_HOME, CLAUDE_PROJECT, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
+var SECRET_KINDS, END, PEM_LABEL, SEP, NAME_CHARS, ACCOUNT, NOT_SHARED, WINDOWS_WORD, WINDOWS_ACCOUNT, DRIVE_HOME, WSL_HOME, PATH_START, FOLDER_CHARS, CLAUDE_PROJECT, ENCODED_HOME, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
 var init_secrets = __esm(() => {
   SECRET_KINDS = [
     "private-key",
@@ -25002,7 +25002,10 @@ var init_secrets = __esm(() => {
   WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>))?`;
   DRIVE_HOME = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` + `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;
   WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
-  CLAUDE_PROJECT = String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` + String.raw`[\p{L}\p{M}\p{N}_-]{2,}`;
+  PATH_START = String.raw`^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt]`;
+  FOLDER_CHARS = String.raw`\p{L}\p{M}\p{N}_-`;
+  CLAUDE_PROJECT = String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` + `[${FOLDER_CHARS}]{2,}`;
+  ENCODED_HOME = String.raw`(?<=${PATH_START}|[\\/])` + String.raw`(?:-(?:var-)?home-|-Users-|(?:[A-Zac-eg-mo-qsv-z]--|-(?:mnt-)?[A-Za-z]-)[Uu]sers-|--wsl-[A-Za-z0-9-]*?-home-)` + `[${FOLDER_CHARS}]+`;
   RULES = [
     {
       kind: "private-key",
@@ -25046,9 +25049,9 @@ var init_secrets = __esm(() => {
     },
     {
       kind: "home-path",
-      pattern: new RegExp(String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` + String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` + `(?![${NAME_CHARS}])`, "gmu")
+      pattern: new RegExp(`(?<=${PATH_START})` + String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` + `(?![${NAME_CHARS}])`, "gmu")
     },
-    { kind: "home-path", pattern: new RegExp(CLAUDE_PROJECT, "gu") }
+    { kind: "home-path", pattern: new RegExp(`${CLAUDE_PROJECT}|${ENCODED_HOME}`, "gmu") }
   ];
   JSON_STRING = /"(?:[^"\\]|\\.)*"/g;
 });

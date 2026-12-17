@@ -24,9 +24,9 @@
  * WSL home as `\\wsl.localhost\<distro>\home\alice`. A path counts only where
  * one can start (line start, whitespace, a quote or bracket, `=`, `:`, or
  * `file://`, or an escaped `\n`, `\r` or `\t`), so `/home/` inside a URL path
- * is left alone. Claude Code names a project's folder under `.claude/projects/`
- * after its whole path with dashes for separators, so that folder name is
- * replaced entire and what follows it stays.
+ * is left alone. Claude Code names a project's folders after its whole path with
+ * dashes for separators, in its home, in its temp directory and in listings of
+ * them. Such a name is replaced entire and what follows it stays.
  *
  * The secret value is never reported, counted per kind only, and a scrubbed
  * text scrubs to itself.
@@ -81,10 +81,20 @@ const DRIVE_HOME =
   String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` +
   `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;
 const WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
-/** A folder name Claude Code makes from a path, such as `-home-alice-app` or `C--Users-alice-app`. */
+/** Where a path can start in text: a line start, whitespace, punctuation, `file://` or an escaped line break or tab. */
+const PATH_START = String.raw`^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt]`;
+const FOLDER_CHARS = String.raw`\p{L}\p{M}\p{N}_-`;
+/** Any folder under `.claude/projects/` that Claude Code named after a path. */
 const CLAUDE_PROJECT =
-  String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` +
-  String.raw`[\p{L}\p{M}\p{N}_-]{2,}`;
+  String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` + `[${FOLDER_CHARS}]{2,}`;
+/**
+ * A folder named after a path in a home, such as `-home-alice-app` or `C--Users-alice-app`, wherever it
+ * stands. A lowercase drive letter that could close a JSON escape is not read as a drive.
+ */
+const ENCODED_HOME =
+  String.raw`(?<=${PATH_START}|[\\/])` +
+  String.raw`(?:-(?:var-)?home-|-Users-|(?:[A-Zac-eg-mo-qsv-z]--|-(?:mnt-)?[A-Za-z]-)[Uu]sers-|--wsl-[A-Za-z0-9-]*?-home-)` +
+  `[${FOLDER_CHARS}]+`;
 
 /**
  * In order: a later rule never sees what an earlier one replaced, so a JWT
@@ -146,13 +156,13 @@ const RULES: readonly SecretRule[] = [
   {
     kind: "home-path",
     pattern: new RegExp(
-      String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` +
+      `(?<=${PATH_START})` +
         String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` +
         `(?![${NAME_CHARS}])`,
       "gmu",
     ),
   },
-  { kind: "home-path", pattern: new RegExp(CLAUDE_PROJECT, "gu") },
+  { kind: "home-path", pattern: new RegExp(`${CLAUDE_PROJECT}|${ENCODED_HOME}`, "gmu") },
 ];
 
 export const redactionMarker = (kind: SecretKind): string => `[redacted:${kind}]`;
