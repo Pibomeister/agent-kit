@@ -79,12 +79,6 @@ function relayDirectives(message: string): string[] {
   return found;
 }
 
-/** Whether a prompt opens with a relay or orchestrator header, so no person typed it. */
-export function isRelayed(text: string): boolean {
-  const message = text.replace(ORCA_CONTEXT, "").trimStart();
-  return RELAY_HEADER.test(message) || ORCA_HEADER.test(message);
-}
-
 /** Every machine correction a prompt carries: one per nagged item, then at most one nudge and one relay. */
 export function detectMachineCorrections(text: string): MachineDetection[] {
   const message = text.replace(ORCA_CONTEXT, "").trim();

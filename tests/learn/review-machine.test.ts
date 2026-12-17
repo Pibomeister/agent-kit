@@ -166,17 +166,6 @@ describe("prompt hook", () => {
     ]);
   });
 
-  test("a relayed message is never stored as a person's correction, even when the person's patterns match it", () => {
-    const repo = gitRepo(join(scratch(), "app"));
-    const ctx = testContext();
-    const relayed = "──── From: fleet-supervisor (status) ────\nleave the config file alone, it is right as it is";
-    promptHook(ctx, { cwd: repo, prompt: relayed }, parseLearnArgs([]));
-    promptHook(ctx, { cwd: repo, prompt: "leave the config file alone" }, parseLearnArgs([]));
-    expect(loadEvents(reviewLedger(ctx.config, repo)).map((event) => [event.source, event.text])).toEqual([
-      ["correction", "leave the config file alone"],
-    ]);
-  });
-
   test("under --machine-only a person's correction is not recorded, and a machine's still is", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext();

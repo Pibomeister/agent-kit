@@ -28837,10 +28837,6 @@ function relayDirectives(message) {
     found.push("do-not");
   return found;
 }
-function isRelayed(text) {
-  const message = text.replace(ORCA_CONTEXT, "").trimStart();
-  return RELAY_HEADER.test(message) || ORCA_HEADER.test(message);
-}
 function detectMachineCorrections(text) {
   const message = text.replace(ORCA_CONTEXT, "").trim();
   if (message === "" || message.length > MAX_MACHINE_PROMPT_LENGTH || INSTRUCTIONS_FILE.test(message))
@@ -41322,12 +41318,14 @@ function detectPatterns(text3) {
     confidence = Math.max(0.55, confidence - 0.1);
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
-function humanCorrection(prompt) {
-  if (prompt.startsWith("<") || isRelayed(prompt))
+function humanCorrection(ctx, prompt) {
+  if (prompt.startsWith("<"))
     return null;
   if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt))
     return null;
-  return detectPatterns(prompt);
+  const detection = detectPatterns(prompt);
+  ctx.span?.attr("detection", detection.type ?? "none");
+  return detection.type === null || detection.sentiment !== "correction" ? null : detection;
 }
 function promptHook(ctx, payload, args) {
   const raw = typeof payload.prompt === "string" ? payload.prompt : typeof payload.user_prompt === "string" ? payload.user_prompt : "";
@@ -41337,15 +41335,11 @@ function promptHook(ctx, payload, args) {
   if (prompt === "")
     return;
   const machine = detectMachineCorrections(prompt);
-  const human = machine.length > 0 || args.flags.has("machine-only") ? null : humanCorrection(prompt);
-  if (machine.length === 0) {
-    if (human === null)
-      return;
-    ctx.span?.attr("detection", human.type ?? "none");
-    if (human.type === null || human.sentiment !== "correction")
-      return;
-  } else
+  const human = args.flags.has("machine-only") ? null : humanCorrection(ctx, prompt);
+  if (machine.length > 0)
     ctx.span?.attr("detection", machine.map((found) => found.class).join(" "));
+  else if (human === null)
+    return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/"))
     return;

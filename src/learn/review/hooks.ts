@@ -26,7 +26,7 @@ import type { HookPayload } from "../hooks.ts";
 import { appendEvents, type ReviewEvent } from "./events.ts";
 import { correctionEvent, memProject, REVIEW_SOURCES } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
-import { detectMachineCorrections, isRelayed, machineCorrectionEvent } from "./machine.ts";
+import { detectMachineCorrections, machineCorrectionEvent } from "./machine.ts";
 
 /** The session's working directory: the payload's when it names one, else the process's. */
 export function payloadCwd(payload: HookPayload, fallback: string): string {
@@ -322,11 +322,13 @@ export function detectPatterns(text: string): Detection {
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
 
-/** A person's correction in a prompt, or null. Tagged, relayed and long pasted text is nobody typing. */
-function humanCorrection(prompt: string): Detection | null {
-  if (prompt.startsWith("<") || isRelayed(prompt)) return null;
+/** A person's correction in a prompt, or null. Tagged and long pasted text is nobody typing. */
+function humanCorrection(ctx: LearnContext, prompt: string): Detection | null {
+  if (prompt.startsWith("<")) return null;
   if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt)) return null;
-  return detectPatterns(prompt);
+  const detection = detectPatterns(prompt);
+  ctx.span?.attr("detection", detection.type ?? "none");
+  return detection.type === null || detection.sentiment !== "correction" ? null : detection;
 }
 
 /**
@@ -347,12 +349,9 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   ctx.span?.attr("captured", false);
   if (prompt === "") return;
   const machine = detectMachineCorrections(prompt);
-  const human = machine.length > 0 || args.flags.has("machine-only") ? null : humanCorrection(prompt);
-  if (machine.length === 0) {
-    if (human === null) return;
-    ctx.span?.attr("detection", human.type ?? "none");
-    if (human.type === null || human.sentiment !== "correction") return;
-  } else ctx.span?.attr("detection", machine.map((found) => found.class).join(" "));
+  const human = args.flags.has("machine-only") ? null : humanCorrection(ctx, prompt);
+  if (machine.length > 0) ctx.span?.attr("detection", machine.map((found) => found.class).join(" "));
+  else if (human === null) return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
   const root = mainRepoRoot(cwd);
