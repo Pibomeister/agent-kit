@@ -11,8 +11,9 @@ child. Existing evidence requires replay under the new boundary.
 
 `ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
 `AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File paths a host recorded in
-Windows form are now stored relative to the project. The secret gate redacts Windows home directories too, and the next
-tick redacts them in the worker turns a ledger already holds.
+Windows form are now stored relative to the project. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a path under `.claude/projects` too, and the next tick redacts them in the worker
+turns a ledger already holds.
 
 ## 0.1.169
 

@@ -349,6 +349,25 @@ describe("Claude Code transcript parser", () => {
     expect(JSON.stringify(session)).not.toContain("alice");
   });
 
+  test.each([
+    [CWD, "/home/alice/.claude/projects/-home-alice-shop/memory/a.md", "[redacted:home-path]/.claude/projects/"],
+    [CWD, "C:\\Users\\alice\\.claude\\projects\\C--Users-alice-shop\\memory\\a.md", ""],
+    ["/home/alice", "/home/alice/.claude/projects/-home-alice/memory/a.md", ".claude/projects/"],
+  ])("a memory file written from %s to %s stores no account name", (cwd, file, before) => {
+    const path = writeClaude(scratch("ak-claude-"), "session", cwd, [
+      user("remember the cart rule"),
+      call("m1", "a", "Write", { file_path: file, content: "rule" }),
+      result("a", "written"),
+      say("m2", "noted"),
+    ]);
+    const session = required(parseClaudeSession(path));
+    expect(session.files_modified).toHaveLength(1);
+    expect(session.files_modified[0]).toContain(`${before}[redacted:home-path]`);
+    expect(session.files_modified[0]).toMatch(/memory[\\/]a\.md$/);
+    expect(texts(session)[0]).toContain("Write ");
+    expect(JSON.stringify([session.files_modified, session.observations])).not.toContain("alice");
+  });
+
   test("a running turn waits, an interrupted one does not, and an error reply is not the answer", () => {
     const first = [user("first"), say("m1", "one")];
     const running = [...first, user("second"), call("m2", "a", "Bash", { command: "bun test" })];

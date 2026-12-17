@@ -507,7 +507,7 @@ function normalizedFile(path: string, cwd: string): string | null {
   if (clean === "" || clean.includes("\n")) return null;
   if (!isAbsolute(clean)) return scrubCaptured(clean.replace(/^\.\//, ""));
   const rel = relative(hostPath(cwd), clean);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : scrubCaptured(clean);
+  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : clean);
 }
 
 function filesFromValue(value: JsonValue | undefined, cwd: string): string[] {

@@ -24971,7 +24971,7 @@ function scrubJsonText(json) {
   });
   return { text, found };
 }
-var SECRET_KINDS, END, PEM_LABEL, SEP, NAME_CHARS, ACCOUNT, NOT_SHARED, WINDOWS_WORD, WINDOWS_ACCOUNT, DRIVE_HOME, WSL_HOME, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
+var SECRET_KINDS, END, PEM_LABEL, SEP, NAME_CHARS, ACCOUNT, NOT_SHARED, WINDOWS_WORD, WINDOWS_ACCOUNT, DRIVE_HOME, WSL_HOME, CLAUDE_PROJECT, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
 var init_secrets = __esm(() => {
   SECRET_KINDS = [
     "private-key",
@@ -25002,6 +25002,7 @@ var init_secrets = __esm(() => {
   WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>))?`;
   DRIVE_HOME = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` + `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;
   WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
+  CLAUDE_PROJECT = String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` + String.raw`[\p{L}\p{M}\p{N}_-]{2,}`;
   RULES = [
     {
       kind: "private-key",
@@ -25046,7 +25047,8 @@ var init_secrets = __esm(() => {
     {
       kind: "home-path",
       pattern: new RegExp(String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` + String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` + `(?![${NAME_CHARS}])`, "gmu")
-    }
+    },
+    { kind: "home-path", pattern: new RegExp(CLAUDE_PROJECT, "gu") }
   ];
   JSON_STRING = /"(?:[^"\\]|\\.)*"/g;
 });
@@ -32624,7 +32626,7 @@ function normalizedFile(path, cwd) {
   if (!isAbsolute12(clean2))
     return scrubCaptured(clean2.replace(/^\.\//, ""));
   const rel = relative11(hostPath(cwd), clean2);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute12(rel) ? rel : scrubCaptured(clean2);
+  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute12(rel) ? rel : clean2);
 }
 function filesFromValue(value, cwd) {
   const found = new Set;
@@ -32921,7 +32923,11 @@ function parseClaudeSession(path, now = Date.now()) {
     if (row.type === "user") {
       for (const part of parts)
         if (part.type === "tool_result")
-          log.output({ text: publicText(part.content), failed: part.is_error === true, fidelity: "observed" }, at, string(part.tool_use_id));
+          log.output({
+            text: clipped2(rawPublicText(part.content).replace(CLAUDE_REMINDER, "")),
+            failed: part.is_error === true,
+            fidelity: "observed"
+          }, at, string(part.tool_use_id));
       if (row.isMeta === true || row.isCompactSummary === true)
         continue;
       const raw = rawPublicText(parts.filter((part) => part.type === "text")).replace(CLAUDE_INJECTED, "");
@@ -33873,7 +33879,7 @@ class ProjectMemorySource {
     ].toSorted();
   }
 }
-var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 4, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, LEAD_CHARS = 50, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
+var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 4, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, LEAD_CHARS = 50, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_REMINDER, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
 var init_worker_sessions = __esm(() => {
   init_identity();
   init_paths();
@@ -33891,6 +33897,7 @@ var init_worker_sessions = __esm(() => {
   WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebookedit)/i;
   DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
   CLAUDE_INJECTED = /<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+  CLAUDE_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
   CLAUDE_NOTICE = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr)>/;
   CLAUDE_INTERRUPT = /^\s*\[Request interrupted by user/;
   CLAUDE_COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;

@@ -248,6 +248,46 @@ describe("home paths", () => {
     });
   }
 
+  test.each([
+    ["/home/alice/.claude/projects/-home-alice-code-shop/memory/a.md", `${H}/.claude/projects/${H}/memory/a.md`],
+    ["~/.claude/projects/-Users-alice-code/memory/a.md", `~/.claude/projects/${H}/memory/a.md`],
+    ["C:\\Users\\alice\\.claude\\projects\\C--Users-alice-code\\m.md", `${H}\\.claude\\projects\\${H}\\m.md`],
+    ["C:/Users/alice/.claude/projects/C--Users-alice-code/m.md", `${H}/.claude/projects/${H}/m.md`],
+    ["/mnt/c/Users/alice/.claude/projects/-mnt-c-Users-alice-x/m.md", `${H}/.claude/projects/${H}/m.md`],
+    ["ls ~/.claude/projects/-home-alice-code src/app", `ls ~/.claude/projects/${H} src/app`],
+    ["see ~/.claude/projects/-home-alice-code.", `see ~/.claude/projects/${H}.`],
+    ["cat '/root/.claude/projects/-home-alice'", `cat '${H}/.claude/projects/${H}'`],
+  ])("a Claude Code project folder named after a home is replaced whole: %s", (text, expected) => {
+    expect(scrubSecrets(text).text).toBe(expected);
+    expect(scrubSecrets(expected)).toEqual({ text: expected, found: {} });
+  });
+
+  test.each([
+    "src/-home-alice-code/a.ts and projects/-home-alice/b.ts",
+    ".claude/projects/notes.md and .claude/projects/my-app/a.md",
+    "ls ~/.claude/projects/ -la",
+    ".claude/skills/-home-x/SKILL.md",
+  ])("a path that holds no Claude Code project folder name stays: %s", (text) => {
+    expect(scrubSecrets(text)).toEqual({ text, found: {} });
+  });
+
+  test("a serialized Claude Code project folder is replaced whole and the text after it stays", () => {
+    const row = {
+      file: "C:\\Users\\alice\\.claude\\projects\\C--Users-alice-code\\memory\\a.md",
+      ends: "C:\\Users\\alice\\.claude\\projects\\C--Users-alice-code",
+      lines: "cd ~/.claude/projects/-home-alice-code\nbun test",
+      quoted: 'cd "/home/alice/.claude/projects/-home-alice-code" next',
+      flag: "ls C:\\Users\\alice\\.claude\\projects\n--all and ~/.claude/projects\n--all",
+    };
+    expect(JSON.parse(scrubJsonText(JSON.stringify(row)).text)).toEqual({
+      file: `${H}\\.claude\\projects\\${H}\\memory\\a.md`,
+      ends: `${H}\\.claude\\projects\\${H}`,
+      lines: `cd ~/.claude/projects/${H}\nbun test`,
+      quoted: `cd "${H}/.claude/projects/${H}" next`,
+      flag: `ls ${H}\\.claude\\projects\n--all and ~/.claude/projects\n--all`,
+    });
+  });
+
   test("serialized JSON stays JSON and loses only the home prefix, escaped line breaks included", () => {
     const row = {
       cwd: "/Users/bob/app",

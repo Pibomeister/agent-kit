@@ -24,7 +24,9 @@
  * WSL home as `\\wsl.localhost\<distro>\home\alice`. A path counts only where
  * one can start (line start, whitespace, a quote or bracket, `=`, `:`, or
  * `file://`, or an escaped `\n`, `\r` or `\t`), so `/home/` inside a URL path
- * is left alone.
+ * is left alone. Claude Code names a project's folder under `.claude/projects/`
+ * after its whole path with dashes for separators, so that folder name is
+ * replaced entire and what follows it stays.
  *
  * The secret value is never reported, counted per kind only, and a scrubbed
  * text scrubs to itself.
@@ -79,6 +81,10 @@ const DRIVE_HOME =
   String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` +
   `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;
 const WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
+/** A folder name Claude Code makes from a path, such as `-home-alice-app` or `C--Users-alice-app`. */
+const CLAUDE_PROJECT =
+  String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` +
+  String.raw`[\p{L}\p{M}\p{N}_-]{2,}`;
 
 /**
  * In order: a later rule never sees what an earlier one replaced, so a JWT
@@ -146,6 +152,7 @@ const RULES: readonly SecretRule[] = [
       "gmu",
     ),
   },
+  { kind: "home-path", pattern: new RegExp(CLAUDE_PROJECT, "gu") },
 ];
 
 export const redactionMarker = (kind: SecretKind): string => `[redacted:${kind}]`;
