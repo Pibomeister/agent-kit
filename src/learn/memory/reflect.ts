@@ -22,6 +22,7 @@
  */
 import { existsSync } from "node:fs";
 import type { LearnContext } from "../core/context.ts";
+import { type Judgment, workOf } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { nowMs, readText, todayLocal, tokens, writeGated } from "../core/store.ts";
@@ -267,7 +268,6 @@ export interface ReflectInputs {
  * lost both provenance drops and bullets dropped for carrying quarantined text.
  */
 function screenReply(
-  ledger: Ledger,
   reply: ReflectReply,
   valid: ReadonlySet<string>,
   previous: string,
@@ -278,7 +278,6 @@ function screenReply(
   const allowed = new Set([...valid, ...citedIds(previous)]);
   const { kept, dropped, candidates } = provenanceGate(splitLines(reply.memory), allowed);
   const { notes, rejected } = parseSecurityNotes(reply.security_notes, valid);
-  if (rejected > 0) logLine(ledger, `reflect: ${rejected} security note(s) dropped, citing no observation shown`);
   const observations = inputs.observations ?? [];
   const red = redact(kept, {
     observations,
@@ -321,25 +320,56 @@ function screenReply(
   return { red, record, reason, outcome, kept: keptLines };
 }
 
+/** What a role reports when its claim was taken over before it accepted: the result applies nothing. */
+const STALE = "stale result: a newer claim owns this request, nothing applied";
+
+function logRejectedNotes(ledger: Ledger, rejected: number): void {
+  if (rejected > 0) logLine(ledger, `reflect: ${rejected} security note(s) dropped, citing no observation shown`);
+}
+
+/** Version of the reflector's deterministic gates (provenance, redaction, size); bump it when they change. */
+const REFLECTOR_GATES = "reflector@1";
+
 interface ReflectorResult {
   reply: ReflectReply | null;
   failure: "auth" | "timeout" | null;
+  judgment: Judgment;
 }
 
-function askReflector(ctx: LearnContext, prompt: string, memProject: string): ReflectorResult {
+function askReflector(
+  ctx: LearnContext,
+  prompt: string,
+  memProject: string,
+  ledger: Ledger,
+  job: string,
+): ReflectorResult {
   let failure: "auth" | "timeout" | null = null;
-  const reply = ctx.judge(prompt, {
-    ...runOf(ctx),
-    loop: "memory",
-    role: "reflector",
-    project: memProject,
-    onProcessResult: (outcome) => {
-      failure = outcome;
+  const judgment = workOf(ctx).begin(
+    prompt,
+    {
+      ...runOf(ctx),
+      loop: "memory",
+      role: "reflector",
+      project: memProject,
+      onProcessResult: (outcome) => {
+        failure = outcome;
+      },
     },
-  });
+    {
+      ledgerScope: ledger.dir,
+      gateVersion: REFLECTOR_GATES,
+      lineage: `reflector:${job}\0${ledger.dir}`,
+      preHead: ledger.head(),
+    },
+  );
+  const reply = judgment.reply;
   const memory = reply?.memory;
-  if (typeof memory !== "string" || memory.trim() === "") return { reply: null, failure };
-  return { reply: { memory, security_notes: reply?.security_notes }, failure };
+  if (typeof memory !== "string" || memory.trim() === "") {
+    // A reply that parsed but carries no memory is a schema rejection, never a usable decision.
+    if (judgment.execution.kind === "candidate") judgment.reject("reply has no memory text", "invalid-output");
+    return { reply: null, failure, judgment };
+  }
+  return { reply: { memory, security_notes: reply?.security_notes }, failure, judgment };
 }
 
 /** Gate, sanitize, guard, then write `memory.md`, bump the watermark and commit. */
@@ -353,11 +383,11 @@ export function applyReflection(
   meta: Record<string, unknown> = {},
   inputs: ReflectInputs = {},
   workerMaxObsId?: number,
+  judgment?: Judgment,
 ): ReflectResult {
   const memoryPath = ledger.path("memory.md");
   const previous = existsSync(memoryPath) ? readText(memoryPath) : "";
   const { record, reason, outcome, kept } = screenReply(
-    ledger,
     typeof reply === "string" ? { memory: reply } : reply,
     valid,
     previous,
@@ -368,7 +398,11 @@ export function applyReflection(
   const dropped = outcome.dropped_by_provenance;
   const redacted = outcome.dropped_by_redaction;
   const text = memoryText(kept, record);
+  if (reason === null && judgment !== undefined && judgment.accept("change") === null)
+    return { ok: false, reason: STALE, dropped, redacted };
+  logRejectedNotes(ledger, outcome.security_notes_rejected);
   if (reason !== null) {
+    judgment?.reject(reason, "gate-rejected");
     markAttempt(ledger);
     appendRun(ledger, { job: "reflect", status: "rejected", reason, ...outcome, ...meta });
     logLine(ledger, `reflect rejected: ${reason}`);
@@ -404,7 +438,20 @@ export function applyReflection(
     ledger,
     `reflect ok: ${tokens(text)} tokens, ${dropped} bullets dropped by provenance, ${redacted} by redaction, ${outcome.quarantined.length} observation(s) quarantined, watermark obs:${maxObsId}`,
   );
-  ledger.commit(`reflect: watermark obs:${maxObsId}`);
+  const message = `reflect: watermark obs:${maxObsId}`;
+  if (judgment === undefined) {
+    ledger.commit(message);
+    return { ok: true, reason: null, dropped, redacted };
+  }
+  const receipt = judgment.apply(ledger, message);
+  if (receipt.kind === "failed") {
+    // The apply rolled the memory, the watermark and the ok row back: nothing uncommitted counts as
+    // reflected. The failure is recorded, and the next run reflects the same observations again.
+    markAttempt(ledger);
+    appendRun(ledger, { job: "reflect", status: "failed", reason: `commit failed at ${receipt.stage}`, ...meta });
+    logLine(ledger, `reflect: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
+    return { ok: false, reason: `commit failed at ${receipt.stage}`, dropped, redacted };
+  }
   return { ok: true, reason: null, dropped, redacted };
 }
 
@@ -415,6 +462,8 @@ export function reflect(
   memProject: string,
   trigger = "tick",
 ): string {
+  // An application interrupted mid-commit is settled before the watermark is read.
+  if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
   const state = readState(ledger);
   const watermark = state.last_obs_id_reflected ?? 0;
   const workerWatermark = state.last_worker_obs_id_reflected ?? 0;
@@ -428,7 +477,7 @@ export function reflect(
     ctx.io.out(prompt);
     return `reflect: dry run (${observations.length} observations, ${tokens(prompt)} prompt tokens)`;
   }
-  const { reply, failure } = askReflector(ctx, prompt, memProject);
+  const { reply, failure, judgment } = askReflector(ctx, prompt, memProject, ledger, "reflect");
   if (reply === null) {
     markAttempt(ledger, failure);
     appendRun(ledger, { job: "reflect", status: "failed", reason: "no judge output", trigger });
@@ -458,6 +507,7 @@ export function reflect(
     },
     { observations, summaries },
     workerMaxObsId,
+    judgment,
   );
   const redacted = result.redacted > 0 ? `, ${result.redacted} redacted` : "";
   return `reflect: ${result.ok ? "ok" : `rejected: ${result.reason}`} (${observations.length} obs, ${result.dropped} dropped${redacted})`;
@@ -476,6 +526,8 @@ export function backfill(
   deferred: readonly number[],
   trigger = "tick",
 ): string {
+  // An interrupted screening is settled before what is unscreened is decided.
+  if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
   const pending = unscreenedIds(source, ledger, deferred);
   if (pending.length === 0) return "backfill: nothing unscreened";
   const observations = fit(
@@ -490,20 +542,24 @@ export function backfill(
     ctx.io.out(prompt);
     return `backfill: dry run (${observations.length} of ${pending.length} unscreened observations, ${tokens(prompt)} prompt tokens)`;
   }
-  const { reply, failure } = askReflector(ctx, prompt, memProject);
-  saveState(ledger, { ...readState(ledger), reflect_process_failure: failure ?? undefined });
+  const { reply, failure, judgment } = askReflector(ctx, prompt, memProject, ledger, "backfill");
   if (reply === null) {
+    saveState(ledger, { ...readState(ledger), reflect_process_failure: failure ?? undefined });
     appendRun(ledger, { job: "backfill", status: "failed", reason: "no judge output", trigger });
     logLine(ledger, "backfill failed: no judge output");
     return "backfill: judge call failed";
   }
   const valid = new Set([...observations.map((row) => `obs:${row.id}`), ...sids.map(sid8)]);
   const inputTokens = tokens(observations.map(formatObservation).join(""));
-  const { reason, outcome } = screenReply(ledger, reply, valid, previous, inputTokens, ctx.config.memoryTokens, {
+  const { reason, outcome } = screenReply(reply, valid, previous, inputTokens, ctx.config.memoryTokens, {
     observations,
     summaries,
   });
+  if (reason === null && judgment.accept("noop") === null) return `backfill: ${STALE}`;
+  saveState(ledger, { ...readState(ledger), reflect_process_failure: failure ?? undefined });
+  logRejectedNotes(ledger, outcome.security_notes_rejected);
   if (reason !== null) {
+    judgment.reject(reason, "gate-rejected");
     appendRun(ledger, { job: "backfill", status: "rejected", reason, ...outcome, trigger });
     logLine(ledger, `backfill rejected: ${reason}`);
     return `backfill: rejected: ${reason}`;
@@ -522,6 +578,13 @@ export function backfill(
     ledger,
     `backfill ok: screened ${observations.length} observation(s), ${outcome.quarantined.length} quarantined`,
   );
-  ledger.commit(`backfill: screened ${observations.length} observation(s)`);
+  // Screening writes nothing to memory: an accepted no-op whose screened ids still need a durable receipt.
+  const receipt = judgment.apply(ledger, `backfill: screened ${observations.length} observation(s)`);
+  if (receipt.kind === "failed") {
+    // The apply rolled the ok row back, so these ids stay unscreened until a commit lands.
+    appendRun(ledger, { job: "backfill", status: "failed", reason: `commit failed at ${receipt.stage}`, trigger });
+    logLine(ledger, `backfill: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
+    return `backfill: commit failed at ${receipt.stage}`;
+  }
   return `backfill: ok (${observations.length} obs, ${pending.length - observations.length} left)`;
 }

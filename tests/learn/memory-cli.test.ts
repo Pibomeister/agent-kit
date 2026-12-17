@@ -3,11 +3,13 @@
  * rollback that restores the wiki layer while the raw layer stays.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
+import { WorkStore } from "../../src/learn/core/work-store.ts";
 import { rollbackWiki } from "../../src/learn/memory/cli.ts";
 import { UNDONE_RUNS_FILE } from "../../src/learn/memory/episodes.ts";
 import { appendRun, ensureMemoryLedger, memoryDir } from "../../src/learn/memory/ledger.ts";
@@ -218,6 +220,66 @@ describe("rollback", () => {
     expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
   });
 
+  test("a rollback whose commit git rejects reports failure, changes nothing and revokes nothing", async () => {
+    const { root, ctx } = project();
+    const ledger = ensureMemoryLedger(memoryDir(ctx.config, root));
+    writeFileSync(ledger.path("memory.md"), "changed\n");
+    expect(ledger.commit("reflect")).not.toBeNull();
+    const head = ledger.head();
+    const store = WorkStore.open(ctx.config.runtimeDir);
+    const runtime = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ memory: "pending" })),
+    );
+    const pending = runtime.begin(
+      "pending",
+      { loop: "memory", role: "reflector", project: "shop", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "reflector@1", preHead: head },
+    );
+    expect(pending.accept("change")).not.toBeNull();
+    const before = store.pending().map((row) => row.logical_request_id);
+    expect(before).toHaveLength(1);
+    const hook = join(ledger.dir, ".git", "hooks", "pre-commit");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    ctx.out.length = 0;
+    const code = await learn(ctx, ["memory", "rollback"]);
+    expect({
+      code,
+      head: ledger.head(),
+      generation: store.generation(ledger.dir),
+      pending: store.pending().map((row) => row.logical_request_id),
+      memory: readFileSync(ledger.path("memory.md"), "utf8"),
+      clean: ledger.git(["status", "--porcelain", "--", "memory.md", UNDONE_RUNS_FILE]).stdout.trim(),
+    }).toEqual({ code: 1, head, generation: 0, pending: before, memory: "changed\n", clean: "" });
+    expect(ctx.out.at(-1)).toStartWith("rollback failed: commit commit: ");
+    // Control: with the hook gone the same command rolls back and revokes the pending result.
+    rmSync(hook);
+    expect(await learn(ctx, ["memory", "rollback"])).toBe(0);
+    expect(ctx.out.at(-1)).toStartWith("rolled back 1 file");
+    expect(store.generation(ledger.dir)).toBe(1);
+    expect(store.pending()).toEqual([]);
+    store.close();
+  });
+
+  test("a locked command settles an application left prepared before its own commit", async () => {
+    const { root, ctx } = project();
+    const ledger = ensureMemoryLedger(memoryDir(ctx.config, root));
+    const runtime = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ memory: "crashed" })),
+    );
+    const crashed = runtime.begin(
+      "crashed",
+      { loop: "memory", role: "reflector", project: "shop", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "reflector@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(ledger.path("memory.md"), "effect of a run that died\n");
+    expect(await learn(ctx, ["memory", "mute"])).toBe(0);
+    expect(ledger.git(["show", "HEAD:memory.md"]).stdout).not.toContain("effect of a run that died");
+    expect(readFileSync(ledger.path("memory.md"), "utf8")).not.toContain("effect of a run that died");
+  });
+
   test("a fresh ledger has nothing to roll back", () => {
     const ledger = memoryFixture(join(scratch(), "memory"));
     expect(rollbackWiki(ledger)).toBe("nothing to roll back");
@@ -231,5 +293,17 @@ describe("rollback", () => {
     expect(await learn(ctx, ["memory", "rollback"])).toBe(0);
     expect(ctx.out.at(-1)).toMatch(/^rolled back 1 file to /);
     expect(readFileSync(ledger.path("memory.md"), "utf8")).toBe("");
+  });
+
+  test("a rollback revokes cached judge results for the ledger; nothing to roll back revokes nothing", async () => {
+    const { root, ctx } = project();
+    const ledger = ensureMemoryLedger(memoryDir(ctx.config, root));
+    expect(await learn(ctx, ["memory", "rollback"])).toBe(0);
+    const store = WorkStore.open(ctx.config.runtimeDir);
+    expect(store.generation(ledger.dir)).toBe(0);
+    writeFileSync(ledger.path("memory.md"), "changed\n");
+    ledger.commit("reflect");
+    expect(await learn(ctx, ["memory", "rollback"])).toBe(0);
+    expect(store.generation(ledger.dir)).toBe(1);
   });
 });

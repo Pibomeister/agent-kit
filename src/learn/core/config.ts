@@ -11,9 +11,11 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import Ajv from "ajv";
+import { bindingDeclarations, type BindingDeclaration } from "./binding.ts";
+import { policyConfig, type PolicyConfig } from "./policy.ts";
 
 export interface LearnConfig {
-  /** `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Ledgers live under `<configDir>/projects/`. */
+  /** `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Review and skills ledgers live under `<configDir>/projects/`; memory ledgers under `memoryHome` (`paths.ts`). */
   configDir: string;
   /** Runtime-wide state outside any project: the project registry, the tick log and the judge-call trace. */
   runtimeDir: string;
@@ -22,6 +24,20 @@ export interface LearnConfig {
   /** Ordered, operator-verified alternatives, with the same stdin/JSON contract as the primary. */
   judgeFallbackCommands: string[][];
   judgeTimeoutMs: number;
+  /** `AK_LEARN_PENDING_ALERT_HOURS`: judge work pending this long raises the health alert; zero turns it off. */
+  pendingAlertHours: number;
+  /**
+   * `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6): a role and prompt whose last call failed is not sent
+   * again for this many hours (`breaker.ts`). Zero or less turns the breaker off.
+   */
+  judgeBreakerHours: number;
+  /** `AK_LEARN_JUDGE_POLICY`, `AK_LEARN_JUDGE_COALESCE`, `AK_LEARN_JUDGE_REUSE` (`policy.ts`, ADR-0019). */
+  judgePolicy: PolicyConfig;
+  /**
+   * The runner's nonsecret binding declarations (`AK_LEARN_JUDGE_BINDING`), one per configured judge in
+   * order: the primary, then the fallbacks. A missing entry declares nothing, and its fields stay unknown.
+   */
+  judgeBindings: readonly BindingDeclaration[];
   /**
    * The tool-call distiller per worker host, as argv: `AK_LEARN_DISTILL_<HOST>`, the host's name in
    * capitals. The prompt goes to stdin; JSON comes back on stdout. A host with no entry keeps excerpts.
@@ -261,6 +277,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     judgeCommand: judge,
     judgeFallbackCommands: judgeFallbacks(env.AK_LEARN_JUDGE_FALLBACKS),
     judgeTimeoutMs: int(env, "AK_LEARN_JUDGE_TIMEOUT_S", 300) * 1000,
+    pendingAlertHours: int(env, "AK_LEARN_PENDING_ALERT_HOURS", 24),
+    judgeBreakerHours: int(env, "AK_LEARN_JUDGE_BREAKER_HOURS", 6),
+    judgePolicy: policyConfig(env, int(env, "AK_LEARN_JUDGE_BREAKER_HOURS", 6)),
+    judgeBindings: bindingDeclarations(env.AK_LEARN_JUDGE_BINDING),
     distillCommands: distillCommands(env),
     distillTimeoutMs: int(env, "AK_LEARN_DISTILL_TIMEOUT_S", 120) * 1000,
     distillMaxRequests: Math.max(0, int(env, "AK_LEARN_DISTILL_MAX_REQUESTS", 20)),

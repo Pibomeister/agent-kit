@@ -10,7 +10,8 @@ import { unknownSelector } from "../util/suggest.ts";
 import { loadConfig } from "./core/config.ts";
 import type { LearnArea, LearnContext, LearnIo } from "./core/context.ts";
 import { parseLearnArgs } from "./core/context.ts";
-import { commandJudge, type JudgeFn } from "./core/judge.ts";
+import { judgeFnSend, workRuntime } from "./core/executor.ts";
+import { commandRuntime, type JudgeFn } from "./core/judge.ts";
 
 /**
  * Each area is loaded when its command runs, not at startup: the host calls
@@ -109,12 +110,17 @@ async function dispatch(argv: readonly string[], options: RunLearnOptions): Prom
   }
   const env = options.env ?? process.env;
   const config = loadConfig(env);
+  // The doctor hands the judge whole sessions; it answers on the signed-in seat or not at all.
+  const work =
+    options.judge === undefined
+      ? commandRuntime(config, { subscriptionOnly: areaName === "doctor" })
+      : workRuntime(config, judgeFnSend(options.judge));
   const ctx: LearnContext = {
     cwd: options.cwd,
     io: options.io,
     config,
-    // The doctor hands the judge whole sessions; it answers on the signed-in seat or not at all.
-    judge: options.judge ?? commandJudge(config, { subscriptionOnly: areaName === "doctor" }),
+    judge: options.judge ?? work.judgeFn,
+    work,
     env,
     stdin: options.stdin,
   };

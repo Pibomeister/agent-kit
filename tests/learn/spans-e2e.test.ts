@@ -17,6 +17,7 @@ import { sessionKey, SPAN_FILE, type SpanRow } from "../../src/learn/core/trace.
 import { appendRun, memoryDir, saveState, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { rollbackWiki } from "../../src/learn/memory/cli.ts";
 import { loadEpisodes, UNDONE_RUNS_FILE } from "../../src/learn/memory/episodes.ts";
+import { ledgerId } from "../../src/learn/memory/outcomes.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
 import {
   gitRepo,
@@ -56,7 +57,8 @@ function project(extraEnv: Record<string, string> = {}, seed?: (mem: MemFixture,
   const judge = join(base, "judge.sh");
   writeFileSync(
     judge,
-    `cat > /dev/null\nprintf '%s\\n' '{"result":"{}","total_cost_usd":0.01,"usage":{"input_tokens":10,"output_tokens":2}}'\n`,
+    // Empty lists the consolidator and lesson-merger schemas accept; `{}` alone is a schema rejection there.
+    `cat > /dev/null\nprintf '%s\\n' '{"result":"{\\"lessons\\":[],\\"review_events\\":[],\\"merge\\":[],\\"contradict\\":[]}","total_cost_usd":0.01,"usage":{"input_tokens":10,"output_tokens":2}}'\n`,
   );
   const dbPath = join(base, "mem.db");
   const mem = new MemFixture(dbPath);
@@ -90,6 +92,7 @@ function project(extraEnv: Record<string, string> = {}, seed?: (mem: MemFixture,
     AK_LEARN_ROLES_DIR: stubRoles(join(base, "roles")),
     AK_LEARN_JUDGE: `sh ${judge}`,
     AK_LEARN_JUDGE_TIMEOUT_S: "30",
+    AK_LEARN_HOLDOUT_PERCENT: "0",
     ...extraEnv,
   };
   const memory = memoryFixture(memoryDir(loadConfig(env), root));
@@ -307,6 +310,12 @@ describe("best effort", () => {
   );
 });
 
+/** Lesson ids as the start span records them: qualified by the project's memory ledger. */
+function lessonIds(p: Project, ...ids: string[]): string[] {
+  const ledger = ledgerId(memoryDir(loadConfig(p.env), p.root));
+  return ids.map((id) => `${ledger}:${id}`);
+}
+
 describe("session-start exposure", () => {
   test("the hook span lists exactly the guardrail and lesson ids in the printed block", async () => {
     const p = project();
@@ -319,7 +328,7 @@ describe("session-start exposure", () => {
     expect(printed).toContain("[rp-007]");
     expect(printed).toContain("[ls-001]");
     const row = spans(p).find((r) => r.name === "hook.session-start");
-    expect(row?.attrs.shown).toEqual(["rp-007", "ls-001", "ls-002"]);
+    expect(row?.attrs.shown).toEqual(["rp-007", ...lessonIds(p, "ls-001", "ls-002")]);
     expect(row?.attrs).toMatchObject({ guardrails: 1, lessons: 2 });
     // The payload named no session, so the span has nothing to key one by.
     expect(row?.attrs).not.toHaveProperty("session");
@@ -344,7 +353,7 @@ describe("session-start exposure", () => {
     expect(tokens(printed.slice(0, printed.indexOf("\nmemory: reflected")))).toBeLessThanOrEqual(config.memoryTokens);
     const row = spans(p).find((r) => r.name === "hook.session-start");
     expect(row?.attrs.lessons).toBe(2);
-    expect(row?.attrs.shown).toEqual(["ls-001", "ls-002"]);
+    expect(row?.attrs.shown).toEqual(lessonIds(p, "ls-001", "ls-002"));
   });
 
   test(
@@ -375,7 +384,7 @@ describe("session-start exposure", () => {
       expect((await learn(p, ["memory", "run", "--job", "all", "--repo", p.root])).code).toBe(0);
 
       const start = spans(p).find((r) => r.name === "hook.session-start");
-      expect(start?.attrs.shown).toEqual(["rp-007", "ls-001", "ls-002"]);
+      expect(start?.attrs.shown).toEqual(["rp-007", ...lessonIds(p, "ls-001", "ls-002")]);
       expect(start?.attrs.session).toBe(sessionKey(config, hostSession) ?? "");
       expect(start?.attrs.session).toMatch(/^[0-9a-f]{16}$/);
       expect(readFileSync(join(p.runtimeDir, SPAN_FILE), "utf8")).not.toContain("canaryhostid");

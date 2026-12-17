@@ -130,7 +130,7 @@
     "unicorn(no-array-sort)": 1
   },
   "src/learn/memory/consolidate.ts": {
-    "anti-slop(no-known-value-widening)": 4,
+    "anti-slop(no-known-value-widening)": 2,
     "anti-slop(no-runtime-typeof)": 5,
     "anti-slop(no-unknown-parameters)": 1,
     "anti-slop(no-unsafe-dictionary-type)": 1,
@@ -183,7 +183,6 @@
     "typescript(no-non-null-assertion)": 1
   },
   "src/learn/memory/session-context.ts": {
-    "anti-slop(no-known-value-widening)": 2,
     "typescript(no-non-null-assertion)": 1
   },
   "src/learn/memory/tick.ts": {

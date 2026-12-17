@@ -10,6 +10,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { unknownSelector } from "../../util/suggest.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { flag } from "../core/context.ts";
 import { Ledger } from "../core/ledger.ts";
 import { mainRepoRoot, projectFolderName, tickLogPath } from "../core/paths.ts";
@@ -63,7 +64,10 @@ function jobFlag(args: LearnArgs, ctx: LearnContext): Job | "all" | null {
   return null;
 }
 
-/** Hold the memory ledger's lock around `body`; a held lock exits quietly with status 0. */
+/**
+ * Hold the memory ledger's lock around `body`; a held lock exits quietly with status 0. An
+ * application left prepared is settled first, so the command's own commit never stages its effects.
+ */
 function locked(ctx: LearnContext, ledger: Ledger, body: () => number): number {
   const release = ledger.tryLock();
   if (release === null) {
@@ -71,6 +75,7 @@ function locked(ctx: LearnContext, ledger: Ledger, body: () => number): number {
     return 0;
   }
   try {
+    if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
     return body();
   } catch (error) {
     ctx.io.err(`ak learn memory: ${(error as Error).message}`);
@@ -101,7 +106,9 @@ function setMuted(args: LearnArgs, ctx: LearnContext, muted: boolean): number {
  * commit that touched them. All or nothing: a target that is not an ancestor
  * of HEAD, or uncommitted changes under the wiki paths, refuse before anything
  * is touched, and a path that fails to restore puts every path back to HEAD.
- * The restore is one new commit, so it can itself be rolled back. Every
+ * The restore is one new commit, so it can itself be rolled back, and it is
+ * verified: a commit git refuses puts every path back to HEAD and reports a
+ * failure, so nothing is revoked over an unchanged HEAD. Every
  * nightly run committed after the target is recorded as undone in that same
  * commit, so the episodes it consolidated become eligible again.
  */
@@ -142,7 +149,14 @@ export function rollbackWiki(ledger: Ledger, to?: string): string {
     ledger.path(UNDONE_RUNS_FILE),
     undone.map((run) => ({ run, rollback: resolved, ts: nowIso() })),
   );
-  ledger.commit(`rollback to ${resolved.slice(0, 12)}`);
+  const receipt = ledger.commitReceipt(`rollback to ${resolved.slice(0, 12)}`);
+  if (receipt.kind !== "committed") {
+    const touched = [...changed, UNDONE_RUNS_FILE];
+    ledger.git(["reset", "-q", "--", ...touched]);
+    restorePaths(ledger, "HEAD", touched);
+    const why = receipt.kind === "failed" ? `${receipt.stage}: ${receipt.reason}` : "nothing was staged";
+    return `rollback failed: commit ${why}; nothing was changed`;
+  }
   return `rolled back ${changed.length} file${changed.length === 1 ? "" : "s"} to ${resolved.slice(0, 12)}`;
 }
 
@@ -342,6 +356,8 @@ export const memoryArea: LearnArea = {
         }
         return locked(ctx, ledger, () => {
           const message = rollbackWiki(ledger, flag(args, "to"));
+          // Rolled-back effects must not come back from the result cache (ADR-0019).
+          if (message.startsWith("rolled back")) workOf(ctx).revoke(ledger.dir);
           ctx.io.out(message);
           return message.startsWith("rolled back") || message === "nothing to roll back" ? 0 : 1;
         });

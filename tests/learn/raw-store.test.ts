@@ -311,7 +311,7 @@ describe("trace metadata caps and full judge bodies", () => {
       ...loadConfig({ CLAUDE_CONFIG_DIR: join(dir, "config"), AK_LEARN_TRACE: "full" }),
       judgeCommand: ["sh", judgeScript(dir)],
       judgeTimeoutMs: 10_000,
-      traceMaxBytes: 800,
+      traceMaxBytes: 1600,
     };
     const judge = commandJudge(config);
     for (const prompt of ["one", "two", "three", "four"])
@@ -328,7 +328,7 @@ describe("trace metadata caps and full judge bodies", () => {
     ]);
     expect(files.filter((name) => name.startsWith("spans")).toSorted()).toEqual(["spans.1.jsonl", "spans.jsonl"]);
     for (const name of ["judge-calls.1.jsonl", "judge-calls.jsonl"])
-      expect(statSync(join(config.runtimeDir, name)).size).toBeLessThanOrEqual(800);
+      expect(statSync(join(config.runtimeDir, name)).size).toBeLessThanOrEqual(1600);
     for (const name of ["spans.1.jsonl", "spans.jsonl"])
       expect(statSync(join(config.runtimeDir, name)).size).toBeLessThanOrEqual(100);
   });
