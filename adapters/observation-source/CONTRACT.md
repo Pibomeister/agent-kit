@@ -256,7 +256,8 @@ Full tool output is never stored. The session row adds the first prompt, the las
 repository paths the session's write tools named. Every stored string is scrubbed before it is cut
 and before anything is written or sent to a judge or a distiller: private keys, cloud and service
 tokens, bearer tokens, URL credentials, secret-named assignments and home directories become
-`[redacted:<kind>]`.
+`[redacted:<kind>]`. Home directories include Windows and WSL spellings and the dashed folder names
+Claude Code makes from a path (`src/learn/core/secrets.ts`).
 A turn with a failing call is typed `error`. A structured exit code or explicit error flag/status
 decides success or failure for any tool. Claude Code flags only a failed result, so one of its results
 with no flag succeeded. For the other hosts, without one, only command-execution tools can fail from
@@ -280,7 +281,7 @@ absent. Session-total fallbacks attach to the last turn without changing its tra
 
 A turn still running is left for a later scan: the last turn is stored once its host records the
 turn's end, or once the record has been quiet for an hour. Claude Code records an end as a message that
-stops for any reason but a tool call, or as the user's interruption. Work it resumes with no new prompt,
+stops for any reason but a tool call, as a `turn_duration` row, or as the user's interruption. Work it resumes with no new prompt,
 such as after a background task, is stored as a turn of its own. A session past 999 turns keeps its first
 prompt and its most recent turns, with a `truncated` row counting the turns left out between them
 and carrying their native usage. Capture reconciles session-total and omission rows against usage
