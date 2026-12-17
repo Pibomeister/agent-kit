@@ -15,7 +15,7 @@ import {
 import { addEvidence, loadPatterns, sourceFamily, statusFor, str } from "../../src/learn/review/patterns.ts";
 import { propose } from "../../src/learn/review/propose.ts";
 import { buildReviewEvents } from "../../src/learn/memory/consolidate.ts";
-import { scratch, testContext } from "./helpers.ts";
+import { claimsTakenOver, ledgerBytes, scratch, testContext } from "./helpers.ts";
 
 const PAGE = `---
 id: rp-001
@@ -662,6 +662,17 @@ describe("independence gate", () => {
 });
 
 describe("maintain", () => {
+  test("a batch whose claim was taken over writes and commits nothing, and its events stay pending", () => {
+    const { ledger } = seeded();
+    appendEvents(ledger, [E1, E2, E3, E4]);
+    const ctx = testContext({ replies: [REPLY] });
+    const before = ledgerBytes(ledger);
+    expect(maintain(claimsTakenOver(ctx), ledger, "shop")).toBe(
+      "stale result: a newer claim owns 1 batch(es), nothing applied",
+    );
+    expect(ledgerBytes(ledger)).toEqual(before);
+  });
+
   test("classifies pending events with the scripted judge, writes pages, index, log and processed map in one commit", () => {
     const { ledger } = seeded();
     appendEvents(ledger, [E1, E2, E3, E4]);
@@ -743,5 +754,33 @@ describe("maintain", () => {
     expect(ctx.prompts).toHaveLength(0);
     expect(ledger.head()).toBe(head);
     expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+  });
+});
+
+/** A pattern-maintainer reply that classifies one event and matches no pattern. */
+function matchedNone(hash: string) {
+  return { event_matches: [{ hash, pattern_ids: [] }] };
+}
+
+describe("maintainer judgments", () => {
+  const events = [ev("b1", { text: "first finding" }), ev("b2", { text: "second finding", pr: 1874 })];
+
+  test("two accepted batches land in one commit that carries both apply ids", () => {
+    const ctx = testContext({ env: { AK_LEARN_BATCH: "1" }, replies: [matchedNone("b1"), matchedNone("b2")] });
+    const ledger = reviewLedger(ctx.config, scratch());
+    appendEvents(ledger, events);
+    maintain(ctx, ledger, "shop");
+    const body = ledger.git(["log", "-1", "--format=%B"]).stdout;
+    expect(body.match(/^Ak-Apply-Id: [0-9a-f]{32}$/gm)).toHaveLength(2);
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8")))).toEqual(["b1", "b2"]);
+  });
+
+  test("parseable JSON without event_matches is rejected and its events stay unprocessed", () => {
+    const ctx = testContext({ env: { AK_LEARN_BATCH: "1" }, replies: [{ matches: [] }, matchedNone("b2")] });
+    const ledger = reviewLedger(ctx.config, scratch());
+    appendEvents(ledger, events);
+    maintain(ctx, ledger, "shop");
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8")))).toEqual(["b2"]);
+    expect(ledger.git(["log", "-1", "--format=%B"]).stdout.match(/^Ak-Apply-Id: /gm)).toHaveLength(1);
   });
 });

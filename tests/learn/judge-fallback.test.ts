@@ -140,7 +140,8 @@ describe("judge continuity", () => {
   test("exhausted candidates return null and the next call starts at the primary again", () => {
     const f = fixture("echo 'quota exhausted' >&2; exit 1", ["echo 'service unavailable' >&2; exit 1"]);
     expect(f.judge("prompt", CONTEXT)).toBeNull();
-    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    // A different prompt: the breaker would hold back a resend of the one that just failed.
+    expect(f.judge("prompt 2", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1, 0, 1]);
   });
 

@@ -14,7 +14,9 @@
  *
  * Session start is also where a repository registers itself, because it runs
  * in the user's own context: a linked worktree, whose `.git` is a file the
- * scheduled tick cannot follow, is resolved here with git.
+ * scheduled tick cannot follow, is resolved here with git, and a second
+ * checkout of a registered repository is matched to it by identity
+ * (`registry.ts` `registerSession`) and shown that repository's ledgers.
  */
 import { existsSync } from "node:fs";
 import type { HostId } from "../../packaging/hosts.ts";
@@ -24,8 +26,10 @@ import { mainRepoRoot, rootOf } from "../core/paths.ts";
 import { readText, todayLocal, tokens } from "../core/store.ts";
 import { guardrailsSection } from "../review/guardrails.ts";
 import { rosterSection } from "../skills/roster.ts";
+import { type BlockPieces, type FitReport, fitBlockReport, MEMORY_HEADER } from "./capped-block.ts";
+import type { Arm } from "./holdout.ts";
 import { ageWords, loadLessons, memoryDir, readState, splitLines, str } from "./ledger.ts";
-import { logRegistryWarnings, recordWorktree, registerRoot } from "./registry.ts";
+import { logRegistryWarnings, recordWorktree, registerSession } from "./registry.ts";
 
 export const MAX_LESSONS = 8;
 
@@ -49,7 +53,6 @@ export const TRIM_ORDER = [
 
 const TRUNCATED = "\n(truncated at the memory token cap)\n";
 const ROSTER_SHORTENED = "(skill roster shortened to fit this host's context limit)\n";
-const MEMORY_HEADER = "Working memory for this repo (derived from past sessions; every bullet cites its evidence ids):";
 
 type Section = [header: string | null, lines: string[]];
 
@@ -115,16 +118,25 @@ function hardCut(text: string, cap: number): string {
   return (cut >= 0 ? head.slice(0, cut) : head) + TRUNCATED;
 }
 
+interface ShownLessons {
+  text: string;
+  /** The rows `text` holds, as id and statement. */
+  shown: Array<{ id: string; statement: string }>;
+  confirmed: number;
+  total: number;
+}
+
 /** Confirmed lessons, most confident and most recent first, at most eight. */
-export function lessonsBlock(ledger: Ledger): { text: string; confirmed: number; total: number } {
+export function lessonsBlock(ledger: Ledger): ShownLessons {
   const lessons = [...loadLessons(ledger).values()].map(({ meta }) => meta);
   const confirmed = lessons.filter((meta) => meta.status === "confirmed");
   confirmed.sort(
     (a, b) => Number(b.confidence ?? 0) - Number(a.confidence ?? 0) || str(b.last_seen).localeCompare(str(a.last_seen)),
   );
-  if (confirmed.length === 0) return { text: "", confirmed: 0, total: lessons.length };
-  const rows = confirmed.slice(0, MAX_LESSONS).map((meta) => `- ${str(meta.statement)} [${str(meta.id)}]`);
-  return { text: `## Lessons\n${rows.join("\n")}\n`, confirmed: confirmed.length, total: lessons.length };
+  if (confirmed.length === 0) return { text: "", shown: [], confirmed: 0, total: lessons.length };
+  const shown = confirmed.slice(0, MAX_LESSONS).map((meta) => ({ id: str(meta.id), statement: str(meta.statement) }));
+  const rows = shown.map(({ id, statement }) => `- ${statement} [${id}]`);
+  return { text: `## Lessons\n${rows.join("\n")}\n`, shown, confirmed: confirmed.length, total: lessons.length };
 }
 
 /** The lessons section within `cap` tokens, losing rows from the bottom (the least confident); empty when no row fits. */
@@ -176,50 +188,122 @@ export function sessionRoot(cwd: string): string | null {
 
 const joined = (parts: readonly string[]): string => (parts.length > 0 ? `${parts.join("\n\n")}\n` : "");
 
+/** The project's memory page, confirmed lessons and status line; null when there is no memory or it is muted. */
+function memoryPieces(
+  ctx: LearnContext,
+  root: string,
+): { memory: string; lessons: ShownLessons; status: string } | null {
+  const ledger = new Ledger(memoryDir(ctx.config, root));
+  const memoryPath = ledger.path("memory.md");
+  if (!existsSync(memoryPath)) return null;
+  const state = readState(ledger);
+  if (state.muted === true) return null;
+  const lessons = lessonsBlock(ledger);
+  const reflected = state.last_reflect ? `${ageWords(state.last_reflect)} ago` : "never";
+  const status =
+    `memory: reflected ${reflected} · ${lessons.total} lessons (${lessons.confirmed} confirmed) · ` +
+    `next nightly ${nextNightly(state.last_nightly)} · \`ak learn memory show\``;
+  return { memory: readText(memoryPath).trim(), lessons, status };
+}
+
+const guardrailBullets = (text: string): number => splitLines(text).filter((line) => line.startsWith("- [")).length;
+
+/** The guardrails section within the configured cap, and how many guardrail bullets that cap cut. */
+interface GuardrailCut {
+  text: string;
+  /** Guardrail bullets the cap cut. */
+  dropped: number;
+}
+
+function guardrailsCut(ctx: LearnContext, root: string): GuardrailCut {
+  const whole = guardrailsSection(ctx, root).trim();
+  const text = hardCut(whole, ctx.config.memoryTokens);
+  return { text, dropped: guardrailBullets(whole) - guardrailBullets(text) };
+}
+
+function guardrailsOf(ctx: LearnContext, root: string): string {
+  return guardrailsCut(ctx, root).text;
+}
+
 /**
  * Everything ahead of the roster, with memory and lessons merged within
  * `cap`. Guardrails answer to the configured cap alone, so a lowered `cap`
  * takes from memory and never from them.
  */
-function blockBody(ctx: LearnContext, root: string, cap: number): string[] {
-  const guardrails = hardCut(guardrailsSection(ctx, root).trim(), ctx.config.memoryTokens);
+function blockBody(ctx: LearnContext, root: string, cap: number, arm: Arm): string[] {
+  const guardrails = guardrailsOf(ctx, root);
   const parts: string[] = [];
   if (guardrails !== "") parts.push(guardrails);
-
-  const ledger = new Ledger(memoryDir(ctx.config, root));
-  const memoryPath = ledger.path("memory.md");
-  if (existsSync(memoryPath)) {
-    const state = readState(ledger);
-    if (state.muted !== true) {
-      const memory = readText(memoryPath).trim();
-      const lessons = lessonsBlock(ledger);
-      // The cap covers what the model reads: guardrails, the header and the memory itself.
-      const remaining = Math.max(0, cap - (guardrails === "" ? 0 : tokens(guardrails) + 1) - tokens(MEMORY_HEADER) - 1);
-      const merged = memory !== "" || lessons.text !== "" ? memoryWithLessons(memory, lessons.text, remaining) : "";
-      if (merged.trim() !== "") {
-        parts.push(`${MEMORY_HEADER}\n${merged.trimEnd()}`);
-      }
-      const reflected = state.last_reflect ? `${ageWords(state.last_reflect)} ago` : "never";
-      parts.push(
-        `memory: reflected ${reflected} · ${lessons.total} lessons (${lessons.confirmed} confirmed) · ` +
-          `next nightly ${nextNightly(state.last_nightly)} · \`ak learn memory show\``,
-      );
-    }
+  const pieces = arm === "control" ? null : memoryPieces(ctx, root);
+  if (pieces !== null) {
+    const { memory, lessons, status } = pieces;
+    // The cap covers what the model reads: guardrails, the header and the memory itself.
+    const remaining = Math.max(0, cap - (guardrails === "" ? 0 : tokens(guardrails) + 1) - tokens(MEMORY_HEADER) - 1);
+    const merged = memory !== "" || lessons.text !== "" ? memoryWithLessons(memory, lessons.text, remaining) : "";
+    if (merged.trim() !== "") parts.push(`${MEMORY_HEADER}\n${merged.trimEnd()}`);
+    parts.push(status);
   }
   return parts;
 }
 
-export function sessionStartBlock(ctx: LearnContext, host?: HostId): string {
-  const root = sessionRoot(ctx.cwd);
-  const roster = rosterSection(ctx, root, host === undefined ? {} : { host });
-  if (root === null) return roster;
+interface Built {
+  block: string;
+  /** The root whose ledgers the block was built from, or null outside a repository. */
+  root: string | null;
+  /** The checkout the session started in; differs from `root` for a second clone or a linked worktree. */
+  found: string | null;
+  /** What fitting the block to a host budget cut or dropped; null for an uncapped block. */
+  fit: FitReport | null;
+  /** Guardrail bullets the configured memory cap cut before any host budget applied; in `fit` too when fitted. */
+  guardrailsCapped: number;
+}
+
+interface BlockOptions {
+  /** Fit the whole payload to this many serialized characters (`capped-block.ts`); absent or 0, uncapped. */
+  budgetChars?: number;
+  /** `control` leaves out the memory page, the lessons and the memory status line (`holdout.ts`). */
+  arm?: Arm;
+}
+
+/** The session-start block with the roots it was built for. */
+export function sessionStart(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): Built {
+  const found = sessionRoot(ctx.cwd);
+  const roster = rosterSection(ctx, found, host === undefined ? {} : { host });
+  const budget = options.budgetChars ?? 0;
+  const arm = options.arm ?? "treated";
+  if (found === null) {
+    const fit =
+      budget > 0 ? fitBlockReport({ guardrails: "", lessons: [], memory: "", status: "", roster }, budget, trim) : null;
+    return { block: fit === null ? roster : fit.block, root: null, found, fit, guardrailsCapped: 0 };
+  }
+  // A second checkout of a registered repository reads that repository's ledgers.
+  const place = registerSession(ctx.config, found);
+  const root = place.ledgerRoot;
   // The hook's span keys the root this block was built for, linked worktrees included.
   ctx.span?.project(root);
-  logRegistryWarnings(ctx.config, registerRoot(ctx.config, root).warnings);
+  logRegistryWarnings(ctx.config, place.warnings);
   recordWorktree(ctx.config, ctx.cwd, root);
-  const parts = blockBody(ctx, root, ctx.config.memoryTokens);
+  const capped = guardrailsCut(ctx, root);
+  if (budget > 0) {
+    const memory = arm === "control" ? null : memoryPieces(ctx, root);
+    const pieces: BlockPieces = {
+      guardrails: capped.text,
+      guardrailsCapped: capped.dropped,
+      lessons: memory?.lessons.shown ?? [],
+      memory: memory?.memory ?? "",
+      status: memory?.status ?? "",
+      roster,
+    };
+    const fit = fitBlockReport(pieces, budget, trim);
+    return { block: fit.block, root, found, fit, guardrailsCapped: capped.dropped };
+  }
+  const parts = blockBody(ctx, root, ctx.config.memoryTokens, arm);
   if (roster.trim() !== "") parts.push(roster.trim());
-  return joined(parts);
+  return { block: joined(parts), root, found, fit: null, guardrailsCapped: capped.dropped };
+}
+
+export function sessionStartBlock(ctx: LearnContext, host?: HostId, options: BlockOptions = {}): string {
+  return sessionStart(ctx, host, options).block;
 }
 
 /**
@@ -229,26 +313,26 @@ export function sessionStartBlock(ctx: LearnContext, host?: HostId): string {
  * is the memory cap lowered by that overshoot, so memory gives way by the
  * usual trim; text no cap can shrink is cut on a line.
  */
-export function sessionStartBlockWithin(ctx: LearnContext, maxChars: number): string {
-  const whole = sessionStartBlock(ctx);
-  if (whole.length <= maxChars) return whole;
-  const root = sessionRoot(ctx.cwd);
-  const roster = rosterSection(ctx, root).trim();
+export function sessionStartWithin(ctx: LearnContext, maxChars: number, arm: Arm = "treated"): Built {
+  const built = sessionStart(ctx, undefined, { arm });
+  const { block: whole, root } = built;
+  if (whole.length <= maxChars) return built;
+  const roster = rosterSection(ctx, sessionRoot(ctx.cwd)).trim();
   const room = roster === "" ? maxChars : maxChars - ROSTER_SHORTENED.length - 1;
   let cap = ctx.config.memoryTokens;
   let body = "";
   if (root !== null) {
-    body = joined(blockBody(ctx, root, cap));
+    body = joined(blockBody(ctx, root, cap, arm));
     while (body.length > room && cap > 0) {
       cap = Math.max(0, cap - Math.ceil((body.length - room) / 4) - 1);
-      body = joined(blockBody(ctx, root, cap));
+      body = joined(blockBody(ctx, root, cap, arm));
     }
   }
   body = hardCut(body, Math.floor(room / 4) - 1);
-  if (roster === "") return body;
+  if (roster === "") return { ...built, block: body };
   const section = `${roster}\n`;
   const head = section.slice(0, Math.max(0, room - body.length));
   const lines = head.slice(0, head.lastIndexOf("\n") + 1);
   const kept = lines === section || lines.includes("\n- ") ? lines : "";
-  return `${body}${body === "" ? "" : "\n"}${kept}${kept === section ? "" : ROSTER_SHORTENED}`;
+  return { ...built, block: `${body}${body === "" ? "" : "\n"}${kept}${kept === section ? "" : ROSTER_SHORTENED}` };
 }

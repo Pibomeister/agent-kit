@@ -320,6 +320,8 @@ export function hookEnv(configDir: string, cap?: number): Record<string, string>
     HOME: process.env.HOME ?? configDir,
     CLAUDE_CONFIG_DIR: configDir,
     AK_LEARN_MEM_DB: join(configDir, "no-claude-mem.db"),
+    // Each eval arm chooses its own ledger; the session holdout must not withhold it.
+    AK_LEARN_HOLDOUT_PERCENT: "0",
   };
   if (cap !== undefined) env.AK_LEARN_MEMORY_TOKENS = String(cap);
   else if (process.env.AK_LEARN_MEMORY_TOKENS !== undefined)

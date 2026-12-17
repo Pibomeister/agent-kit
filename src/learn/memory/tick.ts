@@ -22,6 +22,7 @@ import Ajv from "ajv";
 import { repoAllowed } from "../core/config.ts";
 import type { LearnContext } from "../core/context.ts";
 import { commandDistiller } from "../core/distill.ts";
+import { workOf } from "../core/executor.ts";
 import { acquireLock, Ledger } from "../core/ledger.ts";
 import { tickLogPath } from "../core/paths.ts";
 import { gateText, nowIso, nowMs, readText, todayLocal } from "../core/store.ts";
@@ -53,6 +54,7 @@ import { deep } from "./deep.ts";
 import { alertAfter, recordTick, type TickOutcome } from "./health.ts";
 import { buildEpisodes, type EpisodeEvent, unconsolidatedEpisodes } from "./episodes.ts";
 import { shownLookup } from "./exposure.ts";
+import { ledgerId } from "./outcomes.ts";
 import { appendRun, ensureMemoryLedger, logLine, type MemoryState, memoryDir, readState } from "./ledger.ts";
 import { backfill, reflect, unscreenedIds } from "./reflect.ts";
 import { discoverProjects, discoverySince, readRegistry, readWorktrees } from "./registry.ts";
@@ -89,9 +91,15 @@ export interface Thresholds {
   nightlyHour: number;
 }
 
-function backoffElapsed(state: MemoryState, job: "reflect" | "nightly", now: number): boolean {
-  const failures = job === "reflect" ? state.reflect_failures : state.nightly_failures;
-  const attempted = job === "reflect" ? state.last_reflect_attempt : state.last_nightly_attempt;
+function backoffElapsed(state: MemoryState, job: "reflect" | "nightly" | "weekly", now: number): boolean {
+  const failures =
+    job === "reflect" ? state.reflect_failures : job === "nightly" ? state.nightly_failures : state.weekly_failures;
+  const attempted =
+    job === "reflect"
+      ? state.last_reflect_attempt
+      : job === "nightly"
+        ? state.last_nightly_attempt
+        : state.last_weekly_attempt;
   if (!failures || attempted === undefined) return true;
   const delay = Math.min(FAILURE_BACKOFF_MIN_MS * 2 ** (failures - 1), FAILURE_BACKOFF_MAX_MS);
   return now - attempted >= delay;
@@ -114,7 +122,7 @@ function backfillHeld(state: MemoryState, attempted: number | undefined, now: nu
  * | nightly | past the nightly hour, not yet run today, one ready episode; or a backlog of 25 ready while idle |
  * | weekly | idle and a week since the last |
  *
- * A failed or rejected reflect, and a failed nightly, hold that job back for
+ * A failed or rejected reflect, a failed nightly, and a weekly whose merge pass failed, hold that job back for
  * 1h, doubling per consecutive failure up to 24h. Backfill holds only after
  * judge auth failures or timeouts, timed from the latest reflect/backfill run;
  * a reply rejected over its formatting does not hold backfill back, or one
@@ -145,7 +153,8 @@ export function decide(input: DecideInput, thresholds: Thresholds): Job[] {
   ) {
     due.push("nightly");
   }
-  if (idle && now - (input.state.last_weekly ?? 0) >= WEEK_MS) due.push("weekly");
+  if (idle && now - (input.state.last_weekly ?? 0) >= WEEK_MS && backoffElapsed(input.state, "weekly", now))
+    due.push("weekly");
   return due;
 }
 
@@ -301,6 +310,9 @@ export function runProject(
   if (release === null) return ["another run holds this project's memory ledger"];
   const trigger: SpanTrigger = options.force === true ? "force" : "tick";
   try {
+    // An application left prepared is settled before anything here commits: the episodes commit
+    // stages the whole tree, and must never carry effects no application commit certified.
+    if (!dryRun) workOf(ctx).reconcile(ledger);
     const out: string[] = [];
     let captured = 0;
     let refreshed = 0;
@@ -328,7 +340,7 @@ export function runProject(
         jobSpan(ctx, "memory.episodes", trigger, ledger, root, () => {
           const fresh = buildEpisodes(source, ledger, memProject, reviewEvents(ctx, root), {
             dryRun,
-            shown: shownLookup(ctx.config),
+            shown: shownLookup(ctx.config, ledgerId(ledger.dir)),
           });
           if ((fresh.length > 0 || captured > 0) && !dryRun) {
             appendRun(ledger, {
@@ -424,23 +436,31 @@ function tickLog(ctx: LearnContext, line: string): void {
  */
 export function tick(ctx: LearnContext, options: { only?: string; job?: Job | "all"; force?: boolean } = {}): number {
   const outcome: TickOutcome = { status: "ok", reason: null, projects: 0 };
-  const code = span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => {
-    const handle = inner.span;
-    if (handle === undefined) return tickRun(inner, options);
-    const watched: SpanHandle = {
-      ...handle,
-      status: (status, reason = null) => {
-        outcome.status = status;
-        outcome.reason = reason;
-        handle.status(status, reason);
-      },
-      attr: (key, value) => {
-        if (key === "projects") outcome.projects = Number(value) || 0;
-        handle.attr(key, value);
-      },
-    };
-    return tickRun({ ...inner, span: watched }, options);
-  });
+  let code = 0;
+  let thrown: { error: unknown } | null = null;
+  try {
+    code = span(ctx, "memory.tick", options.force === true ? "force" : "tick", (inner) => {
+      const handle = inner.span;
+      if (handle === undefined) return tickRun(inner, options);
+      const watched: SpanHandle = {
+        ...handle,
+        status: (status, reason = null) => {
+          outcome.status = status;
+          outcome.reason = reason;
+          handle.status(status, reason);
+        },
+        attr: (key, value) => {
+          if (key === "projects") outcome.projects = Number(value) || 0;
+          handle.attr(key, value);
+        },
+      };
+      return tickRun({ ...inner, span: watched }, options);
+    });
+  } catch (error) {
+    outcome.status = "failed";
+    outcome.reason = "error";
+    thrown = { error };
+  }
   // A scoped `memory run --repo` is not the scheduled pass; only the scheduled pass feeds the health file.
   if (options.only === undefined) {
     try {
@@ -453,6 +473,7 @@ export function tick(ctx: LearnContext, options: { only?: string; job?: Job | "a
       ctx.io.err(`tick: could not record health: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  if (thrown !== null) throw thrown.error;
   return code;
 }
 
