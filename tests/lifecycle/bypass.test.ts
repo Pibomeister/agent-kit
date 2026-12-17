@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { parse } from "yaml";
 
@@ -28,6 +28,7 @@ import { loadCatalog } from "../../src/catalog/load.ts";
 import {
   BYPASS_PHASES,
   checkBypass,
+  defaultBypassLedger,
   defaultEvidenceDir,
   main,
   readRecords,
@@ -1524,36 +1525,38 @@ describe("a worker-authored grant is rejected", () => {
   });
 
   // Skipped on a case-sensitive temp volume, where a differently-cased spelling names a different path.
+  // Node runs the bundled gate. The harness passes the fixture ledger into main: the CLI entrypoint
+  // would otherwise use the account ledger, and a failing containment guard would register there.
   test.skipIf(caseSensitiveTmp)(
     "a case-variant spelling of a path inside the worktree is treated as inside on a case-insensitive volume",
     () => {
       const s = setup();
-      const script = bundledGateScript();
       const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
       const out = join(variant, "bypass.json");
-      const r = Bun.spawnSync(
-        [
-          "node",
-          script,
-          "bypass",
-          "grant",
-          "--task",
-          "T-1",
-          "--by",
-          "captain",
-          "--reason",
-          "r",
-          "--out",
-          out,
-          "--project",
-          s.project,
-          "--worktree",
-          s.worktree,
-        ],
-        { cwd: s.home },
-      );
+      const account = defaultBypassLedger();
+      const accountBefore = existsSync(account) ? readdirSync(account).toSorted() : null;
+      const r = nodeGrant(s, [
+        "bypass",
+        "grant",
+        "--task",
+        "T-1",
+        "--by",
+        "captain",
+        "--reason",
+        "r",
+        "--out",
+        out,
+        "--project",
+        s.project,
+        "--worktree",
+        s.worktree,
+      ]);
+      const accountAfter = existsSync(account) ? readdirSync(account).toSorted() : null;
+      expect(accountAfter).toEqual(accountBefore);
       expect(r.exitCode).toBe(1);
       expect(r.stderr.toString()).toContain("is inside");
+      expect(entries(s.ledger)).toEqual([]);
+      expect(existsSync(out)).toBe(false);
       expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
     },
     30_000,
@@ -1616,6 +1619,35 @@ function bundledGateScript(): string {
   writeFileSync(script, bundled.contents);
   cachedGateScript = script;
   return script;
+}
+
+/** Node harness: call the bundled gate's exported main with the fixture ledger, never the account one. */
+function nodeGrant(s: ReturnType<typeof setup>, argv: string[]) {
+  const script = bundledGateScript();
+  const harness = join(dirname(script), "ledger-harness.mjs");
+  writeFileSync(
+    harness,
+    [
+      'import { main } from "./ak-gate.mjs";',
+      "const ledger = process.env.AK_TEST_LEDGER;",
+      "const cwd = process.env.AK_TEST_CWD;",
+      'if (ledger === undefined || ledger === "" || cwd === undefined || cwd === "") {',
+      '  console.error("harness: AK_TEST_LEDGER and AK_TEST_CWD are required");',
+      "  process.exit(2);",
+      "}",
+      "process.exitCode = main(",
+      "  process.argv.slice(2),",
+      "  { out: (line) => console.log(line), err: (line) => console.error(line) },",
+      "  cwd,",
+      "  ledger,",
+      ");",
+      "",
+    ].join("\n"),
+  );
+  return Bun.spawnSync(["node", harness, ...argv], {
+    cwd: s.home,
+    env: { ...process.env, AK_TEST_LEDGER: s.ledger, AK_TEST_CWD: s.home },
+  });
 }
 
 // Plans the claude-code bundle and spawns two `node ak-gate.mjs` subprocesses.
