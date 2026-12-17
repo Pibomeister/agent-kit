@@ -106,7 +106,8 @@ export const RUNNABLE_LESSON_CHECKS: readonly RunnableLessonCheck[] = [
     id: "exact-head-receipts",
     kind: "gate",
     doctorCheck: "lesson check exact-head-receipts",
-    summary: "ship-preflight is refused unless every pre-ship gate holds a record for the exact head being shipped",
+    summary:
+      "ship-preflight is refused unless the verify and review-readiness records match the exact head being shipped",
     enforcedAt: "ak lifecycle check, and ak lifecycle record --gate ship-preflight",
   },
   {
