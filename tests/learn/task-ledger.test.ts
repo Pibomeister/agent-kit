@@ -9,6 +9,7 @@ import { RawStore } from "../../src/learn/memory/raw-store.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
 import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
 import { readFleetLedger } from "../../src/learn/sources/fleet-ledger.ts";
+import type { TokenSplit } from "../../src/learn/sources/worker-sessions.ts";
 import { taskLedger } from "../../src/learn/task-ledger.ts";
 import { gitRepo, scratch, testContext, type TestContext } from "./helpers.ts";
 
@@ -80,7 +81,7 @@ const merged = (task: string) => ({
 });
 
 /** The session record a capture would store, with the cache split its host reported. */
-function captured(at: Shop, name: string, token_split: typeof SPLIT | null = SPLIT): void {
+function captured(at: Shop, name: string, token_split: TokenSplit | null = SPLIT): void {
   const row = { memory_session_id: `mem-${name}`, native_id: name, ...(token_split !== null && { token_split }) };
   RawStore.of(at.dir).addWorkers([], [row], at.dir);
 }
@@ -117,6 +118,7 @@ describe("ak learn stats tasks", () => {
         shown: [`${at.id}:ls-001`, `${at.id}:rp-001`],
         corrections: { C1: 1 },
         tokens: { input_uncached: 20, cache_read: 180, cache_write: 10, output: 14 },
+        tokens_ieq: 120.5,
         outcome: { claimed: "done", verified: { outcome: "merged", checker: "fm-merge-outcome" } },
         missing: [],
       },
@@ -203,20 +205,39 @@ describe("ak learn stats tasks", () => {
     expect(report(at).rows[0]?.shown).toEqual([`${at.id}:ls-001`, `${at.id}:rp-001`]);
   });
 
-  test("a correction another detector recorded is counted under its own source", async () => {
+  test("a correction another detector recorded is counted under its class, and one with no class is not", async () => {
     const at = shop();
     await work(at, "s-1", "fix-login");
     captured(at, "s-1");
     const path = reviewLedger(at.ctx.config, at.root).path(EVENTS_FILE);
-    const event = { kind: "correction", source: "stall-nag", session: sessionKey(at.ctx.config, "s-1") };
+    const event = { kind: "correction", class: "C2", source: "stall-nag", session: sessionKey(at.ctx.config, "s-1") };
     const rows = [
       event,
       { ...event, session: "mem-s-1" },
       { ...event, session: "elsewhere" },
       { ...event, kind: "finding" },
+      { kind: "correction", source: "stall-nag", session: event.session },
+      { ...event, class: "C8" },
+      { ...event, class: "C1", source: "correction" },
     ];
     appendFileSync(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\nnot json\n`);
-    expect(report(at).rows[0]?.corrections).toEqual({ C1: 0, "stall-nag": 2 });
+    expect(report(at).rows[0]?.corrections).toEqual({ C1: 0, C2: 2 });
+  });
+
+  test("ieq weighs the token split and is null without a cache-write counter", async () => {
+    const at = shop();
+    await work(at, "s-1", "priced");
+    captured(at, "s-1", { input_uncached: 1000, cache_read: 2000, cache_write: 400, output: 100 });
+    await work(at, "s-2", "codex");
+    captured(at, "s-2", { input_uncached: 1000, cache_read: 2000, cache_write: null, output: 100 });
+    await work(at, "s-3", "unseen");
+    const rows = new Map(report(at).rows.map((row) => [row.task, row]));
+    const ieq = (task: string) => rows.get(taskKey(at.ctx.config, task) ?? "")?.tokens_ieq;
+    // 1000 + 0.1 x 2000 + 1.25 x 400 + 5 x 100, the eval plan's weights.
+    expect(ieq("priced")).toBe(2200);
+    expect(ieq("codex")).toBeNull();
+    expect(ieq("unseen")).toBeNull();
+    expect(rows.get(taskKey(at.ctx.config, "codex") ?? "")?.missing).not.toContain("tokens");
   });
 
   test("sessions of one task in different arms leave the arm mixed and the row incomplete", async () => {

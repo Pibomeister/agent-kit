@@ -14,9 +14,13 @@ corrections by class, its tokens with cache reads apart, and its outcome. It als
 of a week's tasks whose row is complete. A session start records the salted key of its task, from
 `AK_LEARN_TASK_ID` or Firstmate's `FM_TASK_ID`. The prompt hook's span names its session. An
 episode row keeps its session key, which gives `Episode.shown` a reader. Captured worker sessions
-keep a `token_split` when the host reports its cache counters. Outcomes are read in place from the
-Firstmate fleet ledger that `AK_LEARN_FLEET_LEDGER` names. Without it, every outcome is reported as
-missing.
+keep a `token_split` when the host reports its cache counters, and the report gives tokens as ieq
+too (null without a cache-write counter). Corrections beyond C1 are counted by the `class` (C1-C7)
+of a review-ledger `correction` event. Outcomes are read in place from the Firstmate fleet ledger
+that `AK_LEARN_FLEET_LEDGER` names. Without it, every outcome is reported as missing. A Claude Code
+session reports tokens as missing until a Claude transcript source lands (agent-kit PR 336). The
+holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
+task can read `mixed`; making the task the holdout unit is a follow-up decision.
 
 ## 0.1.173
 

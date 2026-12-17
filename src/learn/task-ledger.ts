@@ -7,8 +7,10 @@
  *   (`sid`) and its arm;
  * - the ids shown come from the start spans and, once those rotate, from `Episode.shown`;
  * - corrections come from the prompt hook's spans (class C1, a user correcting the agent) and from
- *   review-ledger `correction` events of any other detector that names its session, under its source;
- * - tokens come from the host's own session record (`token_split`), cache reads apart;
+ *   review-ledger `correction` events of any other detector that names its session and its class
+ *   (C1-C7), under that class;
+ * - tokens come from the host's own session record (`token_split`), cache reads apart, and are also
+ *   reported as ieq: in + 0.1 x cache read + 1.25 x cache write + 5 x out;
  * - the outcome comes from Firstmate's fleet ledger, read in place (`sources/fleet-ledger.ts`).
  *
  * The report is computed on each call and stored nowhere. It holds keys, ids, counts and enum words:
@@ -62,6 +64,8 @@ interface TaskRow {
   /** Corrections per class. A class with no event is absent: only C1 has a detector that reports its silence. */
   corrections: Record<string, number> | null;
   tokens: TokenSplit | null;
+  /** The tokens as ieq; null without tokens or without a cache-write counter. */
+  tokens_ieq: number | null;
   outcome: TaskOutcome | null;
   missing: Field[];
 }
@@ -95,17 +99,32 @@ interface SessionEvidence {
   tokens: Map<string, TokenSplit>;
 }
 
+const CORRECTION_CLASSES = ["C1", "C2", "C3", "C4", "C5", "C6", "C7"] as const;
+
 interface CorrectionRow {
   kind: "correction";
-  source: string;
+  class: (typeof CORRECTION_CLASSES)[number];
+  source?: string;
   session: string;
 }
 
 const isCorrection = new Ajv({ strict: false }).compile<CorrectionRow>({
   type: "object",
-  required: ["kind", "source", "session"],
-  properties: { kind: { const: "correction" }, source: { type: "string" }, session: { type: "string" } },
+  required: ["kind", "class", "session"],
+  properties: {
+    kind: { const: "correction" },
+    class: { enum: [...CORRECTION_CLASSES] },
+    source: { type: "string" },
+    session: { type: "string" },
+  },
 });
+
+/** Tokens priced against uncached input; null when the host reports no cache writes. */
+function ieqOf(split: TokenSplit): number | null {
+  if (split.cache_write === null) return null;
+  const ieq = split.input_uncached + 0.1 * split.cache_read + 1.25 * split.cache_write + 5 * split.output;
+  return Math.round(ieq * 100) / 100;
+}
 
 function count(into: Map<string, Map<string, number>>, session: string, kind: string, by: number): void {
   const classes = into.get(session) ?? new Map<string, number>();
@@ -149,7 +168,7 @@ function sessionEvidence(config: LearnConfig): SessionEvidence {
     // The prompt hook's own events are the spans counted above; any other detector's are counted here.
     for (const event of jsonLines(join(reviewLedgerDir(config, root), EVENTS_FILE)).rows)
       if (isCorrection(event) && event.source !== CORRECTION_SOURCE)
-        count(evidence.corrections, keys.get(event.session) ?? event.session, event.source, 1);
+        count(evidence.corrections, keys.get(event.session) ?? event.session, event.class, 1);
   }
   return evidence;
 }
@@ -235,6 +254,7 @@ function taskRow(
     shown: shown === null ? null : [...new Set(shown.flat())].toSorted(),
     corrections: corrections === null ? null : Object.fromEntries(classes),
     tokens,
+    tokens_ieq: tokens === null ? null : ieqOf(tokens),
     outcome,
     missing: FIELDS.filter((field) => absent[field]),
   };
@@ -310,7 +330,7 @@ function renderRow(row: TaskRow): string {
     `corrections ${classes.join(",") || "-"}`,
     tokens === null
       ? "tokens -"
-      : `tokens ${tokens.input_uncached} in, ${tokens.cache_read} cache read, ${tokens.cache_write ?? "?"} cache write, ${tokens.output} out`,
+      : `tokens ${tokens.input_uncached} in, ${tokens.cache_read} cache read, ${tokens.cache_write ?? "?"} cache write, ${tokens.output} out, ieq ${row.tokens_ieq ?? "?"}`,
     `outcome ${outcome === null ? "-" : (outcome.verified?.outcome ?? `${outcome.claimed ?? "-"} (claimed)`)}`,
     row.missing.length === 0 ? "complete" : `missing ${row.missing.join(", ")}${row.open ? " (open)" : ""}`,
   ];

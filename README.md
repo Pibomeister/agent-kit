@@ -119,9 +119,14 @@ ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
 `ak learn stats tasks [--days N] [--json]` prints one row per task started in the last N days
 (default 7). Each row holds the task's arm, the guardrail and lesson ids its sessions were shown,
 its corrections by class, its tokens with cache reads apart, and its outcome. The report also gives
-the share of rows that are complete. A session start names its task from `AK_LEARN_TASK_ID`, else
-from the `FM_TASK_ID` that Firstmate gives each worker. Only `AK_LEARN_TASK_ID` makes the task the
-holdout unit. Outcomes come from Firstmate's fleet ledger, named by `AK_LEARN_FLEET_LEDGER`
+the share of rows that are complete. C1 counts from the prompt hook; C2-C7 count from review-ledger
+`correction` events that carry that `class`, and an event with no class is not counted. Tokens are
+also given as ieq, in + 0.1 x cache read + 1.25 x cache write + 5 x out, which is null when the host
+reports no cache writes, as Codex does not. A Claude Code session has no captured token record yet,
+so its task reports tokens as missing until a Claude transcript source lands. A session start names
+its task from `AK_LEARN_TASK_ID`, else from the `FM_TASK_ID` that Firstmate gives each worker. Only
+`AK_LEARN_TASK_ID` makes the task the holdout unit: without it the arm is drawn per session, so a
+Firstmate task with several sessions can read `mixed`. Outcomes come from Firstmate's fleet ledger, named by `AK_LEARN_FLEET_LEDGER`
 (`<firstmate home>/state/fleet-ledger.jsonl`, which the home's `config/fleet-ledger` flag turns on).
 The report reads that file in place and copies nothing from it. A worker's `done` counts as a claim
 until Firstmate verifies it. Without the ledger every outcome is reported as missing. A field is
