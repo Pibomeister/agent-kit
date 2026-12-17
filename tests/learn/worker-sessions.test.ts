@@ -954,7 +954,7 @@ describe("stored evidence refresh", () => {
   ])("a turn stored before its Windows home path in %s was redacted is refreshed in place", (_where, prompt, file) => {
     const home = scratch("ak-ws-rescrub-");
     const at = Date.now() - 3_600_000;
-    const turn = (request: string, path: string, offset: number, usage: object) => [
+    const turn = (request: string, path: string, offset: number, usage: ReturnType<typeof tokenCount>) => [
       { ...codexMessage("user", request), timestamp: at + offset },
       {
         type: "response_item",
