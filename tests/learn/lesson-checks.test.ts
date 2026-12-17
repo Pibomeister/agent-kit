@@ -65,6 +65,7 @@ describe("gate checks a lesson may name", () => {
     const coverage = classifyLessons([lesson("ls-001", "verified-stop"), lesson("ls-002", "")]);
     expect(coverage[0]?.enforced).toBe(true);
     expect(coverage[0]?.reason).toContain("enforced at ak lifecycle stop-verify");
+    expect(coverage[0]?.reason).toContain("(check 'verified-stop': a stop is verified only when");
     expect(coverage[1]?.enforced).toBe(false);
 
     const healthy = lessonsFindings(coverage, lessonCheckFindings());

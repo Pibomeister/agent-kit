@@ -207,7 +207,7 @@ export function classifyLessons(lessons: readonly LessonRecord[]): LessonCoverag
       ];
     const where =
       runnable.kind === "gate"
-        ? `at ${runnable.enforcedAt ?? "its gate"} (check '${runnable.id}'`
+        ? `at ${runnable.enforcedAt ?? "its gate"} (check '${runnable.id}': `
         : `by ak doctor check '${runnable.id}' (`;
     return [{ lesson, enforced: true, reason: `enforced ${where}${runnable.summary})`, runnable }];
   });

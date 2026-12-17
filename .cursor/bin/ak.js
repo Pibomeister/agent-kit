@@ -30935,7 +30935,7 @@ function classifyLessons(lessons) {
           reason: `prose-only: check '${lesson.check}' is not a runnable doctor check`
         }
       ];
-    const where = runnable.kind === "gate" ? `at ${runnable.enforcedAt ?? "its gate"} (check '${runnable.id}'` : `by ak doctor check '${runnable.id}' (`;
+    const where = runnable.kind === "gate" ? `at ${runnable.enforcedAt ?? "its gate"} (check '${runnable.id}': ` : `by ak doctor check '${runnable.id}' (`;
     return [{ lesson, enforced: true, reason: `enforced ${where}${runnable.summary})`, runnable }];
   });
 }
@@ -31135,7 +31135,7 @@ var init_lessons = __esm(() => {
       id: "exact-head-receipts",
       kind: "gate",
       doctorCheck: "lesson check exact-head-receipts",
-      summary: "ship-preflight is refused unless every pre-ship gate holds a record for the exact head being shipped",
+      summary: "ship-preflight is refused unless the verify and review-readiness records match the exact head being shipped",
       enforcedAt: "ak lifecycle check, and ak lifecycle record --gate ship-preflight"
     },
     {
