@@ -1024,7 +1024,13 @@ describe("stored evidence refresh", () => {
       ledger.dir,
     );
     writeHistory([4, 5]);
-    const homes = { codex: [], droid: host === "droid" ? [home] : [], grok: host === "grok" ? [home] : [], kimi: [] };
+    const homes = {
+      claude: [],
+      codex: [],
+      droid: host === "droid" ? [home] : [],
+      grok: host === "grok" ? [home] : [],
+      kimi: [],
+    };
     const source = WorkerSessionSource.open(ledger);
     const scanned = scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source });
     const changed = scanned.sessions.get("/fixture/worktree") ?? [];
@@ -1109,7 +1115,7 @@ describe("stored evidence refresh", () => {
       ]),
     ).toEqual({ observations: 0, sessions: 0 });
     expect(
-      scanWorkerSessions({ codex: [home], droid: [], grok: [], kimi: [] }, () => "/fixture/worktree", {
+      scanWorkerSessions({ claude: [], codex: [home], droid: [], grok: [], kimi: [] }, () => "/fixture/worktree", {
         stored: () => WorkerSessionSource.open(ledger),
       }).sessions.size,
     ).toBe(0);
@@ -1157,7 +1163,7 @@ describe("stored evidence refresh", () => {
       (episode) => episode.sid === parsed.memory_session_id,
     );
     expect(initialEpisode?.failure_signals).toBe(1);
-    const homes = { codex: [home], droid: [], grok: [], kimi: [] };
+    const homes = { claude: [], codex: [home], droid: [], grok: [], kimi: [] };
     const scanned = scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source });
     const sessions = scanned.sessions.get("/fixture/worktree") ?? [];
     expect(sessions).toHaveLength(1);
@@ -1219,7 +1225,13 @@ describe("stored evidence refresh", () => {
       writeFileSync(counters, JSON.stringify(summary));
       utimesSync(counters, quiet, quiet);
     }
-    const homes = { codex: [], droid: host === "droid" ? [home] : [], grok: host === "grok" ? [home] : [], kimi: [] };
+    const homes = {
+      claude: [],
+      codex: [],
+      droid: host === "droid" ? [home] : [],
+      grok: host === "grok" ? [home] : [],
+      kimi: [],
+    };
     const ledger = ensureMemoryLedger(join(home, "ledger"));
     const scan = (source: WorkerSessionSource) =>
       scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source });

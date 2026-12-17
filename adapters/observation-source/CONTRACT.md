@@ -8,7 +8,7 @@ This adapter exists only under the opt-in `learning` profile. No skill requires 
 behaves the same with it absent (ruling `learning-runtime-is-host-adapter`).
 
 The first binding is claude-mem's SQLite database (`src/learn/sources/claude-mem.ts`). A second,
-offline binding reads session records that Codex, Droid, Grok and Kimi already persist
+offline binding reads session records that Claude Code, Codex, Droid, Grok and Kimi already persist
 (`src/learn/sources/worker-sessions.ts`). The table and column vocabulary below is claude-mem's, from
 `SessionStore.ts` and `tool-uses.ts` at the pin in `provenance/upstream.lock.yaml`; another observer
 satisfies the contract by answering the same operations, not by reproducing those tables.
@@ -183,24 +183,31 @@ one line with the count. A removed worktree with no saved mapping is among them.
 
 ## 4. Offline worker-session binding
 
-The scheduled tick reads these shipped host records when present:
+The scheduled tick reads these shipped host records when present. Claude Code's are read only where
+claude-mem's database is absent, since claude-mem already observes those sessions and reading both
+would count each one twice:
 
 | Host | Default record | Captured public fields |
 |---|---|---|
+| Claude Code | `~/.claude/projects/<cwd>/<session>.jsonl` | user text, including a prompt queued while a turn ran and a slash command with its arguments; assistant text, tool calls and tool results |
 | Codex | `~/.codex/sessions/**/rollout-*.jsonl` | user/assistant text, tool calls and tool results; for a sub-agent thread with no user message, the plain text of the first `agent_message` addressed to it is the prompt |
 | Droid | `~/.factory/sessions/<cwd>/<session>.jsonl` plus `<session>.settings.json` for fallback usage | user text outside the blocks the host injects, assistant text, tool calls and tool results; a sub-agent session's prompt is the brief it was started with |
 | Grok | `~/.grok/sessions/<encoded-cwd>/<session>/chat_history.jsonl` plus `summary.json` | non-synthetic user text, assistant text, tool calls and results |
 | Kimi | `~/.kimi-code/sessions/<cwd>/<session>/state.json` plus `agents/main/wire.jsonl` | user-origin messages, assistant public text, tool calls and results |
 
-`CODEX_HOME`, `GROK_HOME` and `KIMI_HOME` select one host home. `FACTORY_HOME_OVERRIDE` replaces the
-home directory that holds Droid's `.factory`. Colon-separated `AK_LEARN_CODEX_HOMES`,
-`AK_LEARN_DROID_HOMES`, `AK_LEARN_GROK_HOMES` and `AK_LEARN_KIMI_HOMES` select several when a runner
-uses isolated homes. The scheduler passes these variables through when they were set at setup time.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME` and `KIMI_HOME` select one host home. `FACTORY_HOME_OVERRIDE` replaces the
+home directory that holds Droid's `.factory`. Colon-separated `AK_LEARN_CLAUDE_HOMES`,
+`AK_LEARN_CODEX_HOMES`, `AK_LEARN_DROID_HOMES`, `AK_LEARN_GROK_HOMES` and `AK_LEARN_KIMI_HOMES`
+select several when a runner uses isolated homes, or when one WSL tick covers both sides of a Windows
+machine: `AK_LEARN_CLAUDE_HOMES=$HOME/.claude:/mnt/c/Users/<user>/.claude`. No Windows home is
+searched for unasked. A Claude Code session that two homes hold is read once, from the copy written
+last. The scheduler passes these variables through when they were set at setup time.
 
-The scan reads only each recent record's cwd and session id first: the Codex `session_meta` line,
+The scan reads only each recent record's cwd and session id first: the first Claude Code row that
+names a cwd, with the file's name as the id; the Codex `session_meta` line,
 Droid's `session_start` line, Grok's `summary.json`, Kimi's `state.json`. Every record is placed before any is parsed. A record is
 parsed in full only when section 3 places that cwd under a root this tick will run, and the ledger
-does not already hold the session finished as its record now stands. A Droid session with no end
+does not already hold the session finished as its record now stands. A Claude Code or Droid session with no end
 recorded is likewise left unparsed once the ledger holds every turn of it, until its record changes
 in size or time. A session left unparsed for
 either of those reasons still counts as worker activity for its project. These shortcuts apply only
@@ -211,6 +218,12 @@ Encrypted content, reasoning/`think` parts, the instruction and environment bloc
 user messages, synthetic Grok context and non-user Kimi injections are not observations. Neither are
 Droid's `thinking` parts, the messages it marks with a `visibility` (hook runs, host notices and
 injected context) or the `system-reminder` and `system-notification` blocks inside a user message.
+From a Claude Code transcript the scan leaves out `thinking` parts, `system-reminder` blocks, rows
+marked `isMeta`, `isSidechain` or `forkedFrom`, the summary that opens a compacted context, task
+notifications, messages from other agents, the text of an API error, and a command the host answered
+itself, such as `/model`. It lists only the files directly in a project folder: sub-agent records and
+the learning ledgers sit below that. A session whose first prompt is one of this runtime's judge
+prompts is not captured.
 Only native usage counters are extracted from Droid's settings sidecar; its other settings are not
 captured. A host record that cannot be read is skipped and logged; it never stops the tick.
 
@@ -239,7 +252,8 @@ and before anything is written or sent to a judge or a distiller: private keys, 
 tokens, bearer tokens, URL credentials, secret-named assignments and home directories become
 `[redacted:<kind>]`.
 A turn with a failing call is typed `error`. A structured exit code or explicit error flag/status
-decides success or failure for any tool. Without one, only command-execution tools can fail from
+decides success or failure for any tool. Claude Code flags only a failed result, so one of its results
+with no flag succeeded. For the other hosts, without one, only command-execution tools can fail from
 textual exit lines or error wording. Read/search prose never supplies an inferred failure.
 Results match calls by the host's call id when it resolves; otherwise they fill the first waiting
 call. An empty result settles its call as `[empty]`, so a later result cannot shift onto that call.
@@ -251,14 +265,17 @@ available. `discovery_tokens` remains the stored text's size estimate, character
 and rounded up. The worker source's `newTokensSince` sums native input and output counters only;
 episode priority still uses `discovery_tokens` for its token component.
 
-Codex uses cumulative `total_token_usage` deltas when available, with `last_token_usage` as a
+Claude Code repeats a message's usage on every row of that message; it is counted once per message id,
+summing ordinary, cache-read and cache-creation input. Codex uses cumulative `total_token_usage` deltas when available, with `last_token_usage` as a
 fallback. Droid and Grok use transcript usage, or their settings sidecar and summary respectively
 when no transcript counter exists. Kimi prefers `usage.record`, summing ordinary, cache-read and
 cache-creation input usage; older status counters supply cumulative deltas when those records are
 absent. Session-total fallbacks attach to the last turn without changing its transcript time.
 
 A turn still running is left for a later scan: the last turn is stored once its host records the
-turn's end, or once the record has been quiet for an hour. A session past 999 turns keeps its first
+turn's end, or once the record has been quiet for an hour. Claude Code records an end as a message that
+stops for any reason but a tool call, or as the user's interruption. Work it resumes with no new prompt,
+such as after a background task, is stored as a turn of its own. A session past 999 turns keeps its first
 prompt and its most recent turns, with a `truncated` row counting the turns left out between them
 and carrying their native usage. Capture reconciles session-total and omission rows against usage
 already held, so aggregate rows do not count the same usage again.

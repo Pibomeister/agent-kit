@@ -27885,7 +27885,7 @@ function buildPrompt(role, outputContract, inputs, env = process.env) {
 function assemblePrompt(seat, outputContract, inputs) {
   const parts = [
     seat,
-    "## Output contract (enforced by the runtime)",
+    OUTPUT_CONTRACT_HEADING,
     outputContract.trim(),
     "Return exactly one JSON object and nothing else. Anything that fails this contract is discarded.",
     'Where the role says to return `unavailable`, return `{"unavailable": "<why>"}` instead of the contract.',
@@ -27900,7 +27900,7 @@ ${section.body.trim()}`)
 `)}
 `;
 }
-var BUNDLED, PACKAGE_ROOT, AK_ENTRY, ROLES;
+var BUNDLED, PACKAGE_ROOT, AK_ENTRY, ROLES, OUTPUT_CONTRACT_HEADING = "## Output contract (enforced by the runtime)";
 var init_roles = __esm(() => {
   init_ROLE();
   init_ROLE2();
@@ -30270,24 +30270,33 @@ function readJsonLines(path) {
     return row === null ? [] : [row];
   });
 }
-function firstLine2(path) {
+function* linesOf(path) {
   const fd = openSync2(path, "r");
   try {
-    const chunks = [];
+    let chunks = [];
     const buffer = Buffer.alloc(65536);
     for (;; ) {
       const read2 = readSync(fd, buffer, 0, buffer.length, null);
       if (read2 === 0)
         break;
-      const end = buffer.subarray(0, read2).indexOf(10);
-      chunks.push(Buffer.from(buffer.subarray(0, end === -1 ? read2 : end)));
-      if (end !== -1)
-        break;
+      let from = 0;
+      for (let end = buffer.indexOf(10);end !== -1 && end < read2; end = buffer.indexOf(10, from)) {
+        chunks.push(Buffer.from(buffer.subarray(from, end)));
+        yield Buffer.concat(chunks).toString("utf8");
+        chunks = [];
+        from = end + 1;
+      }
+      chunks.push(Buffer.from(buffer.subarray(from, read2)));
     }
-    return Buffer.concat(chunks).toString("utf8");
+    yield Buffer.concat(chunks).toString("utf8");
   } finally {
     closeSync2(fd);
   }
+}
+function firstLine2(path) {
+  for (const line of linesOf(path))
+    return line;
+  return "";
 }
 function epoch(value, fallback) {
   const direct = number(value);
@@ -30450,20 +30459,20 @@ function toolOutput(value, envelope) {
   return { text: text3, failed: false, fidelity: "none" };
 }
 function normalizedFile(path, cwd) {
-  const clean2 = path.trim();
+  const clean2 = hostPath(path.trim());
   if (clean2 === "" || clean2.includes(`
 `))
     return null;
   if (!isAbsolute12(clean2))
     return clean2.replace(/^\.\//, "");
-  const rel = relative11(cwd, clean2);
+  const rel = relative11(hostPath(cwd), clean2);
   return rel !== "" && !rel.startsWith("..") && !isAbsolute12(rel) ? rel : scrubCaptured(clean2);
 }
 function filesFromValue(value, cwd) {
   const found = new Set;
   const visit2 = (item, key = "") => {
     if (item !== undefined && validateString2(item)) {
-      if (/^(?:file_path|path|filename)$/i.test(key)) {
+      if (/^(?:file_path|notebook_path|path|filename)$/i.test(key)) {
         const path = normalizedFile(item, cwd);
         if (path !== null)
           found.add(path);
@@ -30653,7 +30662,7 @@ function codexNativeId(payload) {
 function droidStart(row) {
   return row?.type === "session_start" ? row : null;
 }
-function droidText(parts, injected) {
+function messageText(parts, injected) {
   const texts = parts.flatMap((part) => {
     const text3 = part.type === "text" ? string(part.text) : null;
     const kept = injected === undefined ? text3 : text3?.replace(injected, "").trim() ?? null;
@@ -30669,11 +30678,131 @@ function droidOutput(part) {
   const status = DROID_EXIT.exec(rawPublicText(part.content))?.[1];
   return status === undefined ? output : { text: output.text, failed: Number(status) !== 0, fidelity: "inferred" };
 }
+function claudeCwd(path) {
+  for (const line of linesOf(path)) {
+    const cwd = string(object(parseJson(line))?.cwd);
+    if (cwd !== null)
+      return cwd;
+  }
+  return null;
+}
+function claudeNativeId(path) {
+  return basename14(path, ".jsonl");
+}
+function claudeParts(content) {
+  const text3 = string(content);
+  if (text3 !== null)
+    return [{ type: "text", text: text3 }];
+  return (Array.isArray(content) ? content : []).flatMap((part) => {
+    const item = object(part);
+    return item === null ? [] : [item];
+  });
+}
+function claudeUsage(value) {
+  const usage3 = object(value);
+  const direct = nativeUsage(usage3 ?? undefined);
+  if (direct === null)
+    return null;
+  const cached = [usage3?.cache_creation_input_tokens, usage3?.cache_read_input_tokens].map((count) => number(count) ?? 0).reduce((sum, count) => sum + Math.max(0, Math.round(count)), 0);
+  return { tokensIn: direct.tokensIn + cached, tokensOut: direct.tokensOut };
+}
+function claudeQueuedPrompt(row) {
+  const queued = row.type === "attachment" ? object(row.attachment) : null;
+  if (queued?.type !== "queued_command" || queued.commandMode !== "prompt" || queued.isMeta === true)
+    return "";
+  const origin = object(queued.origin);
+  if (origin === null ? queued.rowSource !== undefined : origin.kind !== "human")
+    return "";
+  return messageText(claudeParts(queued.prompt), CLAUDE_INJECTED);
+}
 function grokNativeId(dir, summary) {
   return string(object(summary?.info)?.id) ?? basename14(dir);
 }
 function kimiNativeId(dir, state) {
   return string(state?.id) ?? basename14(dir);
+}
+function parseClaudeSession(path, now = Date.now()) {
+  const rows2 = readJsonLines(path).filter((row) => row.isSidechain !== true && object(row.forkedFrom) === null);
+  const cwd = string(rows2.find((row) => string(row.cwd) !== null)?.cwd);
+  if (cwd === null)
+    return null;
+  const { mtimeMs: modified, size: bytes } = statSync13(path);
+  const started = epoch(rows2.find((row) => row.timestamp !== undefined)?.timestamp, modified);
+  const usages = new Map;
+  for (const row of rows2) {
+    const message = row.type === "assistant" ? object(row.message) : null;
+    const id = string(message?.id);
+    const usage3 = claudeUsage(message?.usage);
+    if (id !== null && usage3 !== null)
+      usages.set(id, usage3);
+  }
+  const open = { ended: null, closedBy: null, command: null };
+  let at = started;
+  const log = turnLog();
+  const prompt = (text3, when) => {
+    log.prompt(text3, when);
+    open.command = null;
+    open.closedBy = null;
+    open.ended = null;
+  };
+  const close = (by) => {
+    open.ended = at;
+    open.closedBy = by;
+  };
+  for (const row of rows2) {
+    at = epoch(row.timestamp, at);
+    const queued = claudeQueuedPrompt(row);
+    if (queued !== "")
+      prompt(queued, at);
+    if (row.type === "system" && row.subtype === "turn_duration" && open.closedBy === null)
+      close("");
+    const message = object(row.message);
+    if (message === null)
+      continue;
+    const parts = claudeParts(message.content);
+    if (row.type === "user") {
+      for (const part of parts)
+        if (part.type === "tool_result")
+          log.output({ text: publicText(part.content), failed: part.is_error === true, fidelity: "observed" }, at, string(part.tool_use_id));
+      if (row.isMeta === true || row.isCompactSummary === true)
+        continue;
+      const raw = rawPublicText(parts.filter((part) => part.type === "text"));
+      if (log.turns.length === 0 && raw.includes(OUTPUT_CONTRACT_HEADING))
+        return null;
+      const name = CLAUDE_COMMAND.exec(raw)?.[1];
+      if (CLAUDE_INTERRUPT.test(raw))
+        close("");
+      else if (CLAUDE_COMMAND_OUTPUT.test(raw))
+        open.command = null;
+      else if (name !== undefined)
+        open.command = { text: clipped(`/${name} ${CLAUDE_COMMAND_ARGS.exec(raw)?.[1] ?? ""}`), at };
+      else if (!CLAUDE_NOTICE.test(raw) && (object(row.origin)?.kind ?? "human") === "human") {
+        const text3 = messageText(parts, CLAUDE_INJECTED);
+        if (text3 !== "")
+          prompt(text3, at);
+      }
+    } else if (row.type === "assistant") {
+      const id = string(message.id) ?? "";
+      if (open.command !== null)
+        prompt(open.command.text, open.command.at);
+      else if (open.closedBy !== null && (id === "" || id !== open.closedBy))
+        prompt("", at);
+      const usage3 = id === "" ? claudeUsage(message.usage) : usages.get(id);
+      usages.delete(id);
+      if (usage3 !== undefined && usage3 !== null && usage3.tokensIn + usage3.tokensOut > 0)
+        log.usage(usage3.tokensIn, usage3.tokensOut, "incremental", at);
+      const text3 = row.isApiErrorMessage === true ? "" : messageText(parts);
+      if (text3 !== "")
+        log.reply(text3, at);
+      for (const part of parts)
+        if (part.type === "tool_use")
+          log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
+      const stop = string(message.stop_reason);
+      if (stop !== null && stop !== "tool_use" && stop !== "pause_turn")
+        close(id);
+    }
+  }
+  return session("claude", claudeNativeId(path), cwd, { started, ended: open.ended, modified, now, bytes }, log.turns);
 }
 function parseCodexSession(path, now = Date.now()) {
   const rows2 = readJsonLines(path);
@@ -30784,7 +30913,7 @@ function parseDroidSession(path, now = Date.now()) {
     });
     if (message.role === "user") {
       ended = null;
-      const text3 = droidText(parts, DROID_INJECTED);
+      const text3 = messageText(parts, DROID_INJECTED);
       if (text3 !== "")
         log.prompt(text3, at);
       for (const part of parts)
@@ -30792,7 +30921,7 @@ function parseDroidSession(path, now = Date.now()) {
           log.output(droidOutput(part), at, string(part.tool_use_id));
     } else if (message.role === "assistant") {
       ended = null;
-      const text3 = droidText(parts);
+      const text3 = messageText(parts);
       if (text3 !== "")
         log.reply(text3, at);
       for (const part of parts) {
@@ -30966,41 +31095,55 @@ function userHome(env = process.env) {
 }
 function workerHomes(env = process.env) {
   const home = userHome(env);
+  const claude = env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim() !== "" ? env.CLAUDE_CONFIG_DIR : join28(home, ".claude");
   const codex = env.CODEX_HOME && env.CODEX_HOME.trim() !== "" ? env.CODEX_HOME : join28(home, ".codex");
   const factory = env.FACTORY_HOME_OVERRIDE && env.FACTORY_HOME_OVERRIDE.trim() !== "" ? env.FACTORY_HOME_OVERRIDE : home;
   const grok = env.GROK_HOME && env.GROK_HOME.trim() !== "" ? env.GROK_HOME : join28(home, ".grok");
   const kimi = env.KIMI_HOME && env.KIMI_HOME.trim() !== "" ? env.KIMI_HOME : join28(home, ".kimi-code");
   return {
+    claude: splitHomes(env.AK_LEARN_CLAUDE_HOMES, claude),
     codex: splitHomes(env.AK_LEARN_CODEX_HOMES, codex),
     droid: splitHomes(env.AK_LEARN_DROID_HOMES, join28(factory, ".factory")),
     grok: splitHomes(env.AK_LEARN_GROK_HOMES, grok),
     kimi: splitHomes(env.AK_LEARN_KIMI_HOMES, kimi)
   };
 }
-function walk(dir, accept) {
+function walk(dir, accept, depth = Infinity) {
   if (!existsSync23(dir))
     return [];
   const out = [];
-  const pending = [dir];
+  const pending = [{ at: dir, below: depth }];
   while (pending.length > 0) {
     const current = pending.pop();
     if (current === undefined)
       break;
     let entries;
     try {
-      entries = readdirSync7(current, { withFileTypes: true });
+      entries = readdirSync7(current.at, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const entry of entries) {
-      const path = join28(current, entry.name);
-      if (entry.isDirectory())
-        pending.push(path);
-      else if (entry.isFile() && accept(path))
+      const path = join28(current.at, entry.name);
+      if (entry.isDirectory()) {
+        if (current.below > 0)
+          pending.push({ at: path, below: current.below - 1 });
+      } else if (entry.isFile() && accept(path))
         out.push(path);
     }
   }
   return out.toSorted();
+}
+function claudeTranscripts(homes) {
+  const newest = new Map;
+  for (const home of homes)
+    for (const path of walk(join28(home, "projects"), (file) => file.endsWith(".jsonl"), 1)) {
+      const id = claudeNativeId(path);
+      const known = newest.get(id);
+      if (known === undefined || writtenAt(path) > writtenAt(known))
+        newest.set(id, path);
+    }
+  return [...newest.values()];
 }
 function repoOrigin(root, canRead) {
   try {
@@ -31160,7 +31303,7 @@ function scanWorkerSessions(homes, rootFor2, options = {}) {
       place.read.push(() => guarded(path, () => {
         const stored2 = nativeId !== null && modified >= sinceMs ? options.stored?.(root) : null;
         const sid = stableSessionId(host, nativeId ?? "");
-        const held = stored2?.completedAt(sid, modified) ?? (host === "droid" ? stored2?.quietAt(sid, modified, size) : null) ?? null;
+        const held = stored2?.completedAt(sid, modified) ?? (host === "claude" || host === "droid" ? stored2?.quietAt(sid, modified, size) : null) ?? null;
         if (held !== null) {
           active(root, held);
           return;
@@ -31173,6 +31316,8 @@ function scanWorkerSessions(homes, rootFor2, options = {}) {
       }));
     });
   };
+  for (const path of claudeTranscripts(homes.claude))
+    collect("claude", path, path, () => ({ cwd: claudeCwd(path), nativeId: claudeNativeId(path) }), () => parseClaudeSession(path));
   for (const home of homes.codex) {
     for (const path of walk(join28(home, "sessions"), (file) => basename14(file).startsWith("rollout-") && file.endsWith(".jsonl")))
       collect("codex", path, path, () => {
@@ -31563,8 +31708,9 @@ class ProjectMemorySource {
     ].toSorted();
   }
 }
-var import_ajv7, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 3, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
+var import_ajv7, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 3, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
 var init_worker_sessions = __esm(() => {
+  init_roles();
   init_paths();
   init_ledger2();
   init_raw_store();
@@ -31579,6 +31725,12 @@ var init_worker_sessions = __esm(() => {
   CODEX_INJECTED = /^\s*(?:# AGENTS\.md instructions\b|<environment_context>|<skill>)/;
   WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebookedit)/i;
   DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
+  CLAUDE_INJECTED = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+  CLAUDE_NOTICE = /^\s*<task-notification>/;
+  CLAUDE_INTERRUPT = /^\s*\[Request interrupted by user/;
+  CLAUDE_COMMAND = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
+  CLAUDE_COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+  CLAUDE_COMMAND_OUTPUT = /^\s*<local-command-(?:stdout|stderr)>/;
   DROID_EXIT = /\[Process exited with code (-?\d+)\]\s*$/;
   jsonValidator3 = new import_ajv7.default({ strict: false });
   validateJsonValue = jsonValidator3.compile({
@@ -33273,7 +33425,7 @@ function tickRun(ctx, options) {
     try {
       tickLog(ctx, `== ${nowIso()} tick${ctx.config.dryRun ? " DRY RUN" : ""}`);
       if (source === null)
-        tickLog(ctx, `observer: claude-mem database not found at ${ctx.config.memDb}; worker capture continues`);
+        tickLog(ctx, `observer: claude-mem database not found at ${ctx.config.memDb}; worker capture continues and reads Claude Code transcripts`);
       const allowed = (root) => options.only !== undefined || repoAllowed(ctx.config, root);
       const registry = options.only === undefined && source !== null ? discoverProjects(ctx.config, source.toolUseCwds(discoverySince()), (warning2) => tickLog(ctx, warning2), allowed) : readRegistry2(ctx.config);
       const cutoff = nowMs() - ACTIVE_DAYS * 86400000;
@@ -33296,7 +33448,8 @@ function tickRun(ctx, options) {
         home: userHome(ctx.env),
         config: ctx.config
       });
-      const scan = scanWorkerSessions(workerHomes(ctx.env), rootFor2, {
+      const homes = workerHomes(ctx.env);
+      const scan = scanWorkerSessions(source === null ? homes : { ...homes, claude: [] }, rootFor2, {
         sinceMs: capturedSince,
         warn: (warning2) => tickLog(ctx, warning2),
         wanted: (root, newestMs) => allowed(root) && (options.only === undefined ? Math.max(claudeActivity(root), newestMs) >= cutoff : root === options.only),
@@ -36884,12 +37037,13 @@ function doctor(ctx, deps) {
     ctx.io.out(`  ${`${host} home`.padEnd(19)} ${home}${existsSync34(home) ? "" : "   (absent)"}`);
   }
   const stores = workerHomes(ctx.env);
-  for (const host of ["codex", "droid", "grok", "kimi"]) {
+  for (const host of ["claude", "codex", "droid", "grok", "kimi"]) {
     const homes = stores[host];
-    const present = homes.filter((home) => existsSync34(join38(home, "sessions"))).length;
-    ctx.io.out(`  ${host} session stores  ${present}/${homes.length} present   ${homes.join(", ")}`);
+    const present = homes.filter((home) => existsSync34(join38(home, host === "claude" ? "projects" : "sessions"))).length;
+    const idle = host === "claude" && existsSync34(ctx.config.memDb) ? "   (not read: claude-mem observes Claude Code)" : "";
+    ctx.io.out(`  ${host} session stores  ${present}/${homes.length} present   ${homes.join(", ")}${idle}`);
   }
-  for (const host of ["codex", "droid", "grok", "kimi"]) {
+  for (const host of ["claude", "codex", "droid", "grok", "kimi"]) {
     const command = ctx.config.distillCommands[host];
     ctx.io.out(`  ${`${host} tool distiller`.padEnd(19)} ${command === undefined ? `unset (${distillVariable(host)}); calls keep their excerpts` : command.join(" ")}`);
   }
@@ -38100,7 +38254,7 @@ class SessionLog {
     this.entries.push({ kind: "note", text: text4 });
   }
 }
-function parseClaudeSession(path) {
+function parseClaudeSession2(path) {
   const log = new SessionLog;
   let id = null;
   let cwd = null;
@@ -38366,7 +38520,7 @@ function defaultHomes(env, configDir) {
 }
 function parse(located) {
   if (located.host === "claude")
-    return parseClaudeSession(located.path);
+    return parseClaudeSession2(located.path);
   if (located.host === "codex")
     return parseCodexSession2(located.path);
   return parseGrokSession2(located.path);

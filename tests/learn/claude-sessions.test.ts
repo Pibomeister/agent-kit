@@ -1,0 +1,403 @@
+/**
+ * Claude Code transcripts as a worker-session source: what a turn is, what is
+ * never a prompt, how usage is counted, where a Windows-side record lands, and
+ * that the tick reads them only where claude-mem is absent. Every record here
+ * is synthetic.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { copyFileSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { Ledger } from "../../src/learn/core/ledger.ts";
+import { projectFolderName, registryPath } from "../../src/learn/core/paths.ts";
+import { assemblePrompt } from "../../src/learn/core/roles.ts";
+import { writeJson } from "../../src/learn/core/store.ts";
+import { loadEpisodes } from "../../src/learn/memory/episodes.ts";
+import { ensureMemoryLedger, memoryDir } from "../../src/learn/memory/ledger.ts";
+import { tick } from "../../src/learn/memory/tick.ts";
+import {
+  type CapturedSession,
+  parseClaudeSession,
+  scanWorkerSessions,
+  WorkerSessionSource,
+  workerHomes,
+  workerRootResolver,
+} from "../../src/learn/sources/worker-sessions.ts";
+import { gitRepo, MemFixture, projectScratch, removeProjectScratch, scratch, testContext } from "./helpers.ts";
+
+afterAll(removeProjectScratch);
+
+const CWD = "/fixture/worktree";
+const QUIET_MS = 2 * 3_600_000;
+
+interface Part {
+  type: string;
+  text?: string;
+  thinking?: string;
+  id?: string;
+  name?: string;
+  input?: Record<string, string>;
+  tool_use_id?: string;
+  content?: string;
+  is_error?: boolean;
+}
+
+interface Usage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens?: number;
+}
+
+interface Queued {
+  commandMode?: string;
+  origin?: { kind: string };
+  isMeta?: boolean;
+  rowSource?: string;
+}
+
+/** The fields of a transcript row the parser reads. */
+interface Row {
+  type: string;
+  message?: {
+    role: string;
+    content: string | readonly Part[];
+    id?: string;
+    stop_reason?: string | null;
+    usage?: Usage;
+  };
+  attachment?: Queued & { type: string; prompt: string };
+  origin?: { kind: string };
+  forkedFrom?: { sessionId: string };
+  isMeta?: boolean;
+  isCompactSummary?: boolean;
+  isApiErrorMessage?: boolean;
+}
+
+function user(content: string | readonly Part[], extra: Partial<Row> = {}): Row {
+  return { type: "user", message: { role: "user", content }, ...extra };
+}
+
+/** One row of an assistant message. A message's rows share its id and repeat its usage. */
+function assistant(id: string, part: Part, stop: string | null, usage?: Usage): Row {
+  return { type: "assistant", message: { id, role: "assistant", content: [part], stop_reason: stop, usage } };
+}
+
+function say(id: string, text: string, stop: string | null = "end_turn"): Row {
+  return assistant(id, { type: "text", text }, stop);
+}
+
+function call(id: string, tool: string, name: string, input: Record<string, string>): Row {
+  return assistant(id, { type: "tool_use", id: tool, name, input }, "tool_use");
+}
+
+function result(tool: string, content: string, flag: { is_error?: boolean } = {}): Row {
+  return user([{ type: "tool_result", tool_use_id: tool, content, ...flag }]);
+}
+
+function queued(prompt: string, attachment: Queued): Row {
+  return { type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", prompt, ...attachment } };
+}
+
+/** A transcript under `home`; rows are a second apart, ending a minute ago, behind one row that names no cwd. */
+function writeClaude(home: string, id: string, cwd: string, rows: readonly Row[]): string {
+  const dir = join(home, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${id}.jsonl`);
+  const first = Date.now() - 60_000 - rows.length * 1000;
+  writeFileSync(
+    path,
+    [
+      { type: "mode", sessionId: id },
+      ...rows.map((row, index) => ({
+        cwd,
+        sessionId: id,
+        timestamp: new Date(first + index * 1000).toISOString(),
+        ...row,
+      })),
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n"),
+  );
+  return path;
+}
+
+function required(value: CapturedSession | null): CapturedSession {
+  if (value === null) throw new Error("fixture session did not parse");
+  return value;
+}
+
+function parsed(rows: readonly Row[], now?: number): CapturedSession {
+  return required(parseClaudeSession(writeClaude(scratch("ak-claude-"), "session", CWD, rows), now));
+}
+
+const texts = (session: CapturedSession) => session.observations.map((row) => row.text);
+
+function claudeOnly(...claude: string[]) {
+  return { claude, codex: [], droid: [], grok: [], kimi: [] };
+}
+
+describe("Claude Code transcript parser", () => {
+  test("condenses the captured fixture, with private reasoning, injections and sub-agent rows left out", () => {
+    const session = required(
+      parseClaudeSession(
+        join(
+          import.meta.dir,
+          "fixtures/worker-sessions/claude/projects/-fixture-worktree/00000000-0000-4000-8000-000000000005.jsonl",
+        ),
+      ),
+    );
+    expect(session).toMatchObject({
+      platform: "claude",
+      native_id: "00000000-0000-4000-8000-000000000005",
+      cwd: CWD,
+      request: "Cap the upload retries at three.",
+      completed: "The retries stop at three; the cap test still needs its fixture.",
+      prompt_count: 1,
+      files_modified: ["src/retry.ts"],
+      completed_at_epoch: Date.parse("2026-10-04T15:00:08.000Z"),
+      // Three messages: the first spans two rows that repeat its usage.
+      tokens_in: 100 + 100 + 110,
+      tokens_out: 5 + 7 + 11,
+      usage_basis: "incremental",
+    });
+    expect(session.observations.map((row) => row.type)).toEqual(["error"]);
+    const text = texts(session)[0] ?? "";
+    expect(text).toContain("failed: Bash\ntools: Edit x1, Bash x1");
+    for (const hidden of ["private chain", "injected", "sub-agent brief"])
+      expect(JSON.stringify(session)).not.toContain(hidden);
+  });
+
+  test("a message's usage is taken from its last row, once", () => {
+    const session = parsed([
+      user("count"),
+      assistant("m1", { type: "thinking", thinking: "x" }, null, { input_tokens: 4, output_tokens: 1 }),
+      assistant("m1", { type: "text", text: "done" }, "end_turn", {
+        input_tokens: 4,
+        cache_read_input_tokens: 6,
+        output_tokens: 9,
+      }),
+    ]);
+    expect([session.tokens_in, session.tokens_out]).toEqual([10, 9]);
+  });
+
+  test("only the result's flag decides a failure, and results join the call they name", () => {
+    const session = parsed([
+      user("check"),
+      call("m1", "a", "Bash", { command: "first" }),
+      call("m1", "b", "Bash", { command: "second" }),
+      result("b", "fine", { is_error: true }),
+      result("a", "error: 3 tests failed"),
+      say("m2", "checked"),
+    ]);
+    const text = texts(session)[0] ?? "";
+    expect(text).toContain('{"command":"first"} -> error: 3 tests failed');
+    expect(text).toContain('{"command":"second"} -> fine');
+    expect(session.observations[0]?.detail?.calls[0]).toMatchObject({ output: "fine", failed: true });
+    expect(text).toContain("tools: Bash x2");
+    expect(parsed([user("check"), call("m1", "a", "Bash", {}), result("a", "error"), say("m2", "ok")])).toMatchObject({
+      observations: [{ type: "turn" }],
+    });
+  });
+
+  test("host rows, compaction summaries, forked history and other agents' messages are never prompts", () => {
+    const session = parsed([
+      user("copied request", { forkedFrom: { sessionId: "other" } }),
+      user("<system-reminder>hidden reminder</system-reminder>\nfix the cart"),
+      say("m1", "fixed"),
+      user("summary of the earlier context", { isCompactSummary: true }),
+      user("caveat", { isMeta: true }),
+      user("a peer says hello", { origin: { kind: "peer" } }),
+      user("<task-notification>build finished</task-notification>"),
+      user([{ type: "text", text: "now the checkout" }], { origin: { kind: "human" } }),
+      say("m2", "done"),
+    ]);
+    expect(texts(session)).toEqual(["prompt: fix the cart\nreply: fixed", "prompt: now the checkout\nreply: done"]);
+  });
+
+  test("a prompt the user queued mid-turn opens a turn, and a queued host notice does not", () => {
+    const session = parsed([
+      user("start"),
+      call("m1", "a", "Read", { file_path: `${CWD}/a.ts` }),
+      queued("use the other file", { origin: { kind: "human" } }),
+      queued("an older host's queued prompt", {}),
+      queued("from a peer", { origin: { kind: "peer" }, isMeta: true }),
+      queued("from the host", { rowSource: "local" }),
+      queued("a task ended", { commandMode: "task-notification", origin: { kind: "task-notification" } }),
+      result("a", "contents"),
+      say("m2", "switched"),
+    ]);
+    expect(session.observations.map((row) => row.text.split("\n")[0])).toEqual([
+      "prompt: start",
+      "prompt: use the other file",
+      "prompt: an older host's queued prompt",
+    ]);
+  });
+
+  test("a slash command is the prompt of the work it starts, and one the host answers itself is nothing", () => {
+    const command = (name: string, args: string) =>
+      user(
+        `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`,
+      );
+    const session = parsed([
+      command("model", "fast"),
+      user("<local-command-stdout>Set the model</local-command-stdout>"),
+      command("verify", "the cart"),
+      user([{ type: "text", text: "the skill's body" }], { isMeta: true }),
+      say("m1", "verified"),
+      command("exit", ""),
+      user("<local-command-stdout>Bye</local-command-stdout>"),
+    ]);
+    expect(texts(session)).toEqual(["prompt: /verify the cart\nreply: verified"]);
+    expect(session.completed_at_epoch).not.toBeNull();
+  });
+
+  test("a running turn waits, an interrupted one does not, and an error reply is not the answer", () => {
+    const first = [user("first"), say("m1", "one")];
+    const running = [...first, user("second"), call("m2", "a", "Bash", { command: "bun test" })];
+    expect(texts(parsed(running))).toEqual(["prompt: first\nreply: one"]);
+    expect(parsed(running, Date.now() + QUIET_MS).observations).toHaveLength(2);
+    const stopped = parsed([...running, user([{ type: "text", text: "[Request interrupted by user for tool use]" }])]);
+    expect(stopped.observations).toHaveLength(2);
+    expect(stopped.prompt_count).toBe(2);
+    const failed = parsed([user("first"), { ...say("e", "API Error: overloaded"), isApiErrorMessage: true }]);
+    expect(texts(failed)).toEqual(["prompt: first"]);
+  });
+
+  test("work resumed after a turn ended is its own turn, so the stored one is not captured twice", () => {
+    const home = scratch("ak-claude-resumed-");
+    const rows = [
+      user("start the build"),
+      assistant("m1", { type: "thinking", thinking: "x" }, "end_turn"),
+      say("m1", "started"),
+    ];
+    const stored = WorkerSessionSource.open(ensureMemoryLedger(scratch("ak-claude-ledger-")));
+    const first = required(parseClaudeSession(writeClaude(home, "resumed", CWD, rows)));
+    expect(stored.capture([first]).observations).toBe(1);
+    const path = writeClaude(home, "resumed", CWD, [
+      ...rows,
+      user("<task-notification>build finished</task-notification>", { origin: { kind: "task-notification" } }),
+      say("m2", "the build passed"),
+    ]);
+    const second = required(parseClaudeSession(path));
+    expect(texts(second)).toEqual(["prompt: start the build\nreply: started", "reply: the build passed"]);
+    expect(stored.capture([second]).observations).toBe(1);
+  });
+
+  test("a transcript of the runtime's own judge is not captured, nor is one that names no cwd", () => {
+    const prompt = assemblePrompt("seat", "contract", []);
+    expect(
+      parseClaudeSession(writeClaude(scratch("ak-claude-judge-"), "judge", CWD, [user(prompt), say("m", "{}")])),
+    ).toBeNull();
+    const path = join(scratch("ak-claude-bare-"), "bare.jsonl");
+    writeFileSync(path, JSON.stringify(user("hello")));
+    expect(parseClaudeSession(path)).toBeNull();
+  });
+});
+
+describe("Claude Code homes and scan", () => {
+  test("the store is the configuration directory, or every home a list names", () => {
+    expect(workerHomes({ HOME: "/home/dev" }).claude).toEqual(["/home/dev/.claude"]);
+    expect(workerHomes({ HOME: "/home/dev", CLAUDE_CONFIG_DIR: "/isolated" }).claude).toEqual(["/isolated"]);
+    expect(
+      workerHomes({ HOME: "/home/dev", AK_LEARN_CLAUDE_HOMES: "/home/dev/.claude:/mnt/c/Users/dev/.claude" }).claude,
+    ).toEqual(["/home/dev/.claude", "/mnt/c/Users/dev/.claude"]);
+  });
+
+  test("reads only a project folder's own transcripts, and one copy of a session two homes hold", () => {
+    const home = scratch("ak-claude-home-");
+    const path = writeClaude(home, "one", CWD, [user("a"), say("m", "b")]);
+    for (const nested of [join("one", "subagents", "agent-1.jsonl"), join("agent-kit", "memory", "episodes.jsonl")]) {
+      mkdirSync(dirname(join(dirname(path), nested)), { recursive: true });
+      copyFileSync(path, join(dirname(path), nested));
+    }
+    const mirror = scratch("ak-claude-mirror-");
+    symlinkSync(join(home, "projects"), join(mirror, "projects"));
+    const newer = scratch("ak-claude-newer-");
+    const copy = writeClaude(newer, "one", CWD, [user("a"), say("m", "b"), user("c"), say("n", "d")]);
+    const later = new Date(Date.now() + 5_000);
+    utimesSync(copy, later, later);
+    const scan = scanWorkerSessions(claudeOnly(home, mirror, newer), () => CWD);
+    expect((scan.sessions.get(CWD) ?? []).map((session) => [session.native_id, session.prompt_count])).toEqual([
+      ["one", 2],
+    ]);
+  });
+
+  test("a cwd behind a long first row is found, and an unregistered project is counted without being parsed", () => {
+    const home = scratch("ak-claude-long-");
+    const path = writeClaude(home, "long", "/unregistered", [user("é".repeat(70_000)), say("m", "b")]);
+    const head = { type: "mode", note: "é".repeat(50_000) };
+    writeFileSync(
+      path,
+      `${JSON.stringify(head)}\n${JSON.stringify({ type: "user", cwd: "/unregistered" })}\n{not json`,
+    );
+    const asked: string[] = [];
+    const scan = scanWorkerSessions(claudeOnly(home), (cwd) => {
+      asked.push(cwd);
+      return null;
+    });
+    expect(asked).toEqual(["/unregistered"]);
+    expect(scan).toMatchObject({ unmatched: 1 });
+    expect(scan.sessions.size).toBe(0);
+  });
+
+  test("a quiet session with no end recorded is parsed once while its record stands", () => {
+    const home = scratch("ak-claude-quiet-");
+    const path = writeClaude(home, "quiet", CWD, [user("a"), say("m", "b", null)]);
+    const quiet = new Date(Date.now() - QUIET_MS);
+    utimesSync(path, quiet, quiet);
+    const stored = WorkerSessionSource.open(ensureMemoryLedger(scratch("ak-claude-ledger-")));
+    const scan = () =>
+      scanWorkerSessions(claudeOnly(home), () => CWD, { stored: () => stored }).sessions.get(CWD) ?? [];
+    expect(stored.capture(scan())).toEqual({ observations: 1, sessions: 1 });
+    expect(scan()).toEqual([]);
+  });
+
+  test("a Windows-side session reaches its registered root under WSL, with its files relative to it", () => {
+    if (process.platform === "win32") return;
+    const mount = scratch("ak-wsl-mount-");
+    const root = join(mount, "c", "code", "shop");
+    mkdirSync(root, { recursive: true });
+    const home = scratch("ak-claude-windows-");
+    writeClaude(home, "windows", "C:\\code\\shop", [
+      user("tidy the cart"),
+      call("m1", "a", "Edit", { file_path: "C:\\code\\shop\\src\\cart.ts", old_string: "a", new_string: "b" }),
+      result("a", "updated"),
+      say("m2", "tidy"),
+    ]);
+    const previous = process.env.AK_LEARN_WSL_MOUNT;
+    process.env.AK_LEARN_WSL_MOUNT = mount;
+    try {
+      const rootFor = workerRootResolver(
+        { shop: { root, mem_project: "shop", last_seen: 1 } },
+        {},
+        { home: scratch("ak-fake-home-"), platform: "linux" },
+      );
+      const sessions = scanWorkerSessions(claudeOnly(home), rootFor).sessions.get(root) ?? [];
+      expect(sessions.map((session) => session.files_modified)).toEqual([["src/cart.ts"]]);
+    } finally {
+      if (previous === undefined) delete process.env.AK_LEARN_WSL_MOUNT;
+      else process.env.AK_LEARN_WSL_MOUNT = previous;
+    }
+  });
+});
+
+describe("memory tick", () => {
+  test("captures Claude Code sessions where claude-mem is absent, and leaves them to claude-mem where it is not", () => {
+    const main = gitRepo(join(projectScratch(), "shop"));
+    const claude = scratch("ak-claude-tick-");
+    writeClaude(claude, "captured", main, [user("tidy the cart module"), say("m", "The cart module is tidy.")]);
+    const run = (env: Record<string, string>) => {
+      const ctx = testContext({ cwd: main, env: { AK_LEARN_CLAUDE_HOMES: claude, ...env } });
+      writeJson(registryPath(ctx.config), {
+        [projectFolderName(main)]: { root: main, mem_project: basename(main), last_seen: Date.now() },
+      });
+      expect(tick(ctx)).toBe(0);
+      const ledger = new Ledger(memoryDir(ctx.config, main));
+      return ledger.initialized ? loadEpisodes(ledger).map((episode) => episode.platform) : [];
+    };
+    expect(run({})).toEqual(["claude"]);
+
+    const db = join(scratch("ak-claude-mem-"), "claude-mem.db");
+    new MemFixture(db).close();
+    expect(run({ AK_LEARN_MEM_DB: db })).toEqual([]);
+  });
+});
