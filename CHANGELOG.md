@@ -13,7 +13,8 @@ raised again in a later round. Each is a review-ledger event with a class, a tas
 fingerprint, never the text, and none reaches the pattern maintainer. `ak learn setup wire` now
 gives Claude a prompt hook, `ak learn hook prompt --machine-only`, which records only these machine
 corrections and never a person's prompt. Claude needs `ak learn setup wire` again, and
-`ak learn setup verify` reports it until then. Codex's prompt hook is unchanged. The detectors are
+`ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
+a person's corrections with their text; it now records machine corrections as well. The detectors are
 scored on a synthetic labeled set; measuring them on real traffic is a follow-up.
 
 ## 0.1.173
