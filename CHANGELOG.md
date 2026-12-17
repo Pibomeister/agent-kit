@@ -13,6 +13,11 @@ A partial amend of a terminal commit is counted by the lines that changed,
 not as a rewrite of the whole commit. Range-diff pairs the reviewed work,
 and a move still counts.
 
+## 0.1.170
+
+`ak learn doctor` no longer fails a session on writing style. Verbosity is still scored, but
+only efficiency, code quality and procedure compliance can fail a session (Issue #253).
+
 ## 0.1.169
 
 Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held
