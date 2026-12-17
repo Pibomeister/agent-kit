@@ -7,6 +7,12 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.171
+
+Bypass checks treat a folder whose name starts with `..` as inside the worktree.
+On a case-insensitive volume, a differently cased spelling of a path inside the
+worktree resolves to the path on disk.
+
 ## 0.1.168
 
 On macOS, lifecycle runs in shadow mode can open without OS isolation.
