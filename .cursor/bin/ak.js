@@ -56414,12 +56414,12 @@ function defaultBypassLedger() {
 var realOr = (path) => {
   const at = resolve21(path);
   if (existsSync46(at))
-    return realpathSync17(at);
+    return realpathSync17.native(at);
   return dirname27(at) === at ? at : join56(realOr(dirname27(at)), basename24(at));
 };
 var within = (path, dir) => {
   const rel = relative14(dir, path);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute19(rel);
+  return rel === "" || rel !== ".." && !rel.startsWith(`..${sep13}`) && !isAbsolute19(rel);
 };
 function firstmateHome(path) {
   for (let dir = path;; dir = dirname27(dir)) {
