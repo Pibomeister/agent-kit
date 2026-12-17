@@ -185,6 +185,13 @@ describe("raw layer", () => {
     expect(a.hash).toBe(b.hash);
     expect(correctionEvent("no, use the fixture clock", "2026-09-17T10:00:00Z", "app", "claude").hash).not.toBe(a.hash);
   });
+
+  test("a queue entry with an offset timestamp and padded text keys to the hook's UTC day and trimmed text", () => {
+    const hook = correctionEvent("no, use the fixture clock", "2026-09-17T02:30:00.000Z", "app", "claude");
+    const queue = correctionEvent("  no, use the fixture clock\n", "2026-09-16T21:30:00-05:00", "app", "claude");
+    expect(queue.hash).toBe(hook.hash);
+    expect(queue.text).toBe("no, use the fixture clock");
+  });
 });
 
 describe("claude-mem observations", () => {

@@ -350,6 +350,9 @@ export function correctionEvent(
   platform: string,
   extra: { patterns?: string; confidence?: number } = {},
 ): ReviewEvent {
+  const body = text.trim();
+  const parsed = Date.parse(ts);
+  const day = Number.isNaN(parsed) ? ts.slice(0, 10) : new Date(parsed).toISOString().slice(0, 10);
   const event = makeEvent(
     {
       source: "correction",
@@ -361,12 +364,12 @@ export function correctionEvent(
       severity: null,
       path: null,
       line: null,
-      text,
+      text: body,
       url: null,
       ts,
       platform,
     },
-    `${ts.slice(0, 10)}|${text.slice(0, 200)}`,
+    `${day}|${body.slice(0, 200)}`,
   );
   return { ...event, ...extra };
 }
