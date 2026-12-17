@@ -39639,6 +39639,12 @@ var init_fleet_ledger = __esm(() => {
 
 // src/learn/task-ledger.ts
 import { join as join44 } from "path";
+function ieqOf(split) {
+  if (split.cache_write === null)
+    return null;
+  const ieq = split.input_uncached + 0.1 * split.cache_read + 1.25 * split.cache_write + 5 * split.output;
+  return Math.round(ieq * 100) / 100;
+}
 function count2(into, session2, kind, by) {
   const classes = into.get(session2) ?? new Map;
   classes.set(kind, (classes.get(kind) ?? 0) + by);
@@ -39675,7 +39681,7 @@ function sessionEvidence(config) {
     }
     for (const event of jsonLines(join44(reviewLedgerDir(config, root), EVENTS_FILE)).rows)
       if (isCorrection(event) && event.source !== CORRECTION_SOURCE)
-        count2(evidence.corrections, keys.get(event.session) ?? event.session, event.source, 1);
+        count2(evidence.corrections, keys.get(event.session) ?? event.session, event.class, 1);
   }
   return evidence;
 }
@@ -39740,6 +39746,7 @@ function taskRow(key, fleet, starts, evidence) {
     shown: shown === null ? null : [...new Set(shown.flat())].toSorted(),
     corrections: corrections === null ? null : Object.fromEntries(classes),
     tokens: tokens2,
+    tokens_ieq: tokens2 === null ? null : ieqOf(tokens2),
     outcome,
     missing: FIELDS.filter((field3) => absent3[field3])
   };
@@ -39799,7 +39806,7 @@ function renderRow(row) {
     `arm ${row.arm ?? "-"}`,
     `shown ${row.shown?.length ?? "-"}`,
     `corrections ${classes.join(",") || "-"}`,
-    tokens2 === null ? "tokens -" : `tokens ${tokens2.input_uncached} in, ${tokens2.cache_read} cache read, ${tokens2.cache_write ?? "?"} cache write, ${tokens2.output} out`,
+    tokens2 === null ? "tokens -" : `tokens ${tokens2.input_uncached} in, ${tokens2.cache_read} cache read, ${tokens2.cache_write ?? "?"} cache write, ${tokens2.output} out, ieq ${row.tokens_ieq ?? "?"}`,
     `outcome ${outcome === null ? "-" : outcome.verified?.outcome ?? `${outcome.claimed ?? "-"} (claimed)`}`,
     row.missing.length === 0 ? "complete" : `missing ${row.missing.join(", ")}${row.open ? " (open)" : ""}`
   ];
@@ -39818,7 +39825,7 @@ function renderTaskLedger(report) {
     ...report.rows.map(renderRow)
   ];
 }
-var import_ajv24, DAY_MS3 = 86400000, TARGET_PCT = 80, FIELDS, isCorrection, FLEET_LINE;
+var import_ajv24, DAY_MS3 = 86400000, TARGET_PCT = 80, FIELDS, CORRECTION_CLASSES, isCorrection, FLEET_LINE;
 var init_task_ledger = __esm(() => {
   init_cohort();
   init_ledger();
@@ -39833,10 +39840,16 @@ var init_task_ledger = __esm(() => {
   init_worker_sessions();
   import_ajv24 = __toESM(require_ajv(), 1);
   FIELDS = ["arm", "shown", "corrections", "tokens", "outcome"];
+  CORRECTION_CLASSES = ["C1", "C2", "C3", "C4", "C5", "C6", "C7"];
   isCorrection = new import_ajv24.default({ strict: false }).compile({
     type: "object",
-    required: ["kind", "source", "session"],
-    properties: { kind: { const: "correction" }, source: { type: "string" }, session: { type: "string" } }
+    required: ["kind", "class", "session"],
+    properties: {
+      kind: { const: "correction" },
+      class: { enum: [...CORRECTION_CLASSES] },
+      source: { type: "string" },
+      session: { type: "string" }
+    }
   });
   FLEET_LINE = {
     "not-configured": "not configured, so every outcome is missing; AK_LEARN_FLEET_LEDGER names the file",
