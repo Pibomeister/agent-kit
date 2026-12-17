@@ -103,6 +103,27 @@ failure keeps that same retry, and a timeout still returns at once. A role's `un
 ends the call. Exhaustion returns no judgement and writes no learned content. `judge-calls.jsonl` records each attempt's outcome, `judge_index` (primary 0)
 and `judge_command_sha256` (SHA256 of the configured argv as JSON), identifying the answering binding
 without storing its arguments. No alternatives run unless configured.
+A failed attempt also records `error_class` (`timeout`, `auth`, `service`, `reported` or `unknown`)
+and the first 300 characters of the host's reason and subtype, redacted. A role and prompt whose last
+call failed is not sent again for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6; 0 turns it off): the
+call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` records the
+suppression. The breaker never switches to another judge command.
+
+A session start draws a holdout arm from the install salt and the host's session id. A share of
+sessions, `AK_LEARN_HOLDOUT_PERCENT` (default 20; 0 assigns no new session to control, while a
+session already drawn keeps its arm until `AK_LEARN_HOLDOUT_VERSION` names a new experiment), is the control arm:
+it gets the guardrails and the skill roster, with no working memory and no lessons. A resume or a
+compaction keeps the session's arm. Each start appends one row of ids and counts to the memory
+ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
+
+`ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
+the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly and
+weekly runs per ledger, pending judge work, and alerts. The alert fires on consecutive failed ticks,
+on a judge ok rate under 90% over at least 20 calls in 24 hours, on a ledger whose nightly or weekly
+merge pass failed 3 runs in a row, on judge work pending longer than `AK_LEARN_PENDING_ALERT_HOURS`
+(default 24; 0 turns it off), or on an accepted judge result left unapplied for over an hour; the
+scheduled tick writes the same assessment to `health.json` and `ALERT`. `--strict` exits 1 on an alert, a
+missing claude-mem database or an empty registry, and 0 when healthy or idle.
 
 Bind only adapters verified against this contract, with comparable reasoning capability. Each
 adapter wrapper must check current quota and remaining capacity at call time and decline when

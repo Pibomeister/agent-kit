@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
+import { judgeFnSend, workOf, workRuntime } from "../../src/learn/core/executor.ts";
 import { DEFAULT_JUDGE } from "../../src/learn/core/config.ts";
 import { commandJudge, subscriptionEnv, type JudgeCallContext, type JudgeFn } from "../../src/learn/core/judge.ts";
 import { worktreesPath } from "../../src/learn/core/paths.ts";
@@ -52,7 +53,7 @@ import {
   RUNS_DIR,
   unifiedDiff,
 } from "../../src/learn/doctor/suggest.ts";
-import { gitRepo, MemFixture, scratch, testContext, type TestContext } from "./helpers.ts";
+import { gitRepo, MemFixture, NO_WORK, scratch, testContext, type TestContext } from "./helpers.ts";
 
 const HOUR = 3_600_000;
 
@@ -434,11 +435,19 @@ function labels(efficiency: string, codeQuality: string, procedure: string, verb
 describe("score", () => {
   const session = synthetic("s1", ["diagnose"], 1);
 
-  test("four valid labels score the session; any applicable score below 0.5 fails it", () => {
+  test("four valid labels score the session; a failure-rubric score below 0.5 fails it, writing style never does", () => {
     const good = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "proportionate"));
     expect(good).toMatchObject({ status: "scored", failed: false });
     const verbose = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "verbose"));
-    expect(verbose).toMatchObject({ status: "scored", failed: true });
+    expect(verbose).toMatchObject({ status: "scored", failed: false });
+    const terse = parseScore(session, labels("highly_efficient", "approve", "fully_compliant", "terse"));
+    expect(terse).toMatchObject({ status: "scored", failed: false });
+    const slow = parseScore(session, labels("highly_inefficient", "approve", "fully_compliant", "proportionate"));
+    expect(slow).toMatchObject({ status: "scored", failed: true });
+    const blocked = parseScore(session, labels("highly_efficient", "block", "fully_compliant", "proportionate"));
+    expect(blocked).toMatchObject({ status: "scored", failed: true });
+    const noncompliant = parseScore(session, labels("highly_efficient", "approve", "noncompliant", "verbose"));
+    expect(noncompliant).toMatchObject({ status: "scored", failed: true });
     const unseen = parseScore(
       session,
       labels("mostly_efficient", "insufficient_evidence", "mostly_compliant", "proportionate"),
@@ -690,14 +699,14 @@ describe("impact record", () => {
         labels("highly_inefficient", "approve", "fully_compliant", "proportionate"),
       ),
     ];
-    expect(recordRun(ledger, "run1", scores, aggregate(scores, 1), advice)).not.toBeNull();
+    expect(recordRun(ledger, "run1", scores, aggregate(scores, 1), advice, NO_WORK)).not.toBeNull();
     const runFile = readFileSync(ledger.path(RUNS_DIR, "run1.json"), "utf8");
     expect(runFile).toContain('"efficiency": "highly_inefficient"');
     expect(runFile).not.toContain('"reason"');
     expect(loadImpact(ledger.dir)).toMatchObject([{ id: "run1-1", status: "proposed", skill: "diagnose" }]);
-    expect(decide(ledger, "run1-9", "accepted", undefined)).toBe("unknown");
-    expect(decide(ledger, "run1-1", "rejected", "too narrow")).toBe("ok");
-    expect(decide(ledger, "run1-1", "accepted", undefined)).toBe("decided");
+    expect(decide(ledger, "run1-9", "accepted", undefined, NO_WORK)).toBe("unknown");
+    expect(decide(ledger, "run1-1", "rejected", "too narrow", NO_WORK)).toBe("ok");
+    expect(decide(ledger, "run1-1", "accepted", undefined, NO_WORK)).toBe("decided");
     expect(loadImpact(ledger.dir)).toMatchObject([{ id: "run1-1", status: "rejected", reason: "too narrow" }]);
     expect(readFileSync(ledger.path(IMPACT_PAGE), "utf8")).toContain("## run1-1 — diagnose (rejected)");
   });
@@ -718,15 +727,38 @@ describe("impact record", () => {
 
     const release = ledger.tryLock();
     if (release === null) throw new Error("no lock");
-    expect(recordRun(ledger, "run1", scores, aggregate(scores, 0), advice)).toBeNull();
+    expect(recordRun(ledger, "run1", scores, aggregate(scores, 0), advice, NO_WORK)).toBeNull();
     expect(existsSync(ledger.path(RUNS_DIR, "run1.json"))).toBe(false);
-    expect(decide(ledger, "run2-1", "accepted", undefined)).toBe("locked");
+    expect(decide(ledger, "run2-1", "accepted", undefined, NO_WORK)).toBe("locked");
     release();
 
-    expect(recordRun(ledger, "run2", scores, aggregate(scores, 0), proposing)).not.toBeNull();
+    expect(recordRun(ledger, "run2", scores, aggregate(scores, 0), proposing, NO_WORK)).not.toBeNull();
     writeFileSync(join(ledger.dir, ".git", "index.lock"), "");
-    expect(decide(ledger, "run2-1", "accepted", undefined)).toBe("uncommitted");
+    expect(decide(ledger, "run2-1", "accepted", undefined, NO_WORK)).toBe("uncommitted");
     expect(loadImpact(ledger.dir)).toMatchObject([{ id: "run2-1", status: "accepted" }]);
+  });
+
+  test("a decision settles a skills pass left prepared before its commit stages the ledger", () => {
+    const ctx = testContext();
+    const ledger = skillsLedger(ctx, gitRepo(join(scratch("ak-doctor-prepared-"), "repo")));
+    const skillPath = join(ledger.dir, "SKILL.md");
+    writeFileSync(skillPath, SKILL_TEXT);
+    const proposing = parseAdvice({ findings: [], suggestions: [edit()] }, "run3", gateInput({ skillPath }));
+    expect(recordRun(ledger, "run3", [], aggregate([], 0), proposing, NO_WORK)).not.toBeNull();
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed pass",
+      { loop: "skills", role: "skill-scout", project: "repo", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "skill-scout@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    mkdirSync(ledger.path("candidates"), { recursive: true });
+    writeFileSync(ledger.path("candidates", "sk-999.md"), "effect of a pass that died\n");
+    expect(decide(ledger, "run3-1", "accepted", undefined, workOf(ctx))).toBe("ok");
+    expect(ledger.git(["ls-tree", "-r", "--name-only", "HEAD"]).stdout).not.toContain("sk-999.md");
+    expect(existsSync(ledger.path("candidates", "sk-999.md"))).toBe(false);
   });
 });
 
@@ -1222,13 +1254,20 @@ describe("ak learn doctor", () => {
       expect(readFileSync(path, "utf8")).toBe(corrupt);
     }
     expect(() =>
-      recordRun(ledger, "r", [], aggregate([], 0), {
-        status: "ok",
-        findings: [],
-        suggestions: [],
-        dropped: [],
-        deferred: [],
-      }),
+      recordRun(
+        ledger,
+        "r",
+        [],
+        aggregate([], 0),
+        {
+          status: "ok",
+          findings: [],
+          suggestions: [],
+          dropped: [],
+          deferred: [],
+        },
+        NO_WORK,
+      ),
     ).toThrow("is not a JSON array");
     expect(readFileSync(path, "utf8")).toBe("null");
     expect(existsSync(ledger.path(RUNS_DIR, "r.json"))).toBe(false);

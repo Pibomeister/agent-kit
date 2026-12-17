@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { Ledger } from "../core/ledger.ts";
 import { loopDir, projectFolderName, reflectFolderName } from "../core/paths.ts";
 import { buildPrompt, PACKAGE_ROOT } from "../core/roles.ts";
@@ -382,6 +383,9 @@ export interface DiscoverOptions {
   packageRoot?: string;
 }
 
+/** Version of the skill-scout's deterministic gates (reply schema, candidate gate); bump it when they change. */
+const SCOUT_GATES = "skill-scout@1";
+
 /** One discovery pass. Returns a one-line summary; writes nothing on a dry run or a failed judge call. */
 export function discover(ctx: LearnContext, root: string, options: DiscoverOptions = {}): string {
   const ledger = passLedger(ctx, root);
@@ -391,6 +395,10 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
     return "";
   }
   try {
+    const work = workOf(ctx);
+    // An accepted pass an interrupted run left prepared is settled before new work, without a judge:
+    // its commit is confirmed, or its uncommitted effects are rolled back.
+    work.reconcile(ledger);
     const registry = loadRegistry(ledger);
     const sessions = gatherSessions(ctx, root, options.days ?? DEFAULT_DAYS, registry, options.force === true);
     ctx.span?.attr("sessions", sessions.length);
@@ -421,15 +429,24 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
       ctx.io.out(prompt);
       return "dry run";
     }
-    const proposed = parseCandidates(
-      ctx.judge(prompt, {
-        ...runOf(ctx),
-        loop: "skills",
-        role: "skill-scout",
-        project: basename(root),
-      }),
+    const judgment = work.begin(
+      prompt,
+      { ...runOf(ctx), loop: "skills", role: "skill-scout", project: basename(root) },
+      {
+        ledgerScope: ledger.dir,
+        gateVersion: SCOUT_GATES,
+        lineage: `skill-scout\0${ledger.dir}`,
+        preHead: ledger.head(),
+      },
     );
+    const proposed = parseCandidates(judgment.reply);
     if (proposed === null) {
+      if (judgment.reply !== null) {
+        // Parseable JSON without a candidates list is a schema rejection: the sessions stay unmarked.
+        judgment.reject("reply has no candidates list", "invalid-output");
+        ctx.span?.status("rejected", "gate-rejected");
+        return "judge reply rejected: no candidates list (sessions left unmarked)";
+      }
       ctx.span?.status("failed", "no-judge-output");
       return "judge call failed (sessions left unmarked)";
     }
@@ -440,14 +457,22 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
       ...registry.rejected,
       ...Object.values(registry.candidates).map((c) => c.name),
     ]);
-    const made: string[] = [];
-    const created = todayUtc();
+    const kept: Array<NonNullable<ReturnType<typeof gateCandidate>>> = [];
     for (const raw of proposed) {
       const candidate = gateCandidate(raw, sessions, taken);
       if (candidate === null) continue;
+      taken.add(candidate.name);
+      kept.push(candidate);
+    }
+    if (judgment.accept(kept.length > 0 ? "change" : "noop") === null) {
+      ctx.span?.status("skipped");
+      return "stale result: a newer claim owns this request, nothing applied (sessions left unmarked)";
+    }
+    const made: string[] = [];
+    const created = todayUtc();
+    for (const candidate of kept) {
       const id = `sk-${String(registry.next).padStart(3, "0")}`;
       registry.next += 1;
-      taken.add(candidate.name);
       mkdirSync(ledger.path("candidates"), { recursive: true });
       writeGated(ledger.dir, ledger.path("candidates", `${id}.md`), renderDraft(candidate, id, created));
       registry.candidates[id] = {
@@ -470,8 +495,12 @@ export function discover(ctx: LearnContext, root: string, options: DiscoverOptio
       ledger.dir,
     );
     ctx.span?.attr("kept", made.length);
-    const sha = ledger.commit(`discover: ${made.length} candidates from ${sessions.length} sessions`);
-    ctx.span?.commit(sha);
+    const receipt = judgment.apply(ledger, `discover: ${made.length} candidates from ${sessions.length} sessions`);
+    if (receipt.kind === "failed") {
+      ctx.span?.status("failed", "error");
+      return `discover: accepted, commit failed at ${receipt.stage}: ${receipt.reason}`;
+    }
+    ctx.span?.commit(receipt.kind === "committed" ? receipt.sha : null);
     return `analysed ${sessions.length} sessions; ${made.length} new candidates: ${made.join(", ") || "-"}`;
   } finally {
     release();
@@ -534,6 +563,7 @@ function skillLearnRun(ctx: LearnContext, root: string): string {
       return;
     }
     try {
+      workOf(inner).reconcile(ledger);
       const registry = loadRegistry(ledger);
       const changed = measureUses(inner, ledger, registry);
       if (changed > 0) {
@@ -558,6 +588,10 @@ function skillLearnRun(ctx: LearnContext, root: string): string {
 /** The draft as a `writing-skills` input, and the candidate marked as handed to a human. */
 export function promoteCandidate(ctx: LearnContext, root: string, id: string): string | null {
   const ledger = skillsLedger(ctx, root);
+  return underLock(ctx, ledger, () => promote(ctx, ledger, id));
+}
+
+function promote(ctx: LearnContext, ledger: Ledger, id: string): string | null {
   const registry = loadRegistry(ledger);
   const info = registry.candidates[id];
   const path = ledger.path("candidates", `${id}.md`);
@@ -580,6 +614,10 @@ export function promoteCandidate(ctx: LearnContext, root: string, id: string): s
 /** Delete the draft and never propose its name again. */
 export function rejectCandidate(ctx: LearnContext, root: string, id: string): boolean {
   const ledger = skillsLedger(ctx, root);
+  return underLock(ctx, ledger, () => reject(ctx, ledger, id));
+}
+
+function reject(ctx: LearnContext, ledger: Ledger, id: string): boolean {
   const registry = loadRegistry(ledger);
   const info = registry.candidates[id];
   if (info === undefined) return false;
@@ -590,4 +628,20 @@ export function rejectCandidate(ctx: LearnContext, root: string, id: string): bo
   saveRegistry(ledger, registry);
   ledger.commit(`reject ${id} ${info.name}`);
   return true;
+}
+
+/**
+ * Hold the skills ledger's lock around a hand-run verb. An application left prepared is settled
+ * first, so the verb's commit never stages its effects; a held lock refuses the verb.
+ */
+function underLock<T>(ctx: LearnContext, ledger: Ledger, body: () => T): T {
+  if (ctx.config.dryRun) return body();
+  const release = ledger.tryLock();
+  if (release === null) throw new Error("another run holds the skills ledger lock");
+  try {
+    workOf(ctx).reconcile(ledger);
+    return body();
+  } finally {
+    release();
+  }
 }

@@ -8,6 +8,7 @@
 import { basename } from "node:path";
 import { unknownSelector } from "../../util/suggest.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { flag } from "../core/context.ts";
 import { Ledger } from "../core/ledger.ts";
 import { mainRepoRoot } from "../core/paths.ts";
@@ -17,7 +18,7 @@ import { unknownRepo } from "../memory/registry.ts";
 import { deferredNote, ingest, REVIEW_SOURCES, type IngestOptions } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
 import { maintain } from "./maintain.ts";
-import { pendingPromotions, promoteById, propose, retire, rollback } from "./propose.ts";
+import { KEEP_RAW_FAILED, pendingPromotions, promoteById, propose, retire, rollback } from "./propose.ts";
 
 /** `--repo PATH` is the project root, as in every other area; without it the root of `--cwd`. */
 function rootFor(args: LearnArgs, ctx: LearnContext): string | null {
@@ -47,6 +48,7 @@ function locked(args: LearnArgs, ctx: LearnContext, body: (ledger: Ledger, root:
     return 0;
   }
   try {
+    if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
     const code = body(ledger, root);
     if (ctx.config.dryRun) ctx.span?.status("dry-run");
     return code;
@@ -219,7 +221,10 @@ export const reviewArea: LearnArea = {
             return 0;
           }
           const message = rollback(ledger, flag(args, "to"));
+          // Rolled-back effects must not come back from the result cache (ADR-0019).
+          if (message.startsWith("reverted")) workOf(ctx).revoke(ledger.dir);
           ctx.io.out(message);
+          if (message.includes(KEEP_RAW_FAILED)) return 1;
           return message.startsWith("reverted") || message === "nothing to roll back" ? 0 : 1;
         }),
     },

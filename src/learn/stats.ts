@@ -7,13 +7,23 @@
  * Rows are read from both retained generations, and a window that starts
  * before the oldest retained row says so instead of reporting a quiet total.
  */
+import { readFileSync, writeFileSync } from "node:fs";
 import type { LearnConfig } from "./core/config.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "./core/context.ts";
 import { flag } from "./core/context.ts";
+import { cohortReport, renderCohort } from "./cohort.ts";
 import { judgeRows } from "./core/judge.ts";
 import { mainRepoRoot } from "./core/paths.ts";
 import { projectKey, spanRows, type SpanRow } from "./core/trace.ts";
 import { unknownRepo } from "./memory/registry.ts";
+import {
+  exportReplayInput,
+  parseReplayInput,
+  renderAccounting,
+  renderReplay,
+  replayReport,
+  workAccounting,
+} from "./work-report.ts";
 
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 30;
@@ -271,13 +281,113 @@ function show(args: LearnArgs, ctx: LearnContext): number {
   return 0;
 }
 
+const WORK_USAGE =
+  "stats work [--days N] [--json]   logical requests, attempts, decisions, usage and pending judge work";
+const REPLAY_USAGE = "stats replay --file PATH [--json]   replay a sanitized attempt history under each judge policy";
+const EXPORT_USAGE =
+  "stats replay-export --out PATH [--days N]   write the retained judge trace as sanitized replay input";
+
+/** Flags outside `allowed`, or a value flag given none, as an error line; null when the arguments are fine. */
+function badFlags(args: LearnArgs, allowed: readonly string[], valued: readonly string[]): string | null {
+  const unknown = [...args.flags.keys()].filter((name) => !allowed.includes(name));
+  if (unknown.length > 0 || args.positional.length > 0)
+    return `unexpected ${[...unknown.map((name) => `--${name}`), ...args.positional].join(" ")}`;
+  const empty = valued.filter((name) => args.flags.get(name) === true);
+  return empty.length > 0 ? `${empty.map((name) => `--${name}`).join(", ")} wants a value` : null;
+}
+
+function daysOf(args: LearnArgs): number | null {
+  const raw = flag(args, "days");
+  const days = raw === undefined ? DEFAULT_DAYS : Number(raw);
+  return Number.isInteger(days) && days > 0 && days <= MAX_DAYS ? days : null;
+}
+
+function work(args: LearnArgs, ctx: LearnContext): number {
+  const bad = badFlags(args, ["days", "json"], ["days"]);
+  const days = daysOf(args);
+  if (bad !== null || days === null) {
+    ctx.io.err(`ak learn stats work: ${bad ?? "--days wants a whole number of days"}; usage: ak learn ${WORK_USAGE}`);
+    return 2;
+  }
+  const report = workAccounting(ctx.config, Date.now(), days);
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(report, null, 2));
+  else for (const line of renderAccounting(report)) ctx.io.out(line);
+  return 0;
+}
+
+function replay(args: LearnArgs, ctx: LearnContext): number {
+  const bad = badFlags(args, ["file", "json"], ["file"]);
+  const file = flag(args, "file");
+  if (bad !== null || file === undefined) {
+    ctx.io.err(`ak learn stats replay: ${bad ?? "--file is required"}; usage: ak learn ${REPLAY_USAGE}`);
+    return 2;
+  }
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    ctx.io.err(`ak learn stats replay: cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  const parsed = parseReplayInput(text);
+  if ("error" in parsed) {
+    ctx.io.err(`ak learn stats replay: ${file}: ${parsed.error}`);
+    return 1;
+  }
+  const report = replayReport(parsed.input, text);
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(report, null, 2));
+  else for (const line of renderReplay(report)) ctx.io.out(line);
+  return report.self_check ? 0 : 1;
+}
+
+const COHORT_USAGE =
+  "stats cohort [--json]   holdout units per arm joined with exposures and runner task outcomes, with missingness";
+
+function cohort(args: LearnArgs, ctx: LearnContext): number {
+  const bad = badFlags(args, ["json"], []);
+  if (bad !== null) {
+    ctx.io.err(`ak learn stats cohort: ${bad}; usage: ak learn ${COHORT_USAGE}`);
+    return 2;
+  }
+  const report = cohortReport(ctx.config, ctx.env);
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(report, null, 2));
+  else for (const line of renderCohort(report)) ctx.io.out(line);
+  return 0;
+}
+
+function exportReplay(args: LearnArgs, ctx: LearnContext): number {
+  const bad = badFlags(args, ["out", "days"], ["out", "days"]);
+  const out = flag(args, "out");
+  const days = daysOf(args);
+  if (bad !== null || out === undefined || days === null) {
+    ctx.io.err(
+      `ak learn stats replay-export: ${bad ?? (days === null ? "--days wants a whole number of days" : "--out is required")}; usage: ak learn ${EXPORT_USAGE}`,
+    );
+    return 2;
+  }
+  const now = Date.now();
+  const input = exportReplayInput(
+    ctx.config,
+    (project) => projectKey(ctx.config, project) ?? "unsalted",
+    now - days * DAY_MS,
+    now,
+  );
+  writeFileSync(out, `${JSON.stringify(input, null, 1)}\n`);
+  ctx.io.out(`ak learn stats replay-export: ${input.attempts.length} attempts to ${out}`);
+  return 0;
+}
+
 export const statsArea: LearnArea = {
-  summary: "cost, latency, failure and status tables from the span file and judge trace",
+  summary: "cost, latency, failure and status tables, judge work accounting and policy replay",
   default: "show",
   verbs: {
     show: {
       usage: USAGE,
       run: show,
     },
+    work: { usage: WORK_USAGE, run: work },
+    replay: { usage: REPLAY_USAGE, run: replay },
+    "replay-export": { usage: EXPORT_USAGE, run: exportReplay },
+    cohort: { usage: COHORT_USAGE, run: cohort },
   },
 };

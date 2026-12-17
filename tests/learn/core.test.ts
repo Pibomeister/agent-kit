@@ -396,7 +396,8 @@ describe("judge call trace", () => {
         ...loadConfig({ CLAUDE_CONFIG_DIR: join(dir, "config") }),
         judgeCommand: ["sh", script],
         judgeTimeoutMs: 10_000,
-        traceMaxBytes: 800,
+        // One work-contract row (ADR-0019) fits; two do not.
+        traceMaxBytes: 1600,
       };
       const judge = commandJudge(config);
       const context = { loop: "review", role: "pattern-maintainer", project: "shop", runId: null } as const;
@@ -405,7 +406,7 @@ describe("judge call trace", () => {
       expect(judge("second", context)).toEqual({ answer: "kept" });
 
       const current = join(config.runtimeDir, "judge-calls.jsonl");
-      expect(statSync(current).size).toBeLessThanOrEqual(800);
+      expect(statSync(current).size).toBeLessThanOrEqual(1600);
       expect(existsSync(join(config.runtimeDir, "judge-calls.1.jsonl"))).toBe(true);
       expect(readFileSync(current, "utf8").trim().split("\n")).toHaveLength(1);
     } finally {

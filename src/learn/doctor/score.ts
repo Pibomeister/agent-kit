@@ -26,8 +26,10 @@ export const LABEL_SCORES: Readonly<Record<Scorer, Readonly<Record<string, numbe
   verbosity: { proportionate: 1, verbose: 0.2, terse: 0.1 },
 };
 
-/** A session fails when any applicable raw score is below this. */
+/** A session fails when any applicable `FAILURE_SCORERS` raw score is below this. */
 export const FAIL_BELOW = 0.5;
+/** Rubrics that can fail a session. Writing style (`verbosity`) is scored and reported but never fails a session on its own (Issue #253). */
+const FAILURE_SCORERS: readonly Scorer[] = ["efficiency", "code_quality", "procedure_compliance"];
 /** The weights of the overall score, coverage last. */
 export const WEIGHTS: Readonly<Record<Scorer | "skill_coverage", number>> = {
   efficiency: 0.25,
@@ -131,7 +133,7 @@ export function parseScore(session: DoctorSession, reply: JsonObject | null): Se
   }
   if (missing.length > 0)
     return { ...base, status: "unavailable", why: `invalid or missing: ${missing.join(", ")}`, results, failed: false };
-  const failed = SCORERS.some((scorer) => {
+  const failed = FAILURE_SCORERS.some((scorer) => {
     const score = results[scorer]?.score;
     return score !== null && score !== undefined && score < FAIL_BELOW;
   });

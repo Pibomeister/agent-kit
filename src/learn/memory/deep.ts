@@ -11,10 +11,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
+import { type Judgment, type WorkRuntime, workOf } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
+import { hasLists, listedEntries } from "../core/reply-schema.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { nowMs, todayLocal, writeGated } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
+import type { CommitReceipt, JsonObject } from "../core/work.ts";
 import { ClaudeMemSource } from "../sources/claude-mem.ts";
 import { ProjectMemorySource, WorkerSessionSource } from "../sources/worker-sessions.ts";
 import { citedObsSessions, sessionsOf } from "./consolidate.ts";
@@ -112,12 +115,17 @@ export function compactEvidence(text: string, today: string): string {
  * number of pages changed, or -1 when the review loop holds the lock (the job
  * retries next week).
  */
-export function compactReviewLedger(review: Ledger, today = todayLocal()): number {
+export function compactReviewLedger(
+  review: Ledger,
+  work: Pick<WorkRuntime, "reconcile">,
+  today = todayLocal(),
+): number {
   const dir = review.path("patterns");
   if (!existsSync(dir)) return 0;
   const release = review.tryLock();
   if (release === null) return -1;
   try {
+    work.reconcile(review);
     let changed = 0;
     for (const name of readdirSync(dir)
       .filter((file) => /^rp-.*\.md$/.test(file))
@@ -250,27 +258,46 @@ export function deepPrompt(ctx: LearnContext, index: string): string {
   return buildPrompt("lesson-merger", OUTPUT_CONTRACT, [{ title: "Lessons index", body: index }], ctx.env);
 }
 
+/** Version of the lesson-merger's deterministic gates (reply schema, id filter); bump it when they change. */
+const MERGER_GATES = "lesson-merger@1";
+
 export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Ledger | null, trigger = "tick"): string {
   const index = lessonsIndexText(ledger);
   if (ctx.config.dryRun) {
     ctx.io.out(deepPrompt(ctx, index));
     return "weekly: dry run";
   }
-  const compacted = review === null ? 0 : compactReviewLedger(review);
-  const stale = decayLessons(ledger);
+  const work = workOf(ctx);
+  work.reconcile(ledger);
   let pairs: PairResult = { merged: [], conflicts: [], confirmed: [] };
   // Inside a tick the run is the job's span; called on its own it keeps the dated id.
   const runId = runOf(ctx).runId ?? `weekly-${todayLocal()}-${nowMs() % 100_000}`;
+  let judgment: Judgment | null = null;
+  let judgeFailure: string | null = null;
+  let merge: JsonObject | null = null;
   if (index !== "(none)") {
-    const reply = ctx.judge(deepPrompt(ctx, index), {
-      runId,
-      traceId: runOf(ctx).traceId,
-      loop: "memory",
-      role: "lesson-merger",
-      project: basename(root),
-    });
-    if (reply !== null) pairs = applyPairs(ledger, reply, todayLocal(), lessonObsSessions(ctx, ledger));
+    judgment = work.begin(
+      deepPrompt(ctx, index),
+      { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "lesson-merger", project: basename(root) },
+      {
+        ledgerScope: ledger.dir,
+        gateVersion: MERGER_GATES,
+        lineage: `lesson-merger\0${ledger.dir}`,
+        preHead: ledger.head(),
+      },
+    );
+    const reply = judgment.reply;
+    if (reply === null) judgeFailure = "no judge output";
+    else if (!hasLists(reply, ["merge", "contradict"])) {
+      judgeFailure = "reply has no merge or contradict list";
+      judgment.reject(judgeFailure, "invalid-output");
+    } else if (judgment.accept(listedEntries(reply, ["merge", "contradict"]) > 0 ? "change" : "noop") === null)
+      return "weekly: stale result: a newer claim owns this request, nothing applied";
+    else merge = reply;
   }
+  const compacted = review === null ? 0 : compactReviewLedger(review, work);
+  const stale = decayLessons(ledger);
+  if (merge !== null) pairs = applyPairs(ledger, merge, todayLocal(), lessonObsSessions(ctx, ledger));
   const lessons = loadLessons(ledger);
   const workers = WorkerSessionSource.open(ledger);
   const claude = ClaudeMemSource.open(ctx.config.memDb);
@@ -294,11 +321,20 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
   } finally {
     claude?.close();
   }
-  saveState(ledger, { ...readState(ledger), last_weekly: nowMs() });
+  const state = readState(ledger);
+  if (judgeFailure === null) {
+    const { last_weekly_attempt: _attempt, weekly_failures: _failures, ...withoutBackoff } = state;
+    saveState(ledger, { ...withoutBackoff, last_weekly: nowMs() });
+  } else {
+    // The merge pass did not run: the week is not done. The deterministic steps above are idempotent,
+    // and the weekly job backs off like nightly before asking the judge again.
+    saveState(ledger, { ...state, last_weekly_attempt: nowMs(), weekly_failures: (state.weekly_failures ?? 0) + 1 });
+  }
   const run = {
     job: "weekly",
     id: runId,
-    status: "ok",
+    status: judgeFailure === null ? "ok" : "failed",
+    reason: judgeFailure,
     trigger,
     compacted_pages: compacted,
     stale_lessons: stale,
@@ -315,6 +351,26 @@ export function deep(ctx: LearnContext, ledger: Ledger, root: string, review: Le
     ledger,
     `weekly: ${compactNote}, ${stale.length} lessons stale, ${pairs.merged.length} merged, ${pairs.conflicts.length} conflicts`,
   );
-  ledger.commit(`weekly ${runId}`);
+  const message = `weekly ${runId}`;
+  let receipt: CommitReceipt;
+  if (judgment !== null && judgeFailure === null) receipt = judgment.apply(ledger, message);
+  else receipt = ledger.commitReceipt(message);
+  if (receipt.kind === "failed") {
+    if (judgment !== null && judgeFailure === null) {
+      // The apply rolled `last_weekly` back with the run; record the attempt so the backoff holds.
+      const after = readState(ledger);
+      saveState(ledger, { ...after, last_weekly_attempt: nowMs(), weekly_failures: (after.weekly_failures ?? 0) + 1 });
+      appendRun(ledger, {
+        job: "weekly",
+        id: runId,
+        status: "failed",
+        reason: `accepted, commit failed at ${receipt.stage}: ${receipt.reason}`,
+        trigger,
+      });
+    }
+    logLine(ledger, `weekly ${runId}: commit failed at ${receipt.stage}: ${receipt.reason}`);
+    return `weekly: commit failed at ${receipt.stage}`;
+  }
+  if (judgeFailure !== null) return `weekly: ${compactNote}, ${stale.length} stale; merge pass failed: ${judgeFailure}`;
   return `weekly: ${compactNote}, ${stale.length} stale, ${pairs.merged.length} merged, ${pairs.conflicts.length} conflicts`;
 }
