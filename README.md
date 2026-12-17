@@ -51,9 +51,16 @@ machine-readable findings. `ak doctor` also reads the project's canonical
 learnings file — the memory ledger's lesson pages, or `--lessons <dir>` for
 another ledger — and reports, per live lesson, whether it is enforced or
 prose-only (superseded and conflicting lessons are history and are skipped): a lesson is enforced only when its `check` field names a check
+in the registry in `src/learn/lessons.ts`. That is either a check
 `ak doctor` itself runs (tracker token, tracker binding, plugin enabled and
-the rest of the registry in `src/learn/lessons.ts`), and an enforced lesson
-whose check currently FAILs fails that lesson's finding too. Prose-only
+the rest) or a gate check that refuses the failure where it happens: a
+verdict read only from its final field, ship-preflight refused without
+records for the exact head, a stop verified by `ak lifecycle stop-verify`
+(every pid gone, every branch head unchanged), and the overdue-unpublished
+commit alert. `ak doctor` probes each gate check on every run with the
+gate's own predicate, which must refuse a synthetic failure case and pass a
+normal one. An enforced lesson whose check currently FAILs fails that
+lesson's finding too. Prose-only
 lessons warn; they never fail the run on their own. That report is the AFK
 preflight surface for lessons: captains and workers already get the
 confirmed lessons at session start through the learning runtime's
@@ -66,7 +73,9 @@ confirms them from evidence), keeps a duplicate's check and issue link in
 its run record and printed line without touching the lesson page, and
 records failures with no issue link as
 issue candidates in the ledger's `raw/triage-issues.jsonl`. It makes no
-judge call and files no issue. `ak update` refreshes each installed host and reports old and new
+judge call and files no issue. `src/learn/fleet-lessons.json` is such a
+failures file: the fleet lessons converted to gate checks, each with its
+check and issue. `ak update` refreshes each installed host and reports old and new
 versions; it is safe to rerun. If the curl-installed
 `bin/ak` differs from the published command, update warns and gives the download remedy. Add
 `$HOME/.local/bin` to `PATH` if it is not already there. The same command carries

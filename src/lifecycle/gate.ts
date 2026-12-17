@@ -140,6 +140,7 @@ import {
   type HumanStepAssessment,
   type ShipTarget,
 } from "./human-step-stall.ts";
+import { runStopVerify } from "./stop-verify.ts";
 import {
   asJsonObject,
   bindBehaviorPolicy,
@@ -3645,6 +3646,7 @@ export const LIFECYCLE_USAGE = [
   "  ak lifecycle human-step --kind <kind> --started-at <epoch-ms> --now <epoch-ms> [--overnight] [--escalated]",
   "    [--channel page|human-needed|morning-handoff] [--target pull-request|deploy] [--blocked-on <reason>]",
   "    [--prompt-held-open]",
+  "  ak lifecycle stop-verify --pid <pid>[,<pid>...] --head <branch>=<sha>[,...] [--remote <name>] [--project <dir>] [--json]",
   "",
   "  Gate lanes (issue #194): `lanes run` wraps an arbitrary command in one lock per worktree+branch and exports",
   "  AK_GATE_LANE_HOLDER so a child `check`/`record` reuses that live hold. `check` and `record` take the same lock when",
@@ -3685,7 +3687,11 @@ export const LIFECYCLE_USAGE = [
   "  handoff overnight. A page overnight does not count. Exit 1 when that escalation is missing, when the named pull",
   "  request or deploy is blocked on the step, or when an interactive auth prompt (sign-in or auth-prompt) is held open.",
   "",
-  "Exit 0 when the record was written, every gate is current or the text is clean, 1 when refused, 2 on bad usage.",
+  "  stop-verify checks a stop order before anyone reports it done: every named pid is gone, and every named branch",
+  "  on --remote (default origin, read with git ls-remote) still points at the full sha it had when the stop was",
+  "  ordered. A running pid, a moved or deleted branch, or a remote that cannot be read exits 1.",
+  "",
+  "Exit 0 when the record was written, every gate is current, the text is clean or the stop is verified, 1 when refused, 2 on bad usage.",
 ];
 
 const HUMAN_STEP_FLAGS = [
@@ -3746,6 +3752,7 @@ const FLAGS: Record<string, readonly string[]> = {
   "lanes unpublished": ["max-age-minutes", "project", "json"],
   "lanes publish": ["project", "dir"],
   "human-step": HUMAN_STEP_FLAGS,
+  "stop-verify": ["pid", "head", "remote", "project", "json"],
 };
 
 /** Flags that take no value. Presence is true. */
@@ -4232,6 +4239,14 @@ export function main(
   if (sub === "human-step") return runHumanStep(io, flags);
 
   const project = resolve(cwd, str("project") ?? ".");
+  if (sub === "stop-verify")
+    return runStopVerify(io, {
+      pid: str("pid"),
+      head: str("head"),
+      remote: str("remote"),
+      json: flags.has("json"),
+      project,
+    });
   if (sub === "publish-scan") {
     const repo = str("repo");
     if (repo === undefined || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {

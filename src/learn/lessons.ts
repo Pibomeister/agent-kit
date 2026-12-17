@@ -12,10 +12,14 @@
  * `ak doctor` and the after-run triage read and write.
  *
  * A lesson is enforced only when its `check` names a check in
- * `RUNNABLE_LESSON_CHECKS` — the checks `ak doctor` itself runs on every
- * invocation. A missing check, or a name outside that registry, is
- * prose-only and is reported as such; nothing here upgrades prose to a gate
- * by naming it confidently.
+ * `RUNNABLE_LESSON_CHECKS`. A `doctor` check is one `ak doctor` itself
+ * runs on every invocation. A `gate` check bites at the preflight or gate
+ * named in `enforcedAt`; `ak doctor` cannot run that gate without a run to
+ * judge, so on every invocation it runs the gate's own predicate against a
+ * synthetic failure case and a normal case (`lesson-checks.ts`): the
+ * failure must be refused and the normal case let through. A missing check,
+ * or a name outside that registry, is prose-only and is reported as such;
+ * nothing here upgrades prose to a gate by naming it confidently.
  */
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -23,43 +27,103 @@ import Ajv, { type ValidateFunction } from "ajv";
 import { parsePage, renderPage, type PageMeta } from "./core/pages.ts";
 import { readText } from "./core/store.ts";
 
-/** A doctor check a lesson may name, with the `ak doctor` finding it maps to. */
+/** A check a lesson may name, with the `ak doctor` finding it maps to. */
 export interface RunnableLessonCheck {
   id: string;
+  /** `doctor`: an `ak doctor` check. `gate`: a preflight or gate check, probed by `ak doctor`. */
+  kind: "doctor" | "gate";
   /** The `check` label of the finding `ak doctor` emits for this check. */
   doctorCheck: string;
   summary: string;
+  /** Gate checks only: the command or code path that refuses the failure. */
+  enforcedAt?: string;
 }
 
 /**
- * Every check `ak doctor` runs unconditionally today. A lesson that names
- * one is checked on each doctor run; extending enforcement means adding a
- * real doctor check and its row here together.
+ * Every check `ak doctor` runs or probes on each invocation. A lesson that
+ * names one is checked on each doctor run; extending enforcement means
+ * adding a real check, its row here and, for a gate check, its probe in
+ * `lesson-checks.ts`, together.
  */
 export const RUNNABLE_LESSON_CHECKS: readonly RunnableLessonCheck[] = [
   {
     id: "marketplace-source",
+    kind: "doctor",
     doctorCheck: "marketplace source",
     summary: "the host marketplace resolves to the published bundle",
   },
-  { id: "plugin-enabled", doctorCheck: "plugin", summary: "ak is installed and enabled in the host" },
-  { id: "project-enablement", doctorCheck: "project enablement", summary: "ak is enabled for this project" },
-  { id: "tracker-binding", doctorCheck: "tracker binding", summary: "the project tracker binding parses" },
+  {
+    id: "plugin-enabled",
+    kind: "doctor",
+    doctorCheck: "plugin",
+    summary: "ak is installed and enabled in the host",
+  },
+  {
+    id: "project-enablement",
+    kind: "doctor",
+    doctorCheck: "project enablement",
+    summary: "ak is enabled for this project",
+  },
+  {
+    id: "tracker-binding",
+    kind: "doctor",
+    doctorCheck: "tracker binding",
+    summary: "the project tracker binding parses",
+  },
   {
     id: "tracker-token",
+    kind: "doctor",
     doctorCheck: "tracker token",
     summary: "the tracker token exists, is owner-only, gitignored and untracked",
   },
-  { id: "linearis-version", doctorCheck: "linearis", summary: "the project-local linearis is the pinned version" },
+  {
+    id: "linearis-version",
+    kind: "doctor",
+    doctorCheck: "linearis",
+    summary: "the project-local linearis is the pinned version",
+  },
   {
     id: "knowledgebase-binding",
+    kind: "doctor",
     doctorCheck: "knowledgebase binding",
     summary: "the project reaches its knowledgebase",
   },
   {
     id: "semantic-lint-key",
+    kind: "doctor",
     doctorCheck: "semantic lint",
     summary: "the semantic-lint key file is present and owner-only",
+  },
+  {
+    id: "strict-final-verdict",
+    kind: "gate",
+    doctorCheck: "lesson check strict-final-verdict",
+    summary:
+      "a verdict is read only from one final VERDICT field in an exact enum; a missing, repeated or non-final field fails closed to REJECT",
+    enforcedAt: "src/verdict.ts failClosedAdversarialVerdict, which ak council seats consume",
+  },
+  {
+    id: "exact-head-receipts",
+    kind: "gate",
+    doctorCheck: "lesson check exact-head-receipts",
+    summary: "ship-preflight is refused unless every pre-ship gate holds a record for the exact head being shipped",
+    enforcedAt: "ak lifecycle check, and ak lifecycle record --gate ship-preflight",
+  },
+  {
+    id: "verified-stop",
+    kind: "gate",
+    doctorCheck: "lesson check verified-stop",
+    summary:
+      "a stop is verified only when every named pid is gone and every named branch is still at its head from the stop",
+    enforcedAt: "ak lifecycle stop-verify",
+  },
+  {
+    id: "unpublished-commit-age",
+    kind: "gate",
+    doctorCheck: "lesson check unpublished-commit-age",
+    summary:
+      "a commit origin does not hold is reported overdue once it is older than the limit (30 minutes by default)",
+    enforcedAt: "ak lifecycle lanes unpublished",
   },
 ];
 
@@ -140,14 +204,11 @@ export function classifyLessons(lessons: readonly LessonRecord[]): LessonCoverag
           reason: `prose-only: check '${lesson.check}' is not a runnable doctor check`,
         },
       ];
-    return [
-      {
-        lesson,
-        enforced: true,
-        reason: `enforced by ak doctor check '${runnable.id}' (${runnable.summary})`,
-        runnable,
-      },
-    ];
+    const where =
+      runnable.kind === "gate"
+        ? `at ${runnable.enforcedAt ?? "its gate"} (check '${runnable.id}'`
+        : `by ak doctor check '${runnable.id}' (`;
+    return [{ lesson, enforced: true, reason: `enforced ${where}${runnable.summary})`, runnable }];
   });
 }
 

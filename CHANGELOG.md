@@ -7,6 +7,16 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.174
+
+Four fleet lessons are now enforced checks rather than prose (issue #196). `ak lifecycle stop-verify`
+reports a stop as verified only when every named pid is gone and every named branch is still at the
+sha it had at the stop. A running pid, a moved or deleted branch, or an unreadable remote exits 1.
+A lesson's `check` may now name a gate check: `strict-final-verdict`, `exact-head-receipts`,
+`verified-stop` or `unpublished-commit-age`. `ak doctor` probes each one on every run against a
+synthetic failure case, which it must refuse, and a normal case, which it must pass.
+`src/learn/fleet-lessons.json` records the four converted lessons for `ak learn memory triage`.
+
 ## 0.1.173
 
 A partial amend of a terminal commit is counted by the lines that changed,
