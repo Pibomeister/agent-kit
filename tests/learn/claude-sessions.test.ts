@@ -61,6 +61,7 @@ interface Row {
     role: string;
     content: string | readonly Part[];
     id?: string;
+    model?: string;
     stop_reason?: string | null;
     usage?: Usage;
   };
@@ -83,6 +84,14 @@ function assistant(id: string, part: Part, stop: string | null, usage?: Usage): 
 
 function say(id: string, text: string, stop: string | null = "end_turn"): Row {
   return assistant(id, { type: "text", text }, stop);
+}
+
+/** An assistant row Claude Code wrote itself, with no model behind it. */
+function synthetic(id: string, part: Part): Row {
+  return {
+    type: "assistant",
+    message: { id, model: "<synthetic>", role: "assistant", content: [part], stop_reason: "stop_sequence" },
+  };
 }
 
 function call(id: string, tool: string, name: string, input: Record<string, string>): Row {
@@ -248,6 +257,47 @@ describe("Claude Code transcript parser", () => {
     ]);
     expect(texts(session)).toEqual(["prompt: /verify the cart\nreply: verified"]);
     expect(session.completed_at_epoch).not.toBeNull();
+  });
+
+  test("a shell command the user ran with `!` and its output are not prompts", () => {
+    const shell = [
+      user("<bash-input>git status</bash-input>"),
+      user("<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"),
+      user("<bash-stderr>not a repository</bash-stderr>"),
+    ];
+    const session = parsed([...shell, user("fix the cart"), say("m1", "fixed"), ...shell]);
+    expect(session).toMatchObject({ request: "fix the cart", prompt_count: 1 });
+    expect(texts(session)).toEqual(["prompt: fix the cart\nreply: fixed"]);
+    expect(session.completed_at_epoch).not.toBeNull();
+  });
+
+  test("a prompt that quotes a command tag keeps its own words", () => {
+    const quoted = "why does <command-name>/foo</command-name> fail?";
+    expect(parsed([user(quoted), say("m1", "a typo")]).request).toBe(quoted);
+  });
+
+  test("a placeholder the host wrote for the model is neither a reply nor a turn", () => {
+    const placeholder = synthetic("s1", { type: "text", text: "No response requested." });
+    const closed = parsed([user("fix the cart"), say("m1", "fixed"), placeholder]);
+    expect(texts(closed)).toEqual(["prompt: fix the cart\nreply: fixed"]);
+    expect(closed.completed).toBe("fixed");
+    const open = parsed([user("look"), call("m1", "a", "Read", {}), result("a", "contents"), placeholder]);
+    expect(open.observations).toHaveLength(1);
+    expect(open.completed).toBeNull();
+  });
+
+  test("a tool call the host wrote for the model stays in the turn it runs in", () => {
+    const session = parsed([
+      user("check"),
+      call("m1", "a", "Read", {}),
+      result("a", "contents"),
+      synthetic("s1", { type: "tool_use", id: "b", name: "Bash", input: { command: "bun test" } }),
+      result("b", "passed"),
+      say("m2", "checked"),
+    ]);
+    expect(session.observations).toHaveLength(1);
+    expect(texts(session)[0]).toStartWith("prompt: check\nreply: checked");
+    expect(texts(session)[0]).toContain("tools: Read x1, Bash x1");
   });
 
   test("a running turn waits, an interrupted one does not, and an error reply is not the answer", () => {

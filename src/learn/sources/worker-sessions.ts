@@ -190,10 +190,12 @@ const WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebo
 const DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
 /** The reminder blocks Claude Code injects into a user message. */
 const CLAUDE_INJECTED = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
-/** A user row that is wholly the host's: a finished background task, or the notice that the user stopped the turn. */
-const CLAUDE_NOTICE = /^\s*<task-notification>/;
+/** A user row that holds no prompt: a finished background task, or a `!` shell command and what it printed. */
+const CLAUDE_NOTICE = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr)>/;
+/** The notice that the user stopped the turn. */
 const CLAUDE_INTERRUPT = /^\s*\[Request interrupted by user/;
-const CLAUDE_COMMAND = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
+const CLAUDE_COMMAND =
+  /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
 const CLAUDE_COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
 /** What a command the host answered itself printed, such as `/model`: no turn follows it. */
 const CLAUDE_COMMAND_OUTPUT = /^\s*<local-command-(?:stdout|stderr)>/;
@@ -815,6 +817,8 @@ interface ClaudeProgress {
  * usage is counted once per id, from the last row that carries it. A turn ends where a message stops
  * for any reason but a tool call; work the host resumes later without a prompt, such as after a
  * background task, is a turn of its own, so the stored one does not change under a later scan.
+ * Text the host wrote in the model's place, an API error or a `<synthetic>` placeholder, is no reply
+ * and opens no turn; a tool call it wrote there is kept, and the turn goes on.
  * Rows of a sub-agent (`isSidechain`), rows copied from a forked session, host rows (`isMeta`), the
  * summary that opens a compacted context and messages from anyone but the user are not prompts. A
  * session the learning runtime's own judge left behind is not captured.
@@ -876,19 +880,23 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
       }
     } else if (row.type === "assistant") {
       const id = string(message.id) ?? "";
+      const calls = parts.filter((part) => part.type === "tool_use");
+      const hostWritten = row.isApiErrorMessage === true || message.model === "<synthetic>";
       if (open.command !== null) prompt(open.command.text, open.command.at);
-      else if (open.closedBy !== null && (id === "" || id !== open.closedBy)) prompt("", at);
+      else if (open.closedBy !== null && (id === "" || id !== open.closedBy)) {
+        if (hostWritten && calls.length === 0) continue;
+        prompt("", at);
+      }
       const usage = id === "" ? claudeUsage(message.usage) : usages.get(id);
       usages.delete(id);
       if (usage !== undefined && usage !== null && usage.tokensIn + usage.tokensOut > 0)
         log.usage(usage.tokensIn, usage.tokensOut, "incremental", at);
-      const text = row.isApiErrorMessage === true ? "" : messageText(parts);
+      const text = hostWritten ? "" : messageText(parts);
       if (text !== "") log.reply(text, at);
-      for (const part of parts)
-        if (part.type === "tool_use")
-          log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
+      for (const part of calls)
+        log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
       const stop = string(message.stop_reason);
-      if (stop !== null && stop !== "tool_use" && stop !== "pause_turn") close(id);
+      if (calls.length === 0 && stop !== null && stop !== "tool_use" && stop !== "pause_turn") close(id);
     }
   }
   return session("claude", claudeNativeId(path), cwd, { started, ended: open.ended, modified, now, bytes }, log.turns);
