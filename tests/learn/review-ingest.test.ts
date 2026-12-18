@@ -183,6 +183,15 @@ describe("raw layer", () => {
     const a = correctionEvent("no, use the fixture clock", "2026-09-16T10:00:00Z", "app", "claude");
     const b = correctionEvent("no, use the fixture clock", "2026-09-16T18:30:00Z", "app", "codex");
     expect(a.hash).toBe(b.hash);
+    expect(a.text).toBe("");
+    expect(JSON.stringify(a)).not.toContain("fixture clock");
+    expect(a.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+    expect(correctionEvent("No,  use the FIXTURE clock ", "2026-09-20T10:00:00Z", "app", "claude").fingerprint).toBe(
+      a.fingerprint,
+    );
+    expect(correctionEvent("no, use the wall clock", "2026-09-16T10:00:00Z", "app", "claude").fingerprint).not.toBe(
+      a.fingerprint,
+    );
     expect(correctionEvent("no, use the fixture clock", "2026-09-17T10:00:00Z", "app", "claude").hash).not.toBe(a.hash);
   });
 });
@@ -571,6 +580,24 @@ describe("ingest end to end", () => {
     expect(ingest(ctx, ledger, repo, { repo: "acme/app", prs: [42], github, skipMem: true }).fresh).toBe(0);
     const codex = ingest(ctx, ledger, repo, { repo: "acme/app", prs: [42], github, skipMem: true, source: "codex" });
     expect(codex.events.some((event) => event.kind === "correction")).toBe(false);
+    expect(readFileSync(ledger.path("raw/review-events.jsonl"), "utf8")).not.toContain("tests/fixtures");
+  });
+
+  test("a client lane's reflect queue is not read", () => {
+    const repo = gitRepo(join(scratch(), "goodword"));
+    const ctx = testContext();
+    const queueDir = join(ctx.config.configDir, "projects", reflectFolderName(repo));
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(
+      join(queueDir, "learnings-queue.json"),
+      JSON.stringify([
+        { sentiment: "correction", message: "no, use the fixture clock", timestamp: "2026-09-16T10:00:00Z" },
+      ]),
+    );
+    const ledger = reviewLedger(ctx.config, repo);
+    expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).events).toEqual([]);
+    const opened = testContext({ env: { AK_LEARN_CLIENT_LANES: "none", CLAUDE_CONFIG_DIR: ctx.config.configDir } });
+    expect(ingest(opened, ledger, repo, { skipGithub: true, skipMem: true }).events).toHaveLength(1);
   });
 
   test("with no branch PR of its own, pullRequests falls back to the newest twenty PRs", () => {

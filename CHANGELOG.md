@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+A user correction recorded in the review ledger keeps a fingerprint of its text and the detector's
+pattern names and confidence, never the text, whether it comes from the Codex prompt hook or
+claude-reflect's queue. A repository in a client lane records no correction at all. The lanes default
+to regulis, abaco, goodword and casco, and `AK_LEARN_CLIENT_LANES` or `<runtime>/client-lanes`
+replaces that list. The pattern maintainer no longer sends corrections to its judge, so a correction no
+longer creates or backs a pattern. Ledgers keep the text they already hold;
+`docs/learn-correction-bodies.md` describes how to purge it.
+
 Protected lifecycle commands run in read-only Bubblewrap exports under a
 verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended

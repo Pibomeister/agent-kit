@@ -1,0 +1,55 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { clientLanesFile, DEFAULT_CLIENT_LANES, loadConfig, parseClientLanes } from "../../src/learn/core/config.ts";
+import { run } from "../../src/learn/core/proc.ts";
+import { clientLaneOf, laneMatches, remoteNames } from "../../src/learn/review/client-lanes.ts";
+import { gitRepo, scratch } from "./helpers.ts";
+
+describe("client lanes", () => {
+  test("a lane matches whole words or a run of them, in any case", () => {
+    expect(laneMatches("regulis", "Regulis")).toBe(true);
+    expect(laneMatches("regulis", "regulis-api")).toBe(true);
+    expect(laneMatches("regulis", "web_regulis.v2")).toBe(true);
+    expect(laneMatches("regulis", "regulisation")).toBe(false);
+    expect(laneMatches("good-word", "acme-good-word-site")).toBe(true);
+    expect(laneMatches("good-word", "good-acme-word")).toBe(false);
+    expect(laneMatches("", "anything")).toBe(false);
+  });
+
+  test("a remote's names are the path segments after its host", () => {
+    expect(remoteNames("git@github.com:Casco-Labs/app.git")).toEqual(["Casco-Labs", "app"]);
+    expect(remoteNames("https://github.com/abaco/site")).toEqual(["abaco", "site"]);
+    expect(remoteNames("ssh://git@host.test:22/team/repo.git/")).toEqual(["team", "repo"]);
+    expect(remoteNames("/srv/git/shop.git")).toEqual(["srv", "git", "shop"]);
+    expect(remoteNames("https://regulis.test/x/y")).toEqual(["x", "y"]);
+  });
+
+  test("a repository is a client lane by directory, project or remote name; git is read only when needed", () => {
+    const base = scratch();
+    const plain = gitRepo(join(base, "shop"));
+    expect(clientLaneOf(DEFAULT_CLIENT_LANES, plain, "shop")).toBeNull();
+    expect(clientLaneOf(DEFAULT_CLIENT_LANES, plain, "abaco-web")).toBe("abaco");
+    run(["git", "-C", plain, "remote", "add", "upstream", "https://github.com/goodword/shop.git"]);
+    expect(clientLaneOf(DEFAULT_CLIENT_LANES, plain, "shop")).toBe("goodword");
+    expect(clientLaneOf([], plain, "abaco")).toBeNull();
+    expect(clientLaneOf(DEFAULT_CLIENT_LANES, join(base, "casco"), null)).toBe("casco");
+  });
+
+  test("the list is the variable, else the runtime file, else the default four; blank keeps the default", () => {
+    expect(parseClientLanes(undefined)).toBeNull();
+    expect(parseClientLanes(" \n# nothing here\n")).toBeNull();
+    expect(parseClientLanes("none")).toEqual([]);
+    expect(parseClientLanes("Acme, beta:gamma\ndelta # client")).toEqual(["acme", "beta", "gamma", "delta"]);
+
+    const configDir = scratch();
+    const env = { CLAUDE_CONFIG_DIR: configDir };
+    expect(loadConfig(env).clientLanes).toEqual([...DEFAULT_CLIENT_LANES]);
+    const runtimeDir = loadConfig(env).runtimeDir;
+    mkdirSync(runtimeDir, { recursive: true });
+    writeFileSync(clientLanesFile(runtimeDir), "acme\n");
+    expect(loadConfig(env).clientLanes).toEqual(["acme"]);
+    expect(loadConfig({ ...env, AK_LEARN_CLIENT_LANES: "beta" }).clientLanes).toEqual(["beta"]);
+    expect(loadConfig({ ...env, AK_LEARN_CLIENT_LANES: "" }).clientLanes).toEqual(["acme"]);
+  });
+});

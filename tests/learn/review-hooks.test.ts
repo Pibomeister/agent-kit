@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { PACKAGE_ROOT } from "../../src/learn/core/roles.ts";
-import { loadEvents } from "../../src/learn/review/events.ts";
+import { loadEvents, textFingerprint } from "../../src/learn/review/events.ts";
 import {
   detectPatterns,
   LAST_RUN_FILE,
@@ -14,7 +14,7 @@ import {
   type Spawner,
   stopHook,
 } from "../../src/learn/review/hooks.ts";
-import { reviewLedger, reviewLedgerDir } from "../../src/learn/review/ledger.ts";
+import { EVENTS_FILE, reviewLedger, reviewLedgerDir } from "../../src/learn/review/ledger.ts";
 import { reviewArea } from "../../src/learn/review/cli.ts";
 import { gitRepo, inOutsideRepo, scratch, testContext } from "./helpers.ts";
 
@@ -255,9 +255,11 @@ describe("prompt hook", () => {
       kind: "correction",
       project: "app",
       platform: "claude",
-      text: "no, use the fixture clock",
+      text: "",
+      fingerprint: textFingerprint("no, use the fixture clock"),
       patterns: "no,",
     });
+    expect(readFileSync(reviewLedger(ctx.config, repo).path(EVENTS_FILE), "utf8")).not.toContain("fixture clock");
     expect(ctx.out).toEqual([]);
   });
 
@@ -293,6 +295,25 @@ describe("prompt hook", () => {
     );
     expect(existsSync(reviewLedgerDir(ctx.config, repo))).toBe(false);
     expect(existsSync(reviewLedgerDir(ctx.config, cached))).toBe(false);
+  });
+
+  test("a client lane records nothing, matched by directory name or remote owner; the list is configurable", () => {
+    const named = gitRepo(join(scratch(), "regulis-api"));
+    const owned = gitRepo(join(scratch(), "app"));
+    run(["git", "-C", owned, "remote", "add", "origin", "git@github.com:Casco-Labs/app.git"]);
+    const plain = gitRepo(join(scratch(), "shop"));
+    const ctx = testContext();
+    for (const cwd of [named, owned, plain])
+      promptHook(ctx, { cwd, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
+    expect(existsSync(reviewLedgerDir(ctx.config, named))).toBe(false);
+    expect(existsSync(reviewLedgerDir(ctx.config, owned))).toBe(false);
+    expect(loadEvents(reviewLedger(ctx.config, plain))).toHaveLength(1);
+
+    const custom = testContext({ env: { AK_LEARN_CLIENT_LANES: "shop" } });
+    for (const cwd of [named, plain])
+      promptHook(custom, { cwd, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
+    expect(existsSync(reviewLedgerDir(custom.config, plain))).toBe(false);
+    expect(loadEvents(reviewLedger(custom.config, named))).toHaveLength(1);
   });
 
   test("a long `remember:` prompt is still captured", () => {

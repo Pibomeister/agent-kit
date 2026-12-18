@@ -71,6 +71,45 @@ export interface LearnConfig {
   repos: readonly string[] | null;
   /** Where the scope came from: `AK_LEARN_REPOS` overrides the file `setup scope` writes. */
   reposSource: "none" | "file" | "env";
+  /**
+   * Client lanes: repository names whose prompts the correction capture never records
+   * (`review/client-lanes.ts`). `AK_LEARN_CLIENT_LANES`, else the runtime's `client-lanes` file,
+   * else `DEFAULT_CLIENT_LANES`; either replaces the default list, and `none` lists no lane.
+   */
+  clientLanes: readonly string[];
+}
+
+/** The client lanes when neither `AK_LEARN_CLIENT_LANES` nor the `client-lanes` file names any. */
+export const DEFAULT_CLIENT_LANES: readonly string[] = ["regulis", "abaco", "goodword", "casco"];
+
+/** The client-lane file: names separated by whitespace, commas or colons; `#` starts a comment. */
+export function clientLanesFile(runtimeDir: string): string {
+  return join(runtimeDir, "client-lanes");
+}
+
+/**
+ * A client-lane list, lowercased. Null when the text names nothing, so a blank variable or file
+ * keeps the default rather than dropping every lane; `none` alone is the explicit empty list.
+ */
+export function parseClientLanes(text: string | undefined): string[] | null {
+  if (text === undefined) return null;
+  const names = text
+    .replace(/#[^\n]*/g, "")
+    .split(/[\s,:]+/)
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => name !== "");
+  if (names.length === 0) return null;
+  return names.length === 1 && names[0] === "none" ? [] : names;
+}
+
+function clientLanes(env: NodeJS.ProcessEnv, runtimeDir: string): string[] {
+  let stored: string | undefined;
+  try {
+    stored = readFileSync(clientLanesFile(runtimeDir), "utf8");
+  } catch {
+    stored = undefined;
+  }
+  return parseClientLanes(env.AK_LEARN_CLIENT_LANES) ?? parseClientLanes(stored) ?? [...DEFAULT_CLIENT_LANES];
 }
 
 /**
@@ -298,5 +337,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     dryRun: env.AK_LEARN_DRY_RUN === "1",
     repos: scope === null ? null : parseRepos(scope.text),
     reposSource: scope?.source ?? "none",
+    clientLanes: clientLanes(env, runtimeDir),
   };
 }

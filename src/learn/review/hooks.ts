@@ -4,7 +4,9 @@
  * Stop: gate, debounce ten minutes per project, then detach `ak learn review
  * run` followed by `ak learn skills run` so the session never waits on a
  * judge call. Prompt: a submitted prompt that reads as a correction of the
- * agent is appended to the raw layer as a `correction` event.
+ * agent is appended to the raw layer as a `correction` event, which keeps a
+ * fingerprint of the prompt and never its text. A prompt in a client lane
+ * (`client-lanes.ts`) records nothing.
  *
  * Correction detection is ported from claude-reflect's `detect_patterns`
  * (`scripts/lib/reflect_utils.py`), pattern tables and thresholds unchanged.
@@ -21,6 +23,7 @@ import { AK_ENTRY } from "../core/roles.ts";
 import { nowIso } from "../core/store.ts";
 import { appendCapped, carrierOf } from "../core/trace.ts";
 import type { HookPayload } from "../hooks.ts";
+import { clientLaneOf } from "./client-lanes.ts";
 import { appendEvents } from "./events.ts";
 import { correctionEvent, memProject, REVIEW_SOURCES } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
@@ -342,6 +345,9 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   if (cwd.includes("/plugins/cache/")) return;
   const root = mainRepoRoot(cwd);
   if (root === null) return;
+  const project = memProject(ctx, root);
+  // Before the span names the project: a client lane leaves no trace of the prompt.
+  if (clientLaneOf(ctx.config.clientLanes, root, project) !== null) return;
   ctx.span?.project(root);
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
@@ -351,7 +357,7 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   const ledger = reviewLedger(ctx.config, root);
   const platform = hookSource(args, ctx);
   appendEvents(ledger, [
-    correctionEvent(prompt, nowIso(), memProject(ctx, root), platform, {
+    correctionEvent(prompt, nowIso(), project, platform, {
       patterns: detection.patterns,
       confidence: detection.confidence,
     }),
