@@ -28771,10 +28771,12 @@ function laneMatches(lane, name) {
 }
 function remoteNames(url) {
   const trimmed = url.trim().replace(/\.git\/?$/, "");
-  const scheme = /^[a-z][a-z0-9+.-]*:\/\/[^/]*(\/.*)?$/i.exec(trimmed);
-  const scp = scheme === null ? /^(?:[^/@:]+@)?[^/:]+:(.*)$/.exec(trimmed) : null;
-  const path = scheme !== null ? scheme[1] ?? "" : scp !== null ? scp[1] ?? "" : trimmed;
-  return path.split(/[\\/]/).filter((segment) => segment !== "");
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:]*)(?::\d*)?(\/.*)?$/i.exec(trimmed);
+  const scp = scheme === null ? /^(?:[^/@:]+@)?([^/:]+):(.*)$/.exec(trimmed) : null;
+  const match = scheme ?? scp;
+  const host = match?.[1] ?? "";
+  const path = match !== null ? match[2] ?? "" : trimmed;
+  return [host, ...path.split(/[\\/]/)].filter((segment) => segment !== "");
 }
 function remoteUrls(root) {
   const result = run(["git", "-C", root, "config", "--get-regexp", "^remote\\..*\\.url$"], { timeoutMs: 1e4 });
