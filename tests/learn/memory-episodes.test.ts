@@ -388,7 +388,9 @@ describe("what a session was shown", () => {
     const validate = compileSchemas(join(import.meta.dir, "..", ".."), ["common", "episode"]).validatorFor("episode");
     if (validate === undefined) throw new Error("the episode schema compiles");
     const rows = loadEpisodes(ledger);
-    expect(rows.map((row) => row.session)).toEqual(["a", "b", "c"].map((sid) => sessionKey(ctx.config, `host-${sid}`)));
+    const keys = ["a", "b", "c"].map((sid) => sessionKey(ctx.config, `host-${sid}`));
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{16}$/);
+    expect(rows.map((row) => row.session ?? null)).toEqual(keys);
     for (const row of rows) expect(validate(row), JSON.stringify(validate.errors)).toBe(true);
     expect(validate({ ...rows[0], session: "host-a" })).toBe(false);
   });
