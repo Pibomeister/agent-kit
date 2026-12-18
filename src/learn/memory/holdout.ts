@@ -201,8 +201,6 @@ export function assignUnit(
   try {
     const rows = loadAssignments(config);
     if (rows === null) return withheld;
-    const recorded = rows.find((row) => row.experiment === experiment && row.unit === unit);
-    if (recorded !== undefined) return assigned(recorded.arm);
     if (keepSession && basis === "task" && session !== "") {
       const ownUnit = sessionKey(config, session);
       const held = rows.find(
@@ -210,6 +208,8 @@ export function assignUnit(
       );
       if (held !== undefined) return assigned(held.arm, held.unit, "session");
     }
+    const recorded = rows.find((row) => row.experiment === experiment && row.unit === unit);
+    if (recorded !== undefined) return assigned(recorded.arm);
     if (drawn.basis === "disabled" || drawn.basis === "unsalted") return outside;
     const row: AssignmentRow = {
       v: 1,

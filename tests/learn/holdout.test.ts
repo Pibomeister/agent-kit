@@ -372,11 +372,11 @@ describe("the task is the holdout unit", () => {
     const session = sessionIn(ctx, "control");
     await start(ctx, { session_id: session });
     const fleet = under(ctx, { FM_TASK_ID: taskIn(ctx, "treated") });
-    const resumed = await start(fleet, { session_id: session });
-    expect(resumed).not.toContain("the refund api moved to v2");
     const fresh = await start(fleet, { session_id: "fresh-session" });
     expect(fresh).toContain("the refund api moved to v2");
-    const [before, after, other] = outcomes(ledger);
+    const resumed = await start(fleet, { session_id: session });
+    expect(resumed).not.toContain("the refund api moved to v2");
+    const [before, other, after] = outcomes(ledger);
     expect(after).toMatchObject({ arm: "control", unit_basis: "session", unit: before?.unit ?? "" });
     expect(other).toMatchObject({ arm: "treated", unit_basis: "task" });
     const runner = await start(under(fleet, { AK_LEARN_TASK_ID: fleet.env.FM_TASK_ID ?? "" }), { session_id: session });
