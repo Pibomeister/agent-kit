@@ -683,7 +683,7 @@ export const UNATTENDED_PRE_SHIP_GATES: readonly Gate[] = [...PHASE_GATES, ...PR
  * Gates judged once per run, before any fix cycle. A later fix moves the head, and the lifecycle
  * answers it with verify again and `review-delta`, not by rebuilding or re-running the full panel. So
  * these need a record on an ancestor of the head, not on the head itself; `review-full` is also current
- * when a `review-delta` record recorded after it is. A full review that requested changes counts only
+ * when a `review-delta` record recorded at or after it is. A full review that requested changes counts only
  * that way, since after the first full every later review is a delta.
  */
 const EARLIER: ReadonlySet<Gate> = new Set<Gate>(["build-checks", "review-full", ...PHASE_GATES]);
@@ -2875,13 +2875,13 @@ export function checkGates(a: CheckArgs): CheckResult {
       }
       if (gate !== "review-full") continue;
       // review-full on an earlier head, or one that requested changes, stands once a delta review
-      // recorded after it covers this head.
+      // recorded at or after it covers this head.
       const deltas = readRecords(a.dir, a.run, "review-delta");
       if (deltas.some((r) => same(r.snapshot, head) && r.recorded_at >= counted.recorded_at)) continue;
       const verdict = counted.verdict === "changes-requested" ? ", which requested changes," : "";
       stale(
         gate,
-        `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} after it`,
+        `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} at or after it`,
       );
       continue;
     }

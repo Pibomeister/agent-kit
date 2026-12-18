@@ -60009,7 +60009,7 @@ function checkGates(a) {
       if (deltas.some((r) => same(r.snapshot, head) && r.recorded_at >= counted.recorded_at))
         continue;
       const verdict = counted.verdict === "changes-requested" ? ", which requested changes," : "";
-      stale(gate, `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} after it`);
+      stale(gate, `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} at or after it`);
       continue;
     }
     const latest = records3[records3.length - 1];
