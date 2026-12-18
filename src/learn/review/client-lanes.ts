@@ -2,8 +2,9 @@
  * Client lanes: repositories whose prompts the correction capture leaves out entirely. A prompt in
  * one records nothing, not even a fingerprint. The names come from `LearnConfig.clientLanes`.
  *
- * A lane matches a repository's directory name, its project name, or a path segment of one of its
- * remotes, which is the owner and repository name on a forge. It matches a whole word or a run of
+ * A lane matches a repository's directory name, its project name, or the host or a path segment of
+ * one of its remotes, so a client's own forge such as `gitlab.abaco.mx` counts as well as the owner
+ * and repository name. It matches a whole word or a run of
  * words, so `regulis` matches `Regulis`, `regulis-api`, `RegulisApi`, `regulis2` and an owner
  * `regulis-org`, and does not match `regulisation`. A name's words are split at separators, and
  * also at case and letter-digit boundaries, so the lanes `goodword` and `good-word` both match
@@ -47,13 +48,18 @@ export function laneMatches(lane: string, name: string): boolean {
   return false;
 }
 
-/** The path segments of a remote URL after its host: owner and repository on a forge, every directory for a local path. */
+/**
+ * The names in a remote URL: its host without user or port, then its path segments, which are the
+ * owner and repository on a forge and every directory for a local path.
+ */
 export function remoteNames(url: string): string[] {
   const trimmed = url.trim().replace(/\.git\/?$/, "");
-  const scheme = /^[a-z][a-z0-9+.-]*:\/\/[^/]*(\/.*)?$/i.exec(trimmed);
-  const scp = scheme === null ? /^(?:[^/@:]+@)?[^/:]+:(.*)$/.exec(trimmed) : null;
-  const path = scheme !== null ? (scheme[1] ?? "") : scp !== null ? (scp[1] ?? "") : trimmed;
-  return path.split(/[\\/]/).filter((segment) => segment !== "");
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:]*)(?::\d*)?(\/.*)?$/i.exec(trimmed);
+  const scp = scheme === null ? /^(?:[^/@:]+@)?([^/:]+):(.*)$/.exec(trimmed) : null;
+  const match = scheme ?? scp;
+  const host = match?.[1] ?? "";
+  const path = match !== null ? (match[2] ?? "") : trimmed;
+  return [host, ...path.split(/[\\/]/)].filter((segment) => segment !== "");
 }
 
 /** The remote URLs of the repository at `root`; empty when git cannot say. */

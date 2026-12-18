@@ -36,12 +36,22 @@ describe("client lanes", () => {
     expect(clientLaneOf(DEFAULT_CLIENT_LANES, repo, null)).toBe("abaco");
   });
 
-  test("a remote's names are the path segments after its host", () => {
-    expect(remoteNames("git@github.com:Casco-Labs/app.git")).toEqual(["Casco-Labs", "app"]);
-    expect(remoteNames("https://github.com/abaco/site")).toEqual(["abaco", "site"]);
-    expect(remoteNames("ssh://git@host.test:22/team/repo.git/")).toEqual(["team", "repo"]);
+  test("a remote's names are its host, without user or port, and its path segments", () => {
+    expect(remoteNames("git@github.com:Casco-Labs/app.git")).toEqual(["github.com", "Casco-Labs", "app"]);
+    expect(remoteNames("https://github.com/abaco/site")).toEqual(["github.com", "abaco", "site"]);
+    expect(remoteNames("ssh://git@host.test:22/team/repo.git/")).toEqual(["host.test", "team", "repo"]);
     expect(remoteNames("/srv/git/shop.git")).toEqual(["srv", "git", "shop"]);
-    expect(remoteNames("https://regulis.test/x/y")).toEqual(["x", "y"]);
+    expect(remoteNames("https://regulis.test/x/y")).toEqual(["regulis.test", "x", "y"]);
+    expect(remoteNames("https://ci:token@gitlab.abaco.mx:8443/dev/backend")).toEqual([
+      "gitlab.abaco.mx",
+      "dev",
+      "backend",
+    ]);
+    const hosted = gitRepo(join(scratch(), "backend"));
+    run(["git", "-C", hosted, "remote", "add", "origin", "git@gitlab.abaco.mx:dev/backend.git"]);
+    expect(clientLaneOf(DEFAULT_CLIENT_LANES, hosted, "backend")).toBe("abaco");
+    run(["git", "-C", hosted, "remote", "set-url", "origin", "git@github.com:dev/backend.git"]);
+    expect(clientLaneOf(DEFAULT_CLIENT_LANES, hosted, "backend")).toBeNull();
   });
 
   test("a repository is a client lane by directory, project or remote name; git is read only when needed", () => {
