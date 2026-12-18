@@ -18,6 +18,7 @@ import { appendRun, memoryDir, saveState, writeLesson } from "../../src/learn/me
 import { rollbackWiki } from "../../src/learn/memory/cli.ts";
 import { loadEpisodes, UNDONE_RUNS_FILE } from "../../src/learn/memory/episodes.ts";
 import { ledgerId } from "../../src/learn/memory/outcomes.ts";
+import { appendEvents, makeEvent } from "../../src/learn/review/events.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
 import {
   gitRepo,
@@ -109,6 +110,23 @@ function project(extraEnv: Record<string, string> = {}, seed?: (mem: MemFixture,
     "\n",
   );
   memory.commit("seed");
+  // A PR review finding for the pattern maintainer: the session's correction stores no text, so it never reaches the judge.
+  appendEvents(reviewLedger(loadConfig(env), root), [
+    makeEvent({
+      source: "github",
+      kind: "finding",
+      project: REPO_NAME,
+      pr: 1,
+      sha: null,
+      author: "carol",
+      severity: null,
+      path: null,
+      line: null,
+      text: "run the lint step before pushing",
+      url: "https://x.test/1",
+      ts: "2026-09-10T00:00:00Z",
+    }),
+  ]);
   const transcripts = join(configDir, "projects", projectFolderName(root));
   mkdirSync(transcripts, { recursive: true });
   for (const [transcriptSid, lines] of [
