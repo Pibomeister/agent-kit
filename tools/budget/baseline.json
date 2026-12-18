@@ -13,8 +13,8 @@
     },
     "bundle/claude-code:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
-      "bytes": 21579,
-      "tokens": 5391
+      "bytes": 21585,
+      "tokens": 5392
     },
     "bundle/claude-code:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
@@ -948,8 +948,8 @@
     },
     "bundle/codex:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
-      "bytes": 21579,
-      "tokens": 5391
+      "bytes": 21585,
+      "tokens": 5392
     },
     "bundle/codex:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
@@ -1883,8 +1883,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
-      "bytes": 21639,
-      "tokens": 5406
+      "bytes": 21645,
+      "tokens": 5407
     },
     "bundle/cursor:.cursor/references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
@@ -2818,8 +2818,8 @@
     },
     "bundle/droid:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
-      "bytes": 21579,
-      "tokens": 5391
+      "bytes": 21585,
+      "tokens": 5392
     },
     "bundle/droid:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
@@ -3753,8 +3753,8 @@
     },
     "bundle/grok:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
-      "bytes": 21579,
-      "tokens": 5391
+      "bytes": 21585,
+      "tokens": 5392
     },
     "bundle/grok:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
@@ -4688,8 +4688,8 @@
     },
     "bundle/kimi:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
-      "bytes": 21579,
-      "tokens": 5391
+      "bytes": 21585,
+      "tokens": 5392
     },
     "bundle/kimi:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",

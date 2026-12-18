@@ -1552,6 +1552,62 @@ function deltaUnder(deltaSupervisor: string) {
   return { cwd, run };
 }
 
+/** Rewrites the supervisor one gate record names, leaving every other record of that gate as it is. */
+function setRecordSupervisor(path: string, supervisor: string) {
+  const record = readObject(path);
+  const policy = isObj(record.policy) ? record.policy : {};
+  writeFileSync(path, JSON.stringify({ ...record, policy: { ...policy, supervisor } }));
+}
+
+/**
+ * An opened run whose full review requested changes. Two review-delta records follow it: `cover` is at the
+ * head and recorded at the full review's own time, and a newer decoy names another snapshot, another
+ * supervisor and a failing command. Only the cover matches the head and the time.
+ */
+function twoDeltaRecords() {
+  const cwd = repo();
+  declareSupervisor();
+  setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+  const ticketPath = ticketFile();
+  for (const g of ["align", "bound", "scout"]) expect(ak(cwd, "record", "--gate", g, "--", ...ok).code).toBe(0);
+  const run = runId(ak(cwd, "open", "--ticket", ticketPath).out);
+  expect(ak(cwd, "record", "--gate", "build-checks", "--", ...ok).code).toBe(0);
+  expect(ak(cwd, "record", "--gate", "review-full", "--verdict", "changes-requested", "--", ...ok).code).toBe(0);
+  expect(ak(cwd, "record", "--gate", "review-delta", "--", "sh", "-c", "echo cover").code).toBe(0);
+  const full = recordsOf(cwd, run, "review-full")[0];
+  const recorded = recordsOf(cwd, run, "review-delta")[0];
+  const command = recorded?.commands?.[0];
+  if (full === undefined || recorded === undefined || command === undefined)
+    throw new Error("cover delta has no command");
+  const coverPath = recordFile(cwd, run, "review-delta");
+  const cover = readObject(coverPath);
+  cover.recorded_at = full.recorded_at;
+  writeFileSync(coverPath, JSON.stringify(cover));
+  const decoySnapshot = { revision: "0".repeat(40), diff_hash: recorded.snapshot.diff_hash };
+  const policy = isObj(cover.policy) ? cover.policy : {};
+  const decoy = {
+    ...cover,
+    recorded_at: "9999-01-01T00:00:00.000Z",
+    snapshot: decoySnapshot,
+    policy: { ...policy, supervisor: "other-crew" },
+    commands: [
+      {
+        ...command,
+        argv: ["sh", "-c", "echo decoy"],
+        exit_status: 1,
+        output: sha("decoy\n"),
+        snapshot: decoySnapshot,
+      },
+    ],
+  };
+  writeFileSync(join(dirname(coverPath), "decoy-delta.json"), JSON.stringify(decoy));
+  expect(ak(cwd, "record", "--gate", "review-readiness", "--", ...ok).code).toBe(0);
+  expect(ak(cwd, "record", "--gate", "verify", "--receipt", receiptFile(cwd, run, ticketPath), "--", ...ok).code).toBe(
+    0,
+  );
+  return { cwd, run, coverPath, coverOutput: sha("cover\n") };
+}
+
 /** Everything a refused ship-preflight must leave alone: the run's file list and its run.json text. */
 const runState = (cwd: string, run: string) => ({
   files: runFiles(cwd, run),
@@ -1687,6 +1743,60 @@ describe("binding at open and ship-preflight (AC-4)", () => {
 
   test("a covering review-delta under the declared supervisor ships", () => {
     const { cwd, run } = deltaUnder("firstmate");
+    expect(ak(cwd, "record", "--gate", "ship-preflight").code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("delta-selection: command evidence and the supervisor name read the one review-delta at the head recorded at or after the full review", () => {
+    const { cwd, run, coverPath, coverOutput } = twoDeltaRecords();
+    const [full] = recordsOf(cwd, run, "review-full");
+    const deltas = recordsOf(cwd, run, "review-delta");
+    const cover = deltas.find((record) => record.snapshot.revision !== "0".repeat(40));
+    const decoy = deltas.find((record) => record.snapshot.revision === "0".repeat(40));
+    expect(deltas).toHaveLength(2);
+    expect(cover?.snapshot).toEqual(full?.snapshot);
+    expect(cover?.snapshot).toEqual(snapshotOf(cwd));
+    expect(cover?.recorded_at).toBe(full?.recorded_at);
+    expect((decoy?.recorded_at ?? "") > (cover?.recorded_at ?? "")).toBe(true);
+    expect(decoy?.policy?.supervisor).toBe("other-crew");
+    expect(decoy?.commands?.[0]?.exit_status).toBe(1);
+    expect(ak(cwd, "check").code).toBe(0);
+    const artifact = join(store(cwd), run, "artifacts", coverOutput.slice(7));
+    const bytes = readFileSync(artifact);
+    writeFileSync(artifact, "forged\n");
+    const tampered = ak(cwd, "check");
+    expect(tampered.code).toBe(1);
+    expect(tampered.err).toContain(`gate review-delta evidence output ${coverOutput} is absent or changed`);
+    expect(tampered.err).not.toContain("echo decoy");
+    writeFileSync(artifact, bytes);
+    expect(ak(cwd, "check").code).toBe(0);
+    setRecordSupervisor(coverPath, "cover-crew");
+    const refused = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain('gate review-delta was recorded under supervisor "cover-crew"');
+    expect(refused.err).not.toContain("other-crew");
+    setRecordSupervisor(coverPath, "firstmate");
+    const preflight = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(preflight.code, `${preflight.err}\n${preflight.out}`).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("delta-selection: a review-full current at the head does not consult a review-delta", () => {
+    const { cwd, run } = ready();
+    const [full] = recordsOf(cwd, run, "review-full");
+    expect(full?.verdict).toBeUndefined();
+    expect(full?.snapshot).toEqual(snapshotOf(cwd));
+    expect(ak(cwd, "record", "--gate", "review-delta", "--", "sh", "-c", "echo bad; exit 1").code).toBe(1);
+    retag(cwd, run, "review-delta", "other-crew");
+    const [delta] = recordsOf(cwd, run, "review-delta");
+    expect(delta?.snapshot).toEqual(full?.snapshot);
+    expect((delta?.recorded_at ?? "") >= (full?.recorded_at ?? "~")).toBe(true);
+    expect(delta?.policy?.supervisor).toBe("other-crew");
+    expect(delta?.commands?.some((entry) => entry.exit_status !== 0)).toBe(true);
+    const checked = ak(cwd, "check");
+    expect(checked.code).toBe(0);
+    expect(checked.err).not.toContain("review-delta");
+    expect(checked.err).not.toContain("other-crew");
     expect(ak(cwd, "record", "--gate", "ship-preflight").code).toBe(0);
     expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
   });
