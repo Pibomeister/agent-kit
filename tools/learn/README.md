@@ -12,7 +12,7 @@ Set these variables outside the repository:
 | `AK_LEARN_DISTILL_API_MODEL` | Operator-selected identifier |
 | `AK_LEARN_DISTILL_API_KEY_FILE` | Absolute path to an owner-readable file containing the API credential |
 | `AK_LEARN_DISTILL_API_REASONING` | Optional provider reasoning setting; omitted when unset |
-| `AK_LEARN_DISTILL_CODEX`, `AK_LEARN_DISTILL_GROK`, `AK_LEARN_DISTILL_KIMI` | Each selected host's command: absolute Bun path followed by the script's absolute path |
+| `AK_LEARN_DISTILL_<HOST>` | One per selected host in [`adapters/observation-source/CONTRACT.md` §4](../../adapters/observation-source/CONTRACT.md#4-offline-worker-session-binding), its name in capitals. The command: absolute Bun path followed by the script's absolute path |
 
 The command requests at most 4,096 completion tokens and times out after 60 seconds.
 It rejects redirects, incomplete responses and unexpected tool calls. It never prints provider

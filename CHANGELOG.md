@@ -7,6 +7,14 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.174
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File paths a host recorded in
+Windows form are now stored relative to the project. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in every worker
+turn a ledger already holds, including turns from sessions whose host record is gone.
+
 ## 0.1.173
 
 A partial amend of a terminal commit is counted by the lines that changed,

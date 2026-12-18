@@ -1,8 +1,8 @@
 /**
  * Offline capture for worker hosts that already persist their own sessions.
- * The parser never calls a host or a model: it reads Codex rollouts, Droid
- * session records, Grok session folders and Kimi wire logs, then condenses
- * their public transcript into one observation per turn, in the
+ * The parser never calls a host or a model: it reads Claude Code transcripts,
+ * Codex rollouts, Droid session records, Grok session folders and Kimi wire
+ * logs, then condenses their public transcript into one observation per turn, in the
  * observation-source shape used by the memory loop. Captured text is scrubbed
  * of credentials and home directories and cut to short excerpts before it is
  * stored; full tool output never is. Each turn also carries its scrubbed calls
@@ -25,12 +25,13 @@ import { recordResolvedWorktree, type Registry, type Worktrees } from "../memory
 import type { MemoryObservationSource, ObservationRow, SessionRow, SummaryRow } from "./claude-mem.ts";
 import { ClaudeMemSource } from "./claude-mem.ts";
 
-export type WorkerHost = "codex" | "droid" | "grok" | "kimi";
+export type WorkerHost = "claude" | "codex" | "droid" | "grok" | "kimi";
 
 /** How a stored token count was obtained: a host-reported session total, a host-reported per-turn increment, or no host counter at all. */
 export type UsageBasis = "raw_total" | "incremental" | "estimated";
 
 export interface WorkerHomes {
+  claude: string[];
   codex: string[];
   droid: string[];
   grok: string[];
@@ -80,7 +81,7 @@ export interface CapturedSession {
   completed_at_epoch: number | null;
   /** When the host last wrote the record. */
   modified_at_epoch: number;
-  /** A Droid record's size, set when it was read whole with no end recorded in it. */
+  /** A Claude Code or Droid record's size, set when it was read whole with no end recorded in it. */
   quiet_bytes?: number;
   prompt_count: number;
   request: string | null;
@@ -156,7 +157,7 @@ export const CAPTURE_ID_BASE = 4_000_000_000_000_000;
 /** How far back the scan reads host records, and how long the ledger keeps a session its host stopped writing. */
 export const CAPTURE_WINDOW_MS = 30 * 86_400_000;
 export const MAX_OBSERVATIONS = 999;
-const CAPTURE_VERSION = 3;
+const CAPTURE_VERSION = 4;
 /** A turn nobody ended counts as over once its record has been quiet this long. */
 const IDLE_MS = 3_600_000;
 const READ_TEXT = 8_000;
@@ -173,6 +174,8 @@ export const RECORD_OUTPUT_CHARS = 200;
 const NAME_CHARS = 80;
 const PROMPT_CHARS = 110;
 const REPLY_CHARS = 110;
+/** How much of a prompt or reply line identifies its turn: short of where a redaction moves the line's cut. */
+const LEAD_CHARS = 50;
 const FAILED_CHARS = 50;
 const INPUT_CHARS = 120;
 const OUTPUT_CHARS = 300;
@@ -186,6 +189,19 @@ const CODEX_INJECTED = /^\s*(?:# AGENTS\.md instructions\b|<environment_context>
 const WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebookedit)/i;
 /** The blocks Droid injects into a user message. */
 const DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
+/** The blocks Claude Code and its IDE extensions inject into a user message. */
+const CLAUDE_INJECTED = /<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+/** The block Claude Code injects into a tool result. */
+const CLAUDE_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+/** A user row that holds no prompt: a finished background task, or a `!` shell command and what it printed. */
+const CLAUDE_NOTICE = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr)>/;
+/** The notice that the user stopped the turn. */
+const CLAUDE_INTERRUPT = /^\s*\[Request interrupted by user/;
+const CLAUDE_COMMAND =
+  /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
+const CLAUDE_COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+/** What a command the host answered itself printed, such as `/model`: no turn follows it. */
+const CLAUDE_COMMAND_OUTPUT = /^\s*<local-command-(?:stdout|stderr)>/;
 const DROID_EXIT = /\[Process exited with code (-?\d+)\]\s*$/;
 const jsonValidator = new Ajv({ strict: false });
 const validateJsonValue = jsonValidator.compile<JsonValue>({
@@ -206,6 +222,7 @@ const validateJsonValue = jsonValidator.compile<JsonValue>({
 const validateObject = jsonValidator.compile<JsonObject>({ type: "object" });
 const validateString = jsonValidator.compile<string>({ type: "string" });
 const validateNumber = jsonValidator.compile<number>({ type: "number" });
+const validateStrings = jsonValidator.compile<string[]>({ type: "array", items: { type: "string" } });
 
 function object(value: JsonValue | undefined): JsonObject | null {
   return value !== undefined && validateObject(value) ? value : null;
@@ -244,23 +261,34 @@ function readJsonLines(path: string): JsonObject[] {
     });
 }
 
-/** The first line of a file, read without loading the rest. */
-function firstLine(path: string): string {
+/** A file's lines in order, read in chunks, so a caller that stops early leaves the rest unread. */
+function* linesOf(path: string): Generator<string> {
   const fd = openSync(path, "r");
   try {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     const buffer = Buffer.alloc(65_536);
     for (;;) {
       const read = readSync(fd, buffer, 0, buffer.length, null);
       if (read === 0) break;
-      const end = buffer.subarray(0, read).indexOf(10);
-      chunks.push(Buffer.from(buffer.subarray(0, end === -1 ? read : end)));
-      if (end !== -1) break;
+      let from = 0;
+      for (let end = buffer.indexOf(10); end !== -1 && end < read; end = buffer.indexOf(10, from)) {
+        chunks.push(Buffer.from(buffer.subarray(from, end)));
+        yield Buffer.concat(chunks).toString("utf8");
+        chunks = [];
+        from = end + 1;
+      }
+      chunks.push(Buffer.from(buffer.subarray(from, read)));
     }
-    return Buffer.concat(chunks).toString("utf8");
+    yield Buffer.concat(chunks).toString("utf8");
   } finally {
     closeSync(fd);
   }
+}
+
+/** The first line of a file, read without loading the rest. */
+function firstLine(path: string): string {
+  for (const line of linesOf(path)) return line;
+  return "";
 }
 
 function epoch(value: JsonValue | undefined, fallback: number): number {
@@ -476,18 +504,18 @@ function toolOutput(value: JsonValue | undefined, envelope: JsonObject): ToolOut
 }
 
 function normalizedFile(path: string, cwd: string): string | null {
-  const clean = path.trim();
+  const clean = hostPath(path.trim());
   if (clean === "" || clean.includes("\n")) return null;
-  if (!isAbsolute(clean)) return clean.replace(/^\.\//, "");
-  const rel = relative(cwd, clean);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : scrubCaptured(clean);
+  if (!isAbsolute(clean)) return scrubCaptured(clean.replace(/^\.\//, ""));
+  const rel = relative(hostPath(cwd), clean);
+  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : clean);
 }
 
 function filesFromValue(value: JsonValue | undefined, cwd: string): string[] {
   const found = new Set<string>();
   const visit = (item: JsonValue | undefined, key = "") => {
     if (item !== undefined && validateString(item)) {
-      if (/^(?:file_path|path|filename)$/i.test(key)) {
+      if (/^(?:file_path|notebook_path|path|filename)$/i.test(key)) {
         const path = normalizedFile(item, cwd);
         if (path !== null) found.add(path);
       }
@@ -706,8 +734,8 @@ function droidStart(row: JsonObject | null | undefined): JsonObject | null {
   return row?.type === "session_start" ? row : null;
 }
 
-/** A Droid message's `text` parts. Its `thinking` parts are private and its tool parts are read apart. */
-function droidText(parts: readonly JsonObject[], injected?: RegExp): string {
+/** The `text` parts of a Droid or Claude Code message. Its `thinking` parts are private and its tool parts are read apart. */
+function messageText(parts: readonly JsonObject[], injected?: RegExp): string {
   const texts = parts.flatMap((part) => {
     const text = part.type === "text" ? string(part.text) : null;
     const kept = injected === undefined ? text : (text?.replace(injected, "").trim() ?? null);
@@ -727,12 +755,157 @@ function droidOutput(part: JsonObject): ToolOutput {
   return status === undefined ? output : { text: output.text, failed: Number(status) !== 0, fidelity: "inferred" };
 }
 
+/** The working directory of the first Claude Code row that names one; the rows before it carry host settings only. */
+function claudeCwd(path: string): string | null {
+  for (const line of linesOf(path)) {
+    const cwd = string(object(parseJson(line))?.cwd);
+    if (cwd !== null) return cwd;
+  }
+  return null;
+}
+
+/** Claude Code names a transcript after the session id its hooks report. */
+function claudeNativeId(path: string): string {
+  return basename(path, ".jsonl");
+}
+
+/** The content parts of a Claude Code message, whose content is a string or a list of parts. */
+function claudeParts(content: JsonValue | undefined): JsonObject[] {
+  const text = string(content);
+  if (text !== null) return [{ type: "text", text }];
+  return (Array.isArray(content) ? content : []).flatMap((part) => {
+    const item = object(part);
+    return item === null ? [] : [item];
+  });
+}
+
+/** A message's input with what it read from and wrote to the cache, and its output. */
+function claudeUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut: number } | null {
+  const usage = object(value);
+  const direct = nativeUsage(usage ?? undefined);
+  if (direct === null) return null;
+  const cached = [usage?.cache_creation_input_tokens, usage?.cache_read_input_tokens]
+    .map((count) => number(count) ?? 0)
+    .reduce((sum, count) => sum + Math.max(0, Math.round(count)), 0);
+  return { tokensIn: direct.tokensIn + cached, tokensOut: direct.tokensOut };
+}
+
+/** The prompt a user sent while a turn was running, which Claude Code records as an attachment. */
+function claudeQueuedPrompt(row: JsonObject): string {
+  const queued = row.type === "attachment" ? object(row.attachment) : null;
+  if (queued?.type !== "queued_command" || queued.commandMode !== "prompt" || queued.isMeta === true) return "";
+  const origin = object(queued.origin);
+  if (origin === null ? queued.rowSource !== undefined : origin.kind !== "human") return "";
+  return messageText(claudeParts(queued.prompt), CLAUDE_INJECTED);
+}
+
 function grokNativeId(dir: string, summary: JsonObject | null): string {
   return string(object(summary?.info)?.id) ?? basename(dir);
 }
 
 function kimiNativeId(dir: string, state: JsonObject | null): string {
   return string(state?.id) ?? basename(dir);
+}
+
+/** Where a Claude Code transcript stands as its rows are read. */
+interface ClaudeProgress {
+  ended: number | null;
+  /** What ended the last turn: a message id, or "" for an end no message carries. Null while a turn is open. */
+  closedBy: string | null;
+  /** A slash command waiting for the work it starts. */
+  command: { text: string; at: number } | null;
+}
+
+/**
+ * A Claude Code transcript. One API message spans several rows that repeat its id and its usage, so
+ * usage is counted once per id, from the last row that carries it. A turn ends where a message stops
+ * for any reason but a tool call; work the host resumes later without a prompt, such as after a
+ * background task, is a turn of its own, so the stored one does not change under a later scan.
+ * Text the host wrote in the model's place, an API error or a `<synthetic>` placeholder, is no reply
+ * and opens no turn; a tool call it wrote there is kept, and the turn goes on.
+ * Rows of a sub-agent (`isSidechain`), rows copied from a forked session, host rows (`isMeta`), the
+ * summary that opens a compacted context and messages from anyone but the user are not prompts.
+ */
+export function parseClaudeSession(path: string, now = Date.now()): CapturedSession | null {
+  const rows = readJsonLines(path).filter((row) => row.isSidechain !== true && object(row.forkedFrom) === null);
+  const cwd = string(rows.find((row) => string(row.cwd) !== null)?.cwd);
+  if (cwd === null) return null;
+  const { mtimeMs: modified, size: bytes } = statSync(path);
+  const started = epoch(rows.find((row) => row.timestamp !== undefined)?.timestamp, modified);
+  const usages = new Map<string, { tokensIn: number; tokensOut: number }>();
+  for (const row of rows) {
+    const message = row.type === "assistant" ? object(row.message) : null;
+    const id = string(message?.id);
+    const usage = claudeUsage(message?.usage);
+    if (id !== null && usage !== null) usages.set(id, usage);
+  }
+  const open: ClaudeProgress = { ended: null, closedBy: null, command: null };
+  let at = started;
+  const log = turnLog();
+  const prompt = (text: string, when: number): void => {
+    log.prompt(text, when);
+    open.command = null;
+    open.closedBy = null;
+    open.ended = null;
+  };
+  const close = (by: string): void => {
+    open.ended = at;
+    open.closedBy = by;
+  };
+  for (const row of rows) {
+    at = epoch(row.timestamp, at);
+    const queued = claudeQueuedPrompt(row);
+    if (queued !== "") prompt(queued, at);
+    if (row.type === "system" && row.subtype === "turn_duration" && open.closedBy === null) close("");
+    const message = object(row.message);
+    if (message === null) continue;
+    const parts = claudeParts(message.content);
+    if (row.type === "user") {
+      for (const part of parts)
+        if (part.type === "tool_result")
+          // Claude Code flags a failed result; one with no flag succeeded, whatever it says.
+          log.output(
+            {
+              text: clipped(rawPublicText(part.content).replace(CLAUDE_REMINDER, "")),
+              failed: part.is_error === true,
+              fidelity: "observed",
+            },
+            at,
+            string(part.tool_use_id),
+          );
+      if (row.isMeta === true || row.isCompactSummary === true) continue;
+      const raw = rawPublicText(parts.filter((part) => part.type === "text")).replace(CLAUDE_INJECTED, "");
+      const name = CLAUDE_COMMAND.exec(raw)?.[1];
+      if (CLAUDE_INTERRUPT.test(raw)) close("");
+      else if (CLAUDE_COMMAND_OUTPUT.test(raw)) open.command = null;
+      else if (name !== undefined)
+        open.command = { text: clipped(`/${name} ${CLAUDE_COMMAND_ARGS.exec(raw)?.[1] ?? ""}`), at };
+      else if (!CLAUDE_NOTICE.test(raw) && (object(row.origin)?.kind ?? "human") === "human") {
+        const text = messageText(parts, CLAUDE_INJECTED);
+        if (text !== "") prompt(text, at);
+      }
+    } else if (row.type === "assistant") {
+      const id = string(message.id) ?? "";
+      const calls = parts.filter((part) => part.type === "tool_use");
+      const hostWritten = row.isApiErrorMessage === true || message.model === "<synthetic>";
+      if (open.command !== null) prompt(open.command.text, open.command.at);
+      else if (open.closedBy !== null && (id === "" || id !== open.closedBy)) {
+        if (hostWritten && calls.length === 0) continue;
+        prompt("", at);
+      }
+      const usage = id === "" ? claudeUsage(message.usage) : usages.get(id);
+      usages.delete(id);
+      if (usage !== undefined && usage !== null && usage.tokensIn + usage.tokensOut > 0)
+        log.usage(usage.tokensIn, usage.tokensOut, "incremental", at);
+      const text = hostWritten ? "" : messageText(parts);
+      if (text !== "") log.reply(text, at);
+      for (const part of calls)
+        log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
+      const stop = string(message.stop_reason);
+      if (calls.length === 0 && stop !== null && stop !== "tool_use" && stop !== "pause_turn") close(id);
+    }
+  }
+  return session("claude", claudeNativeId(path), cwd, { started, ended: open.ended, modified, now, bytes }, log.turns);
 }
 
 export function parseCodexSession(path: string, now = Date.now()): CapturedSession | null {
@@ -845,13 +1018,13 @@ export function parseDroidSession(path: string, now = Date.now()): CapturedSessi
     });
     if (message.role === "user") {
       ended = null;
-      const text = droidText(parts, DROID_INJECTED);
+      const text = messageText(parts, DROID_INJECTED);
       if (text !== "") log.prompt(text, at);
       for (const part of parts)
         if (part.type === "tool_result") log.output(droidOutput(part), at, string(part.tool_use_id));
     } else if (message.role === "assistant") {
       ended = null;
-      const text = droidText(parts);
+      const text = messageText(parts);
       if (text !== "") log.reply(text, at);
       for (const part of parts) {
         if (part.type !== "tool_use") continue;
@@ -1060,6 +1233,8 @@ export function userHome(env: NodeJS.ProcessEnv = process.env): string {
 
 export function workerHomes(env: NodeJS.ProcessEnv = process.env): WorkerHomes {
   const home = userHome(env);
+  const claude =
+    env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim() !== "" ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
   const codex = env.CODEX_HOME && env.CODEX_HOME.trim() !== "" ? env.CODEX_HOME : join(home, ".codex");
   // Droid's override replaces the home directory, not the folder in it.
   const factory =
@@ -1067,6 +1242,7 @@ export function workerHomes(env: NodeJS.ProcessEnv = process.env): WorkerHomes {
   const grok = env.GROK_HOME && env.GROK_HOME.trim() !== "" ? env.GROK_HOME : join(home, ".grok");
   const kimi = env.KIMI_HOME && env.KIMI_HOME.trim() !== "" ? env.KIMI_HOME : join(home, ".kimi-code");
   return {
+    claude: splitHomes(env.AK_LEARN_CLAUDE_HOMES, claude),
     codex: splitHomes(env.AK_LEARN_CODEX_HOMES, codex),
     droid: splitHomes(env.AK_LEARN_DROID_HOMES, join(factory, ".factory")),
     grok: splitHomes(env.AK_LEARN_GROK_HOMES, grok),
@@ -1074,26 +1250,44 @@ export function workerHomes(env: NodeJS.ProcessEnv = process.env): WorkerHomes {
   };
 }
 
-function walk(dir: string, accept: (path: string) => boolean): string[] {
+/** The accepted files under `dir`, at most `depth` directories below it. */
+function walk(dir: string, accept: (path: string) => boolean, depth = Infinity): string[] {
   if (!existsSync(dir)) return [];
   const out: string[] = [];
-  const pending = [dir];
+  const pending = [{ at: dir, below: depth }];
   while (pending.length > 0) {
     const current = pending.pop();
     if (current === undefined) break;
     let entries;
     try {
-      entries = readdirSync(current, { withFileTypes: true });
+      entries = readdirSync(current.at, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const entry of entries) {
-      const path = join(current, entry.name);
-      if (entry.isDirectory()) pending.push(path);
-      else if (entry.isFile() && accept(path)) out.push(path);
+      const path = join(current.at, entry.name);
+      if (entry.isDirectory()) {
+        if (current.below > 0) pending.push({ at: path, below: current.below - 1 });
+      } else if (entry.isFile() && accept(path)) out.push(path);
     }
   }
   return out.toSorted();
+}
+
+/**
+ * The transcripts under each Claude Code home, one per session id: two homes can name one folder or a
+ * copy of it, and the copy written last is read. The learning ledgers and the sub-agent records sit
+ * deeper in the same project folders, so nothing below a folder's own files is listed.
+ */
+function claudeTranscripts(homes: readonly string[]): string[] {
+  const newest = new Map<string, string>();
+  for (const home of homes)
+    for (const path of walk(join(home, "projects"), (file) => file.endsWith(".jsonl"), 1)) {
+      const id = claudeNativeId(path);
+      const known = newest.get(id);
+      if (known === undefined || writtenAt(path) > writtenAt(known)) newest.set(id, path);
+    }
+  return [...newest.values()];
 }
 
 /** What a resolver answers for a cwd it left unplaced because placing it would open a file in a macOS protected folder. */
@@ -1238,7 +1432,7 @@ export interface WorkerScan {
  * places it, so a session of an unregistered project costs one small read. Every record is placed
  * before any is parsed: `wanted` is asked once per root with the newest time a host wrote under it,
  * and a root it refuses has none of its sessions parsed. A session the root's `stored` rows already
- * hold complete as its record stands is not parsed either, nor is a Droid session they hold whole
+ * hold complete as its record stands is not parsed either, nor is a Claude Code or Droid session they hold whole
  * with no end recorded while its record keeps its size and time. An unreadable record is skipped and
  * reported through `warn`.
  */
@@ -1297,7 +1491,7 @@ export function scanWorkerSessions(
           const sid = stableSessionId(host, nativeId ?? "");
           const held =
             stored?.completedAt(sid, modified) ??
-            (host === "droid" ? stored?.quietAt(sid, modified, size) : null) ??
+            (host === "claude" || host === "droid" ? stored?.quietAt(sid, modified, size) : null) ??
             null;
           if (held !== null) {
             active(root, held);
@@ -1311,6 +1505,14 @@ export function scanWorkerSessions(
       );
     });
   };
+  for (const path of claudeTranscripts(homes.claude))
+    collect(
+      "claude",
+      path,
+      path,
+      () => ({ cwd: claudeCwd(path), nativeId: claudeNativeId(path) }),
+      () => parseClaudeSession(path),
+    );
   for (const home of homes.codex) {
     for (const path of walk(
       join(home, "sessions"),
@@ -1391,8 +1593,50 @@ function refreshKey(title: string, text: string): string {
 }
 
 function leadKey(title: string, text: string): string {
-  const lines = text.split("\n").filter((line) => /^(?:prompt:|reply:|tools:)/.test(line));
+  const lines = text
+    .split("\n")
+    .filter((line) => /^(?:prompt:|reply:|tools:)/.test(line))
+    .map((line) => (line.startsWith("tools:") ? line : line.slice(0, LEAD_CHARS)));
   return rowKey({ title, text: lines.toSorted().join("\n") });
+}
+
+/** A stored row as today's scrub leaves it, identified by that text where the scrub changed it. */
+function rescrubbed(row: StoredObservation): StoredObservation {
+  const title = scrubCaptured(row.title ?? "");
+  const facts = scrubCaptured(row.facts ?? "");
+  const files = row.files_modified === null ? null : rescrubbedFiles(row.files_modified);
+  if (title === (row.title ?? "") && facts === (row.facts ?? "") && files === row.files_modified) return row;
+  return {
+    ...row,
+    title,
+    facts,
+    files_modified: files,
+    identity_key: refreshKey(title, facts),
+    discovery_tokens: Math.ceil(facts.length / 4),
+  };
+}
+
+function rescrubbedFiles(json: string): string {
+  const files = parseJson(json);
+  if (files === null || !validateStrings(files)) return json;
+  const scrubbed = JSON.stringify(files.map((file) => scrubCaptured(file)));
+  return scrubbed === JSON.stringify(files) ? json : scrubbed;
+}
+
+function scrubbedText(value: string | null): string | null {
+  return value === null ? null : scrubCaptured(value);
+}
+
+/** A stored session row as today's scrub leaves it, or the same row where the scrub changed nothing. */
+function rescrubbedSession(row: StoredSession): StoredSession {
+  const current = {
+    ...row,
+    request: scrubbedText(row.request),
+    completed: scrubbedText(row.completed),
+    next_steps: scrubbedText(row.next_steps),
+    files_modified: row.files_modified.map((file) => scrubCaptured(file)),
+  };
+  return JSON.stringify(current) === JSON.stringify(row) ? row : current;
 }
 
 function incrementalKey(row: Pick<CapturedObservation, "usage_basis" | "tokens_in" | "tokens_out">): string | null {
@@ -1497,11 +1741,13 @@ export class WorkerSessionSource implements MemoryObservationSource {
   /**
    * Append unseen turns and update identifiable stored turns, matching raw digests and occurrence
    * evidence rather than position, since a host may rewrite its record. Older capture versions
-   * refresh available stored turns before the excerpt cap. A stored session that is not
+   * refresh available stored turns before the excerpt cap, matching and keeping stored text as today's
+   * scrub leaves it, and the stored turns of an older-version session that is not in `sessions` are
+   * rescrubbed in place. A stored session that is not
    * in `sessions` and whose host last wrote it before `sinceMs` is dropped, so the store holds the same
    * window the scan reads; the newest row stays until a newer one is appended, which keeps ids rising.
    * A finished session whose record changed without a new row has its session row rewritten, so the
-   * scan can tell the ledger is level with the record, and so has a Droid session read whole with
+   * scan can tell the ledger is level with the record, and so has a Claude Code or Droid session read whole with
    * no end recorded. Returns observations appended and session rows
    * written; a dry run counts them and changes nothing.
    *
@@ -1529,9 +1775,10 @@ export class WorkerSessionSource implements MemoryObservationSource {
     const updates = new Map<number, StoredObservation>();
     const revisions: StoredSession[] = [];
     for (const item of sessions) {
-      const stored = this.bySession.get(item.memory_session_id) ?? [];
+      const before = this.bySession.get(item.memory_session_id) ?? [];
       const sessionRow = this.sessionRows.get(item.memory_session_id);
       const refresh = sessionRow !== undefined && sessionRow.capture_version !== CAPTURE_VERSION;
+      const stored = refresh ? before.map(rescrubbed) : before;
       const used = new Set<number>();
       const identities = new Map<number, string>(
         stored.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]),
@@ -1643,11 +1890,10 @@ export class WorkerSessionSource implements MemoryObservationSource {
           remaining -= row[field];
         }
       }
-      for (const previous of stored) {
-        const current = matched.get(previous.id);
-        if (current !== undefined && JSON.stringify(current) !== JSON.stringify(previous))
-          updates.set(current.id, current);
-      }
+      stored.forEach((row, index) => {
+        const current = matched.get(row.id) ?? row;
+        if (JSON.stringify(current) !== JSON.stringify(before[index])) updates.set(current.id, current);
+      });
       if (
         !refresh &&
         !stored.some((entry) => updates.has(entry.id)) &&
@@ -1661,6 +1907,16 @@ export class WorkerSessionSource implements MemoryObservationSource {
         continue;
       fresh.push(...appended);
       revisions.push(storedSession(item, stored.length + appended.length));
+    }
+    for (const [sid, rows] of this.bySession) {
+      const sessionRow = this.sessionRows.get(sid);
+      if (scanned.has(sid) || sessionRow?.capture_version === CAPTURE_VERSION) continue;
+      for (const row of rows) {
+        const current = rescrubbed(row);
+        if (current !== row) updates.set(row.id, current);
+      }
+      const revised = sessionRow === undefined ? undefined : rescrubbedSession(sessionRow);
+      if (revised !== undefined && revised !== sessionRow) revisions.push(revised);
     }
     const written = { observations: fresh.length, sessions: revisions.length };
     if (options.dryRun === true) return written;
@@ -1691,7 +1947,7 @@ export class WorkerSessionSource implements MemoryObservationSource {
   }
 
   /**
-   * When the stored Droid session was last active, if the ledger holds it whole, with no end
+   * When the stored Claude Code or Droid session was last active, if the ledger holds it whole, with no end
    * recorded, as its host record stood at `modifiedMs` and `bytes`.
    */
   quietAt(memorySessionId: string, modifiedMs: number, bytes: number): number | null {
