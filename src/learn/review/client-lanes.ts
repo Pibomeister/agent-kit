@@ -6,7 +6,8 @@
  * remotes, which is the owner and repository name on a forge. It matches a whole word or a run of
  * words, so `regulis` matches `Regulis`, `regulis-api`, `RegulisApi`, `regulis2` and an owner
  * `regulis-org`, and does not match `regulisation`. A name's words are split at separators, and
- * also at case and letter-digit boundaries, so `GoodWord` matches both `goodword` and `good-word`.
+ * also at case and letter-digit boundaries, so the lanes `goodword` and `good-word` both match
+ * `GoodWord`, `good-word` and `Good_Word`.
  */
 import { basename } from "node:path";
 import { run } from "../core/proc.ts";
@@ -28,18 +29,22 @@ function splitWords(name: string): string[] {
   );
 }
 
-function containsRun(want: readonly string[], have: readonly string[]): boolean {
-  for (let at = 0; at + want.length <= have.length; at += 1) {
-    if (want.every((word, offset) => have[at + offset] === word)) return true;
+/**
+ * Whether `lane` names `name`: the lane, with its separators dropped, spells a run of the name's
+ * words next to each other.
+ */
+export function laneMatches(lane: string, name: string): boolean {
+  const want = words(lane).join("");
+  if (want === "") return false;
+  const have = splitWords(name);
+  for (let start = 0; start < have.length; start += 1) {
+    let joined = "";
+    for (let end = start; end < have.length && joined.length < want.length; end += 1) {
+      joined += have[end];
+      if (joined === want) return true;
+    }
   }
   return false;
-}
-
-/** Whether `lane` names `name`: the lane's words appear in it, in order and next to each other. */
-export function laneMatches(lane: string, name: string): boolean {
-  const want = words(lane);
-  if (want.length === 0) return false;
-  return containsRun(want, words(name)) || containsRun(want, splitWords(name));
 }
 
 /** The path segments of a remote URL after its host: owner and repository on a forge, every directory for a local path. */

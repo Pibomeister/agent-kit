@@ -27,6 +27,11 @@ describe("client lanes", () => {
     expect(laneMatches("goodword", "GoodWord")).toBe(true);
     expect(laneMatches("good-word", "GoodWord")).toBe(true);
     expect(laneMatches("goodword", "acme-goodword-site")).toBe(true);
+    expect(laneMatches("goodword", "good-word")).toBe(true);
+    expect(laneMatches("goodword", "acme-Good_Word-site")).toBe(true);
+    expect(laneMatches("goodword", "good-word-labs")).toBe(true);
+    expect(laneMatches("goodword", "good-acme-word")).toBe(false);
+    expect(laneMatches("abaco", "abacobackend")).toBe(false);
     const repo = gitRepo(join(scratch(), "AbacoBackend"));
     expect(clientLaneOf(DEFAULT_CLIENT_LANES, repo, null)).toBe("abaco");
   });
