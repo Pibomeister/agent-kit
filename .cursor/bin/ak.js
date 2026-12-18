@@ -39653,16 +39653,28 @@ function count2(into, session2, kind, by) {
 function qualified(id, ledger) {
   return id.includes(":") ? id : `${ledger}:${id}`;
 }
-function sessionEvidence(config) {
+function sessionEvidence(config, starts) {
   const evidence = {
     shown: shownBySession(config),
     episodeShown: new Map,
     corrections: new Map,
-    tokens: new Map
+    tokens: new Map,
+    watched: new Set
   };
-  for (const { name, attrs } of spanRows(config))
-    if (name === "hook.prompt" && attrs.session !== undefined)
-      count2(evidence.corrections, String(attrs.session), "C1", attrs.captured === true ? 1 : 0);
+  const startSpans = new Map;
+  for (const { name, attrs } of spanRows(config)) {
+    if (attrs.session === undefined)
+      continue;
+    const session2 = String(attrs.session);
+    if (name === "hook.prompt")
+      count2(evidence.corrections, session2, "C1", attrs.captured === true ? 1 : 0);
+    if (name === "hook.session-start")
+      startSpans.set(session2, (startSpans.get(session2) ?? 0) + 1);
+  }
+  const startRows = Map.groupBy(starts, (row) => row.sid ?? "");
+  for (const [sid, rows2] of startRows)
+    if (evidence.corrections.get(sid)?.has("C1") === true && (startSpans.get(sid) ?? 0) >= rows2.length)
+      evidence.watched.add(sid);
   for (const root of registeredRoots(config)) {
     const dir = memoryDir(config, root);
     const ledger = ledgerId(dir);
@@ -39717,10 +39729,7 @@ function taskRow(key, fleet, starts, evidence) {
   const sessions = [...bySession.keys()];
   const arm = armOf(starts);
   const shown = everySession(sessions, (sid) => sessionShown(sid, bySession.get(sid) ?? [], evidence));
-  const corrections = everySession(sessions, (sid) => {
-    const classes2 = evidence.corrections.get(sid);
-    return classes2?.has("C1") === true ? classes2 : null;
-  });
+  const corrections = everySession(sessions, (sid) => evidence.watched.has(sid) ? evidence.corrections.get(sid) : null);
   const splits = everySession(sessions, (sid) => evidence.tokens.get(sid));
   const tokens2 = splits === null ? null : splits.reduce((sum, split) => sum === null ? split : addSplits(sum, split), null);
   const classes = new Map;
@@ -39768,7 +39777,7 @@ function taskLedger(config, now, days) {
     return Number.isNaN(at) ? [] : [{ ...row, at }];
   });
   const byTask = Map.groupBy(starts.filter((row) => row.at >= (dispatched.get(row.task ?? "")?.after ?? 0)), (row) => row.task ?? "");
-  const evidence = sessionEvidence(config);
+  const evidence = sessionEvidence(config, starts);
   const all = [...new Set([...dispatched.keys(), ...byTask.keys()])].flatMap((key) => {
     const row = key === "" ? null : taskRow(key, dispatched.get(key), byTask.get(key) ?? [], evidence);
     return row !== null && inWindow(Date.parse(row.started_at)) ? [row] : [];
