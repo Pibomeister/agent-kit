@@ -1600,7 +1600,15 @@ function leadKey(title: string, text: string): string {
   return rowKey({ title, text: lines.toSorted().join("\n") });
 }
 
-/** A stored row as today's scrub leaves it, identified by that text where the scrub changed it. */
+/** Whether a stored row holds distilled text rather than the excerpt its identity was taken from. */
+function distilled(row: StoredObservation): boolean {
+  return row.identity_key !== undefined && row.identity_key !== refreshKey(row.title ?? "", row.facts ?? "");
+}
+
+/**
+ * A stored row as today's scrub leaves it, identified by that text where the scrub changed it. A distilled
+ * row keeps its identity, since its text is not the excerpt the identity digests.
+ */
 function rescrubbed(row: StoredObservation): StoredObservation {
   const title = scrubCaptured(row.title ?? "");
   const facts = scrubCaptured(row.facts ?? "");
@@ -1611,7 +1619,7 @@ function rescrubbed(row: StoredObservation): StoredObservation {
     title,
     facts,
     files_modified: files,
-    identity_key: refreshKey(title, facts),
+    identity_key: distilled(row) ? row.identity_key : refreshKey(title, facts),
     discovery_tokens: Math.ceil(facts.length / 4),
   };
 }
@@ -1779,6 +1787,7 @@ export class WorkerSessionSource implements MemoryObservationSource {
       const sessionRow = this.sessionRows.get(item.memory_session_id);
       const refresh = sessionRow !== undefined && sessionRow.capture_version !== CAPTURE_VERSION;
       const stored = refresh ? before.map(rescrubbed) : before;
+      const rescrubbedIds = new Set(stored.filter((entry, index) => entry !== before[index]).map((entry) => entry.id));
       const used = new Set<number>();
       const identities = new Map<number, string>(
         stored.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]),
@@ -1856,7 +1865,7 @@ export class WorkerSessionSource implements MemoryObservationSource {
         }
         used.add(previous.id);
         const current = storedObservation(item, row, previous.id, key);
-        if (key === previous.key) {
+        if (key === previous.key || (rescrubbedIds.has(previous.id) && distilled(previous))) {
           current.facts = previous.facts;
           current.discovery_tokens = previous.discovery_tokens;
           current.created_at = previous.created_at;
