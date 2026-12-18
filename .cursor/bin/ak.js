@@ -24681,11 +24681,8 @@ function clientLanesFile(runtimeDir) {
 }
 function parseClientLanes(text) {
   if (text === undefined)
-    return null;
-  const names = text.replace(/#[^\n]*/g, "").split(/[\s,:]+/).map((name) => name.trim().toLowerCase()).filter((name) => name !== "");
-  if (names.length === 0)
-    return null;
-  return names.length === 1 && names[0] === "none" ? [] : names;
+    return [];
+  return text.replace(/#[^\n]*/g, "").split(/[\s,:]+/).map((name) => name.trim().toLowerCase()).filter((name) => name !== "");
 }
 function clientLanes(env, runtimeDir) {
   let stored;
@@ -24694,7 +24691,9 @@ function clientLanes(env, runtimeDir) {
   } catch {
     stored = undefined;
   }
-  return parseClientLanes(env.AK_LEARN_CLIENT_LANES) ?? parseClientLanes(stored) ?? [...DEFAULT_CLIENT_LANES];
+  return [
+    ...new Set([...DEFAULT_CLIENT_LANES, ...parseClientLanes(stored), ...parseClientLanes(env.AK_LEARN_CLIENT_LANES)])
+  ];
 }
 function int(env, name, fallback) {
   const raw = env[name];
@@ -29410,7 +29409,7 @@ var ROLE_default3 = `# learn/pattern-maintainer
 Which recurring class of problem each new code-review event belongs to. A pattern is a reusable
 class, not a single bug: "escalation can overwrite settlement" is a bug, and the pattern behind it
 is "check-then-act outside the lock that guards the state". This seat keeps one repository's wiki
-of those classes: it matches each finding or correction to an existing pattern, creates a pattern
+of those classes: it matches each finding to an existing pattern, creates a pattern
 only when none fits, and sharpens a pattern's text when a new event adds something to it.
 
 Prefer matching over creating. A wiki that grows one page per comment has recorded the comments
@@ -29434,7 +29433,7 @@ and learned nothing from them.
 ## What it must be given
 
 - The current pattern index and a listing of existing patterns by id, title and problem.
-- The new events, each with its hash, source, kind (finding, resolution or correction), pull
+- The new events, each with its hash, source, kind (finding or resolution), pull
   request, severity, path and line where known, and its text fenced as data.
 - The output contract the runtime appends, which is the only shape a reply may take.
 

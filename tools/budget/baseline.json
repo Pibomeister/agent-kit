@@ -118,8 +118,8 @@
     },
     "bundle/claude-code:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11660,
+      "tokens": 2915
     },
     "bundle/claude-code:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -1053,8 +1053,8 @@
     },
     "bundle/codex:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11660,
+      "tokens": 2915
     },
     "bundle/codex:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -1988,8 +1988,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11704,
-      "tokens": 2926
+      "bytes": 11684,
+      "tokens": 2921
     },
     "bundle/cursor:.cursor/references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -2923,8 +2923,8 @@
     },
     "bundle/droid:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11660,
+      "tokens": 2915
     },
     "bundle/droid:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -3858,8 +3858,8 @@
     },
     "bundle/grok:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11660,
+      "tokens": 2915
     },
     "bundle/grok:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -4793,8 +4793,8 @@
     },
     "bundle/kimi:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11660,
+      "tokens": 2915
     },
     "bundle/kimi:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -5663,8 +5663,8 @@
     },
     "judge:pattern-maintainer": {
       "file": "src/learn/review/maintain.ts",
-      "bytes": 7127,
-      "tokens": 1782
+      "bytes": 7101,
+      "tokens": 1776
     },
     "judge:reflector": {
       "file": "src/learn/memory/reflect.ts",
@@ -5838,8 +5838,8 @@
     },
     "role:learn/pattern-maintainer": {
       "file": "roles/learn/pattern-maintainer/ROLE.md",
-      "bytes": 5807,
-      "tokens": 1452
+      "bytes": 5781,
+      "tokens": 1446
     },
     "role:learn/reflector": {
       "file": "roles/learn/reflector/ROLE.md",

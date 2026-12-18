@@ -59,7 +59,7 @@
       "maximum": 1
     },
     "fingerprint": {
-      "description": "For a correction: sha256 over its text with case and whitespace runs folded, first sixteen hex digits. The same correction typed again has the same fingerprint; the text cannot be read back from it.",
+      "description": "For a correction: sha256 over its text with case and whitespace runs folded, first sixteen hex digits. The same correction typed again has the same fingerprint. The hash is one-way and unsalted: it does not store the text, but a short, guessable text can be confirmed by hashing a candidate and comparing.",
       "type": "string",
       "pattern": "^[0-9a-f]{16}$"
     }
