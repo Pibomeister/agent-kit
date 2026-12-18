@@ -125,7 +125,7 @@ the sentence shows.
    [`supervisor`](../../roles/supervisor/ROLE.md) entry that names the declaration, closes the run and prints the disclosure.
    `record` also refuses, for any gate of an opened run, a supervisor name that differs from the one the
    run was opened under.
-4. `record --gate ship-preflight --attestation <file> --body-file <file>` is final ship. It needs the
+4. `record --gate ship-preflight --attestation <absolute-path> --body-file <file>` is final ship. It needs the
    closed run. It checks the declaration against the stamp, the attestation's shape, that the reviewer is
    not an author, that the head is present locally and descends from the shipped revision, and that the
    body opens with the disclosure sentence and a blank line. It then reads the commits after the shipped
@@ -136,7 +136,7 @@ the sentence shows.
    lists those commits. A real empty range records `commits_after: []` and exits 0.
    A later attestation for a descendant head appends a further entry.
 
-Final ship invocation: `node <bundle>/bin/ak-gate.mjs record --gate ship-preflight --attestation <file>
+Final ship invocation: `node <bundle>/bin/ak-gate.mjs record --gate ship-preflight --attestation <absolute-path>
 --body-file <file> --project <dir> --run <id> [--dir <store>]`. Run it in a process that has the policy and
 both supervisor variables set, with the declaration file unchanged since the run was opened. The `--attestation`
 path must be absolute. The exit status is 0 when it records, 1 when it refuses and 2 for a usage error. It

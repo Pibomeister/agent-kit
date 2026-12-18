@@ -59941,22 +59941,30 @@ function countedRecord(a, gate, head, fork) {
     return atHead[atHead.length - 1];
   return EARLIER.has(gate) ? records3.filter((r) => onBranchLine(a.project, r.snapshot, head.revision, fork)).at(-1) : undefined;
 }
+function coveringDelta(dir, run2, head, full) {
+  if (same(full.snapshot, head) && full.verdict !== "changes-requested")
+    return;
+  return readRecords(dir, run2, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= full.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1);
+}
 function commandRefusals(a, gate, head, fork) {
   const record = countedRecord(a, gate, head, fork);
   if (record === undefined)
     return [];
   const own = entryRefusals(a, gate, record);
-  if (gate !== "review-full" || same(record.snapshot, head) && record.verdict !== "changes-requested")
+  if (gate !== "review-full")
     return own;
-  const delta = readRecords(a.dir, a.run, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= record.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1);
+  const delta = coveringDelta(a.dir, a.run, head, record);
   return delta === undefined ? own : [...own, ...entryRefusals(a, "review-delta", delta)];
 }
 function supervisorMismatch(a, head, supervisor) {
   for (const gate of a.gates) {
     const first = countedRecord(a, gate, head, undefined);
     const counted = [first];
-    if (gate === "review-full" && first !== undefined && !(same(first.snapshot, head) && first.verdict !== "changes-requested"))
-      counted.push(readRecords(a.dir, a.run, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= first.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1));
+    if (gate === "review-full" && first !== undefined) {
+      const delta = coveringDelta(a.dir, a.run, head, first);
+      if (delta !== undefined)
+        counted.push(delta);
+    }
     for (const record of counted) {
       const named = record?.policy?.supervisor;
       if (record !== undefined && named !== undefined && named !== supervisor)
@@ -60175,7 +60183,7 @@ function checkGates(a) {
       if (deltas.some((r) => same(r.snapshot, head) && r.recorded_at >= counted.recorded_at))
         continue;
       const verdict = counted.verdict === "changes-requested" ? ", which requested changes," : "";
-      stale(gate, `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} after it`);
+      stale(gate, `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} at or after it`);
       continue;
     }
     const latest = records3[records3.length - 1];
@@ -60675,7 +60683,7 @@ var LIFECYCLE_USAGE = [
   "exists only in an agent-kit checkout (the `ak` on PATH is the maintenance CLI).",
   "",
   "  ak lifecycle open --ticket <file> [--binding <file>] [--project-record <file>] [--dir <dir>] [--project <dir>]",
-  "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
+  "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--attestation <absolute-path> --body-file <file>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--reviewer-ledger <file>] [--reviewer-proof <file>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle bypass grant --task <id> --by <who> --reason <why> --out <file> --project <dir> --worktree <dir> [--hours <n>]",
   "  ak lifecycle bypass check --grant <file> --task <id> [--phase <phase>] [--run <id>] [--project <dir>]",
@@ -60708,12 +60716,12 @@ var LIFECYCLE_USAGE = [
   "",
   "  Unattended policy (ADR-0014): where the operator opted in, record takes its evidence command after `--`",
   "  and the tool runs it. A supervisor declaration outside the checkout (AK_LIFECYCLE_SUPERVISOR_DECLARATION) binds the",
-  "  run at open; ship-preflight checks it, and --attestation <absolute path> --body-file <file> records final ship success.",
+  "  run at open; ship-preflight checks it, and --attestation <absolute-path> --body-file <file> records final ship success.",
   "",
   `  gates: ${GATES.join(", ")}`,
   `  check defaults to the gates before ship: ${PRE_SHIP_GATES.join(", ")}`,
   `  --verdict (review-full only): ${REVIEW_VERDICTS.join(", ")}. Leave it out for an approved full review. A full`,
-  "  review that requested changes counts once a review-delta recorded after it covers the head.",
+  "  review that requested changes counts once a review-delta recorded at or after it covers the head.",
   "  --project defaults to the working directory, --run to its branch's opened run (else the branch), and --dir to",
   "  <git common dir>/agent-kit/evidence. Under Firstmate open with --binding and pass the binding's evidence store.",
   `  bypass phases: ${BYPASS_PHASES.join(", ")}. A supervisor runs grant as \`node <bundle>/bin/ak-gate.mjs bypass grant\``,

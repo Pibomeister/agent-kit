@@ -117,7 +117,7 @@ first: that is the only pull-request write. The sentence is:
 
 > Unattended lifecycle policy (supervisor: <name>, in place of a human): no human approved the align or bound artifacts, phase evidence is worker-attested and kept in the runner's evidence store, the supervisor attests its validation gate and independent review at the head, which agent-kit checks but cannot authenticate, and agent-kit does not merge: whoever the human authorized merges.
 
-Final ship is `record --gate ship-preflight --attestation <file> --body-file <file>`. The attestation is a
+Final ship is `record --gate ship-preflight --attestation <absolute-path> --body-file <file>`. The attestation is a
 file the supervisor writes outside the repository, named by an absolute path. `shipUnattended` (`src/lifecycle/gate.ts`) runs the
 final-ship checks listed in "The sequence and its refusals" of
 [the supervisor contract](../../adapters/supervisor/CONTRACT.md). It appends the result to the closing
