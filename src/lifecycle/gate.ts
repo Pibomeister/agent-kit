@@ -2599,8 +2599,8 @@ function coveringDelta(dir: string, run: string, head: Snapshot, full: GateRecor
 }
 
 /**
- * Under the unattended policy, why a gate's counted record is not current, passing command evidence. A full
- * review current only through a later review-delta is judged with that delta's entries too (`coveringDelta`).
+ * Under the unattended policy, the covering delta supplements the full review's command evidence.
+ * Both records must pass when `coveringDelta` returns a record.
  */
 function commandRefusals(a: CheckArgs, gate: Gate, head: Snapshot, fork: { base: string } | undefined): string[] {
   const record = countedRecord(a, gate, head, fork);
