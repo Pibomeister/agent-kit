@@ -38470,7 +38470,7 @@ function hookCommands(deps) {
     droidSessionStart: `${base} session-start --source droid`,
     claudeStop: `${base} stop`,
     codexStop: `${base} stop --source codex`,
-    codexPrompt: `${base} prompt`,
+    codexPrompt: `${base} prompt --source codex`,
     grokContext: `${base} session-start --host grok`,
     grokArm: `${base} session-start --host grok --arm`,
     kimiContext: `${base} session-start --host kimi`,
@@ -38620,7 +38620,7 @@ function hostHooks(commands) {
     ],
     codex: [
       { event: "SessionStart", command: commands.codexSessionStart, supersedes: "session-start" },
-      { event: "UserPromptSubmit", command: commands.codexPrompt },
+      { event: "UserPromptSubmit", command: commands.codexPrompt, supersedes: "prompt" },
       { event: "Stop", command: commands.codexStop, timeout: 30 }
     ],
     droid: [{ event: "SessionStart", command: commands.droidSessionStart, supersedes: "session-start" }],
@@ -40728,13 +40728,15 @@ function verifyChecks(ctx, deps, repo) {
   if (existsSync43(codexHooks)) {
     const codex = readJson(codexHooks, {});
     hookLines.push(...ourHookCommands(codex));
-    for (const [event, verb] of [
-      ["SessionStart", "session-start --source codex"],
-      ["UserPromptSubmit", "prompt"],
-      ["Stop", "stop --source codex"]
+    for (const [event, verb, unlabeled] of [
+      ["SessionStart", "session-start --source codex", "session-start"],
+      ["UserPromptSubmit", "prompt --source codex", "prompt"],
+      ["Stop", "stop --source codex", null]
     ]) {
       const n = countHook(codex, event, verb);
-      check2(`codex ${event} hook`, n === 1, `${n} entries`);
+      const old = unlabeled === null ? 0 : countHook(codex, event, unlabeled);
+      const detail = old === 0 ? `${n} entries` : `${n} entries, ${old} without --source codex: run \`ak learn setup wire\`, then re-trust it in Codex /hooks`;
+      check2(`codex ${event} hook`, n === 1 && old === 0, detail);
     }
   }
   const hooks = hostHooks(hookCommands(deps));

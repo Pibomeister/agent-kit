@@ -255,7 +255,7 @@ describe("setup wire", () => {
     wire(ctx, deps, { host: "codex" });
     const doc = readDoc(codex);
     expect(commands(doc, "SessionStart")).toEqual([`${AK} session-start --source codex`]);
-    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt`]);
+    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
     expect(commands(doc, "Stop")).toEqual([`${AK} stop --source codex`]);
   });
 
@@ -274,12 +274,27 @@ describe("setup wire", () => {
     expect(commands(readDoc(codex), "SessionStart")).toEqual([`${AK} session-start --source codex`]);
   });
 
+  test("a Codex prompt hook wired before it carried its source is updated in place", () => {
+    const deps = fakeDeps();
+    const ctx = context(deps);
+    const codex = join(deps.home, ".codex", "hooks.json");
+    mkdirSync(join(deps.home, ".codex"), { recursive: true });
+    writeFileSync(
+      codex,
+      JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `${AK} prompt` }] }] } }),
+    );
+    wire(ctx, deps);
+    expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
+    wire(ctx, deps);
+    expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
+  });
+
   test("CODEX_HOME is honoured", () => {
     const deps = fakeDeps();
     const elsewhere = scratch("ak-codex-");
     const ctx = context(deps, { CODEX_HOME: elsewhere });
     wire(ctx, deps);
-    expect(countHook(readDoc(join(elsewhere, "hooks.json")), "UserPromptSubmit", "prompt")).toBe(1);
+    expect(countHook(readDoc(join(elsewhere, "hooks.json")), "UserPromptSubmit", "prompt --source codex")).toBe(1);
   });
 
   test("claude-mem gets the mode file and a budget of 25, and nothing is restarted without the flag", () => {

@@ -72,7 +72,7 @@ export function hookCommands(deps: SetupDeps): HookCommands {
     droidSessionStart: `${base} session-start --source droid`,
     claudeStop: `${base} stop`,
     codexStop: `${base} stop --source codex`,
-    codexPrompt: `${base} prompt`,
+    codexPrompt: `${base} prompt --source codex`,
     grokContext: `${base} session-start --host grok`,
     grokArm: `${base} session-start --host grok --arm`,
     kimiContext: `${base} session-start --host kimi`,
@@ -332,7 +332,7 @@ export function hostHooks(commands: HookCommands): Record<WireHost, HookSpec[]> 
     ],
     codex: [
       { event: "SessionStart", command: commands.codexSessionStart, supersedes: "session-start" },
-      { event: "UserPromptSubmit", command: commands.codexPrompt },
+      { event: "UserPromptSubmit", command: commands.codexPrompt, supersedes: "prompt" },
       { event: "Stop", command: commands.codexStop, timeout: 30 },
     ],
     droid: [{ event: "SessionStart", command: commands.droidSessionStart, supersedes: "session-start" }],
