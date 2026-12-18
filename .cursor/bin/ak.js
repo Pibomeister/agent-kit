@@ -28751,14 +28751,21 @@ import { basename as basename11 } from "path";
 function words(name) {
   return name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");
 }
+function splitWords(name) {
+  return words(name.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-zA-Z])(\d)/g, "$1 $2").replace(/(\d)([a-zA-Z])/g, "$1 $2"));
+}
 function laneMatches(lane, name) {
-  const want = words(lane);
-  const have = words(name);
-  if (want.length === 0)
+  const want = words(lane).join("");
+  if (want === "")
     return false;
-  for (let at = 0;at + want.length <= have.length; at += 1) {
-    if (want.every((word, offset) => have[at + offset] === word))
-      return true;
+  const have = splitWords(name);
+  for (let start = 0;start < have.length; start += 1) {
+    let joined = "";
+    for (let end = start;end < have.length && joined.length < want.length; end += 1) {
+      joined += have[end];
+      if (joined === want)
+        return true;
+    }
   }
   return false;
 }
