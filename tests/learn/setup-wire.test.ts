@@ -304,10 +304,15 @@ describe("setup wire", () => {
       codex,
       JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `${AK} prompt` }] }] } }),
     );
+    const retrust = (lines: string[]) => lines.filter((line) => line.includes("re-trust it in Codex /hooks"));
     wire(ctx, deps);
     expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
-    wire(ctx, deps);
+    expect(retrust(ctx.out)).toHaveLength(1);
+    const again = context(deps);
+    wire(again, deps);
     expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
+    expect(again.out).toContain(`${codex}: already wired`);
+    expect(retrust(again.out)).toEqual([]);
   });
 
   test("CODEX_HOME is honoured", () => {

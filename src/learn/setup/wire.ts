@@ -474,7 +474,7 @@ export function openHookFile(file: HookFile): OpenHookFile | { refuse: string } 
 /** One part of a wire: the reason it cannot be done, or the write to make. */
 type Plan = { refuse: string } | { apply: () => void };
 
-function hookFilePlan(ctx: LearnContext, file: HookFile, specs: readonly HookSpec[]): Plan {
+function hookFilePlan(ctx: LearnContext, file: HookFile, specs: readonly HookSpec[], onChange?: string): Plan {
   const opened = openHookFile(file);
   if ("refuse" in opened) return opened;
   const blocked = specs.find((spec) => opened.unreadable.includes(spec.event));
@@ -491,6 +491,7 @@ function hookFilePlan(ctx: LearnContext, file: HookFile, specs: readonly HookSpe
       ctx.io.out(
         changed > 0 ? `${file.path}: ${changed} hook entries added or updated` : `${file.path}: already wired`,
       );
+      if (changed > 0 && onChange !== undefined) ctx.io.out(onChange);
     },
   };
 }
@@ -563,11 +564,13 @@ function kimiPlan(ctx: LearnContext, path: string, specs: readonly HookSpec[]): 
   };
 }
 
+const CODEX_RETRUST = "Codex runs an added or changed hook only once it is trusted: re-trust it in Codex /hooks";
+
 function hostPlan(ctx: LearnContext, deps: SetupDeps, host: WireHost): Plan {
   const specs = hostHooks(hookCommands(deps))[host];
   return host === "kimi"
     ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs)
-    : hookFilePlan(ctx, hookFile(ctx, deps, host), specs);
+    : hookFilePlan(ctx, hookFile(ctx, deps, host), specs, host === "codex" ? CODEX_RETRUST : undefined);
 }
 
 /** Why `wire` leaves a host's configuration alone as it stands, or null when it can be wired. */

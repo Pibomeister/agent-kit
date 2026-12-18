@@ -38723,7 +38723,7 @@ function openHookFile(file) {
   };
   return { doc, unreadable: unreadable3, contents: () => file.bare ? merged() : { ...raw, hooks: merged() } };
 }
-function hookFilePlan(ctx, file, specs) {
+function hookFilePlan(ctx, file, specs, onChange) {
   const opened = openHookFile(file);
   if ("refuse" in opened)
     return opened;
@@ -38741,6 +38741,8 @@ function hookFilePlan(ctx, file, specs) {
       if (changed > 0)
         writeJsonWithBackup(file.path, opened.contents());
       ctx.io.out(changed > 0 ? `${file.path}: ${changed} hook entries added or updated` : `${file.path}: already wired`);
+      if (changed > 0 && onChange !== undefined)
+        ctx.io.out(onChange);
     }
   };
 }
@@ -38801,7 +38803,7 @@ function kimiPlan(ctx, path, specs) {
 }
 function hostPlan(ctx, deps, host) {
   const specs = hostHooks(hookCommands(deps))[host];
-  return host === "kimi" ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs) : hookFilePlan(ctx, hookFile(ctx, deps, host), specs);
+  return host === "kimi" ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs) : hookFilePlan(ctx, hookFile(ctx, deps, host), specs, host === "codex" ? CODEX_RETRUST : undefined);
 }
 function wireRefusal(ctx, deps, host) {
   const plan = hostPlan(ctx, deps, host);
@@ -38901,7 +38903,7 @@ function wire(ctx, deps, options = {}) {
   }
   return refused2.size > 0 ? 1 : 0;
 }
-var import_ajv20, OUR_HOOK, ajv8, isJsonObject2, isEventList, declaresSessionStart, MEM_MODE = "code--review-learning", CONTEXT_OBSERVATIONS = "25", SESSION_MATCHER = "startup|resume|clear|compact", WIRE_HOSTS, HOST_LABEL, GROK_HOOKS_FILE = "agent-kit-learn.json";
+var import_ajv20, OUR_HOOK, ajv8, isJsonObject2, isEventList, declaresSessionStart, MEM_MODE = "code--review-learning", CONTEXT_OBSERVATIONS = "25", SESSION_MATCHER = "startup|resume|clear|compact", WIRE_HOSTS, HOST_LABEL, GROK_HOOKS_FILE = "agent-kit-learn.json", CODEX_RETRUST = "Codex runs an added or changed hook only once it is trusted: re-trust it in Codex /hooks";
 var init_wire = __esm(() => {
   init_proc();
   init_roles();
