@@ -76,5 +76,5 @@ file.
 
 **Status: efficacy unmeasured.** No runner writes `task-outcomes.jsonl` yet (Firstmate binds no
 learning judge; `09-runner-contract.md`), and the deployed runtime predates #330. A comparison
-needs the canary's stage C (`10-canary-runbook.md`) plus a runner that sets `AK_LEARN_TASK_ID` and
-writes outcomes. Until both exist, the cohort report establishes the instrument, not an effect.
+needs the canary's stage C (`10-canary-runbook.md`) plus a runner that names the task (`AK_LEARN_TASK_ID`, or
+Firstmate's `FM_TASK_ID`) and writes outcomes under that id. Until both exist, the cohort report establishes the instrument, not an effect.

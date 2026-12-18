@@ -21,7 +21,7 @@ to the default, so a typo can never switch enforcement on.
 | `AK_LEARN_CODEX_CHARS` | 9000 | integer ≥ 0 | Codex session-start block budget; 0 uncapped | `memory/capped-block.ts` |
 | `AK_LEARN_HOLDOUT_PERCENT` | 20 | 0–100 | Control share for **new** units; 0 assigns no new unit to control, and a recorded unit keeps its arm until a new `AK_LEARN_HOLDOUT_VERSION` | `memory/holdout.ts` |
 | `AK_LEARN_HOLDOUT_VERSION` | 1 | `[A-Za-z0-9._-]{1,32}` | Names the experiment; a new value assigns afresh | `memory/holdout.ts` |
-| `AK_LEARN_TASK_ID` | none | runner task id | Makes the task the holdout unit | `hooks.ts` |
+| `AK_LEARN_TASK_ID` | none | runner task id | Makes the task the holdout unit; without it Firstmate's `FM_TASK_ID` does | `memory/holdout.ts` (`unitTask`) |
 
 ### Compatibility with PR #330's knobs
 
