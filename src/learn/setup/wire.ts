@@ -159,15 +159,18 @@ export function ensureHook(
     changed = true;
   }
   if (options.supersedes === undefined) return changed;
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!;
+  const remaining: HookEntry[] = [];
+  for (const entry of entries) {
     const before = entry.hooks ?? [];
     const after = before.filter((hook) => hook === kept || ourHookVerb(hook.command) !== options.supersedes);
-    if (after.length === before.length) continue;
-    changed = true;
-    if (after.length === 0) entries.splice(index, 1);
-    else entry.hooks = after;
+    if (after.length !== before.length) {
+      changed = true;
+      if (after.length === 0) continue;
+      entry.hooks = after;
+    }
+    remaining.push(entry);
   }
+  entries.splice(0, entries.length, ...remaining);
   return changed;
 }
 
