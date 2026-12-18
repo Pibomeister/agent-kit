@@ -137,7 +137,12 @@
       "id": "relay-pause",
       "expect": ["C4"],
       "task": "item-35",
-      "text": "[Orca: message] Pause all work on item 35. The host is out of disk."
+      "text": "[Orca: message] ──── From: fleet-supervisor (status) ────\nPause all work on item 35. The host is out of disk."
+    },
+    {
+      "id": "not-relay-orca-dispatch",
+      "expect": [],
+      "text": "[Orca: new item] Item 40: refactor the parser. Do not push until review passes."
     },
     {
       "id": "relay-dont",

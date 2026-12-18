@@ -28827,11 +28827,10 @@ function ownWords(text) {
 }
 function relayDirectives(message) {
   const relay = RELAY_HEADER.exec(message);
-  const header = relay ?? ORCA_HEADER.exec(message);
-  if (header === null)
+  if (relay === null)
     return [];
-  const kind = relay?.[1]?.toLowerCase() ?? "";
-  const body = ownWords(message.slice(header[0].length)).slice(0, RELAY_WINDOW);
+  const kind = relay[1]?.toLowerCase() ?? "";
+  const body = ownWords(message.slice(relay[0].length)).slice(0, RELAY_WINDOW);
   const found = DIRECTIVES.flatMap(([name, pattern]) => kind === name || pattern.test(body) ? [name] : []);
   if (kind !== "handoff" && DO_NOT.test(body))
     found.push("do-not");
@@ -28922,7 +28921,7 @@ function repeatedFindings(events) {
   }
   return out;
 }
-var MAX_MACHINE_PROMPT_LENGTH = 8000, RELAY_WINDOW = 1500, ORCA_CONTEXT, INSTRUCTIONS_FILE, STALL_NAG, UNANSWERED_QUESTION, RELAY_HEADER, ORCA_HEADER, CLAUSE, OBJECT, DIRECTIVES, DO_NOT, MIN_FINDING_LENGTH = 24;
+var MAX_MACHINE_PROMPT_LENGTH = 8000, RELAY_WINDOW = 1500, ORCA_CONTEXT, INSTRUCTIONS_FILE, STALL_NAG, UNANSWERED_QUESTION, RELAY_HEADER, CLAUSE, OBJECT, DIRECTIVES, DO_NOT, MIN_FINDING_LENGTH = 24;
 var init_machine = __esm(() => {
   init_events();
   ORCA_CONTEXT = /^\s*<orca_context>[\s\S]*?<\/orca_context>\s*/;
@@ -28930,7 +28929,6 @@ var init_machine = __esm(() => {
   STALL_NAG = /(?:^[ \t]*(?:\[Orca[^\]\n]*\][ \t]*|[-*\u2022][ \t]+)?|[.!?:][ \t]+)Item #?(\d+) is In progress but nothing is running/gm;
   UNANSWERED_QUESTION = /^(?![ \t]*[>+#]).*?(?<!["'`\u201C\u2018])\bif you asked your owner a question\b/im;
   RELAY_HEADER = /^(?:\[Orca:[^\]\n]*\]\s*)?\u2500{2,} From: [^\n]*?\(([a-z][a-z -]*)\)[ \t\u2500]*/i;
-  ORCA_HEADER = /^\[Orca:[^\]\n]*\]\s*/;
   CLAUSE = String.raw`(?:^[ \t]*(?:[-*\u2022][ \t]+)?(?:\*\*)?|[.!?:;][ \t]+(?:\*\*)?|[ \t][-\u2013\u2014][ \t]+|\b(?:please|now)[ \t]+)`;
   OBJECT = String.raw`(?:[ \t]*(?:$|[.,;:!*\u2014\u2013]|-[ \t])|[ \t]+(?:all|any|everything|further|here|immediately|now|off|that|the|this|until|work|your)\b)`;
   DIRECTIVES = [

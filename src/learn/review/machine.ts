@@ -38,7 +38,6 @@ const STALL_NAG =
 const UNANSWERED_QUESTION = /^(?![ \t]*[>+#]).*?(?<!["'`“‘])\bif you asked your owner a question\b/im;
 
 const RELAY_HEADER = /^(?:\[Orca:[^\]\n]*\]\s*)?─{2,} From: [^\n]*?\(([a-z][a-z -]*)\)[ \t─]*/i;
-const ORCA_HEADER = /^\[Orca:[^\]\n]*\]\s*/;
 
 /** Where an imperative can start: a line, a sentence, after a colon or dash, or after "please" or "now". */
 const CLAUSE = String.raw`(?:^[ \t]*(?:[-*•][ \t]+)?(?:\*\*)?|[.!?:;][ \t]+(?:\*\*)?|[ \t][-–—][ \t]+|\b(?:please|now)[ \t]+)`;
@@ -70,10 +69,9 @@ function ownWords(text: string): string {
 
 function relayDirectives(message: string): string[] {
   const relay = RELAY_HEADER.exec(message);
-  const header = relay ?? ORCA_HEADER.exec(message);
-  if (header === null) return [];
-  const kind = relay?.[1]?.toLowerCase() ?? "";
-  const body = ownWords(message.slice(header[0].length)).slice(0, RELAY_WINDOW);
+  if (relay === null) return [];
+  const kind = relay[1]?.toLowerCase() ?? "";
+  const body = ownWords(message.slice(relay[0].length)).slice(0, RELAY_WINDOW);
   const found = DIRECTIVES.flatMap(([name, pattern]) => (kind === name || pattern.test(body) ? [name] : []));
   if (kind !== "handoff" && DO_NOT.test(body)) found.push("do-not");
   return found;
