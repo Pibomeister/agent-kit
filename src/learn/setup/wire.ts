@@ -127,7 +127,8 @@ const declaresSessionStart = ajv.compile<{ hooks: { SessionStart: Json } }>({
 /**
  * Add one hook entry unless it is already there. An entry of ours for the same
  * verb whose command line differs (the package moved), or for the verb this
- * one supersedes, is updated in place. Returns true when the document changed.
+ * one supersedes, is updated in place, and any other hook of the superseded
+ * verb is removed. Returns true when the document changed.
  */
 export function ensureHook(
   doc: HookDoc,
@@ -139,22 +140,35 @@ export function ensureHook(
   doc.hooks ??= {};
   const entries = (doc.hooks[event] ??= []);
   const hooks = entries.flatMap((entry) => entry.hooks ?? []);
-  if (hooks.some((hook) => hook.command === command)) return false;
   const verb = ourHookVerb(command);
   const ours = hooks.filter((hook) => {
     const found = ourHookVerb(hook.command);
     return found !== null && (found === verb || found === options.supersedes);
   });
-  const stale = ours[0];
-  if (stale !== undefined) {
-    stale.command = command;
-    stale.timeout = timeout;
+  const kept = hooks.find((hook) => hook.command === command) ?? ours[0];
+  let changed = false;
+  if (kept === undefined) {
+    const entry: HookEntry = { hooks: [{ type: "command", command, timeout }] };
+    if (options.matcher !== undefined) entry.matcher = options.matcher;
+    entries.push(entry);
     return true;
   }
-  const entry: HookEntry = { hooks: [{ type: "command", command, timeout }] };
-  if (options.matcher !== undefined) entry.matcher = options.matcher;
-  entries.push(entry);
-  return true;
+  if (kept.command !== command) {
+    kept.command = command;
+    kept.timeout = timeout;
+    changed = true;
+  }
+  if (options.supersedes === undefined) return changed;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    const before = entry.hooks ?? [];
+    const after = before.filter((hook) => hook === kept || ourHookVerb(hook.command) !== options.supersedes);
+    if (after.length === before.length) continue;
+    changed = true;
+    if (after.length === 0) entries.splice(index, 1);
+    else entry.hooks = after;
+  }
+  return changed;
 }
 
 /** Remove every hook of ours. An entry left with no hooks goes, and so does an event left with no entries. Returns entries touched. */

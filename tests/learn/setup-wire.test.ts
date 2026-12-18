@@ -101,6 +101,27 @@ describe("hook merge", () => {
     expect(countHook(doc, "Stop", "stop --source codex")).toBe(1);
   });
 
+  test("a leftover hook of the superseded verb goes when the current command is already wired", () => {
+    const doc: HookDoc = {
+      hooks: {
+        UserPromptSubmit: [
+          { hooks: [{ type: "command", command: `${AK} prompt --source codex`, timeout: 10 }] },
+          {
+            hooks: [
+              { type: "command", command: "echo other" },
+              { type: "command", command: `${AK} prompt` },
+            ],
+          },
+          { hooks: [{ type: "command", command: `${AK} prompt` }] },
+        ],
+      },
+    };
+    const options = { supersedes: "prompt" };
+    expect(ensureHook(doc, "UserPromptSubmit", `${AK} prompt --source codex`, options)).toBe(true);
+    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`, "echo other"]);
+    expect(ensureHook(doc, "UserPromptSubmit", `${AK} prompt --source codex`, options)).toBe(false);
+  });
+
   test("drop removes only ours and keeps shared entries", () => {
     const doc: HookDoc = {
       hooks: {
