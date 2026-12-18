@@ -53,6 +53,10 @@ function commands(doc: HookDoc, event: string): unknown[] {
   return (doc.hooks?.[event] ?? []).flatMap((entry) => (entry.hooks ?? []).map((hook) => hook.command));
 }
 
+function retrust(lines: string[]): string[] {
+  return lines.filter((line) => line.includes("re-trust it in Codex /hooks"));
+}
+
 function readDoc(path: string): HookDoc {
   return JSON.parse(readFileSync(path, "utf8")) as HookDoc;
 }
@@ -304,7 +308,6 @@ describe("setup wire", () => {
       codex,
       JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `${AK} prompt` }] }] } }),
     );
-    const retrust = (lines: string[]) => lines.filter((line) => line.includes("re-trust it in Codex /hooks"));
     wire(ctx, deps);
     expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
     expect(retrust(ctx.out)).toHaveLength(1);
