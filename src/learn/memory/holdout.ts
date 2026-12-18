@@ -75,7 +75,7 @@ export function assignArm(
   return { arm: draw * 100 < percent ? "control" : "treated", basis: fromHost ? "host" : "fallback", key };
 }
 
-export interface UnitTask {
+interface UnitTask {
   id: string;
   source: "runner" | "firstmate";
 }
