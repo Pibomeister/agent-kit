@@ -31135,8 +31135,8 @@ var init_lessons = __esm(() => {
       id: "exact-head-receipts",
       kind: "gate",
       doctorCheck: "lesson check exact-head-receipts",
-      summary: "ship-preflight is refused unless the verify and review-readiness records match the exact head being shipped",
-      enforcedAt: "ak lifecycle check, and ak lifecycle record --gate ship-preflight"
+      summary: "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head; recording ship-preflight applies the same refusal on an opened run whose ticket declares evidence, or a runner-owned store",
+      enforcedAt: "ak lifecycle check, and ak lifecycle record --gate ship-preflight on an opened run whose ticket declares evidence"
     },
     {
       id: "verified-stop",

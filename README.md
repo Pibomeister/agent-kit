@@ -54,8 +54,9 @@ prose-only (superseded and conflicting lessons are history and are skipped): a l
 in the registry in `src/learn/lessons.ts`. That is either a check
 `ak doctor` itself runs (tracker token, tracker binding, plugin enabled and
 the rest) or a gate check that refuses the failure where it happens: a
-verdict read only from its final field, ship-preflight refused unless the
-verify and review-readiness records match the exact head, a stop verified by `ak lifecycle stop-verify`
+verdict read only from its final field, verify and review-readiness records
+refused by `ak lifecycle check` unless they match the exact head (and by
+ship-preflight on an opened run whose ticket declares evidence), a stop verified by `ak lifecycle stop-verify`
 (every pid gone, every branch head unchanged), and the overdue-unpublished
 commit alert. `ak doctor` probes each gate check on every run with the
 gate's own predicate, which must refuse a synthetic failure case and pass a
