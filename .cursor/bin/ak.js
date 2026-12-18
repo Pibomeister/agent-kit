@@ -39161,12 +39161,11 @@ function assignArm(config, env, hostSessionId, fallback) {
   return { arm: draw * 100 < percent ? "control" : "treated", basis: fromHost ? "host" : "fallback", key };
 }
 function unitTask(env) {
-  for (const value of [env.AK_LEARN_TASK_ID, env.FM_TASK_ID]) {
-    const id = value?.trim() ?? "";
-    if (id !== "")
-      return id;
-  }
-  return;
+  const runner = env.AK_LEARN_TASK_ID?.trim() ?? "";
+  if (runner !== "")
+    return { id: runner, source: "runner" };
+  const firstmate = env.FM_TASK_ID?.trim() ?? "";
+  return firstmate === "" ? undefined : { id: firstmate, source: "firstmate" };
 }
 function experimentId(env) {
   const version2 = env.AK_LEARN_HOLDOUT_VERSION?.trim() ?? "";
@@ -39194,7 +39193,7 @@ function loadAssignments(config) {
     }
   });
 }
-function assignUnit(config, env, hostSessionId, fallback, taskId, now = new Date) {
+function assignUnit(config, env, hostSessionId, fallback, taskId, keepSession = false, now = new Date) {
   const experiment = experimentId(env);
   const task = taskId?.trim() ?? "";
   const session2 = hostSessionId ?? "";
@@ -39207,13 +39206,13 @@ function assignUnit(config, env, hostSessionId, fallback, taskId, now = new Date
   const unit = sessionKey(config, basis === "task" ? `task:${task}` : session2);
   if (unit === null)
     return outside;
-  const assigned = (arm) => ({
+  const assigned = (arm, held = unit, heldBasis = basis) => ({
     arm,
-    basis: basis === "task" ? "task" : "host",
+    basis: heldBasis === "task" ? "task" : "host",
     key: own.key,
     experiment,
-    unit,
-    unit_basis: basis
+    unit: held,
+    unit_basis: heldBasis
   });
   const unrecorded = { ...outside, arm: "treated" };
   const withheld = { ...outside, arm: "control" };
@@ -39225,6 +39224,12 @@ function assignUnit(config, env, hostSessionId, fallback, taskId, now = new Date
     const rows2 = loadAssignments(config);
     if (rows2 === null)
       return withheld;
+    if (keepSession && basis === "task" && session2 !== "") {
+      const ownUnit = sessionKey(config, session2);
+      const held = rows2.find((row2) => row2.experiment === experiment && row2.unit === ownUnit && row2.unit_basis === "session");
+      if (held !== undefined)
+        return assigned(held.arm, held.unit, "session");
+    }
     const recorded = rows2.find((row2) => row2.experiment === experiment && row2.unit === unit);
     if (recorded !== undefined)
       return assigned(recorded.arm);
@@ -41410,7 +41415,8 @@ function recordDelivery(ctx, block, ledger, fit2, capped) {
 }
 function drawArm(ctx, host, hostSessionId) {
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
-  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, unitTask(ctx.env));
+  const task = unitTask(ctx.env);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "firstmate");
 }
 function recordArm(ctx, host, assignment, built) {
   ctx.span?.attr("arm", assignment.arm);
