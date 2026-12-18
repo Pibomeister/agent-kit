@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.174
+## 0.1.176
 
 `ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
 corrections by class, its tokens with cache reads apart, and its outcome. It also reports the share
@@ -21,6 +21,13 @@ that `AK_LEARN_FLEET_LEDGER` names. Without it, every outcome is reported as mis
 session reports tokens as missing until a Claude transcript source lands (agent-kit PR 336). The
 holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
 task can read `mixed`; making the task the holdout unit is a follow-up decision.
+
+## 0.1.175
+
+Ship-preflight's command-evidence check and supervisor-name check now select
+the review-delta that covers the head through one shared function, so the two
+checks cannot read different records. A full review that is itself current at
+the head does not consult a delta.
 
 ## 0.1.173
 
