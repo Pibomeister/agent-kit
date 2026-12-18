@@ -33536,6 +33536,9 @@ function leadKey(title, text3) {
   return rowKey({ title, text: lines.toSorted().join(`
 `) });
 }
+function distilled(row) {
+  return row.identity_key !== undefined && row.identity_key !== refreshKey(row.title ?? "", row.facts ?? "");
+}
 function rescrubbed(row) {
   const title = scrubCaptured(row.title ?? "");
   const facts = scrubCaptured(row.facts ?? "");
@@ -33547,7 +33550,7 @@ function rescrubbed(row) {
     title,
     facts,
     files_modified: files,
-    identity_key: refreshKey(title, facts),
+    identity_key: distilled(row) ? row.identity_key : refreshKey(title, facts),
     discovery_tokens: Math.ceil(facts.length / 4)
   };
 }
@@ -33665,6 +33668,7 @@ class WorkerSessionSource {
       const sessionRow = this.sessionRows.get(item.memory_session_id);
       const refresh = sessionRow !== undefined && sessionRow.capture_version !== CAPTURE_VERSION;
       const stored2 = refresh ? before.map(rescrubbed) : before;
+      const rescrubbedIds = new Set(stored2.filter((entry, index) => entry !== before[index]).map((entry) => entry.id));
       const used = new Set;
       const identities2 = new Map(stored2.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]));
       const leads = new Map(stored2.map((entry) => [entry.id, leadKey(entry.title ?? "", entry.facts ?? "")]));
@@ -33717,7 +33721,7 @@ class WorkerSessionSource {
         }
         used.add(previous.id);
         const current = storedObservation(item, row, previous.id, key);
-        if (key === previous.key) {
+        if (key === previous.key || rescrubbedIds.has(previous.id) && distilled(previous)) {
           current.facts = previous.facts;
           current.discovery_tokens = previous.discovery_tokens;
           current.created_at = previous.created_at;
@@ -40700,8 +40704,8 @@ function doctor(ctx, deps) {
   ctx.io.out(`  repo scope          ${scopeText(ctx.config)}`);
   const trace2 = judgeTraceSummary(ctx.config);
   ctx.io.out(`  judge calls (24h)  ${trace2.calls} ${trace2.calls === 1 ? "call" : "calls"}, ${trace2.failures} ${trace2.failures === 1 ? "failure" : "failures"}, $${trace2.totalCostUsd.toFixed(6)} total cost`);
-  const distilled = distillTraceSummary(ctx.config);
-  ctx.io.out(`  tool distiller (24h)  ${distilled.calls} ${distilled.calls === 1 ? "call" : "calls"}, ${distilled.failures} ${distilled.failures === 1 ? "failure" : "failures"}, $${distilled.totalCostUsd.toFixed(6)} reported cost`);
+  const distilled2 = distillTraceSummary(ctx.config);
+  ctx.io.out(`  tool distiller (24h)  ${distilled2.calls} ${distilled2.calls === 1 ? "call" : "calls"}, ${distilled2.failures} ${distilled2.failures === 1 ? "failure" : "failures"}, $${distilled2.totalCostUsd.toFixed(6)} reported cost`);
   ctx.io.out(runsLine(ctx.config));
   const blocked = checks.filter((check2) => check2.hard && !check2.ok).map((check2) => check2.name);
   if (blocked.length > 0) {
