@@ -69718,7 +69718,7 @@ function probeUnpublishedAge() {
     const answers = new Map([
       ["rev-parse", "abc1234"],
       ["branch", "lane"],
-      ["remote", "https://example.invalid/repo.git"],
+      ["remote", "https://example.com/lesson-probe.git"],
       ["log", String(Math.floor((now - minutes * 60000) / 1000))]
     ]);
     return { code: 0, text: answers.get(args[0] ?? "") ?? "", stderr: "" };
