@@ -1,8 +1,10 @@
 /**
- * Probes for the gate checks a lesson may name (`RUNNABLE_LESSON_CHECKS` rows of kind `gate`).
+ * Probes for the gate and available checks a lesson may name (`RUNNABLE_LESSON_CHECKS` rows of
+ * kind `gate` or `available`).
  *
  * A gate check bites inside a preflight or gate that needs a run to judge, which `ak doctor` does
- * not have. So on every doctor run each gate check's own predicate is run twice, offline and
+ * not have; an available check runs only in its opt-in command. So on every doctor run each such
+ * check's own predicate is run twice, offline and
  * against synthetic fixtures: once on the failure its lesson records, which it must refuse, and
  * once on the normal case, which it must let through. A check that lets the failure through no
  * longer enforces its lesson; one that refuses the normal case is a false block. Either fails the
@@ -116,7 +118,7 @@ function probeUnpublishedAge(): ProbeResult {
   return { blocksFailure: judge(45), passesNormal: !judge(10) };
 }
 
-/** One probe per gate check in the registry, by check id. */
+/** One probe per gate or available check in the registry, by check id. */
 export const LESSON_CHECK_PROBES: ReadonlyMap<string, LessonCheckProbe> = new Map([
   ["strict-final-verdict", probeVerdict],
   ["exact-head-receipts", probeExactHeadReceipts],
@@ -125,14 +127,14 @@ export const LESSON_CHECK_PROBES: ReadonlyMap<string, LessonCheckProbe> = new Ma
 ]);
 
 /**
- * One `ak doctor` finding per gate check: PASS when it refuses its failure fixture and lets the
- * normal one through, FAIL otherwise, including a probe that is missing or throws.
+ * One `ak doctor` finding per gate or available check: PASS when it refuses its failure fixture
+ * and lets the normal one through, FAIL otherwise, including a probe that is missing or throws.
  */
 export function lessonCheckFindings(
   probes: ReadonlyMap<string, LessonCheckProbe> = LESSON_CHECK_PROBES,
 ): LessonFinding[] {
-  return RUNNABLE_LESSON_CHECKS.filter((check) => check.kind === "gate").map((check): LessonFinding => {
-    const where = check.enforcedAt ?? "its gate";
+  return RUNNABLE_LESSON_CHECKS.filter((check) => check.kind !== "doctor").map((check): LessonFinding => {
+    const where = check.at ?? "its command";
     const fail = (detail: string, remedy: string): LessonFinding => ({
       level: "FAIL",
       check: check.doctorCheck,
@@ -142,7 +144,7 @@ export function lessonCheckFindings(
     const probe = probes.get(check.id);
     if (probe === undefined)
       return fail(
-        `no probe exists for gate check '${check.id}', so nothing shows it still bites`,
+        `no probe exists for ${check.kind} check '${check.id}', so nothing shows it still bites`,
         "Add its probe to LESSON_CHECK_PROBES in src/learn/lesson-checks.ts.",
       );
     let result: ProbeResult;
@@ -167,7 +169,7 @@ export function lessonCheckFindings(
     return {
       level: "PASS",
       check: check.doctorCheck,
-      detail: `refuses its failure fixture and lets the normal one through (enforced at ${where})`,
+      detail: `refuses its failure fixture and lets the normal one through (${check.kind === "gate" ? "enforced" : "available, opt-in,"} at ${where})`,
       remedy: "No action needed.",
     };
   });

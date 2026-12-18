@@ -12,35 +12,39 @@ import {
   type LessonRecord,
 } from "../../src/learn/lessons.ts";
 
-const gateChecks = RUNNABLE_LESSON_CHECKS.filter((check) => check.kind === "gate");
+const probedChecks = RUNNABLE_LESSON_CHECKS.filter((check) => check.kind !== "doctor");
 
 function lesson(id: string, check: string): LessonRecord {
   return { id, statement: `lesson ${id}`, status: "confirmed", scope: "repo", failure: "f", check, issue: "" };
 }
 
-describe("gate checks a lesson may name", () => {
-  test("every gate check has a probe, every probe a gate check, and each names where it bites", () => {
+describe("gate and available checks a lesson may name", () => {
+  test("every probed check has a probe, every probe a probed check, and each names where it runs", () => {
     expect([...LESSON_CHECK_PROBES.keys()].toSorted((a, b) => a.localeCompare(b))).toEqual(
-      gateChecks.map((check) => check.id).toSorted((a, b) => a.localeCompare(b)),
+      probedChecks.map((check) => check.id).toSorted((a, b) => a.localeCompare(b)),
     );
-    for (const check of gateChecks) {
-      expect(check.enforcedAt, check.id).toBeTruthy();
+    for (const check of probedChecks) {
+      expect(check.at, check.id).toBeTruthy();
       expect(check.doctorCheck).toBe(`lesson check ${check.id}`);
     }
-    expect(gateChecks.map((check) => check.id)).toEqual([
-      "strict-final-verdict",
-      "exact-head-receipts",
-      "verified-stop",
-      "unpublished-commit-age",
+    expect(probedChecks.map((check) => [check.id, check.kind])).toEqual([
+      ["strict-final-verdict", "gate"],
+      ["exact-head-receipts", "gate"],
+      ["verified-stop", "available"],
+      ["unpublished-commit-age", "available"],
     ]);
   });
 
-  test("each real gate check refuses its failure fixture and lets the normal one through", () => {
+  test("each real probed check refuses its failure fixture and lets the normal one through", () => {
     for (const [id, probe] of LESSON_CHECK_PROBES)
       expect(probe(), id).toEqual({ blocksFailure: true, passesNormal: true });
     const findings = lessonCheckFindings();
-    expect(findings).toHaveLength(gateChecks.length);
+    expect(findings).toHaveLength(probedChecks.length);
     for (const finding of findings) expect(finding.level, finding.detail).toBe("PASS");
+    const detail = new Map(findings.map((finding) => [finding.check, finding.detail]));
+    expect(detail.get("lesson check exact-head-receipts")).toContain("(enforced at ak lifecycle check");
+    expect(detail.get("lesson check verified-stop")).toContain("(available, opt-in, at ak lifecycle stop-verify)");
+    expect(detail.get("lesson check verified-stop")).not.toContain("enforced");
   });
 
   test("a check that stops refusing, a false block, a throwing probe and a missing probe each FAIL", () => {
@@ -62,14 +66,36 @@ describe("gate checks a lesson may name", () => {
   });
 
   test("a lesson naming a gate check is enforced, and fails coverage when that check stops biting", () => {
-    const coverage = classifyLessons([lesson("ls-001", "verified-stop"), lesson("ls-002", "")]);
-    expect(coverage[0]?.enforced).toBe(true);
-    expect(coverage[0]?.reason).toContain("enforced at ak lifecycle stop-verify");
-    expect(coverage[0]?.reason).toContain("(check 'verified-stop': a stop is verified only when");
-    expect(coverage[1]?.enforced).toBe(false);
+    const coverage = classifyLessons([lesson("ls-001", "exact-head-receipts"), lesson("ls-002", "")]);
+    expect(coverage[0]?.state).toBe("enforced");
+    expect(coverage[0]?.reason).toContain("enforced at ak lifecycle check");
+    expect(coverage[0]?.reason).toContain("(check 'exact-head-receipts': ak lifecycle check refuses");
+    expect(coverage[1]?.state).toBe("prose-only");
 
     const healthy = lessonsFindings(coverage, lessonCheckFindings());
     expect(healthy[0]?.level).toBe("PASS");
+    const broken = lessonsFindings(
+      coverage,
+      lessonCheckFindings(
+        new Map(LESSON_CHECK_PROBES).set("exact-head-receipts", () => ({ blocksFailure: false, passesNormal: true })),
+      ),
+    );
+    expect(broken[0]?.level).toBe("FAIL");
+    expect(broken.at(-1)?.level).toBe("FAIL");
+  });
+
+  test("a lesson naming an available check is not enforced, warns, and still fails when its probe breaks", () => {
+    const coverage = classifyLessons([lesson("ls-001", "verified-stop")]);
+    expect(coverage[0]?.state).toBe("available");
+    expect(coverage[0]?.reason).toContain("available, not enforced: opt-in at ak lifecycle stop-verify");
+    expect(coverage[0]?.reason).not.toContain("enforced at");
+
+    const healthy = lessonsFindings(coverage, lessonCheckFindings());
+    expect(healthy[0]?.level).toBe("WARN");
+    expect(healthy.at(-1)).toMatchObject({
+      level: "WARN",
+      detail: "1 lesson(s): 0 enforced, 1 available, 0 prose-only",
+    });
     const broken = lessonsFindings(
       coverage,
       lessonCheckFindings(
@@ -84,23 +110,28 @@ describe("gate checks a lesson may name", () => {
 describe("the converted fleet lessons", () => {
   const source = readFileSync(join(import.meta.dir, "../../src/learn/fleet-lessons.json"), "utf8");
 
-  test("are a triage-ready failures file whose every lesson names a gate check and an issue", () => {
+  test("are a triage-ready failures file whose every lesson names a probed check and an issue", () => {
     const records = parseFailureRecords(source);
     expect(records).not.toBeNull();
     expect((records ?? []).map((record) => record.check ?? "").toSorted((a, b) => a.localeCompare(b))).toEqual(
-      gateChecks.map((check) => check.id).toSorted((a, b) => a.localeCompare(b)),
+      probedChecks.map((check) => check.id).toSorted((a, b) => a.localeCompare(b)),
     );
     for (const record of records ?? []) expect(record.issue).toMatch(/^https:\/\/github\.com\/.+\/issues\/\d+$/);
   });
 
-  test("triaged into an empty ledger, every lesson is enforced and doctor coverage passes", () => {
+  test("triaged into an empty ledger, two lessons are enforced and two are available opt-in checks", () => {
     const result = triageFailures([], parseFailureRecords(source) ?? []);
-    expect(result.created).toHaveLength(gateChecks.length);
+    expect(result.created).toHaveLength(4);
     expect(result.issueCandidates).toEqual([]);
     const coverage = classifyLessons(result.created);
-    expect(coverage.every((row) => row.enforced)).toBe(true);
+    expect(coverage.map((row) => [row.lesson.check, row.state])).toEqual([
+      ["strict-final-verdict", "enforced"],
+      ["exact-head-receipts", "enforced"],
+      ["verified-stop", "available"],
+      ["unpublished-commit-age", "available"],
+    ]);
     const findings = lessonsFindings(coverage, lessonCheckFindings());
-    expect(findings.filter((finding) => finding.level !== "PASS")).toEqual([]);
-    expect(findings.at(-1)?.detail).toBe(`${gateChecks.length} lesson(s): ${gateChecks.length} enforced, 0 prose-only`);
+    expect(findings.map((finding) => finding.level)).toEqual(["PASS", "PASS", "WARN", "WARN", "WARN"]);
+    expect(findings.at(-1)?.detail).toBe("4 lesson(s): 2 enforced, 2 available, 0 prose-only");
   });
 });

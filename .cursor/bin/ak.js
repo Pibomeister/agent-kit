@@ -30922,7 +30922,7 @@ function classifyLessons(lessons) {
       return [
         {
           lesson,
-          enforced: false,
+          state: "prose-only",
           reason: "prose-only: no check named; add a check field naming a runnable doctor check"
         }
       ];
@@ -30931,12 +30931,21 @@ function classifyLessons(lessons) {
       return [
         {
           lesson,
-          enforced: false,
+          state: "prose-only",
           reason: `prose-only: check '${lesson.check}' is not a runnable doctor check`
         }
       ];
-    const where = runnable.kind === "gate" ? `at ${runnable.enforcedAt ?? "its gate"} (check '${runnable.id}': ` : `by ak doctor check '${runnable.id}' (`;
-    return [{ lesson, enforced: true, reason: `enforced ${where}${runnable.summary})`, runnable }];
+    if (runnable.kind === "available")
+      return [
+        {
+          lesson,
+          state: "available",
+          reason: `available, not enforced: opt-in at ${runnable.at ?? "its command"}, which nothing requires (check '${runnable.id}': ${runnable.summary})`,
+          runnable
+        }
+      ];
+    const where = runnable.kind === "gate" ? `at ${runnable.at ?? "its gate"} (check '${runnable.id}': ` : `by ak doctor check '${runnable.id}' (`;
+    return [{ lesson, state: "enforced", reason: `enforced ${where}${runnable.summary})`, runnable }];
   });
 }
 function lessonsFindings(coverage, doctorFindings) {
@@ -30951,7 +30960,7 @@ function lessonsFindings(coverage, doctorFindings) {
     ];
   const findings = coverage.map((row) => {
     const label = `${row.lesson.id}: ${row.lesson.statement || "(no statement)"}`;
-    if (!row.enforced)
+    if (row.state === "prose-only")
       return {
         level: "WARN",
         check: "lessons coverage",
@@ -30965,7 +30974,14 @@ function lessonsFindings(coverage, doctorFindings) {
         level: "FAIL",
         check: "lessons coverage",
         detail: `${label} \u2014 ${row.reason}; that check currently FAILs`,
-        remedy: "Fix the failing doctor check above; the lesson stays enforced while it fails."
+        remedy: `Fix the failing doctor check above; the lesson stays ${row.state} while it fails.`
+      };
+    if (row.state === "available")
+      return {
+        level: "WARN",
+        check: "lessons coverage",
+        detail: `${label} \u2014 ${row.reason}${row.lesson.issue === "" ? "" : `; issue ${row.lesson.issue}`}`,
+        remedy: "Wire the check into a gate or preflight that refuses the failure, then mark its registry row a gate check."
       };
     return {
       level: "PASS",
@@ -30974,13 +30990,14 @@ function lessonsFindings(coverage, doctorFindings) {
       remedy: "No action needed."
     };
   });
-  const enforced = coverage.filter((row) => row.enforced).length;
+  const count2 = (state) => coverage.filter((row) => row.state === state).length;
+  const enforced = count2("enforced");
   const failing = findings.some((finding) => finding.level === "FAIL");
   findings.push({
     level: failing ? "FAIL" : enforced === coverage.length ? "PASS" : "WARN",
     check: "lessons coverage",
-    detail: `${coverage.length} lesson(s): ${enforced} enforced, ${coverage.length - enforced} prose-only`,
-    remedy: failing ? "Fix the failing doctor checks that guard the enforced lessons above." : enforced === coverage.length ? "No action needed." : "Convert prose-only lessons by naming a runnable doctor check, or record why they stay prose."
+    detail: `${coverage.length} lesson(s): ${enforced} enforced, ${count2("available")} available, ${count2("prose-only")} prose-only`,
+    remedy: failing ? "Fix the failing doctor checks that guard the lessons above." : enforced === coverage.length ? "No action needed." : "Wire available checks into a gate, and convert prose-only lessons by naming a runnable check or record why they stay prose."
   });
   return findings;
 }
@@ -31129,28 +31146,28 @@ var init_lessons = __esm(() => {
       kind: "gate",
       doctorCheck: "lesson check strict-final-verdict",
       summary: "a verdict is read only from one final VERDICT field in an exact enum; a missing, repeated or non-final field fails closed to REJECT",
-      enforcedAt: "src/verdict.ts failClosedAdversarialVerdict, which ak council seats consume"
+      at: "src/verdict.ts failClosedAdversarialVerdict, which ak council seats consume"
     },
     {
       id: "exact-head-receipts",
       kind: "gate",
       doctorCheck: "lesson check exact-head-receipts",
       summary: "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head; recording ship-preflight applies the same refusal on an opened run whose ticket declares evidence, or a runner-owned store",
-      enforcedAt: "ak lifecycle check, and ak lifecycle record --gate ship-preflight on an opened run whose ticket declares evidence"
+      at: "ak lifecycle check, and ak lifecycle record --gate ship-preflight on an opened run whose ticket declares evidence"
     },
     {
       id: "verified-stop",
-      kind: "gate",
+      kind: "available",
       doctorCheck: "lesson check verified-stop",
       summary: "a stop is verified only when every named pid is gone and every named branch is still at its head from the stop",
-      enforcedAt: "ak lifecycle stop-verify"
+      at: "ak lifecycle stop-verify"
     },
     {
       id: "unpublished-commit-age",
-      kind: "gate",
+      kind: "available",
       doctorCheck: "lesson check unpublished-commit-age",
       summary: "a commit origin does not hold is reported overdue once it is older than the limit (30 minutes by default)",
-      enforcedAt: "ak lifecycle lanes unpublished"
+      at: "ak lifecycle lanes unpublished"
     }
   ];
   CHECK_BY_ID = new Map(RUNNABLE_LESSON_CHECKS.map((check2) => [check2.id, check2]));
@@ -69741,8 +69758,8 @@ var LESSON_CHECK_PROBES = new Map([
   ["unpublished-commit-age", probeUnpublishedAge]
 ]);
 function lessonCheckFindings(probes = LESSON_CHECK_PROBES) {
-  return RUNNABLE_LESSON_CHECKS.filter((check2) => check2.kind === "gate").map((check2) => {
-    const where = check2.enforcedAt ?? "its gate";
+  return RUNNABLE_LESSON_CHECKS.filter((check2) => check2.kind !== "doctor").map((check2) => {
+    const where = check2.at ?? "its command";
     const fail4 = (detail2, remedy) => ({
       level: "FAIL",
       check: check2.doctorCheck,
@@ -69751,7 +69768,7 @@ function lessonCheckFindings(probes = LESSON_CHECK_PROBES) {
     });
     const probe = probes.get(check2.id);
     if (probe === undefined)
-      return fail4(`no probe exists for gate check '${check2.id}', so nothing shows it still bites`, "Add its probe to LESSON_CHECK_PROBES in src/learn/lesson-checks.ts.");
+      return fail4(`no probe exists for ${check2.kind} check '${check2.id}', so nothing shows it still bites`, "Add its probe to LESSON_CHECK_PROBES in src/learn/lesson-checks.ts.");
     let result2;
     try {
       result2 = probe();
@@ -69765,7 +69782,7 @@ function lessonCheckFindings(probes = LESSON_CHECK_PROBES) {
     return {
       level: "PASS",
       check: check2.doctorCheck,
-      detail: `refuses its failure fixture and lets the normal one through (enforced at ${where})`,
+      detail: `refuses its failure fixture and lets the normal one through (${check2.kind === "gate" ? "enforced" : "available, opt-in,"} at ${where})`,
       remedy: "No action needed."
     };
   });

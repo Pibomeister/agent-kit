@@ -9,13 +9,17 @@ child. Existing evidence requires replay under the new boundary.
 
 ## 0.1.176
 
-Four fleet lessons are now enforced checks rather than prose (issue #196). `ak lifecycle stop-verify`
-reports a stop as verified only when every named pid is gone and every named branch is still at the
-sha it had at the stop. A running pid, a moved or deleted branch, or an unreadable remote exits 1.
-A lesson's `check` may now name a gate check: `strict-final-verdict`, `exact-head-receipts`,
-`verified-stop` or `unpublished-commit-age`. `ak doctor` probes each one on every run against a
-synthetic failure case, which it must refuse, and a normal case, which it must pass.
-`src/learn/fleet-lessons.json` records the four converted lessons for `ak learn memory triage`.
+Four fleet lessons are now runnable checks rather than prose (issue #196). Two are enforced and two
+are opt-in. `ak lifecycle stop-verify` reports a stop as verified only when every named pid is gone
+and every named branch is still at the sha it had at the stop. A running pid, a moved or deleted
+branch, or an unreadable remote exits 1. A lesson's `check` may now name the gate checks
+`strict-final-verdict` and `exact-head-receipts`, which a gate calls, so those lessons are
+enforced. It may also name the available checks `verified-stop` and `unpublished-commit-age`.
+Nothing requires their commands yet, so `ak doctor` reports those lessons as available, not
+enforced; wiring them into a gate is follow-up ak-lessons-wire-opt-in-checks. `ak doctor` probes
+all four on every run against a synthetic failure case, which it must refuse, and a normal case,
+which it must pass. `src/learn/fleet-lessons.json` records the four lessons for
+`ak learn memory triage`.
 
 ## 0.1.175
 
