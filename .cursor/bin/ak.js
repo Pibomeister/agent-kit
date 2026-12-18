@@ -38487,25 +38487,42 @@ function ensureHook(doc, event, command, options = {}) {
   const timeout = options.timeout ?? 10;
   doc.hooks ??= {};
   const entries = doc.hooks[event] ??= [];
-  const hooks = entries.flatMap((entry2) => entry2.hooks ?? []);
-  if (hooks.some((hook) => hook.command === command))
-    return false;
+  const hooks = entries.flatMap((entry) => entry.hooks ?? []);
   const verb = ourHookVerb(command);
   const ours = hooks.filter((hook) => {
     const found = ourHookVerb(hook.command);
     return found !== null && (found === verb || found === options.supersedes);
   });
-  const stale = ours[0];
-  if (stale !== undefined) {
-    stale.command = command;
-    stale.timeout = timeout;
+  const kept = hooks.find((hook) => hook.command === command) ?? ours[0];
+  let changed = false;
+  if (kept === undefined) {
+    const entry = { hooks: [{ type: "command", command, timeout }] };
+    if (options.matcher !== undefined)
+      entry.matcher = options.matcher;
+    entries.push(entry);
     return true;
   }
-  const entry = { hooks: [{ type: "command", command, timeout }] };
-  if (options.matcher !== undefined)
-    entry.matcher = options.matcher;
-  entries.push(entry);
-  return true;
+  if (kept.command !== command) {
+    kept.command = command;
+    kept.timeout = timeout;
+    changed = true;
+  }
+  if (options.supersedes === undefined)
+    return changed;
+  const remaining = [];
+  for (const entry of entries) {
+    const before = entry.hooks ?? [];
+    const after = before.filter((hook) => hook === kept || ourHookVerb(hook.command) !== options.supersedes);
+    if (after.length !== before.length) {
+      changed = true;
+      if (after.length === 0)
+        continue;
+      entry.hooks = after;
+    }
+    remaining.push(entry);
+  }
+  entries.splice(0, entries.length, ...remaining);
+  return changed;
 }
 function dropHooks(doc) {
   let touched = 0;
@@ -41537,7 +41554,7 @@ var init_hooks2 = __esm(() => {
         run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args))
       },
       prompt: {
-        usage: "hook prompt                   capture a user correction from a submitted prompt",
+        usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
         run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args))
       }
     }
