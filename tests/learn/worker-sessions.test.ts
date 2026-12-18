@@ -1037,6 +1037,7 @@ describe("stored evidence refresh", () => {
     const ledger = ensureMemoryLedger(join(home, "ledger"));
     WorkerSessionSource.open(ledger).capture([parse()]);
     const [original] = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    if (original === undefined) throw new Error("fixture turn was not captured");
     const distilledFacts = [
       "prompt: tidy the notes",
       "reply: done",
@@ -1054,7 +1055,7 @@ describe("stored evidence refresh", () => {
     const rows = WorkerSessionSource.open(ledger).observationsSince("", 0);
     expect(rows.map((row) => [row.id, row.facts])).toEqual([
       [
-        original?.id,
+        original.id,
         [
           "prompt: tidy the notes",
           "reply: done",
