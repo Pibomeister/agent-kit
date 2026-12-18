@@ -108,7 +108,8 @@ export const RUNNABLE_LESSON_CHECKS: readonly RunnableLessonCheck[] = [
     doctorCheck: "lesson check exact-head-receipts",
     summary:
       "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head; recording ship-preflight applies the same refusal on an opened run whose ticket declares evidence, or a runner-owned store",
-    enforcedAt: "ak lifecycle check, and ak lifecycle record --gate ship-preflight on an opened run whose ticket declares evidence",
+    enforcedAt:
+      "ak lifecycle check, and ak lifecycle record --gate ship-preflight on an opened run whose ticket declares evidence",
   },
   {
     id: "verified-stop",
