@@ -297,7 +297,7 @@ describe("prompt hook", () => {
     expect(existsSync(reviewLedgerDir(ctx.config, cached))).toBe(false);
   });
 
-  test("a client lane records nothing, matched by directory name or remote owner; the list is configurable", () => {
+  test("a client lane records nothing, matched by directory name or remote owner; configuration only adds lanes", () => {
     const named = gitRepo(join(scratch(), "regulis-api"));
     const owned = gitRepo(join(scratch(), "app"));
     run(["git", "-C", owned, "remote", "add", "origin", "git@github.com:Casco-Labs/app.git"]);
@@ -313,7 +313,7 @@ describe("prompt hook", () => {
     for (const cwd of [named, plain])
       promptHook(custom, { cwd, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
     expect(existsSync(reviewLedgerDir(custom.config, plain))).toBe(false);
-    expect(loadEvents(reviewLedger(custom.config, named))).toHaveLength(1);
+    expect(existsSync(reviewLedgerDir(custom.config, named))).toBe(false);
   });
 
   test("a long `remember:` prompt is still captured", () => {

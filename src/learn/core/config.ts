@@ -73,13 +73,13 @@ export interface LearnConfig {
   reposSource: "none" | "file" | "env";
   /**
    * Client lanes: repository names whose prompts the correction capture never records
-   * (`review/client-lanes.ts`). `AK_LEARN_CLIENT_LANES`, else the runtime's `client-lanes` file,
-   * else `DEFAULT_CLIENT_LANES`; either replaces the default list, and `none` lists no lane.
+   * (`review/client-lanes.ts`). `DEFAULT_CLIENT_LANES` always, plus any names the runtime's
+   * `client-lanes` file and `AK_LEARN_CLIENT_LANES` add; neither can remove a default lane.
    */
   clientLanes: readonly string[];
 }
 
-/** The client lanes when neither `AK_LEARN_CLIENT_LANES` nor the `client-lanes` file names any. */
+/** The client lanes that are always excluded; the file and the variable only add to them. */
 export const DEFAULT_CLIENT_LANES: readonly string[] = ["regulis", "abaco", "goodword", "casco"];
 
 /** The client-lane file: names separated by whitespace, commas or colons; `#` starts a comment. */
@@ -87,19 +87,14 @@ export function clientLanesFile(runtimeDir: string): string {
   return join(runtimeDir, "client-lanes");
 }
 
-/**
- * A client-lane list, lowercased. Null when the text names nothing, so a blank variable or file
- * keeps the default rather than dropping every lane; `none` alone is the explicit empty list.
- */
-export function parseClientLanes(text: string | undefined): string[] | null {
-  if (text === undefined) return null;
-  const names = text
+/** The client-lane names a variable or file adds, lowercased; none when it is absent or blank. */
+export function parseClientLanes(text: string | undefined): string[] {
+  if (text === undefined) return [];
+  return text
     .replace(/#[^\n]*/g, "")
     .split(/[\s,:]+/)
     .map((name) => name.trim().toLowerCase())
     .filter((name) => name !== "");
-  if (names.length === 0) return null;
-  return names.length === 1 && names[0] === "none" ? [] : names;
 }
 
 function clientLanes(env: NodeJS.ProcessEnv, runtimeDir: string): string[] {
@@ -109,7 +104,9 @@ function clientLanes(env: NodeJS.ProcessEnv, runtimeDir: string): string[] {
   } catch {
     stored = undefined;
   }
-  return parseClientLanes(env.AK_LEARN_CLIENT_LANES) ?? parseClientLanes(stored) ?? [...DEFAULT_CLIENT_LANES];
+  return [
+    ...new Set([...DEFAULT_CLIENT_LANES, ...parseClientLanes(stored), ...parseClientLanes(env.AK_LEARN_CLIENT_LANES)]),
+  ];
 }
 
 /**

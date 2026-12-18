@@ -583,7 +583,7 @@ describe("ingest end to end", () => {
     expect(readFileSync(ledger.path("raw/review-events.jsonl"), "utf8")).not.toContain("tests/fixtures");
   });
 
-  test("a client lane's reflect queue is not read", () => {
+  test("a client lane's reflect queue is not read, and configuration cannot reopen it", () => {
     const repo = gitRepo(join(scratch(), "goodword"));
     const ctx = testContext();
     const queueDir = join(ctx.config.configDir, "projects", reflectFolderName(repo));
@@ -597,7 +597,7 @@ describe("ingest end to end", () => {
     const ledger = reviewLedger(ctx.config, repo);
     expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).events).toEqual([]);
     const opened = testContext({ env: { AK_LEARN_CLIENT_LANES: "none", CLAUDE_CONFIG_DIR: ctx.config.configDir } });
-    expect(ingest(opened, ledger, repo, { skipGithub: true, skipMem: true }).events).toHaveLength(1);
+    expect(ingest(opened, ledger, repo, { skipGithub: true, skipMem: true }).events).toEqual([]);
   });
 
   test("with no branch PR of its own, pullRequests falls back to the newest twenty PRs", () => {

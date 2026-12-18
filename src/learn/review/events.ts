@@ -51,7 +51,8 @@ export function eventHash(source: string, key: string): string {
 
 /**
  * A stable fingerprint of a text that is not stored: sha256 over it with case and whitespace runs
- * folded, first 16 hex digits. The same correction typed again matches; the text cannot be read back.
+ * folded, first 16 hex digits, unsalted. The same correction typed again matches. It is one-way, but a
+ * short, guessable text can be confirmed by hashing a candidate.
  */
 export function textFingerprint(text: string): string {
   const folded = text.trim().replace(/\s+/g, " ").toLowerCase();

@@ -36,10 +36,9 @@ describe("client lanes", () => {
     expect(clientLaneOf(DEFAULT_CLIENT_LANES, join(base, "casco"), null)).toBe("casco");
   });
 
-  test("the list is the variable, else the runtime file, else the default four; blank keeps the default", () => {
-    expect(parseClientLanes(undefined)).toBeNull();
-    expect(parseClientLanes(" \n# nothing here\n")).toBeNull();
-    expect(parseClientLanes("none")).toEqual([]);
+  test("the default four always stand; the runtime file and the variable only add lanes", () => {
+    expect(parseClientLanes(undefined)).toEqual([]);
+    expect(parseClientLanes(" \n# nothing here\n")).toEqual([]);
     expect(parseClientLanes("Acme, beta:gamma\ndelta # client")).toEqual(["acme", "beta", "gamma", "delta"]);
 
     const configDir = scratch();
@@ -48,8 +47,25 @@ describe("client lanes", () => {
     const runtimeDir = loadConfig(env).runtimeDir;
     mkdirSync(runtimeDir, { recursive: true });
     writeFileSync(clientLanesFile(runtimeDir), "acme\n");
-    expect(loadConfig(env).clientLanes).toEqual(["acme"]);
-    expect(loadConfig({ ...env, AK_LEARN_CLIENT_LANES: "beta" }).clientLanes).toEqual(["beta"]);
-    expect(loadConfig({ ...env, AK_LEARN_CLIENT_LANES: "" }).clientLanes).toEqual(["acme"]);
+    expect(loadConfig(env).clientLanes).toEqual(["regulis", "abaco", "goodword", "casco", "acme"]);
+    expect(loadConfig({ ...env, AK_LEARN_CLIENT_LANES: "beta" }).clientLanes).toEqual([
+      "regulis",
+      "abaco",
+      "goodword",
+      "casco",
+      "acme",
+      "beta",
+    ]);
+    expect(loadConfig({ ...env, AK_LEARN_CLIENT_LANES: "" }).clientLanes).toEqual([
+      "regulis",
+      "abaco",
+      "goodword",
+      "casco",
+      "acme",
+    ]);
+    writeFileSync(clientLanesFile(runtimeDir), "none\n");
+    expect(loadConfig({ ...env, AK_LEARN_CLIENT_LANES: "none" }).clientLanes).toEqual(
+      expect.arrayContaining(["regulis", "abaco", "goodword", "casco"]),
+    );
   });
 });

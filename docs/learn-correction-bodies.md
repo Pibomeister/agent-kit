@@ -2,7 +2,9 @@
 
 The learning runtime records a user's correction of the agent as a `correction` event in the review
 ledger. It keeps a fingerprint of the text and the detector's pattern names and confidence, and it
-never stores the text (`schemas/review-event.schema.json`). A prompt in a client lane records
+never stores the text (`schemas/review-event.schema.json`). The fingerprint is an unsalted one-way
+hash: it does not hold the text, but a short, guessable correction can be confirmed by hashing a
+candidate and comparing. A prompt in a client lane records
 nothing (`adapters/codex/CONTRACT.md` §6).
 
 Earlier versions stored the corrected text in the event's `text` field. Upgrading stops new writes
