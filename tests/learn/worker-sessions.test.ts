@@ -1066,6 +1066,53 @@ describe("stored evidence refresh", () => {
     ]);
   });
 
+  test("a distilled turn whose excerpt alone held a Windows home path keeps its distilled text", () => {
+    const home = scratch("ak-ws-rescrub-paraphrased-");
+    const at = Date.now() - 3_600_000;
+    const parse = () =>
+      requiredSession(
+        parseCodexSession(
+          writeRollout(home, "paraphrased", "/fixture/worktree", [
+            { ...codexMessage("user", "tidy the notes"), timestamp: at },
+            {
+              type: "response_item",
+              timestamp: at + 1,
+              payload: {
+                type: "function_call",
+                call_id: "a",
+                name: "read_file",
+                arguments: JSON.stringify({ path: "C:\\Users\\alice\\notes.md" }),
+              },
+            },
+            {
+              type: "response_item",
+              timestamp: at + 2,
+              payload: { type: "function_call_output", call_id: "a", output: "contents" },
+            },
+            { ...codexMessage("assistant", "done"), timestamp: at + 3 },
+            CODEX_TASK_COMPLETE,
+          ]),
+        ),
+      );
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([parse()]);
+    const [original] = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    if (original === undefined) throw new Error("fixture turn was not captured");
+    const distilledFacts = ["prompt: tidy the notes", "reply: done", "tools: read_file x1", "read the notes file"].join(
+      "\n",
+    );
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query(
+      "UPDATE worker_observations SET body = json_set(body, '$.facts', ?1, '$.key', 'old', '$.identity_key', 'old')",
+    ).run(distilledFacts);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+
+    WorkerSessionSource.open(ledger).capture([parse()]);
+    const rows = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    expect(rows.map((row) => [row.id, row.facts])).toEqual([[original.id, distilledFacts]]);
+  });
+
   test("a stored turn its record no longer holds is still redacted by a refresh", () => {
     const home = scratch("ak-ws-rescrub-gone-");
     const parse = (request: string) =>

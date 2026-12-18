@@ -33668,7 +33668,6 @@ class WorkerSessionSource {
       const sessionRow = this.sessionRows.get(item.memory_session_id);
       const refresh = sessionRow !== undefined && sessionRow.capture_version !== CAPTURE_VERSION;
       const stored2 = refresh ? before.map(rescrubbed) : before;
-      const rescrubbedIds = new Set(stored2.filter((entry, index) => entry !== before[index]).map((entry) => entry.id));
       const used = new Set;
       const identities2 = new Map(stored2.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]));
       const leads = new Map(stored2.map((entry) => [entry.id, leadKey(entry.title ?? "", entry.facts ?? "")]));
@@ -33721,7 +33720,7 @@ class WorkerSessionSource {
         }
         used.add(previous.id);
         const current = storedObservation(item, row, previous.id, key);
-        if (key === previous.key || rescrubbedIds.has(previous.id) && distilled(previous)) {
+        if (key === previous.key || refresh && distilled(previous)) {
           current.facts = previous.facts;
           current.discovery_tokens = previous.discovery_tokens;
           current.created_at = previous.created_at;
