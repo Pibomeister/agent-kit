@@ -2872,6 +2872,13 @@ describe("final ship (AC-5)", () => {
     expect(entriesOf(s)).toEqual(["supervisor"]);
   });
 
+  test("the record usage line lists --attestation and --body-file", () => {
+    const r = ak(ROOT);
+    expect(r.code).toBe(2);
+    const record = r.err.split("\n").find((line) => line.includes("ak lifecycle record --gate"));
+    expect(record).toContain("--attestation <absolute-path> --body-file <file>");
+  });
+
   test("final ship refuses a relative attestation path and names it", () => {
     const s = shipped();
     const f = files(attestationOf(s.head));
