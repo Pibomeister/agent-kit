@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.174
+## 0.1.176
 
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
 reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
@@ -18,6 +18,13 @@ corrections and never a person's prompt. Claude needs `ak learn setup wire` agai
 `ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
 a person's corrections with their text; it now records machine corrections as well. The detectors are
 scored on a synthetic labeled set; measuring them on real traffic is a follow-up.
+
+## 0.1.175
+
+Ship-preflight's command-evidence check and supervisor-name check now select
+the review-delta that covers the head through one shared function, so the two
+checks cannot read different records. A full review that is itself current at
+the head does not consult a delta.
 
 ## 0.1.173
 
