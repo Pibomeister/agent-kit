@@ -4,8 +4,9 @@
  *
  * A lane matches a repository's directory name, its project name, or a path segment of one of its
  * remotes, which is the owner and repository name on a forge. It matches a whole word or a run of
- * words, so `regulis` matches `Regulis`, `regulis-api` and an owner `regulis-org`, and does
- * not match `regulisation`.
+ * words, so `regulis` matches `Regulis`, `regulis-api`, `RegulisApi`, `regulis2` and an owner
+ * `regulis-org`, and does not match `regulisation`. A name's words are split at separators, and
+ * also at case and letter-digit boundaries, so `GoodWord` matches both `goodword` and `good-word`.
  */
 import { basename } from "node:path";
 import { run } from "../core/proc.ts";
@@ -17,15 +18,28 @@ function words(name: string): string[] {
     .filter((word) => word !== "");
 }
 
-/** Whether `lane` names `name`: the lane's words appear in it, in order and next to each other. */
-export function laneMatches(lane: string, name: string): boolean {
-  const want = words(lane);
-  const have = words(name);
-  if (want.length === 0) return false;
+function splitWords(name: string): string[] {
+  return words(
+    name
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .replace(/([a-zA-Z])(\d)/g, "$1 $2")
+      .replace(/(\d)([a-zA-Z])/g, "$1 $2"),
+  );
+}
+
+function containsRun(want: readonly string[], have: readonly string[]): boolean {
   for (let at = 0; at + want.length <= have.length; at += 1) {
     if (want.every((word, offset) => have[at + offset] === word)) return true;
   }
   return false;
+}
+
+/** Whether `lane` names `name`: the lane's words appear in it, in order and next to each other. */
+export function laneMatches(lane: string, name: string): boolean {
+  const want = words(lane);
+  if (want.length === 0) return false;
+  return containsRun(want, words(name)) || containsRun(want, splitWords(name));
 }
 
 /** The path segments of a remote URL after its host: owner and repository on a forge, every directory for a local path. */

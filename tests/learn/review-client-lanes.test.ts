@@ -17,6 +17,20 @@ describe("client lanes", () => {
     expect(laneMatches("", "anything")).toBe(false);
   });
 
+  test("a lane matches across case and letter-digit boundaries, and a joined name still matches", () => {
+    expect(laneMatches("abaco", "AbacoBackend")).toBe(true);
+    expect(laneMatches("abaco", "ABACOBackend")).toBe(true);
+    expect(laneMatches("regulis", "RegulisApi")).toBe(true);
+    expect(laneMatches("casco", "cascoWeb")).toBe(true);
+    expect(laneMatches("regulis", "regulis2")).toBe(true);
+    expect(laneMatches("regulis", "Regulisation")).toBe(false);
+    expect(laneMatches("goodword", "GoodWord")).toBe(true);
+    expect(laneMatches("good-word", "GoodWord")).toBe(true);
+    expect(laneMatches("goodword", "acme-goodword-site")).toBe(true);
+    const repo = gitRepo(join(scratch(), "AbacoBackend"));
+    expect(clientLaneOf(DEFAULT_CLIENT_LANES, repo, null)).toBe("abaco");
+  });
+
   test("a remote's names are the path segments after its host", () => {
     expect(remoteNames("git@github.com:Casco-Labs/app.git")).toEqual(["Casco-Labs", "app"]);
     expect(remoteNames("https://github.com/abaco/site")).toEqual(["abaco", "site"]);
