@@ -123,7 +123,10 @@ the share of rows that are complete. C1 counts from the prompt hook; C2-C7 count
 `correction` events that carry that `class`, and an event with no class is not counted. Tokens are
 also given as ieq, in + 0.1 x cache read + 1.25 x cache write + 5 x out, which is null when the host
 reports no cache writes, as Codex does not. A Claude Code session has no captured token record yet,
-so its task reports tokens as missing until a Claude transcript source lands. A session start names
+so its task reports tokens as missing until a Claude transcript source lands. Corrections are
+measured only for sessions whose host has a prompt hook wired: Codex today, Claude Code once PR 337
+lands its prompt hook, not yet Droid, Grok or Kimi. A task with a session on another host reports
+corrections as missing. A session start names
 its task from `AK_LEARN_TASK_ID`, else from the `FM_TASK_ID` that Firstmate gives each worker. Only
 `AK_LEARN_TASK_ID` makes the task the holdout unit: without it the arm is drawn per session, so a
 Firstmate task with several sessions can read `mixed`. Outcomes come from Firstmate's fleet ledger, named by `AK_LEARN_FLEET_LEDGER`
