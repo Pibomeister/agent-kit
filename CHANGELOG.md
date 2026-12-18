@@ -9,7 +9,8 @@ child. Existing evidence requires replay under the new boundary.
 
 The `ak learn` holdout arm is drawn per task when Firstmate names one: without
 `AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
-Firstmate task shares an arm. `AK_LEARN_TASK_ID` still wins. The session-start
+Firstmate task shares an arm. A session already recorded under its own
+session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
 span and outcome row carry `unit_basis` (`task` or `session`).
 
 ## 0.1.175

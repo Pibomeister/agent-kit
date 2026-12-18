@@ -314,8 +314,8 @@ function under(ctx: TestContext, extra: Record<string, string>): TestContext {
 
 describe("the task is the holdout unit", () => {
   test("unitTask: AK_LEARN_TASK_ID, else FM_TASK_ID, trimmed; blank names none", () => {
-    expect(unitTask({ AK_LEARN_TASK_ID: " ak-1 ", FM_TASK_ID: "fm-1" })).toBe("ak-1");
-    expect(unitTask({ AK_LEARN_TASK_ID: "  ", FM_TASK_ID: " fm-1 " })).toBe("fm-1");
+    expect(unitTask({ AK_LEARN_TASK_ID: " ak-1 ", FM_TASK_ID: "fm-1" })).toEqual({ id: "ak-1", source: "runner" });
+    expect(unitTask({ AK_LEARN_TASK_ID: "  ", FM_TASK_ID: " fm-1 " })).toEqual({ id: "fm-1", source: "firstmate" });
     expect(unitTask({ FM_TASK_ID: "" })).toBeUndefined();
     expect(unitTask({})).toBeUndefined();
   });
@@ -365,5 +365,22 @@ describe("the task is the holdout unit", () => {
     await start(ctx, { session_id: sessionIn(ctx, "treated") });
     expect(outcomes(ledger)[0]).toMatchObject({ sid_basis: "host", unit_basis: "session" });
     expect(startSpans(ctx)[0]?.attrs.unit_basis).toBe("session");
+  });
+
+  test("a session recorded under its own unit keeps its control arm when resumed with FM_TASK_ID", async () => {
+    const { ctx, ledger } = seeded();
+    const session = sessionIn(ctx, "control");
+    await start(ctx, { session_id: session });
+    const fleet = under(ctx, { FM_TASK_ID: taskIn(ctx, "treated") });
+    const resumed = await start(fleet, { session_id: session });
+    expect(resumed).not.toContain("the refund api moved to v2");
+    const fresh = await start(fleet, { session_id: "fresh-session" });
+    expect(fresh).toContain("the refund api moved to v2");
+    const [before, after, other] = outcomes(ledger);
+    expect(after).toMatchObject({ arm: "control", unit_basis: "session", unit: before?.unit ?? "" });
+    expect(other).toMatchObject({ arm: "treated", unit_basis: "task" });
+    const runner = await start(under(fleet, { AK_LEARN_TASK_ID: fleet.env.FM_TASK_ID ?? "" }), { session_id: session });
+    expect(runner).toContain("the refund api moved to v2");
+    expect(outcomes(ledger)[3]).toMatchObject({ arm: "treated", unit_basis: "task", unit: other?.unit ?? "" });
   });
 });

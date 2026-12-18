@@ -165,11 +165,13 @@ function recordDelivery(
 /**
  * The session's holdout arm, drawn before the block is built: the arm its unit already holds, or a
  * new draw recorded for it (`memory/holdout.ts`). A runner names the unit with `AK_LEARN_TASK_ID`;
- * without it, Firstmate's `FM_TASK_ID` does (`unitTask`).
+ * without it, Firstmate's `FM_TASK_ID` does (`unitTask`), save for a session that already holds
+ * its own session unit's arm, which keeps it.
  */
 function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefined): UnitAssignment {
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
-  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, unitTask(ctx.env));
+  const task = unitTask(ctx.env);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "firstmate");
 }
 
 /** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
