@@ -59767,22 +59767,30 @@ function countedRecord(a, gate, head, fork) {
     return atHead[atHead.length - 1];
   return EARLIER.has(gate) ? records3.filter((r) => onBranchLine(a.project, r.snapshot, head.revision, fork)).at(-1) : undefined;
 }
+function coveringDelta(dir, run2, head, full) {
+  if (same(full.snapshot, head) && full.verdict !== "changes-requested")
+    return;
+  return readRecords(dir, run2, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= full.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1);
+}
 function commandRefusals(a, gate, head, fork) {
   const record = countedRecord(a, gate, head, fork);
   if (record === undefined)
     return [];
   const own = entryRefusals(a, gate, record);
-  if (gate !== "review-full" || same(record.snapshot, head) && record.verdict !== "changes-requested")
+  if (gate !== "review-full")
     return own;
-  const delta = readRecords(a.dir, a.run, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= record.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1);
+  const delta = coveringDelta(a.dir, a.run, head, record);
   return delta === undefined ? own : [...own, ...entryRefusals(a, "review-delta", delta)];
 }
 function supervisorMismatch(a, head, supervisor) {
   for (const gate of a.gates) {
     const first = countedRecord(a, gate, head, undefined);
     const counted = [first];
-    if (gate === "review-full" && first !== undefined && !(same(first.snapshot, head) && first.verdict !== "changes-requested"))
-      counted.push(readRecords(a.dir, a.run, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= first.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1));
+    if (gate === "review-full" && first !== undefined) {
+      const delta = coveringDelta(a.dir, a.run, head, first);
+      if (delta !== undefined)
+        counted.push(delta);
+    }
     for (const record of counted) {
       const named = record?.policy?.supervisor;
       if (record !== undefined && named !== undefined && named !== supervisor)
