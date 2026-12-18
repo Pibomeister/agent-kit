@@ -7,6 +7,8 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.176
+
 The `ak learn` holdout arm is drawn per task when Firstmate names one: without
 `AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
 Firstmate task shares an arm. A session already recorded under its own
