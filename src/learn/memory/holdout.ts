@@ -10,8 +10,9 @@
  * share; 0 treats every session.
  *
  * `assignUnit` makes the arm persistent per analysis unit and experiment (AK-EFF-07). The unit is
- * the runner's task when it names one (`AK_LEARN_TASK_ID`), so every session of one task shares an
- * arm and counts once; otherwise it is the host session. The first start of a unit records its arm in
+ * the task when one is named (`unitTask`: the runner's `AK_LEARN_TASK_ID`, else the `FM_TASK_ID`
+ * Firstmate gives every worker it launches), so every session of one task shares an arm and counts
+ * once; otherwise it is the host session. The first start of a unit records its arm in
  * `<runtimeDir>/holdout-assignments.jsonl`. Every later start reads that arm back, so a change of
  * `AK_LEARN_HOLDOUT_PERCENT`, to 0 included, moves only units not yet assigned. The lookup and the
  * append run under one lock file, so two first starts of a unit record one arm. A start that cannot
@@ -69,6 +70,19 @@ export function assignArm(
   const draw = saltedDraw(config, "holdout", key);
   if (draw === null) return { arm: "treated", basis: "unsalted", key };
   return { arm: draw * 100 < percent ? "control" : "treated", basis: fromHost ? "host" : "fallback", key };
+}
+
+/**
+ * The task id that names this start's analysis unit: `AK_LEARN_TASK_ID`, else `FM_TASK_ID`, trimmed;
+ * undefined when neither names one. Both feed the same `task:<id>` key, so a runner that later sets
+ * `AK_LEARN_TASK_ID` to the Firstmate task id keeps that task's arm.
+ */
+export function unitTask(env: NodeJS.ProcessEnv): string | undefined {
+  for (const value of [env.AK_LEARN_TASK_ID, env.FM_TASK_ID]) {
+    const id = value?.trim() ?? "";
+    if (id !== "") return id;
+  }
+  return undefined;
 }
 
 export const ASSIGNMENTS_FILE = "holdout-assignments.jsonl";

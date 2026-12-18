@@ -26845,6 +26845,7 @@ var init_learn_span_schema = __esm(() => {
           required_dropped: { $ref: "#/$defs/count" },
           arm: { enum: ["control", "treated"] },
           arm_basis: { enum: ["task", "host", "fallback", "unsalted", "disabled"] },
+          unit_basis: { enum: ["task", "session"] },
           spawned: { type: "boolean" },
           detection: { enum: ["explicit", "guardrail", "positive", "auto", "none"] },
           captured: { type: "boolean" }
@@ -27120,6 +27121,7 @@ var init_trace = __esm(() => {
       "session",
       "arm",
       "arm_basis",
+      "unit_basis",
       "payload_chars",
       "rendered",
       "shown_rev",
@@ -39158,6 +39160,14 @@ function assignArm(config, env, hostSessionId, fallback) {
     return { arm: "treated", basis: "unsalted", key };
   return { arm: draw * 100 < percent ? "control" : "treated", basis: fromHost ? "host" : "fallback", key };
 }
+function unitTask(env) {
+  for (const value of [env.AK_LEARN_TASK_ID, env.FM_TASK_ID]) {
+    const id = value?.trim() ?? "";
+    if (id !== "")
+      return id;
+  }
+  return;
+}
 function experimentId(env) {
   const version2 = env.AK_LEARN_HOLDOUT_VERSION?.trim() ?? "";
   return `holdout@${/^[A-Za-z0-9._-]{1,32}$/.test(version2) ? version2 : "1"}`;
@@ -41400,11 +41410,13 @@ function recordDelivery(ctx, block, ledger, fit2, capped) {
 }
 function drawArm(ctx, host, hostSessionId) {
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
-  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, ctx.env.AK_LEARN_TASK_ID);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, unitTask(ctx.env));
 }
 function recordArm(ctx, host, assignment, built) {
   ctx.span?.attr("arm", assignment.arm);
   ctx.span?.attr("arm_basis", assignment.basis);
+  if (assignment.unit_basis !== null)
+    ctx.span?.attr("unit_basis", assignment.unit_basis);
   if (built.root === null)
     return;
   const ledger = memoryDir(ctx.config, built.root);
@@ -41416,6 +41428,7 @@ function recordArm(ctx, host, assignment, built) {
     sid_basis: assignment.basis,
     experiment: assignment.experiment,
     unit: assignment.unit,
+    unit_basis: assignment.unit_basis,
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),
     ledger_id: id,

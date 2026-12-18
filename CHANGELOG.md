@@ -7,6 +7,11 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+The `ak learn` holdout arm is drawn per task when Firstmate names one: without
+`AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
+Firstmate task shares an arm. `AK_LEARN_TASK_ID` still wins. The session-start
+span and outcome row carry `unit_basis` (`task` or `session`).
+
 ## 0.1.175
 
 Ship-preflight's command-evidence check and supervisor-name check now select
