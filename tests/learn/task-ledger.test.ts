@@ -240,6 +240,20 @@ describe("ak learn stats tasks", () => {
     expect(rows.get(taskKey(at.ctx.config, "codex") ?? "")?.missing).not.toContain("tokens");
   });
 
+  test("a session whose start span rotated away reads its corrections as missing, not as a low count", async () => {
+    const at = shop();
+    await work(at, "s-1", "long", ["no, use the shared button component", "add the cart page"]);
+    captured(at, "s-1");
+    expect(report(at).rows[0]?.corrections).toEqual({ C1: 1 });
+    const spans = join(at.ctx.config.runtimeDir, SPAN_FILE);
+    const lines = readFileSync(spans, "utf8").split("\n");
+    const firstPrompt = lines.findIndex((text) => text.includes("hook.prompt"));
+    const kept = lines.filter((text, index) => !text.includes("hook.session-start") && index !== firstPrompt);
+    writeFileSync(spans, kept.join("\n"));
+    expect(report(at).rows[0]?.corrections).toBeNull();
+    expect(report(at).rows[0]?.missing).toContain("corrections");
+  });
+
   test("sessions of one task in different arms leave the arm mixed and the row incomplete", async () => {
     const at = shop();
     await work(at, "s-1", "split");

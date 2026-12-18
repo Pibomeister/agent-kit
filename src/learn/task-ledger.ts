@@ -97,6 +97,8 @@ interface SessionEvidence {
   episodeShown: Map<string, string[]>;
   corrections: Map<string, Map<string, number>>;
   tokens: Map<string, TokenSplit>;
+  /** Sessions whose C1 count is whole: no start the outcome rows record has rotated out of the spans. */
+  watched: Set<string>;
 }
 
 const CORRECTION_CLASSES = ["C1", "C2", "C3", "C4", "C5", "C6", "C7"] as const;
@@ -137,17 +139,27 @@ function qualified(id: string, ledger: string): string {
   return id.includes(":") ? id : `${ledger}:${id}`;
 }
 
-function sessionEvidence(config: LearnConfig): SessionEvidence {
+function sessionEvidence(config: LearnConfig, starts: readonly Start[]): SessionEvidence {
   const evidence: SessionEvidence = {
     shown: shownBySession(config),
     episodeShown: new Map(),
     corrections: new Map(),
     tokens: new Map(),
+    watched: new Set(),
   };
   // Every prompt leaves a span, so a session with none was not watched and its count is unknown.
-  for (const { name, attrs } of spanRows(config))
-    if (name === "hook.prompt" && attrs.session !== undefined)
-      count(evidence.corrections, String(attrs.session), "C1", attrs.captured === true ? 1 : 0);
+  const startSpans = new Map<string, number>();
+  for (const { name, attrs } of spanRows(config)) {
+    if (attrs.session === undefined) continue;
+    const session = String(attrs.session);
+    if (name === "hook.prompt") count(evidence.corrections, session, "C1", attrs.captured === true ? 1 : 0);
+    if (name === "hook.session-start") startSpans.set(session, (startSpans.get(session) ?? 0) + 1);
+  }
+  // Prompts follow their start, so a session whose every recorded start still has its span has every prompt.
+  const startRows = Map.groupBy(starts, (row) => row.sid ?? "");
+  for (const [sid, rows] of startRows)
+    if (evidence.corrections.get(sid)?.has("C1") === true && (startSpans.get(sid) ?? 0) >= rows.length)
+      evidence.watched.add(sid);
   for (const root of registeredRoots(config)) {
     const dir = memoryDir(config, root);
     const ledger = ledgerId(dir);
@@ -219,10 +231,9 @@ function taskRow(
   const sessions = [...bySession.keys()];
   const arm = armOf(starts);
   const shown = everySession(sessions, (sid) => sessionShown(sid, bySession.get(sid) ?? [], evidence));
-  const corrections = everySession(sessions, (sid) => {
-    const classes = evidence.corrections.get(sid);
-    return classes?.has("C1") === true ? classes : null;
-  });
+  const corrections = everySession(sessions, (sid) =>
+    evidence.watched.has(sid) ? evidence.corrections.get(sid) : null,
+  );
   const splits = everySession(sessions, (sid) => evidence.tokens.get(sid));
   const tokens =
     splits === null
@@ -279,7 +290,7 @@ export function taskLedger(config: LearnConfig, now: number, days: number): Task
     starts.filter((row) => row.at >= (dispatched.get(row.task ?? "")?.after ?? 0)),
     (row) => row.task ?? "",
   );
-  const evidence = sessionEvidence(config);
+  const evidence = sessionEvidence(config, starts);
   const all = [...new Set([...dispatched.keys(), ...byTask.keys()])]
     .flatMap((key) => {
       const row = key === "" ? null : taskRow(key, dispatched.get(key), byTask.get(key) ?? [], evidence);
