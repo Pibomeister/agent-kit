@@ -1,6 +1,16 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_JUDGE, loadConfig, splitCommand } from "../../src/learn/core/config.ts";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
@@ -15,7 +25,14 @@ import {
 } from "../../src/learn/core/judge.ts";
 import { acquireLock, Ledger } from "../../src/learn/core/ledger.ts";
 import { parsePage, patchBody, renderPage } from "../../src/learn/core/pages.ts";
-import { loopDir, projectFolderName, reflectFolderName, rootOf } from "../../src/learn/core/paths.ts";
+import {
+  hostPath,
+  loopDir,
+  mainRepoRoot,
+  projectFolderName,
+  reflectFolderName,
+  rootOf,
+} from "../../src/learn/core/paths.ts";
 import { buildPrompt } from "../../src/learn/core/roles.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { ClaudeMemSource, jsonList } from "../../src/learn/sources/claude-mem.ts";
@@ -46,11 +63,47 @@ describe("paths", () => {
     writeFileSync(join(linked, ".git"), "gitdir: elsewhere\n");
     expect(rootOf(linked)).toBeNull();
   });
+
+  test("mainRepoRoot finds the main root of a linked worktree whose gitdir git cannot follow", () => {
+    if (process.platform === "win32") return;
+    const base = scratch();
+    const main = gitRepo(join(base, "main"));
+    const admin = join(main, ".git", "worktrees", "wt");
+    mkdirSync(admin, { recursive: true });
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    const mount = scratch("ak-wsl-mount-");
+    symlinkSync(base, join(mount, "c"));
+    const linked = join(base, "wt");
+    mkdirSync(join(linked, "src"), { recursive: true });
+    writeFileSync(join(linked, ".git"), "gitdir: C:/main/.git/worktrees/wt\n");
+    const previous = process.env.AK_LEARN_WSL_MOUNT;
+    process.env.AK_LEARN_WSL_MOUNT = mount;
+    try {
+      expect(mainRepoRoot(join(linked, "src"))).toBe(join(mount, "c", "main"));
+      expect(mainRepoRoot(main)).toBe(main);
+    } finally {
+      if (previous === undefined) delete process.env.AK_LEARN_WSL_MOUNT;
+      else process.env.AK_LEARN_WSL_MOUNT = previous;
+    }
+  });
+
+  test("hostPath spells a Windows or WSL UNC path the way the Linux side of WSL sees it", () => {
+    expect(hostPath("C:\\Users\\bob\\repo", "linux", "/mnt")).toBe("/mnt/c/Users/bob/repo");
+    expect(hostPath("C:/Users/bob/repo/.git/worktrees/x", "linux", "/mnt")).toBe(
+      "/mnt/c/Users/bob/repo/.git/worktrees/x",
+    );
+    expect(hostPath("D:\\", "linux", "/mnt/")).toBe("/mnt/d");
+    expect(hostPath("\\\\wsl.localhost\\Ubuntu\\home\\bob\\repo", "linux")).toBe("/home/bob/repo");
+    expect(hostPath("\\\\wsl$\\Ubuntu", "linux")).toBe("/");
+    expect(hostPath("/home/bob/repo", "linux")).toBe("/home/bob/repo");
+    expect(hostPath("relative\\dir", "linux")).toBe("relative\\dir");
+    expect(hostPath("C:\\Users\\bob", "win32")).toBe("C:\\Users\\bob");
+  });
 });
 
 describe("config", () => {
   test("the default judge names no model and never passes --bare", () => {
-    const config = loadConfig({});
+    const config = loadConfig(process.env);
     expect(config.judgeCommand).toEqual(DEFAULT_JUDGE);
     expect(config.judgeCommand).not.toContain("--model");
     expect(config.judgeCommand).not.toContain("--bare");
@@ -73,7 +126,7 @@ describe("config", () => {
       "two words",
       "$HOME",
     ]);
-    expect(loadConfig({ AK_LEARN_JUDGE: "x -y" }).judgeCommand).toEqual(["x", "-y"]);
+    expect(loadConfig({ ...process.env, AK_LEARN_JUDGE: "x -y" }).judgeCommand).toEqual(["x", "-y"]);
     expect(() => splitCommand("a 'b")).toThrow();
   });
 });
@@ -343,7 +396,8 @@ describe("judge call trace", () => {
         ...loadConfig({ CLAUDE_CONFIG_DIR: join(dir, "config") }),
         judgeCommand: ["sh", script],
         judgeTimeoutMs: 10_000,
-        traceMaxBytes: 800,
+        // One work-contract row (ADR-0019) fits; two do not.
+        traceMaxBytes: 1600,
       };
       const judge = commandJudge(config);
       const context = { loop: "review", role: "pattern-maintainer", project: "shop", runId: null } as const;
@@ -352,7 +406,7 @@ describe("judge call trace", () => {
       expect(judge("second", context)).toEqual({ answer: "kept" });
 
       const current = join(config.runtimeDir, "judge-calls.jsonl");
-      expect(statSync(current).size).toBeLessThanOrEqual(800);
+      expect(statSync(current).size).toBeLessThanOrEqual(1600);
       expect(existsSync(join(config.runtimeDir, "judge-calls.1.jsonl"))).toBe(true);
       expect(readFileSync(current, "utf8").trim().split("\n")).toHaveLength(1);
     } finally {

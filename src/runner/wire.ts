@@ -41,11 +41,21 @@ export interface Request {
   verb: string;
   args: RunnerArgs;
 }
-export interface Response {
-  ok: boolean;
-  result?: object | string | number | boolean | null;
-  error?: string;
+export type ResponseResult = object | string | number | boolean | null;
+
+export interface OkResponse {
+  ok: true;
+  result?: ResponseResult;
+  error?: never;
 }
+
+export interface ErrorResponse {
+  ok: false;
+  error: string;
+  result?: never;
+}
+
+export type Response = OkResponse | ErrorResponse;
 export interface SeatLauncher {
   seat: string;
   actor: string;
@@ -176,9 +186,20 @@ export const isRequest = ajv.compile<Request>({
   properties: { token: { type: "string" }, verb: { type: "string" }, args: argsSchema },
 });
 export const isResponse = ajv.compile<Response>({
-  type: "object",
-  required: ["ok"],
-  properties: { ok: { type: "boolean" }, result: true, error: { type: "string" } },
+  oneOf: [
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["ok"],
+      properties: { ok: { const: true }, result: true },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["ok", "error"],
+      properties: { ok: { const: false }, error: { type: "string" } },
+    },
+  ],
 });
 export const isSeatConfig = ajv.compile<SeatConfig>({
   type: "object",
@@ -240,6 +261,23 @@ const lifecycleVerifySchema = {
           argv: argvSchema,
           supports: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
           timeout_ms: { type: "integer", minimum: 1 },
+          oracle: {
+            type: "object",
+            additionalProperties: false,
+            required: ["version", "expected", "readbacks"],
+            properties: {
+              version: { const: 3 },
+              readbacks: { type: "object", minProperties: 1, additionalProperties: { type: "string", minLength: 1 } },
+              expected: { type: "object", minProperties: 1, additionalProperties: { type: "string" } },
+              baseline: { type: "string" },
+            },
+          },
+          required_results: {
+            type: "array",
+            minItems: 1,
+            uniqueItems: true,
+            items: { type: "string", minLength: 1 },
+          },
         },
       },
     },

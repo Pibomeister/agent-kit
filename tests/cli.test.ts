@@ -162,6 +162,7 @@ describe("ak", () => {
     expect(io.stderr()).toContain("validate");
     expect(io.stderr()).toContain("attach");
     expect(io.stderr()).toContain("build");
+    expect(io.stderr()).toContain("cleanup");
     expect(io.stderr()).toContain("relative --out is from the current directory");
   });
 

@@ -108,6 +108,13 @@ export interface CarryEvent extends Line {
   head: string;
 }
 
+interface TrunkSyncEvent extends Line {
+  kind: "trunk-sync";
+  head: string;
+  /** The trunk commit the merge brought in: the base the covered head now advances from. */
+  base: string;
+}
+
 export interface FindingEvent extends Line {
   kind: "finding";
   id: string;
@@ -181,6 +188,7 @@ export interface ClosureEvent extends Line {
   seat: string;
   vote: Vote;
   location?: string;
+  basis?: EvidenceItem;
 }
 
 export interface FollowupEvent extends Line {
@@ -200,6 +208,7 @@ export interface OwnerEvent extends Line {
   order: string;
   id: string;
   status: "closed" | "deferred" | "dropped";
+  exception?: { head: string; sha256: string; reason: string };
 }
 
 export interface ExtensionEvent extends Line {
@@ -213,6 +222,7 @@ export type LedgerEvent =
   | VerdictEvent
   | RoundCloseEvent
   | CarryEvent
+  | TrunkSyncEvent
   | FindingEvent
   | SeatEvent
   | RepeatEvent
@@ -308,7 +318,24 @@ export interface Row {
   claim: DisputeClaim | null;
   reopened: number;
   /** Closure answers in the open round. Emptied when a round opens. */
-  votes: { seat: string; vote: Vote }[];
+  votes: { seat: string; vote: Vote; basis?: EvidenceItem; seq?: number }[];
+  closure_basis?:
+    | { kind: "executed-behavior"; head: string; evidence: EvidenceItem; trust: "ledger-attested" }
+    | {
+        kind: "source-rule";
+        head: string;
+        rule: string | null;
+        seats: { seat: string; seq: number; evidence: EvidenceItem }[];
+      }
+    | {
+        kind: "authorized-exception";
+        head: string;
+        seq: number;
+        order: string;
+        sha256: string;
+        reason: string;
+        trust: "ledger-attested";
+      };
 }
 
 export interface OpenRound {
@@ -377,22 +404,96 @@ export interface CouncilCard {
   approve: "follow-up";
 }
 
-export interface Decision {
-  verdict: Verdict;
-  action: Action;
-  reasons: string[];
+export type BlockedAction = Exclude<Action, "none" | "file-follow-ups" | "supply-evidence">;
+
+export type IncompleteAction = Exclude<Action, "none" | "fix" | "council" | "bounded-closure">;
+
+interface DecisionBase {
+  scope: number;
+  round: number;
+  cap: number;
+  /** Seats whose review carries to the head. */
+  seats: string[];
+}
+
+export interface ApprovedDecision extends DecisionBase {
+  verdict: "approved";
+  action: "none";
+  reasons: [];
+  covered_head: string;
+  /** Seats whose review carries to the head. Non-empty when approved. */
+  seats: [string, ...string[]];
+  /** Ids of rows that block at this head. Always empty when approved. */
+  blocking: [];
+  /** Ids of blocking rows the cap escalated. Always empty when approved. */
+  escalate: [];
+  /** One card per row the council may be asked about. Always empty when approved. */
+  cards: [];
+  /** Ids of deferred rows with no follow-up reference. Always empty when approved. */
+  followups_needed: [];
+}
+
+export interface BlockedCouncilDecision extends DecisionBase {
+  verdict: "blocked";
+  action: "council";
+  reasons: [string, ...string[]];
+  covered_head: string;
+  /** Ids of rows that block at this head. */
+  blocking: [string, ...string[]];
+  /** Ids of blocking rows the cap escalated. */
+  escalate: [string, ...string[]];
+  /** One card per row the council may be asked about. Non-empty when the action is `council`. */
+  cards: [CouncilCard, ...CouncilCard[]];
+  /** Ids of deferred rows with no follow-up reference. */
+  followups_needed: string[];
+}
+
+export interface BlockedOtherDecision extends DecisionBase {
+  verdict: "blocked";
+  action: Exclude<BlockedAction, "council">;
+  reasons: [string, ...string[]];
+  covered_head: string | null;
+  /** Ids of rows that block at this head. */
+  blocking: [string, ...string[]];
+  /** Ids of blocking rows the cap escalated. */
+  escalate: string[];
+  /** Always empty unless the action is `council`. */
+  cards: [];
+  /** Ids of deferred rows with no follow-up reference. */
+  followups_needed: string[];
+}
+
+export type BlockedDecision = BlockedCouncilDecision | BlockedOtherDecision;
+
+export interface IncompleteDecision extends DecisionBase {
+  verdict: "incomplete";
+  action: IncompleteAction;
+  reasons: [string, ...string[]];
+  covered_head: string | null;
+  /** Ids of rows that block at this head. Always empty when incomplete. */
+  blocking: [];
+  /** Ids of blocking rows the cap escalated. Always empty when incomplete. */
+  escalate: [];
+  /** Always empty unless the action is `council`. */
+  cards: [];
+  /** Ids of deferred rows with no follow-up reference. */
+  followups_needed: string[];
+}
+
+export type Decision = ApprovedDecision | BlockedDecision | IncompleteDecision;
+
+/** Flat view of a `Decision` used at runtime invariant boundaries. */
+export interface UncheckedDecision {
+  verdict: string;
+  action: string;
+  reasons: readonly string[];
   scope: number;
   round: number;
   cap: number;
   covered_head: string | null;
-  /** Ids of rows that block at this head. */
-  blocking: string[];
-  /** Ids of blocking rows the cap escalated. */
-  escalate: string[];
-  /** One card per row the council may be asked about. Empty unless the action is `council`. */
-  cards: CouncilCard[];
-  /** Ids of deferred rows with no follow-up reference. */
-  followups_needed: string[];
-  /** Seats whose review carries to the head. */
-  seats: string[];
+  blocking: readonly string[];
+  escalate: readonly string[];
+  cards: readonly CouncilCard[];
+  followups_needed: readonly string[];
+  seats: readonly string[];
 }

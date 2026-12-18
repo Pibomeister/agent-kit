@@ -84,8 +84,8 @@ The commands below document existing patched-home installations. Stock Firstmate
 ## What your binding grants
 
 See [CONTRACT.md §6](CONTRACT.md#6-deprecated-legacy-binding-delegated-authority) for binding grants
-and validation. For review starts and grant refusals, follow
-[super-review authority](../../skills/super-review/SKILL.md#authority).
+and validation. ADR-0013 governs review starts. A delegated controller uses the operations
+and grant checks in the runner contract.
 
 The binding remains the grant for the three operations in this adapter. For a charter-bound
 autopilot run, start the separate `ak runner` service with the charter, private state, two seat

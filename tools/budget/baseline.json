@@ -8,8 +8,8 @@
     },
     "bundle/claude-code:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22568,
-      "tokens": 5618
+      "bytes": 22542,
+      "tokens": 5611
     },
     "bundle/claude-code:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -18,8 +18,8 @@
     },
     "bundle/claude-code:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/claude-code:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -38,8 +38,8 @@
     },
     "bundle/claude-code:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21820,
+      "tokens": 5455
     },
     "bundle/claude-code:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -48,8 +48,8 @@
     },
     "bundle/claude-code:references/shared/adapters/supervisor/CONTRACT.md": {
       "file": "adapters/supervisor/CONTRACT.md",
-      "bytes": 12983,
-      "tokens": 3246
+      "bytes": 13627,
+      "tokens": 3407
     },
     "bundle/claude-code:references/shared/adapters/tracker/CONTRACT.md": {
       "file": "adapters/tracker/CONTRACT.md",
@@ -88,17 +88,17 @@
     },
     "bundle/claude-code:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/claude-code:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96153,
-      "tokens": 24010
+      "bytes": 96264,
+      "tokens": 24038
     },
     "bundle/claude-code:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/claude-code:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -133,8 +133,8 @@
     },
     "bundle/claude-code:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15198,
+      "tokens": 3797
     },
     "bundle/claude-code:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -208,8 +208,38 @@
     },
     "bundle/claude-code:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/claude-code:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -468,13 +498,13 @@
     },
     "bundle/claude-code:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/claude-code:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/claude-code:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -503,8 +533,8 @@
     },
     "bundle/claude-code:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/claude-code:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -788,18 +818,18 @@
     },
     "bundle/claude-code:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26712,
-      "tokens": 6671
+      "bytes": 26739,
+      "tokens": 6678
     },
     "bundle/claude-code:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 9382,
+      "tokens": 2345
     },
     "bundle/claude-code:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/claude-code:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -913,8 +943,8 @@
     },
     "bundle/codex:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22568,
-      "tokens": 5618
+      "bytes": 22542,
+      "tokens": 5611
     },
     "bundle/codex:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -923,8 +953,8 @@
     },
     "bundle/codex:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/codex:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -943,8 +973,8 @@
     },
     "bundle/codex:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21820,
+      "tokens": 5455
     },
     "bundle/codex:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -953,8 +983,8 @@
     },
     "bundle/codex:references/shared/adapters/supervisor/CONTRACT.md": {
       "file": "adapters/supervisor/CONTRACT.md",
-      "bytes": 12983,
-      "tokens": 3246
+      "bytes": 13627,
+      "tokens": 3407
     },
     "bundle/codex:references/shared/adapters/tracker/CONTRACT.md": {
       "file": "adapters/tracker/CONTRACT.md",
@@ -993,17 +1023,17 @@
     },
     "bundle/codex:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/codex:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96153,
-      "tokens": 24010
+      "bytes": 96264,
+      "tokens": 24038
     },
     "bundle/codex:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/codex:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -1038,8 +1068,8 @@
     },
     "bundle/codex:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15198,
+      "tokens": 3797
     },
     "bundle/codex:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -1113,8 +1143,38 @@
     },
     "bundle/codex:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/codex:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/codex:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/codex:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/codex:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/codex:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/codex:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/codex:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -1373,13 +1433,13 @@
     },
     "bundle/codex:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/codex:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/codex:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -1408,8 +1468,8 @@
     },
     "bundle/codex:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/codex:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -1693,18 +1753,18 @@
     },
     "bundle/codex:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26759,
-      "tokens": 6683
+      "bytes": 26786,
+      "tokens": 6690
     },
     "bundle/codex:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 9382,
+      "tokens": 2345
     },
     "bundle/codex:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/codex:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -1818,8 +1878,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22568,
-      "tokens": 5618
+      "bytes": 22542,
+      "tokens": 5611
     },
     "bundle/cursor:.cursor/references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -1828,8 +1888,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13124,
-      "tokens": 3276
+      "bytes": 13117,
+      "tokens": 3274
     },
     "bundle/cursor:.cursor/references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -1848,8 +1908,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20659,
-      "tokens": 5165
+      "bytes": 21892,
+      "tokens": 5473
     },
     "bundle/cursor:.cursor/references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -1858,8 +1918,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/supervisor/CONTRACT.md": {
       "file": "adapters/supervisor/CONTRACT.md",
-      "bytes": 12983,
-      "tokens": 3246
+      "bytes": 13627,
+      "tokens": 3407
     },
     "bundle/cursor:.cursor/references/shared/adapters/tracker/CONTRACT.md": {
       "file": "adapters/tracker/CONTRACT.md",
@@ -1898,17 +1958,17 @@
     },
     "bundle/cursor:.cursor/references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/cursor:.cursor/references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96177,
-      "tokens": 24016
+      "bytes": 96288,
+      "tokens": 24044
     },
     "bundle/cursor:.cursor/references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/cursor:.cursor/references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -1943,8 +2003,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15198,
+      "tokens": 3797
     },
     "bundle/cursor:.cursor/references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -2018,8 +2078,38 @@
     },
     "bundle/cursor:.cursor/references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/cursor:.cursor/references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -2278,13 +2368,13 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/cursor:.cursor/references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/cursor:.cursor/references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -2313,8 +2403,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/cursor:.cursor/references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -2593,18 +2683,18 @@
     },
     "bundle/cursor:.cursor/skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26748,
-      "tokens": 6680
+      "bytes": 26775,
+      "tokens": 6687
     },
     "bundle/cursor:.cursor/skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 9382,
+      "tokens": 2345
     },
     "bundle/cursor:.cursor/skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/cursor:.cursor/skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -2723,8 +2813,8 @@
     },
     "bundle/droid:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22568,
-      "tokens": 5618
+      "bytes": 22542,
+      "tokens": 5611
     },
     "bundle/droid:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -2733,8 +2823,8 @@
     },
     "bundle/droid:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/droid:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -2753,8 +2843,8 @@
     },
     "bundle/droid:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21820,
+      "tokens": 5455
     },
     "bundle/droid:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -2763,8 +2853,8 @@
     },
     "bundle/droid:references/shared/adapters/supervisor/CONTRACT.md": {
       "file": "adapters/supervisor/CONTRACT.md",
-      "bytes": 12983,
-      "tokens": 3246
+      "bytes": 13627,
+      "tokens": 3407
     },
     "bundle/droid:references/shared/adapters/tracker/CONTRACT.md": {
       "file": "adapters/tracker/CONTRACT.md",
@@ -2803,17 +2893,17 @@
     },
     "bundle/droid:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/droid:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96153,
-      "tokens": 24010
+      "bytes": 96264,
+      "tokens": 24038
     },
     "bundle/droid:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/droid:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -2848,8 +2938,8 @@
     },
     "bundle/droid:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15198,
+      "tokens": 3797
     },
     "bundle/droid:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -2923,8 +3013,38 @@
     },
     "bundle/droid:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/droid:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/droid:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/droid:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/droid:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/droid:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/droid:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/droid:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -3183,13 +3303,13 @@
     },
     "bundle/droid:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/droid:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/droid:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -3218,8 +3338,8 @@
     },
     "bundle/droid:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/droid:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -3503,18 +3623,18 @@
     },
     "bundle/droid:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26757,
-      "tokens": 6682
+      "bytes": 26784,
+      "tokens": 6689
     },
     "bundle/droid:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 9382,
+      "tokens": 2345
     },
     "bundle/droid:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/droid:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -3628,8 +3748,8 @@
     },
     "bundle/grok:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22568,
-      "tokens": 5618
+      "bytes": 22542,
+      "tokens": 5611
     },
     "bundle/grok:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -3638,8 +3758,8 @@
     },
     "bundle/grok:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/grok:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -3658,8 +3778,8 @@
     },
     "bundle/grok:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21820,
+      "tokens": 5455
     },
     "bundle/grok:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -3668,8 +3788,8 @@
     },
     "bundle/grok:references/shared/adapters/supervisor/CONTRACT.md": {
       "file": "adapters/supervisor/CONTRACT.md",
-      "bytes": 12983,
-      "tokens": 3246
+      "bytes": 13627,
+      "tokens": 3407
     },
     "bundle/grok:references/shared/adapters/tracker/CONTRACT.md": {
       "file": "adapters/tracker/CONTRACT.md",
@@ -3708,17 +3828,17 @@
     },
     "bundle/grok:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/grok:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96153,
-      "tokens": 24010
+      "bytes": 96264,
+      "tokens": 24038
     },
     "bundle/grok:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/grok:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -3753,8 +3873,8 @@
     },
     "bundle/grok:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15198,
+      "tokens": 3797
     },
     "bundle/grok:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -3828,8 +3948,38 @@
     },
     "bundle/grok:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/grok:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/grok:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/grok:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/grok:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/grok:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/grok:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/grok:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -4088,13 +4238,13 @@
     },
     "bundle/grok:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/grok:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/grok:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -4123,8 +4273,8 @@
     },
     "bundle/grok:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/grok:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -4408,18 +4558,18 @@
     },
     "bundle/grok:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26712,
-      "tokens": 6671
+      "bytes": 26739,
+      "tokens": 6678
     },
     "bundle/grok:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 9382,
+      "tokens": 2345
     },
     "bundle/grok:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/grok:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -4533,8 +4683,8 @@
     },
     "bundle/kimi:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22568,
-      "tokens": 5618
+      "bytes": 22542,
+      "tokens": 5611
     },
     "bundle/kimi:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -4543,8 +4693,8 @@
     },
     "bundle/kimi:references/shared/adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 13064,
-      "tokens": 3261
+      "bytes": 13057,
+      "tokens": 3259
     },
     "bundle/kimi:references/shared/adapters/knowledgebase/CONTRACT.md": {
       "file": "adapters/knowledgebase/CONTRACT.md",
@@ -4563,8 +4713,8 @@
     },
     "bundle/kimi:references/shared/adapters/runner-contract/CLI.md": {
       "file": "adapters/runner-contract/CLI.md",
-      "bytes": 20575,
-      "tokens": 5144
+      "bytes": 21820,
+      "tokens": 5455
     },
     "bundle/kimi:references/shared/adapters/runner-contract/CONTRACT.md": {
       "file": "adapters/runner-contract/CONTRACT.md",
@@ -4573,8 +4723,8 @@
     },
     "bundle/kimi:references/shared/adapters/supervisor/CONTRACT.md": {
       "file": "adapters/supervisor/CONTRACT.md",
-      "bytes": 12983,
-      "tokens": 3246
+      "bytes": 13627,
+      "tokens": 3407
     },
     "bundle/kimi:references/shared/adapters/tracker/CONTRACT.md": {
       "file": "adapters/tracker/CONTRACT.md",
@@ -4613,17 +4763,17 @@
     },
     "bundle/kimi:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
-      "bytes": 10232,
-      "tokens": 2554
+      "bytes": 10305,
+      "tokens": 2572
     },
     "bundle/kimi:references/shared/policies/resolved-conflicts.yaml": {
       "file": "policies/resolved-conflicts.yaml",
-      "bytes": 96153,
-      "tokens": 24010
+      "bytes": 96264,
+      "tokens": 24038
     },
     "bundle/kimi:references/shared/policies/review.yaml": {
       "file": "policies/review.yaml",
-      "bytes": 39525,
+      "bytes": 39527,
       "tokens": 9867
     },
     "bundle/kimi:references/shared/protocols/apply-findings/PROTOCOL.md": {
@@ -4658,8 +4808,8 @@
     },
     "bundle/kimi:references/shared/protocols/review-delta/PROTOCOL.md": {
       "file": "protocols/review-delta/PROTOCOL.md",
-      "bytes": 15084,
-      "tokens": 3768
+      "bytes": 15198,
+      "tokens": 3797
     },
     "bundle/kimi:references/shared/protocols/tdd/PROTOCOL.md": {
       "file": "protocols/tdd/PROTOCOL.md",
@@ -4733,8 +4883,38 @@
     },
     "bundle/kimi:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 6625,
-      "tokens": 1657
+      "bytes": 8184,
+      "tokens": 2043
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
+      "file": "references/verification-evidence/code-and-developer-tooling.md",
+      "bytes": 16129,
+      "tokens": 4022
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/data-and-integrations.md": {
+      "file": "references/verification-evidence/data-and-integrations.md",
+      "bytes": 16392,
+      "tokens": 4084
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/delivery-and-operations.md": {
+      "file": "references/verification-evidence/delivery-and-operations.md",
+      "bytes": 6960,
+      "tokens": 1740
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/performance-and-reliability.md": {
+      "file": "references/verification-evidence/performance-and-reliability.md",
+      "bytes": 6671,
+      "tokens": 1668
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/product-and-interfaces.md": {
+      "file": "references/verification-evidence/product-and-interfaces.md",
+      "bytes": 15937,
+      "tokens": 3971
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/security-and-durable-knowledge.md": {
+      "file": "references/verification-evidence/security-and-durable-knowledge.md",
+      "bytes": 6229,
+      "tokens": 1558
     },
     "bundle/kimi:references/shared/roles/code-review/adversarial/ROLE.md": {
       "file": "roles/code-review/adversarial/ROLE.md",
@@ -4993,13 +5173,13 @@
     },
     "bundle/kimi:references/shared/schemas/review-ledger.schema.json": {
       "file": "schemas/review-ledger.schema.json",
-      "bytes": 21865,
-      "tokens": 5467
+      "bytes": 23023,
+      "tokens": 5756
     },
     "bundle/kimi:references/shared/schemas/review.schema.json": {
       "file": "schemas/review.schema.json",
-      "bytes": 25261,
-      "tokens": 6316
+      "bytes": 25274,
+      "tokens": 6319
     },
     "bundle/kimi:references/shared/schemas/run-ledger.schema.json": {
       "file": "schemas/run-ledger.schema.json",
@@ -5028,8 +5208,8 @@
     },
     "bundle/kimi:references/shared/schemas/ticket.schema.json": {
       "file": "schemas/ticket.schema.json",
-      "bytes": 17782,
-      "tokens": 4446
+      "bytes": 18975,
+      "tokens": 4744
     },
     "bundle/kimi:references/shared/schemas/tracker-backends/linear-linearis.schema.json": {
       "file": "schemas/tracker-backends/linear-linearis.schema.json",
@@ -5313,18 +5493,18 @@
     },
     "bundle/kimi:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26759,
-      "tokens": 6683
+      "bytes": 26786,
+      "tokens": 6690
     },
     "bundle/kimi:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
-      "bytes": 8531,
-      "tokens": 2133
+      "bytes": 9382,
+      "tokens": 2345
     },
     "bundle/kimi:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6189,
-      "tokens": 1546
+      "bytes": 6268,
+      "tokens": 1566
     },
     "bundle/kimi:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
@@ -5443,7 +5623,7 @@
     },
     "firstmate:adapters/firstmate/SUPERVISOR.md": {
       "file": "adapters/firstmate/SUPERVISOR.md",
-      "bytes": 12942,
+      "bytes": 12941,
       "tokens": 3230
     },
     "firstmate:adapters/firstmate/WORKER.md": {
@@ -5505,6 +5685,11 @@
       "file": "src/learn/skills/learn.ts",
       "bytes": 6025,
       "tokens": 1507
+    },
+    "judge:tidy": {
+      "file": "src/learn/memory/tidy.ts",
+      "bytes": 1852,
+      "tokens": 463
     },
     "repo:AGENTS.md": {
       "file": "AGENTS.md",

@@ -8,8 +8,9 @@
  * unattended path reads a forge. Declarations, attestations and bodies live in temporary directories outside
  * the repository, as the contract requires.
  */
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import * as childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -31,6 +32,7 @@ import { loadCatalog } from "../../src/catalog/load.ts";
 import { runCli } from "../../src/cli.ts";
 import {
   defaultEvidenceDir,
+  EMPTY_DIFF,
   git as lifecycleGit,
   loadDeclaration,
   readRecords,
@@ -103,6 +105,38 @@ function repo(): string {
   git(dir, "commit", "-q", "-m", "init");
   git(dir, "checkout", "-q", "-b", "feature");
   return dir;
+}
+
+const CRLF_CMD = "@echo off\r\nnode %~dp0run.js %*\r\n";
+
+/** A repository whose `tools/run.cmd` blob is committed with CRLF line endings, then `attributes` if given. */
+function crlfRepo(attributes?: string): string {
+  const cwd = repo();
+  mkdirSync(join(cwd, "tools"));
+  writeFileSync(join(cwd, "tools", "run.cmd"), CRLF_CMD);
+  git(cwd, "-c", "core.autocrlf=false", "add", "tools/run.cmd");
+  git(cwd, "commit", "-q", "-m", "crlf cmd");
+  if (attributes !== undefined) {
+    writeFileSync(join(cwd, ".gitattributes"), attributes);
+    git(cwd, "add", ".gitattributes");
+    git(cwd, "commit", "-q", "-m", "attributes");
+  }
+  expect(git(cwd, "cat-file", "-p", "HEAD:tools/run.cmd")).toContain("\r\n");
+  return cwd;
+}
+/** Deletes and re-checks-out `rel`, which leaves its index entry racily clean, so git re-reads the bytes. */
+function recheckout(cwd: string, rel: string) {
+  unlinkSync(join(cwd, rel));
+  git(cwd, "checkout", "--", rel);
+}
+
+/** `crlfRepo()` with `*.cmd text eol=crlf` in `.git/info/attributes`, which `attr.tree` does not cover. */
+function infoAttributesCrlfRepo(): string {
+  const cwd = crlfRepo();
+  const info = join(git(cwd, "rev-parse", "--absolute-git-dir"), "info");
+  mkdirSync(info, { recursive: true });
+  writeFileSync(join(info, "attributes"), "*.cmd text eol=crlf\n");
+  return cwd;
 }
 
 function ak(cwd: string, ...argv: string[]) {
@@ -2124,6 +2158,159 @@ describe("binding at open and ship-preflight (AC-4)", () => {
     expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
   });
 
+  test("ship-preflight passes a committed CRLF file checked out byte-identical under core.autocrlf=false", () => {
+    const cwd = crlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    git(cwd, "config", "core.autocrlf", "false");
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under a `-text` rule, even with core.autocrlf=true", () => {
+    const cwd = crlfRepo("*.cmd -text\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    git(cwd, "config", "core.autocrlf", "true");
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under an `eol=crlf` rule", () => {
+    const cwd = crlfRepo("*.cmd text eol=crlf\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under a `text=auto eol=lf` rule", () => {
+    const cwd = crlfRepo("* text=auto eol=lf\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under an `eol=crlf` rule in .git/info/attributes", () => {
+    const cwd = infoAttributesCrlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    expect(git(cwd, "status", "--porcelain")).toContain("tools/run.cmd");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight passes a committed CRLF file under a repository core.attributesFile `text` rule", () => {
+    const cwd = crlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    const file = join(git(cwd, "rev-parse", "--absolute-git-dir"), "crlf-attributes");
+    writeFileSync(file, "*.cmd text\n");
+    git(cwd, "config", "core.attributesFile", file);
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe(CRLF_CMD);
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("ship-preflight refuses a real edit beside a byte-identical CRLF file, naming the edited path", () => {
+    const cwd = infoAttributesCrlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    recheckout(cwd, "tools/run.cmd");
+    writeFileSync(join(cwd, "src", "a.js"), "export const a = 2;\n");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "src/a.js", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("ship-preflight refuses a real edit to a CRLF file under an info/attributes eol rule", () => {
+    const cwd = infoAttributesCrlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    writeFileSync(join(cwd, "tools", "run.cmd"), "@echo off\r\nnode %~dp0other.js %*\r\n");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("a byte-identical CRLF file under an info/attributes eol rule snapshots as an empty diff", () => {
+    const cwd = infoAttributesCrlfRepo();
+    recheckout(cwd, "tools/run.cmd");
+    expect(snapshotOf(cwd).diff_hash).toBe(EMPTY_DIFF);
+    expect(git(cwd, "status", "--porcelain")).toContain("tools/run.cmd");
+  });
+
+  test("ship-preflight refuses an `eol=crlf` checkout of an LF blob, naming the path", () => {
+    const cwd = repo();
+    writeFileSync(join(cwd, ".gitattributes"), "*.cmd text eol=crlf\n");
+    mkdirSync(join(cwd, "tools"));
+    writeFileSync(join(cwd, "tools", "run.cmd"), "@echo off\n");
+    git(cwd, "add", ".gitattributes", "tools/run.cmd");
+    git(cwd, "commit", "-q", "-m", "lf cmd");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    const run = fullRun(cwd);
+    recheckout(cwd, "tools/run.cmd");
+    expect(readFileSync(join(cwd, "tools", "run.cmd"), "utf8")).toBe("@echo off\r\n");
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("ship-preflight refuses a real edit to a committed CRLF file, naming the path", () => {
+    const cwd = crlfRepo("*.cmd -text\n");
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    writeFileSync(join(cwd, "tools", "run.cmd"), "@echo off\r\nnode %~dp0other.js %*\r\n");
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
+  test("ship-preflight refuses a committed CRLF file rewritten to LF, naming the path", () => {
+    const cwd = crlfRepo();
+    declareSupervisor();
+    setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+    writeFileSync(join(cwd, "tools", "run.cmd"), CRLF_CMD.replaceAll("\r\n", "\n"));
+    const run = fullRun(cwd);
+    const r = ak(cwd, "record", "--gate", "ship-preflight");
+    expectShipDirt(r, "tools/run.cmd", cwd);
+    expect(recordsOf(cwd, run, "ship-preflight")).toEqual([]);
+  });
+
   test("ship-preflight refuses ident expansion whose porcelain is clean, naming the path", () => {
     const cwd = repo();
     writeFileSync(join(cwd, "src", "id.txt"), "$Id$\n");
@@ -2309,6 +2496,83 @@ function files(value: Json, body: string = bodyOf(), text?: string) {
   return { attestation, bodyFile, flags: ["--attestation", attestation, "--body-file", bodyFile] };
 }
 const finalShip = (cwd: string, flags: string[]) => ak(cwd, "record", "--gate", "ship-preflight", ...flags);
+/** True when spawnSync's second argument is an argv list rather than an options object. */
+const isArgv = (value: readonly string[] | childProcess.SpawnSyncOptions | undefined): value is readonly string[] =>
+  Array.isArray(value);
+
+/**
+ * Runs `body` while named git commands in `cwd` return a fixed spawn result.
+ * Final ship resolves git from `/usr/bin` or `/bin`, so a PATH shim cannot make `git log` print nothing.
+ * The stand-in ignores every other repository, so a parallel test keeps its own git.
+ * It lists spawnSync's overloads: a three-argument function is not assignable to the one-argument call.
+ */
+function withFinalShipGit<T>(
+  cwd: string,
+  forced: readonly { command: string; code: number; stdout?: string; stderr?: string }[],
+  body: () => T,
+): T {
+  const root = realpathSync(cwd);
+  const real = childProcess.spawnSync;
+  function standIn(command: string): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    options: childProcess.SpawnSyncOptionsWithStringEncoding,
+  ): childProcess.SpawnSyncReturns<string>;
+  function standIn(
+    command: string,
+    options: childProcess.SpawnSyncOptionsWithBufferEncoding,
+  ): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer>;
+  function standIn(command: string, args: readonly string[]): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    args: readonly string[],
+    options: childProcess.SpawnSyncOptionsWithStringEncoding,
+  ): childProcess.SpawnSyncReturns<string>;
+  function standIn(
+    command: string,
+    args: readonly string[],
+    options: childProcess.SpawnSyncOptionsWithBufferEncoding,
+  ): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    args?: readonly string[],
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer>;
+  function standIn(
+    file: string,
+    args?: readonly string[] | childProcess.SpawnSyncOptions,
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer> {
+    const at = options?.cwd === undefined ? "" : String(options.cwd);
+    let here = at === root;
+    if (!here && at !== "") {
+      try {
+        here = realpathSync(at) === root;
+      } catch {
+        here = false;
+      }
+    }
+    const list = here && isArgv(args) ? args : [];
+    const hit = here ? forced.find((item) => list.includes(item.command)) : undefined;
+    if (hit === undefined) {
+      if (isArgv(args)) return real(file, args, options);
+      return args === undefined ? real(file, options) : real(file, args);
+    }
+    const stdout = Buffer.from(hit.stdout ?? "");
+    const stderr = Buffer.from(hit.stderr ?? "");
+    return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: hit.code, signal: null };
+  }
+  const spy = spyOn(childProcess, "spawnSync").mockImplementation(standIn);
+  try {
+    return body();
+  } finally {
+    spy.mockRestore();
+  }
+}
 const entriesOf = (s: Shipped) =>
   (recordsOf(s.cwd, s.run, "ship-preflight")[0]?.commands ?? []).map((entry) => entry.builtin);
 const outputOf = (s: Shipped, index: number): JsonObject => {
@@ -2392,6 +2656,69 @@ describe("final ship (AC-5)", () => {
     const output = outputOf(s, 1);
     expect(output).not.toHaveProperty("pull_request");
     expect(output.commits_after).toEqual([]);
+  });
+
+  test("final ship refuses a commits-after list when git log exits non-zero and names the log command", () => {
+    const s = shipped();
+    git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a failed log");
+    const head = git(s.cwd, "rev-parse", "HEAD");
+    git(s.cwd, "config", "log.date", "not-a-date");
+    const r = finalShip(s.cwd, files(attestationOf(head)).flags);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`git log --no-show-signature --format=%H%x09%s ${s.head}..${head}`);
+    expect(r.out).not.toContain("final ship:");
+    expect(entriesOf(s)).toEqual(["supervisor"]);
+  });
+
+  test.serial(
+    "final ship refuses a commits-after list when git log prints nothing and rev-list --count is above 0",
+    () => {
+      const s = shipped();
+      git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a silent log");
+      const head = git(s.cwd, "rev-parse", "HEAD");
+      const range = `${s.head}..${head}`;
+      const r = withFinalShipGit(s.cwd, [{ command: "log", code: 0 }], () =>
+        finalShip(s.cwd, files(attestationOf(head)).flags),
+      );
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`git log --no-show-signature --format=%H%x09%s ${range}`);
+      expect(r.err).toContain(`git rev-list --count ${range}`);
+      expect(r.err).toContain("printed 1");
+      expect(r.out).not.toContain("final ship:");
+      expect(entriesOf(s)).toEqual(["supervisor"]);
+    },
+  );
+
+  test.serial("final ship refuses a commits-after list when git log prints nothing and rev-list --count fails", () => {
+    const s = shipped();
+    git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a failed count");
+    const head = git(s.cwd, "rev-parse", "HEAD");
+    const range = `${s.head}..${head}`;
+    const r = withFinalShipGit(
+      s.cwd,
+      [
+        { command: "log", code: 0 },
+        { command: "rev-list", code: 128, stderr: "fatal: count failed" },
+      ],
+      () => finalShip(s.cwd, files(attestationOf(head)).flags),
+    );
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`git rev-list --count ${range}`);
+    expect(r.err).toContain("exited 128");
+    expect(r.out).not.toContain("final ship:");
+    expect(entriesOf(s)).toEqual(["supervisor"]);
+  });
+
+  test.serial("final ship records commits-after [] when git log prints nothing and rev-list --count prints 0", () => {
+    const s = shipped();
+    const r = withFinalShipGit(s.cwd, [{ command: "log", code: 0 }], () =>
+      finalShip(s.cwd, files(attestationOf(s.head)).flags),
+    );
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("0 commit(s) after the shipped revision");
+    expect(entriesOf(s)).toEqual(["supervisor", "final-ship"]);
+    expect(outputOf(s, 1).commits_after).toEqual([]);
   });
 
   test("a later valid attestation for a descendant head appends a further entry", () => {

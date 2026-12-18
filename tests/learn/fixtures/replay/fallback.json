@@ -1,0 +1,147 @@
+{
+  "v": 1,
+  "kind": "synthetic",
+  "note": "two bindings: the primary hits a quota with a stated reset, the fallback answers",
+  "attempts": [
+    {
+      "at": "2026-12-01T06:40:00.000Z",
+      "chain": "d0",
+      "loop": "skills",
+      "role": "skill-scout",
+      "project": "p1",
+      "prompt_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "quota",
+      "hint": "retry after 3600 s",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T06:40:00.000Z",
+      "chain": "d0",
+      "loop": "skills",
+      "role": "skill-scout",
+      "project": "p1",
+      "prompt_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "judge_index": 1,
+      "outcome": "ok",
+      "cause": null,
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": 2,
+        "models": [
+          {
+            "reported_as": "r",
+            "input_uncached": {
+              "state": "known",
+              "value": 100,
+              "method": null
+            },
+            "cache_read": {
+              "state": "known",
+              "value": 0,
+              "method": null
+            },
+            "cache_write": {
+              "state": "known",
+              "value": 0,
+              "method": null
+            },
+            "output": {
+              "state": "known",
+              "value": 10,
+              "method": null
+            },
+            "reasoning_subset_of_output": {
+              "state": "unknown",
+              "value": null,
+              "method": null
+            },
+            "reported_cost_usd": {
+              "state": "known",
+              "value": 0.01,
+              "method": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-01T06:55:00.000Z",
+      "chain": "e0",
+      "loop": "skills",
+      "role": "skill-scout",
+      "project": "p1",
+      "prompt_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "quota",
+      "hint": "retry after 3600 s",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T06:55:00.000Z",
+      "chain": "e0",
+      "loop": "skills",
+      "role": "skill-scout",
+      "project": "p1",
+      "prompt_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "judge_index": 1,
+      "outcome": "ok",
+      "cause": null,
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": 2,
+        "models": [
+          {
+            "reported_as": "r",
+            "input_uncached": {
+              "state": "known",
+              "value": 100,
+              "method": null
+            },
+            "cache_read": {
+              "state": "known",
+              "value": 0,
+              "method": null
+            },
+            "cache_write": {
+              "state": "known",
+              "value": 0,
+              "method": null
+            },
+            "output": {
+              "state": "known",
+              "value": 10,
+              "method": null
+            },
+            "reasoning_subset_of_output": {
+              "state": "unknown",
+              "value": null,
+              "method": null
+            },
+            "reported_cost_usd": {
+              "state": "known",
+              "value": 0.01,
+              "method": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

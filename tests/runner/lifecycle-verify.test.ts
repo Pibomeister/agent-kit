@@ -279,6 +279,27 @@ describe("runner lifecycle verification", () => {
     expect(ak(f.worker, "check").code).toBe(1);
   });
 
+  test("candidate-authored results cannot become an unbound verification receipt", async () => {
+    const f = fixture();
+    const report = JSON.stringify([{ id: "smoke", status: "passed" }]);
+    const c = config({
+      checks: {
+        "v-t1": {
+          argv: [process.execPath, "-e", `console.log(${JSON.stringify(report)})`],
+          supports: ["AC-1"],
+          required_results: ["smoke"],
+        },
+      },
+    });
+    const rejection = await verify(f, "v-t1", c, "verif-v-t1").then(
+      () => "unexpected receipt",
+      (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+    );
+    expect(rejection).toContain("requires a protected frozen check");
+    expect(readRecords(defaultEvidenceDir(f.worker), f.run, "verify")).toEqual([]);
+    expect(ak(f.worker, "check").code).toBe(1);
+  });
+
   test("a runner verify record leaves the run's bypass use records alone and claims no authority", async () => {
     const f = fixture();
     const useDir = join(defaultEvidenceDir(f.worker), f.run, "bypass");

@@ -53,8 +53,8 @@ lane's findings (`policies/review.yaml` `pass_1.seat_context.never_receives`).
 1. Fail fast before dispatch: confirm the comparison base resolves, the fix diff is non-empty and
    the receipts bind to `reviewed_head`. A bad base or an empty diff stops here, before either lane
    is seated. Then run `ak review scope` on the review's convergence ledger (super-review's
-   convergence reference). Only its `closure` outcome continues here: `carry` calls no seat,
-   `new-scope` opens pass 1 of a new scope, and `hold` parks the change.
+   convergence reference). Only its `closure` outcome continues here: `carry` and `trunk-sync` call no
+   seat, `new-scope` opens pass 1 of a new scope, and `hold` parks the change.
 2. Freeze the snapshot and record its hashes in the `schemas/review.schema.json` record.
 3. Seat `reviewer-spec` and `reviewer-standards` in parallel on that snapshot, each with the
    packet and neither with the other's output. The packet carries the shell rule: deletes and
@@ -83,10 +83,11 @@ lane's findings (`policies/review.yaml` `pass_1.seat_context.never_receives`).
    carrying its follow-up, as `merge-with-follow-ups` lists them in `fix_cycles.follow_ups`.
 10. If findings remain open, hand control back for the next fix cycle — at most twice, so three
     rounds per scope — and record `fix_cycles`. At the cap, `decide` gives each open row its outcome
-    by rule and the change parks and is reported, never approved on its own. Record the decision in
+    by rule. With no blocking row and every deferred row filed, the review approves; an unfiled row
+    keeps it `incomplete`, and a blocking row parks the change. Record the decision in
     `fix_cycles.exhausted_action`:
     `merge-with-follow-ups` when only filed rows are open, listing them in `follow_ups`, which
-    parks with `captain-hold` for a human to merge;
+    approves once each has its follow-up reference;
     `design-decision` when the last two cycles reopened the same finding theme; otherwise
     `blocked` or `replan` (ruling `two-fix-cycles-then-stop`).
 
@@ -122,7 +123,7 @@ Gate: at most two fix cycles. The third stops with an explicit blocked-or-replan
 `fix_cycles.extensions` with `authorized_by: human` and when, and is reviewed by this protocol over
 the commits since the last reviewed head. It never opens a new full scope. A cycle past the cap
 with no such entry is refused. At the cap, including after that extension round, `ak review decide`
-parks with `captain-hold` for a human. It never approves on its own. The operator attests the
+approves only with no blocking row and every deferred row filed as a follow-up. The operator attests the
 human authorization; the record does not prove it.
 
 Gate: when architecture, requirements, the comparison base or the affected surface changes

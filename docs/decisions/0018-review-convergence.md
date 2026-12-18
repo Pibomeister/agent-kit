@@ -150,8 +150,8 @@ The plan leaves these points open. Each is a choice of this record, held by a te
   same theme. A `duplicate` line records the judgment. An always-block row is never recorded as a
   duplicate of an ordinary one.
 
-The scope command makes these readings, held by `tests/review/scope.test.ts` and
-`tests/review/scope-git.test.ts`.
+The scope command makes these readings, held by `tests/review/scope.test.ts`,
+`tests/review/delta.test.ts` and `tests/review/scope-git.test.ts`.
 
 - **The patch id is this package's own.** It is the digest of the changed lines of a diff with no
   context lines, in order, with the file headers and without the hunk headers. Whitespace counts,
@@ -163,16 +163,17 @@ The scope command makes these readings, held by `tests/review/scope.test.ts` and
   rule of `git range-diff`, applied to patches with no context. A reworded message is not a
   rewrite. With no rewritten commit the share is zero. Otherwise it is read from the pull request
   as a whole, never by adding up commits. A commit of the new head is reviewed work when a reviewed
-  commit has its patch, or when the pull request at the last reviewed head holds at least half of
-  its changed lines. "At least half" is a fixed reading, not a policy value. The cut is the last
+  commit has its patch, or `git range-diff` pairs it with a reviewed commit. The cut is the last
   commit of the new head that is reviewed work, and the pull request is read again at the cut,
   from the cut's own merge base with the base branch, so a merge of the base branch after the cut
-  adds no line. The
-  count is the larger of two figures: the lines the reviewed pull request holds and the pull
-  request at the cut does not, and the reverse. The commits after the cut are new commits, which
-  scope growth reads and which add nothing here, whether they add lines or remove them. A new
-  commit placed before reviewed work is inside the cut, so its lines count as rewritten. No commit
-  message is read.
+  adds no line. Each comparison takes the larger of two figures: the lines the reviewed pull
+  request holds and the aggregate patch does not, and the reverse. Each later unpaired prefix is
+  also read as an aggregate patch. The smallest changed-line count
+  from the cut through those prefixes is used. Retained reviewed work can lower the count without
+  an individual pair, while appended fixes that add unrelated lines or remove reviewed lines cannot
+  raise it. Scope growth reads the full delta, including new commits. A new commit placed before
+  reviewed work is inside the cut, so its lines count as rewritten. No commit message alone
+  identifies a pair: `git range-diff` compares the patches as well.
 - **A rebase that leaves the patch of the pull request unchanged opens nothing**, whatever it did
   to the commits. A reword or a squash with the same patch carries. A fix folded into a commit with
   `--amend`, or with `--fixup` and `--autosquash`, counts only the lines its fold changed in the
@@ -196,13 +197,21 @@ The scope command makes these readings, held by `tests/review/scope.test.ts` and
 - **Several triggers at once open one scope.** The record lists them all, and the ledger line
   names the first in the order of the schema.
 - **A trigger with no scope left is the outcome `hold`.** The command appends nothing: the caller
-  records a `scope-open` line or a `carry` line from the record's `event`. `ledger add` re-checks
+  records a `scope-open`, `carry` or `trunk-sync` line from the record's `event`. `ledger add` re-checks
   the record against git, takes the comparison base from git rather than the record (`--base` when
   the controller supplies the PR base ref, else origin/HEAD, else main, else master), and admits
   that pin only when the ledger's covered heads prove it is the PR base: a strict ancestor of the
   first reviewed head of the current scope, never a commit the ledger already covers. It refuses a
   raw scope-open, and does not open a second scope from a surface, intent, class or criteria trigger
   (those hold for Firstmate).
+- **A merge-only trunk sync calls no seat and spends no round.** The outcome is `trunk-sync` only
+  when git proves it: the head is a two-parent merge whose second parent is on the repository default branch,
+  the last reviewed head is an ancestor of the merge, every path that changed since that head is
+  allowlisted (`isTrunkSyncPath` in `src/review/scope.ts`), no conflict or path-identity change
+  appears, and the pull request's patch against the new base equals the reviewed patch. A trunk sync
+  may stand in for the `large-rebase` and `scope-growth` triggers only. It never stands in for a
+  changed intent, requirement, class or surface. The `trunk-sync` line advances the covered head,
+  and its merged trunk commit becomes an admitted comparison pin.
 - **The size guard of the plan is not here.** A later change reads the changed-line count this
   record prints.
 
@@ -259,3 +268,14 @@ no row blocks.
 
 The repository's own `.no-mistakes.yaml` sets `review.max_fix_rounds: 3`, the same cap, for the
 delivery pipeline's Review. A no-mistakes version before v1.109.0 ignores the key.
+
+## Amendment of 2026-12-11: the cap auto-proceeds with zero errors
+
+**Authority:** item 94, a Phase 1 quick win from the 2026-12-10 verification gating and proof
+gathering report, approved by the owner.
+
+This amends the rule above that nothing at the cap approves on its own. At the round cap,
+`ak review decide` returns `approved` and exits 0 when no row blocks and every deferred row carries
+its follow-up reference. While a deferred row has no follow-up reference, it returns `incomplete`
+with `file-follow-ups`, as below the cap. While a row blocks, the existing hold stays. The caller
+files the follow-ups; `decide` only checks the references.

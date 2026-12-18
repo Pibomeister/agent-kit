@@ -43,16 +43,16 @@ enforced:
       cycle a human authorizes after that decision is recorded in the review's
       `fix_cycles.extensions` with `authorized_by: human` and when, and is reviewed as a delta over
       the new commits, never as a new full scope. At the cap, including after that extension
-      round, `ak review decide` parks with `captain-hold` for a human. It never approves on its
-      own. A cycle past the cap with no extension entry, or one authorized by anyone but a human,
+      round, `ak review decide` approves only with no blocking row and every deferred row filed as
+      a follow-up; an unfiled row keeps it incomplete, and a blocking row keeps the hold. A cycle past the cap with no extension entry, or one authorized by anyone but a human,
       is refused. The operator attests the human authorization; the record does not prove it.
     on_reach:
       status: cap-reached
       cap: {limit: fix-cycles, value: 2}
       next: blocked-or-replan decision, with the open findings attached
       only_p3_open: >-
-        recommend merge, with the open P3 findings filed as follow-ups; parks with `captain-hold`
-        for a human to merge when every open finding is a P3 listed in follow_ups
+        recommend merge, with the open P3 findings filed as follow-ups; approves when every open
+        finding is a P3 listed in follow_ups with its follow-up reference
       same_theme_reopened: a design decision naming the theme, not another fix cycle
     ruling: two-fix-cycles-then-stop
     scenario: 18

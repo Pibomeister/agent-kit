@@ -14,8 +14,9 @@ import Ajv from "ajv";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { normalizeOrigin } from "../core/identity.ts";
 import type { Ledger } from "../core/ledger.ts";
-import { inProtectedFolder, linkedWorktree } from "../core/paths.ts";
+import { hostPath, inProtectedFolder, linkedWorktree } from "../core/paths.ts";
 import { sid8 } from "../memory/ledger.ts";
 import { RawStore } from "../memory/raw-store.ts";
 import { scrubCaptured } from "../memory/redact.ts";
@@ -1118,16 +1119,7 @@ function repoOrigin(root: string, canRead: (path: string) => boolean): string | 
       if (/^\s*\[/.test(line)) origin = /^\s*\[remote\s+"origin"\]\s*$/i.test(line);
       else if (origin) url = /^\s*url\s*=\s*(.+)$/i.exec(line)?.[1]?.trim() ?? url;
     }
-    if (url === undefined || url === "") return null;
-    const remote = new URL(url.includes("://") ? url : url.replace(/^((?:[^/@:]+@)?[^/:]+):(.+)$/, "ssh://$1/$2"));
-    if (!["https:", "http:", "ssh:", "git:"].includes(remote.protocol) || remote.hostname === "") return null;
-    const path = remote.pathname.replace(/\/+$/, "").replace(/\.git$/, "");
-    if (path === "" || path === "/") return null;
-    const port =
-      (remote.protocol === "ssh:" && remote.port === "22") || (remote.protocol === "git:" && remote.port === "9418")
-        ? ""
-        : remote.port;
-    return `${remote.hostname.toLowerCase()}${port === "" ? "" : `:${port}`}${path}`;
+    return url === undefined ? null : normalizeOrigin(url);
   } catch {
     return null;
   }
@@ -1175,7 +1167,7 @@ export function workerRootResolver(
     }
   };
   return (cwd) => {
-    const path = resolve(cwd);
+    const path = resolve(hostPath(cwd));
     const placed = places.find(([place]) => path === place || path.startsWith(`${place}${sep}`))?.[1];
     if (placed !== undefined) return placed;
     let protectedRead = false;

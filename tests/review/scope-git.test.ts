@@ -47,6 +47,11 @@ function lines(tag: string, count: number): string {
   return Array.from({ length: count }, (_, index) => `export const ${tag}${index} = ${index};\n`).join("");
 }
 
+/** `total`, with `applyDiscount` only when `discount` is set. `prefix` shifts the function down the file. */
+function totalBody(discount: boolean, prefix = ""): string {
+  return `${prefix}function total() {\n${discount ? "  applyDiscount();\n" : ""}  return 1;\n}\n`;
+}
+
 interface Run {
   code: number;
   out: string[];
@@ -267,8 +272,8 @@ function parkedTinyFix(f: ReturnType<typeof fixture>, ...flags: string[]): strin
   f.round(at);
   f.round(at);
   expect(parseJson(f.decide(at).out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope: 1,
     round: 3,
   });
@@ -280,10 +285,10 @@ function parkedTinyFix(f: ReturnType<typeof fixture>, ...flags: string[]): strin
 function stillParked(f: ReturnType<typeof fixture>): void {
   const at = f.reviewed().at;
   const decided = f.decide(at);
-  expect(decided.code).not.toBe(0);
+  expect(decided.code).toBe(0);
   expect(parseJson(decided.out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope: 1,
     round: 3,
   });
@@ -340,10 +345,10 @@ function forgePin(f: ReturnType<typeof fixture>, scoped: JsonValue, previousE: s
 
 function stillCapped(f: ReturnType<typeof fixture>, at: string, scope = 1): void {
   const decided = f.decide(at);
-  expect(decided.code).not.toBe(0);
+  expect(decided.code).toBe(0);
   expect(parseJson(decided.out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope,
     round: 3,
   });
@@ -381,8 +386,8 @@ function parkAtCap(f: ReturnType<typeof fixture>, at: string, ...flags: string[]
   f.round(at);
   f.round(at);
   expect(parseJson(f.decide(at).out[0] ?? "")).toMatchObject({
-    verdict: "incomplete",
-    action: "captain-hold",
+    verdict: "approved",
+    action: "none",
     scope: 1,
     round: 3,
   });
@@ -1610,6 +1615,23 @@ describe("ak review scope: later-round tree identity", () => {
 });
 
 describe("ak review scope: what is not a trigger", () => {
+  test("a clean rebase shifting an edit within its function counts no rewritten line", () => {
+    const f = fixture();
+    f.git("checkout", "main");
+    f.commit({ "src/functions.ts": totalBody(false) }, "functions");
+    f.git("checkout", "pr");
+    f.git("rebase", "main");
+    f.round(f.commit({ "src/functions.ts": totalBody(true) }, "discount"));
+    f.git("checkout", "main");
+    f.commit({ "src/functions.ts": totalBody(false, "\n\n\n\n") }, "shift the function");
+    f.git("checkout", "pr");
+    f.git("rebase", "main");
+    expect(f.record(f.git("rev-parse", "HEAD"))).toMatchObject({
+      triggers: [],
+      delta: { added_lines: 0, removed_lines: 0, rewritten_lines: 0 },
+    });
+  }, 120_000);
+
   test("a fix commit gets a closure round", () => {
     const f = fixture();
     f.round(f.head);
@@ -1737,6 +1759,41 @@ describe("ak review scope: what is not a trigger", () => {
     (f: Fixture) => string,
     { pr_lines: number; rewritten_lines: number; outcome: string; triggers: string[] },
   ][] = [
+    ...[21, 30].flatMap((replaced) =>
+      [false, true].map((append): (typeof rows)[number] => [
+        `a terminal 40-line commit with ${replaced} lines replaced${append ? ", followed by a new fix" : ""}`,
+        (f) => {
+          f.git("reset", "--hard", "main");
+          f.commit({ "src/a.ts": lines("a", 10) + lines("first", 60) }, "first change");
+          f.round(f.commit({ "src/b.ts": lines("b", 10) + lines("second", 40) }, "second change"));
+          f.write({ "src/b.ts": lines("b", 10) + lines("second", 40 - replaced) + lines("other", replaced) });
+          f.git("add", "-A");
+          f.git("commit", "--amend", "--no-edit");
+          return append
+            ? f.commit({ "src/a.ts": lines("a", 10) + lines("first", 60) + lines("new", 16) }, "fix a finding")
+            : tip(f);
+        },
+        { pr_lines: 100, rewritten_lines: replaced, outcome: "closure", triggers: [] },
+      ]),
+    ),
+    [
+      "ten reviewed 100-line commits squashed with one new line",
+      (f) => {
+        f.git("reset", "--hard", "main");
+        let text = "";
+        for (let index = 0; index < 10; index += 1) {
+          text += lines(`part${index}_`, 100);
+          f.commit({ "src/squash.ts": text }, `part ${index}`);
+        }
+        f.round(tip(f));
+        f.git("reset", "--soft", "main");
+        f.write({ "src/squash.ts": text + lines("extra", 1) });
+        f.git("add", "-A");
+        f.git("commit", "-m", "all parts");
+        return tip(f);
+      },
+      { pr_lines: 1000, rewritten_lines: 1, outcome: "closure", triggers: [] },
+    ],
     [
       "a 30-line commit amended in place, one line replaced",
       (f) => {
@@ -1894,11 +1951,15 @@ describe("ak review scope: what is not a trigger", () => {
       { pr_lines: 50, rewritten_lines: 1, outcome: "closure", triggers: [] },
     ],
   ];
-  test.each(rows)("%s", (_, build, expected) => {
-    const f = fixture();
-    const { outcome, triggers, ...delta } = expected;
-    expect(f.record(build(f))).toMatchObject({ outcome, triggers, delta });
-  });
+  test.each(rows)(
+    "%s",
+    (_, build, expected) => {
+      const f = fixture();
+      const { outcome, triggers, ...delta } = expected;
+      expect(f.record(build(f))).toMatchObject({ outcome, triggers, delta });
+    },
+    120_000,
+  );
 });
 
 describe("ak review scope: large rebase", () => {
@@ -2313,14 +2374,14 @@ describe("ak review scope: the scope count", () => {
     expect(f.record(small)).toMatchObject({ scope: 2, outcome: "closure", triggers: [] });
   });
 
-  test("ak review scope opens the one new scope, and that scope parks at its own cap", () => {
+  test("ak review scope opens the one new scope, and that scope auto-proceeds at its own cap", () => {
     const f = fixture();
     f.round(f.head);
     f.round(f.head);
     f.round(f.head);
     expect(parseJson(f.decide(f.head).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 1,
       round: 3,
     });
@@ -2338,10 +2399,10 @@ describe("ak review scope: the scope count", () => {
     f.round(grown);
     f.round(grown);
     const parked = f.decide(grown);
-    expect(parked.code).not.toBe(0);
+    expect(parked.code).toBe(0);
     expect(parseJson(parked.out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 2,
       round: 3,
     });
@@ -2840,8 +2901,8 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     f.round(mid);
     f.round(mid);
     expect(parseJson(f.decide(mid).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 1,
       round: 3,
     });
@@ -2870,8 +2931,8 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     const added = ledgerAdd(f, scoped, ["--base", "main"]);
     expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
     expect(parseJson(f.decide(rebased).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 1,
       round: 3,
       covered_head: rebased,
@@ -2895,7 +2956,7 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     stillParked(f);
   });
 
-  test("scope 2 parks at its own cap, and a further trigger holds", () => {
+  test("scope 2 auto-proceeds at its own cap, and a further trigger holds", () => {
     const f = fixture();
     const reviewed = retargetPr(f, "release");
     parkAtCap(f, reviewed, "--base", "release");
@@ -2907,12 +2968,365 @@ describe("ak review ledger add: --base is the PR base, not the record", () => {
     f.round(grown);
     f.round(grown);
     expect(parseJson(f.decide(grown).out[0] ?? "")).toMatchObject({
-      verdict: "incomplete",
-      action: "captain-hold",
+      verdict: "approved",
+      action: "none",
       scope: 2,
       round: 3,
     });
     const third = f.commit({ "src/main.ts": lines("m", 10) + lines("more", 40) + lines("third", 50) }, "third scope");
     expect(f.record(third, "--base", "release")).toMatchObject({ outcome: "hold" });
+  });
+});
+
+describe("ak review scope: trunk sync", () => {
+  test("an allowlisted trunk merge advances the covered head with no new round or scope", () => {
+    const f = fixture();
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit(
+      { "package.json": `${JSON.stringify({ version: "2.0.0" })}\n`, ".cursor/sync.json": "{}\n" },
+      "trunk version bump",
+    );
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = f.record(merged);
+    expect(scoped).toMatchObject({
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    });
+    expect({ code: ledgerAdd(f, scoped).code }).toEqual({ code: 0 });
+    expect(parseJson(f.decide(merged).out[0] ?? "")).toMatchObject({
+      verdict: "approved",
+      scope: 1,
+      round: 1,
+      covered_head: merged,
+    });
+  });
+
+  test("a trunk merge touching a path outside the allowlist does not sync", () => {
+    const f = fixture();
+    f.round(f.head);
+    f.git("checkout", "main");
+    f.commit({ "src/trunk.ts": lines("trunk", 5) }, "trunk code");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged)).not.toMatchObject({ outcome: "trunk-sync" });
+  });
+
+  test("the author's own commit on an allowlisted path is reviewed, not synced", () => {
+    const f = fixture();
+    f.round(f.head);
+    const own = f.commit({ ".cursor/bin/ak-gate.mjs": lines("gate", 500), "package.json": "{}\n" }, "own gate");
+    expect(f.record(own)).toMatchObject({ outcome: "new-scope", event: { kind: "scope-open", head: own } });
+  });
+
+  test("a merge of a side branch that is not on the base branch does not sync, and its forged line is refused", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fork = f.git("merge-base", "main", "pr");
+    f.git("checkout", "-b", "side", fork);
+    const side = f.commit({ ".cursor/bin/ak-gate.mjs": lines("gate", 5) }, "side gate");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "side");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = jsonObject(f.record(merged));
+    expect(scoped).not.toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...scoped,
+      base: side,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: side },
+    };
+    const added = ledgerAdd(f, forged);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
+  test("changed acceptance criteria arriving with an allowlisted trunk merge still open a new scope", () => {
+    const f = fixture();
+    const criteria = f.file("criteria.json", JSON.stringify(["AC1: both exports exist"]));
+    const kept = f.keep("round-1.json", f.head, "--criteria", criteria);
+    f.round(f.head);
+    f.git("checkout", "main");
+    f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged, "--previous", kept, "--criteria", criteria)).toMatchObject({ outcome: "trunk-sync" });
+    const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
+    expect(f.record(merged, "--previous", kept, "--criteria", changed)).toMatchObject({
+      outcome: "new-scope",
+      triggers: ["requirement-change"],
+    });
+  });
+
+  test("a second trunk sync, and a scope-open after it, are admitted in the same scope", () => {
+    const f = fixture();
+    f.round(f.head);
+    const syncOnce = (version: string, name: string, previous: string) => {
+      f.git("checkout", "main");
+      f.commit({ "package.json": `${JSON.stringify({ version })}\n` }, `trunk ${version}`);
+      f.git("checkout", "pr");
+      f.git("merge", "--no-edit", "main");
+      const at = f.git("rev-parse", "HEAD");
+      const path = f.keep(name, at);
+      const scoped = parseJson(readFileSync(path, "utf8"));
+      expect(scoped).toMatchObject({ outcome: "trunk-sync" });
+      const added = ledgerAdd(f, scoped, [], previous);
+      expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
+      return { at, path };
+    };
+    const first = syncOnce("2.0.0", "sync-1.json", f.reviewed().path);
+    const second = syncOnce("3.0.0", "sync-2.json", first.path);
+    expect(parseJson(f.decide(second.at).out[0] ?? "")).toMatchObject({
+      verdict: "approved",
+      scope: 1,
+      round: 1,
+      covered_head: second.at,
+    });
+    const grown = f.commit({ "src/a.ts": lines("a", 10) + lines("first", 30) + lines("grown", 200) }, "grown");
+    const opened = f.record(grown);
+    expect(opened).toMatchObject({ outcome: "new-scope", event: { kind: "scope-open", head: grown } });
+    const added = ledgerAdd(f, opened, [], second.path);
+    expect({ code: added.code, err: added.err }).toEqual({ code: 0, err: [] });
+  });
+
+  test("a side branch named as --base does not make its merge a trunk sync", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fork = f.git("merge-base", "main", "pr");
+    f.git("checkout", "-b", "side", fork);
+    const side = f.commit({ "package.json": `${JSON.stringify({ version: "9.9.9" })}\n` }, "side bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "side");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = jsonObject(f.record(merged, "--base", "side"));
+    expect(scoped).not.toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...scoped,
+      base: side,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: side },
+    };
+    const added = ledgerAdd(f, forged, ["--base", "side"]);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
+  test("an intervening non-allowlisted commit and its revert do not ride on a trunk sync", () => {
+    const f = fixture();
+    f.round(f.head);
+    const original = readFileSync(join(f.root, "src/a.ts"), "utf8");
+    f.commit({ "src/a.ts": `${original}export const novel = 1;\n` }, "novel work");
+    f.commit({ "src/a.ts": original }, "revert novel work");
+    f.git("checkout", "main");
+    f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged)).not.toMatchObject({ outcome: "trunk-sync" });
+  });
+
+  test("ledger add refuses a forged trunk-sync record whose criteria changed", () => {
+    const f = fixture();
+    const criteria = f.file("criteria.json", JSON.stringify(["AC1: both exports exist"]));
+    const kept = f.keep("round-1.json", f.head, "--criteria", criteria);
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
+    const scoped = jsonObject(f.record(merged, "--previous", kept, "--criteria", changed));
+    expect(scoped).toMatchObject({ outcome: "new-scope", triggers: ["requirement-change"] });
+    const forged = {
+      ...scoped,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    };
+    const added = ledgerAdd(f, forged, [], kept);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
+  test("a side branch present as origin/side is still not the trunk authority", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fork = f.git("merge-base", "main", "pr");
+    f.git("checkout", "-b", "side", fork);
+    const side = f.commit({ "package.json": `${JSON.stringify({ version: "9.9.9" })}\n` }, "side bump");
+    f.git("update-ref", "refs/remotes/origin/main", f.git("rev-parse", "main"));
+    f.git("update-ref", "refs/remotes/origin/side", side);
+    f.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "side");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = jsonObject(f.record(merged, "--base", "side"));
+    expect(scoped).not.toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...scoped,
+      base: side,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: side },
+    };
+    const added = ledgerAdd(f, forged, ["--base", "side"]);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
+  test("ledger add refuses a forged trunk-sync record whose criteria is null", () => {
+    const f = fixture();
+    const criteria = f.file("criteria.json", JSON.stringify(["AC1: both exports exist"]));
+    const kept = f.keep("round-1.json", f.head, "--criteria", criteria);
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
+    const scoped = jsonObject(f.record(merged, "--previous", kept, "--criteria", changed));
+    const forged = {
+      ...scoped,
+      criteria: null,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    };
+    const added = ledgerAdd(f, forged, [], kept);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+  });
+
+  test("scope still returns carry in a repo with an explicit base and no default trunk ref", () => {
+    const f = fixture("release");
+    f.round(f.head);
+    const base = f.git("merge-base", "release", "pr");
+    expect(f.record(f.head, "--base", base)).toMatchObject({ outcome: "carry" });
+  });
+
+  test("a tag named main at a side tip is not a trunk", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fork = f.git("merge-base", "main", "pr");
+    f.git("checkout", "-b", "side", fork);
+    const side = f.commit({ "package.json": `${JSON.stringify({ version: "9.9.9" })}\n` }, "side bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "side");
+    const merged = f.git("rev-parse", "HEAD");
+    f.git("branch", "-D", "main");
+    f.git("tag", "main", side);
+    const scoped = jsonObject(f.record(merged, "--base", "side"));
+    expect(scoped).not.toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...scoped,
+      base: side,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: side },
+    };
+    expect(ledgerAdd(f, forged, ["--base", "side"]).code).not.toBe(0);
+  });
+
+  test("ledger add recomputes the criteria digest and refuses a forged repeat of the saved one", () => {
+    const f = fixture();
+    const criteria = f.file("criteria.json", JSON.stringify(["AC1: both exports exist"]));
+    const kept = f.keep("round-1.json", f.head, "--criteria", criteria);
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const changed = f.file("criteria-2.json", JSON.stringify(["AC1: both exports exist", "AC2: a third"]));
+    const scoped = jsonObject(f.record(merged, "--previous", kept, "--criteria", criteria));
+    expect(scoped).toMatchObject({ outcome: "trunk-sync" });
+    // The forged record repeats the saved (unchanged) digest; admission must
+    // recompute from the actual changed criteria file and refuse.
+    const forged = {
+      ...scoped,
+      criteria: scoped.criteria ?? null,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    };
+    const added = ledgerAdd(f, forged, ["--criteria", changed], kept);
+    expect(added.code).not.toBe(0);
+    expect(added.err.join("\n")).toContain("trunk-sync");
+    // With the true unchanged file, admission recomputes the same digest and admits.
+    const admitted = ledgerAdd(f, scoped, ["--criteria", criteria], kept);
+    expect({ code: admitted.code, err: admitted.err }).toEqual({ code: 0, err: [] });
+  });
+
+  test("ledger add recomputes the intent digest and refuses a forged repeat of the saved one", () => {
+    const f = fixture();
+    const intent = f.file("intent.txt", "Add the two exports.\n");
+    const kept = f.keep("round-1.json", f.head, "--intent", intent);
+    f.round(f.head);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "trunk version bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const changed = f.file("intent-2.txt", "Add the two exports and a third.\n");
+    const opened = jsonObject(f.record(merged, "--previous", kept, "--intent", changed));
+    expect(opened).toMatchObject({ outcome: "new-scope", triggers: ["scope-growth"] });
+    const synced = jsonObject(f.record(merged, "--previous", kept, "--intent", intent));
+    expect(synced).toMatchObject({ outcome: "trunk-sync" });
+    const forged = {
+      ...opened,
+      intent: member(synced, "intent"),
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    };
+    const refused = ledgerAdd(f, forged, ["--intent", changed], kept);
+    expect(refused.code).not.toBe(0);
+    expect(refused.err.join("\n")).toContain("trunk-sync");
+    const missing = ledgerAdd(f, synced, [], kept);
+    expect(missing.code).not.toBe(0);
+    expect(missing.err.join("\n")).toContain("--intent");
+    const admitted = ledgerAdd(f, synced, ["--intent", intent], kept);
+    expect({ code: admitted.code, err: admitted.err }).toEqual({ code: 0, err: [] });
+  });
+
+  test("a PR aimed at a non-default branch keeps the ordinary carry outcome", () => {
+    const f = fixture("release");
+    f.git("update-ref", "refs/remotes/origin/main", f.git("rev-parse", "release"));
+    f.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    f.round(f.head);
+    f.git("checkout", "release");
+    f.commit({ "package.json": `${JSON.stringify({ version: "2.0.0" })}\n` }, "release bump");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "release");
+    const merged = f.git("rev-parse", "HEAD");
+    expect(f.record(merged, "--base", "release")).toMatchObject({ outcome: "carry" });
+  });
+
+  test("a large allowlisted trunk merge in the last scope syncs instead of holding", () => {
+    const f = fixture();
+    f.round(f.head);
+    const grown = f.commit({ "src/a.ts": lines("a", 10) + lines("first", 30) + lines("grown", 200) }, "grown");
+    const opened = f.record(grown);
+    expect(opened).toMatchObject({ outcome: "new-scope" });
+    expect({ code: ledgerAdd(f, opened).code }).toEqual({ code: 0 });
+    f.keep("scope-2.json", grown);
+    f.round(grown);
+    f.git("checkout", "main");
+    const trunkHead = f.commit({ ".cursor/overlay.md": lines("overlay", 400) }, "trunk re-vendor");
+    f.git("checkout", "pr");
+    f.git("merge", "--no-edit", "main");
+    const merged = f.git("rev-parse", "HEAD");
+    const scoped = f.record(merged);
+    expect(scoped).toMatchObject({
+      scope: 2,
+      outcome: "trunk-sync",
+      event: { kind: "trunk-sync", head: merged, base: trunkHead },
+    });
+    expect({ code: ledgerAdd(f, scoped).code }).toEqual({ code: 0 });
+    expect(parseJson(f.decide(merged).out[0] ?? "")).toMatchObject({
+      verdict: "approved",
+      scope: 2,
+      covered_head: merged,
+    });
   });
 });

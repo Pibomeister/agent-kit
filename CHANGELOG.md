@@ -1,5 +1,94 @@
 # Changelog
 
+## Unreleased
+
+Protected lifecycle commands run in read-only Bubblewrap exports under a
+verified Linux worker-account boundary. A supervisor-held version-3 oracle
+checks tracked readbacks. Runner delivery follows the authorized unattended
+child. Existing evidence requires replay under the new boundary.
+
+## 0.1.173
+
+A partial amend of a terminal commit is counted by the lines that changed,
+not as a rewrite of the whole commit. Range-diff pairs the reviewed work,
+and a move still counts.
+
+## 0.1.170
+
+`ak learn doctor` no longer fails a session on writing style. Verbosity is still scored, but
+only efficiency, code quality and procedure compliance can fail a session (Issue #253).
+
+## 0.1.169
+
+Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held
+request carries a typed reason, and an accepted decision counts as done only after its application
+is confirmed (`docs/decisions/0019-judge-work-identity-and-application.md`).
+`AK_LEARN_JUDGE_POLICY` defaults to `legacy`, so the judge executor is unchanged until an operator
+opts in; reuse and coalescing are opt-in and off by default. A failed or refused application rolls
+its effects back rather than leaving them for a later commit; reuse is keyed to the ledger HEAD; and
+a recorded holdout arm survives every share, 0 included.
+
+Other learning-runtime changes take effect on upgrade, without an opt-in:
+
+- A memory holdout is on. `AK_LEARN_HOLDOUT_PERCENT` (default 20) of sessions are drawn into the
+  control arm and start with no working memory or lessons. Set it to 0 to assign no new session to
+  control; a session already drawn keeps its arm until `AK_LEARN_HOLDOUT_VERSION` names a new
+  experiment.
+- A per-prompt judge breaker is on. A role and prompt whose last call failed are not sent again for
+  `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6); 0 turns it off.
+- Memory ledgers resolve under one memory home shared across config directories, and a second clone
+  of the same repository, matched by repository identity, shares the registered root's ledgers.
+- The Codex session-start block is fitted to `AK_LEARN_CODEX_CHARS` (default 9,000 characters);
+  0 turns the fit off.
+- `ak learn doctor` with no verb runs `health`.
+- A nightly or weekly run whose accepted result cannot be committed backs off like a failed judge
+  call, instead of judging again on every tick.
+- Under `legacy` and `shadow`, a failed, suppressed or unavailable `memory tidy` or doctor judge call
+  closes its request, so it no longer raises a judge-work-pending alert that never clears.
+
+## 0.1.168
+
+On macOS, lifecycle runs in shadow mode can open without OS isolation.
+They record a `darwin-unisolated` observation. Enforced mode still requires isolation.
+
+## 0.1.166
+
+The review ledger records a merge-only trunk-sync event. An allowlisted trunk merge
+advances `covered_head` and the base without a review round or an extension.
+
+## 0.1.165
+
+Nightly OrcaBot memory and goals upkeep (`ak learn memory tidy`) proposes
+validated merge, retire and demote ops, writes one undoable history row, and
+can post a Board message when the CLI and URL are set.
+
+## 0.1.164
+
+Runner wire responses, council rule outcomes, and review decisions are discriminated unions. A state that mixes success with an error, or a verdict with a seat it cannot carry, fails closed at runtime.
+
+## 0.1.163
+
+`ak learn` maps a Windows-spelled path onto the WSL mount, reads a Windows-made linked worktree when git cannot follow it, and records each tick in a health file.
+
+## 0.1.162
+
+Final ship refuses when the commits-after list cannot be read. A `git log` that exits non-zero is a refusal. An empty log is also a refusal when `git rev-list --count` fails or prints anything other than `0`.
+
+## 0.1.160
+
+`ak council run` reads quota-axi before it seats anyone. If it cannot assign three distinct families with spare quota to the three seats, it refuses before launch and names the missing seats.
+
+## 0.1.158
+
+At the review round cap, `ak review decide` approves when no row blocks and every deferred
+row carries a follow-up reference. It no longer parks such a review for a captain hold.
+
+## 0.1.157
+
+Verification case playbooks E01 through E30 ship in `references/verification-evidence/`.
+They cover product and interfaces, code and developer tooling, data and integrations,
+delivery and operations, performance and reliability, and security and durable knowledge.
+
 ## 0.1.114
 
 The semantic-lint Stop hook is opt-in. It no longer POSTs changed files just because

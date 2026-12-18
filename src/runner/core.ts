@@ -8,7 +8,8 @@ import type { ValidateFunction } from "ajv";
 import { artifactHash, canonicalJson, sha256Hex } from "../util/hash.ts";
 import { unknownSelector } from "../util/suggest.ts";
 import { isDesignReport } from "../lifecycle/design-report.ts";
-import type { Snapshot } from "../lifecycle/gate.ts";
+import { structuredShipEvidenceRefusal, type Snapshot } from "../lifecycle/gate.ts";
+import { protectedActivation } from "../lifecycle/protected-command.ts";
 import { persistFrozenRun } from "../lifecycle/persist-run.ts";
 import { findKbProjectRoot, loadKbBinding, registryPath, resolveKnowledgebase } from "../kb/binding.ts";
 import type { GitFn } from "../kb/git.ts";
@@ -306,6 +307,11 @@ export class Runner {
           properties: { by: { type: "string" }, rationale: { type: "string" }, at: { type: "string" } },
         },
         behavior: { type: "object" },
+        isolation_observation: {
+          type: "object",
+          required: ["kind", "reason"],
+          properties: { kind: { const: "darwin-unisolated" }, reason: { type: "string" } },
+        },
         audit_adapter_failure: {
           type: "object",
           required: ["started_at", "real_started_at"],
@@ -367,6 +373,10 @@ export class Runner {
   }
 
   private governingProcedure(): ProcedureIdentity {
+    // Cursor's bundle keeps bin/ak, skills and policies under `.cursor/`, the kit root, and ships its
+    // manifest beside that directory (`relocateForHost`), so only there is the manifest a sibling.
+    const cursorManifest =
+      basename(this.kitRoot) === ".cursor" ? [join(this.kitRoot, "..", ".cursor-plugin/plugin.json")] : [];
     const manifestPath = [
       "package.json",
       ".codex-plugin/plugin.json",
@@ -375,13 +385,31 @@ export class Runner {
       ".factory-plugin/plugin.json",
     ]
       .map((path) => join(this.kitRoot, path))
+      .concat(cursorManifest)
       .find((path) => existsSync(path));
     if (manifestPath === undefined) throw new Error("recorded bundle version is unavailable");
-    const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+    // The Cursor manifest is read at the canonical path its check approved, so nothing resolves it twice.
+    const readPath = cursorManifest.includes(manifestPath) ? this.trustInstalledManifest(manifestPath) : manifestPath;
+    const manifest: unknown = JSON.parse(readFileSync(readPath, "utf8"));
     if (!isVersionManifest(manifest)) throw new Error("recorded bundle version is invalid");
     const files = ["skills/autopilot/SKILL.md", "skills/autopilot/references/checkpoints.md"];
     const bytes = files.map((file) => `${file}\0${readFileSync(join(this.kitRoot, file), "utf8")}`).join("\0");
     return { bundle_version: manifest.version, hash: `sha256:${sha256Hex(bytes)}` };
+  }
+
+  /**
+   * The Cursor manifest is the one version source outside the kit root, so it gets the kit root's
+   * checks: its canonical path is not worker-writable, not in the shared git directory, and inside the
+   * installation that holds the kit root. It returns that canonical path, which is the one to read.
+   */
+  private trustInstalledManifest(path: string): string {
+    const real = realpathSync(path);
+    if (inside(real, this.workerRoot)) throw new Error("runner bundle manifest is worker-writable");
+    if (this.sharedGitDir !== null && inside(real, this.sharedGitDir))
+      throw new Error("runner bundle manifest cannot use the shared git common directory");
+    if (!inside(real, dirname(this.kitRoot)))
+      throw new Error("runner bundle manifest is outside the bundle installation");
+    return real;
   }
 
   private load(id: string): Run {
@@ -666,6 +694,7 @@ export class Runner {
       bindingRevision === null
         ? { lookup: "unbound" as const }
         : this.projectLookup(charter.project.id, bindingRevision, gitFn, !ticketCharter);
+    const behavior = this.bindBehavior(id, charter, hash, createdAt, work, looked);
     const run: Run = {
       id,
       charter_path: source,
@@ -688,8 +717,9 @@ export class Runner {
       delegates: {},
       procedure: this.governingProcedure(),
       open_escalation: null,
-      behavior: this.bindBehavior(id, charter, hash, createdAt, work, looked),
+      behavior: behavior.binding,
     };
+    if (behavior.observation !== undefined) run.isolation_observation = behavior.observation;
     this.save(run);
     this.persistBehaviorEvidence(run, work);
     return run;
@@ -788,6 +818,7 @@ export class Runner {
       project,
       lookup: project === undefined ? "absent" : "resolved",
       capturedAt: "1970-01-01T00:00:00Z",
+      defaultStructured: true,
     });
     if (bound.ok) return bound.binding.required_checks;
     return reviewMode(project) === "on" ? "unknown" : [];
@@ -859,6 +890,7 @@ export class Runner {
         base: run.revision,
         schema_version: RUN_SCHEMA_VERSION,
         behavior: run.behavior,
+        isolation_observation: run.isolation_observation,
       },
       ticketBytes,
     );
@@ -983,9 +1015,13 @@ export class Runner {
       lookup: looked.lookup,
       capturedAt: createdAt,
       ticketResolution,
+      defaultStructured: true,
     });
     if (!bound.ok) throw new Error(bound.reason);
-    return bound.binding;
+    const structured = bound.binding.required_checks.some((check) => check.structured_command !== undefined);
+    const activation = structured ? protectedActivation(this.stateDir, this.workerRoot, bound.binding.mode) : undefined;
+    if (activation?.ok === false) throw new Error(activation.reason);
+    return { binding: bound.binding, observation: activation?.ok === true ? activation.observation : undefined };
   }
 
   status(id: string): Run {
@@ -1174,6 +1210,15 @@ export class Runner {
         `verdict invalidated by merge-conflict; rebase onto ${run.charter.repos[0]?.base_branch} is required`,
       );
     throw new Error("current patch verdict required before unattended ship");
+  }
+
+  private structuredCheckpointRefusal(run: Run): string | undefined {
+    if (
+      run.behavior?.mode !== "on" ||
+      !run.behavior.required_checks.some((check) => check.structured_command !== undefined)
+    )
+      return undefined;
+    return structuredShipEvidenceRefusal(join(this.stateDir, "evidence"), run.id, this.workerRoot);
   }
 
   syncRevision(id: string): Run {
@@ -1386,7 +1431,13 @@ export class Runner {
   authorize(id: string, cardId: string): OperationResult | null {
     const run = this.load(id);
     const prior = run.decisions.find((d) => d.card.id === cardId);
-    if (prior !== undefined) return prior.result;
+    if (prior !== undefined) {
+      if (approved(prior) && ["review.readiness", "ship.prepare"].includes(prior.card.operation)) {
+        const refusal = this.structuredCheckpointRefusal(run);
+        if (refusal !== undefined) throw new Error(`Structured verification refused: ${refusal}`);
+      }
+      return prior.result;
+    }
     const card = run.cards[cardId];
     if (card === undefined) throw new Error(unknownCard(run, cardId));
     if (card.operation === "ship.prepare") this.requireCurrentVerdict(run);
@@ -1454,6 +1505,10 @@ export class Runner {
         "runner:evidence-freshness",
         "Worker revision or diff changed; sync and collect new evidence",
       );
+    if (card.operation === "review.readiness" || card.operation === "ship.prepare") {
+      const refusal = this.structuredCheckpointRefusal(run);
+      if (refusal !== undefined) return this.refuse(run, card, "runner:structured-verification", refusal);
+    }
     if (
       card.evidence.length === 0 ||
       card.evidence.some((e) => {
@@ -1572,9 +1627,13 @@ export class Runner {
     if (run.excluded_actors.includes(by)) throw new Error("an excluded actor cannot answer the escalation");
     const step = STAGE.get(card.operation);
     if (step === undefined) throw new Error("phase is not declared");
+    const approving = choice === card.approve && choice !== HUMAN_REFUSAL && choice !== HUMAN_RETRY;
+    if (approving && (card.operation === "review.readiness" || card.operation === "ship.prepare")) {
+      const refusal = this.structuredCheckpointRefusal(run);
+      if (refusal !== undefined) throw new Error(`Structured verification refused: ${refusal}`);
+    }
     run.run_state = resume.run_state;
     run.next_permitted_action = resume.next_permitted_action;
-    const approving = choice === card.approve && choice !== HUMAN_REFUSAL && choice !== HUMAN_RETRY;
     const reached = approving ? this.capReached(run, step) : null;
     if (reached !== null) {
       run.run_state = "cap-reached";
@@ -1944,6 +2003,10 @@ export class Runner {
     const action = EFFECT_ACTION.get(operation);
     if (action === undefined || !run.charter.default_grants.includes(action) || !this.current(run))
       throw new Error("effect lacks a charter grant or current revision");
+    if (operation === "remote-push" || operation === "pr-open") {
+      const refusal = this.structuredCheckpointRefusal(run);
+      if (refusal !== undefined) throw new Error(`Structured verification refused: ${refusal}`);
+    }
     const repoEffect = ["remote-push", "pr-open", "pr-comment", "pr-thread-resolve"].includes(operation);
     if (repoEffect) {
       if (
@@ -2020,6 +2083,8 @@ export class Runner {
 
   complete(id: string): Run {
     const run = this.load(id);
+    const refusal = this.structuredCheckpointRefusal(run);
+    if (refusal !== undefined) throw new Error(`Structured verification refused: ${refusal}`);
     const ship = run.decisions.findLast((decision) => decision.card.operation === "ship.prepare" && approved(decision));
     const verification = Object.values(run.evidence).find(
       (evidence) =>

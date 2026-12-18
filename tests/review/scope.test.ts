@@ -10,10 +10,13 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  isTrunkSyncPath,
   linesNotIn,
   readPatch,
   scopeOutcome,
   scopeTriggers,
+  trunkSyncMaySkip,
+  trunkSyncOnly,
   type DeltaFacts,
   type ScopeFacts,
 } from "../../src/review/scope.ts";
@@ -164,9 +167,65 @@ describe("scopeOutcome", () => {
   ] as const)("%s", (_name, position, triggers, given, expected) => {
     expect(scopeOutcome(position, triggers, given, DEFAULT_POLICY)).toBe(expected);
   });
+
+  test("an allowlisted delta takes its ordinary outcome: only the git merge proof sets trunk-sync", () => {
+    const allowlisted = facts({ changed_paths: [".cursor/bin/ak-gate.mjs", "package.json"] }).delta;
+    expect(scopeOutcome({ scope: 1, reviewed: true }, loud, allowlisted, DEFAULT_POLICY)).toBe("new-scope");
+    expect(scopeOutcome({ scope: 1, reviewed: true }, quiet, allowlisted, DEFAULT_POLICY)).toBe("closure");
+  });
+});
+
+describe("trunkSyncMaySkip", () => {
+  test("a sync stands in for the size triggers alone", () => {
+    const grown = facts({ added_lines: 500 });
+    expect(trunkSyncMaySkip(scopeTriggers(grown, DEFAULT_POLICY), grown)).toBe(true);
+    const rewritten = facts({ rewritten_lines: 500 });
+    expect(trunkSyncMaySkip(scopeTriggers(rewritten, DEFAULT_POLICY), rewritten)).toBe(true);
+  });
+
+  test.each([
+    ["a changed intent file", { intent: { before: A, now: B } }],
+    ["changed acceptance criteria", { criteria: { before: A, now: B } }],
+    ["a risen class", { class_rose: true }],
+    ["a changed review surface", { surface_changed: true }],
+  ] as const)("a sync never stands in for %s", (_name, extra) => {
+    const given = facts({}, extra);
+    expect(trunkSyncMaySkip(scopeTriggers(given, DEFAULT_POLICY), given)).toBe(false);
+  });
+});
+
+describe("trunkSyncOnly", () => {
+  test.each([
+    [".cursor/bin/ak-gate.mjs", true],
+    [".cursor/environment.json", true],
+    ["docs/scripts.md", true],
+    ["package.json", true],
+    ["catalog.yaml", true],
+    ["src/review/scope.ts", false],
+    ["docs/other.md", false],
+    ["package.json.bak", false],
+    [".cursor", false],
+  ])("%s allowlisted=%s", (path, expected) => {
+    expect(isTrunkSyncPath(path)).toBe(expected);
+  });
+
+  test("every changed path must be allowlisted, and an empty delta is not a sync", () => {
+    expect(trunkSyncOnly([".cursor/a", "package.json"])).toBe(true);
+    expect(trunkSyncOnly([".cursor/a", "src/a.ts"])).toBe(false);
+    expect(trunkSyncOnly([])).toBe(false);
+  });
 });
 
 const HEADER = "diff --git a/src/a.ts b/src/a.ts\nindex 1111..2222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n";
+
+/** A same-sized replacement hunk starting at `start`, or nothing when `count` is 0. */
+function replacement(start: number, count: number): string {
+  return count === 0
+    ? ""
+    : `@@ -${start + 1},${count} +${start + 1},${count} @@\n` +
+        Array.from({ length: count }, (_, index) => `-old${start + index}\n`).join("") +
+        Array.from({ length: count }, (_, index) => `+new${start + index}\n`).join("");
+}
 
 /** The patch of a binary file that becomes the blob whose id repeats `blob`. */
 function binary(blob: string) {
@@ -243,6 +302,30 @@ describe("readPatch", () => {
 });
 
 describe("linesNotIn", () => {
+  test.each([0, 24, 49])("restoring source line %i removes only its two patch entries", (restored) => {
+    const before = readPatch(HEADER + replacement(0, 50));
+    const after = readPatch(HEADER + replacement(0, restored) + replacement(restored + 1, 49 - restored));
+    expect(linesNotIn(after, before)).toBe(0);
+    expect(linesNotIn(before, after)).toBe(2);
+    expect(after.id).not.toBe(before.id);
+  });
+
+  test("inserting a line inside replacement text preserves the other entries", () => {
+    const before = readPatch(HEADER + replacement(0, 50));
+    const after = readPatch(
+      HEADER + replacement(0, 50).replace("+new0\n", "+extra\n+new0\n").replace("+1,50", "+1,51"),
+    );
+    expect(linesNotIn(after, before)).toBe(1);
+    expect(linesNotIn(before, after)).toBe(0);
+  });
+
+  test("merging hunks matches each repeated line only once", () => {
+    const separate = readPatch(`${HEADER}@@ -1 +1 @@\n-a\n+same\n@@ -3 +3 @@\n-b\n+same\n`);
+    const merged = readPatch(`${HEADER}@@ -1,3 +1,3 @@\n-a\n-gap\n-b\n+same\n+same\n+same\n`);
+    expect(linesNotIn(merged, separate)).toBe(2);
+    expect(linesNotIn(separate, merged)).toBe(0);
+  });
+
   test("counts each changed line as often as it occurs, per file", () => {
     const before = readPatch(`${HEADER}@@ -1 +1,2 @@\n-x\n+}\n+}\n`);
     const now = readPatch(`${HEADER}@@ -1 +1,4 @@\n-x\n+}\n+}\n+}\n+y\n`);
