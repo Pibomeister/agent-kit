@@ -73,14 +73,15 @@ export interface LearnConfig {
   reposSource: "none" | "file" | "env";
   /**
    * Client lanes: repository names whose prompts the correction capture never records
-   * (`review/client-lanes.ts`). `DEFAULT_CLIENT_LANES` always, plus any names the runtime's
-   * `client-lanes` file and `AK_LEARN_CLIENT_LANES` add; neither can remove a default lane.
+   * (`review/client-lanes.ts`). Configured via the runtime's `client-lanes` file and
+   * `AK_LEARN_CLIENT_LANES`, which combine additively with `DEFAULT_CLIENT_LANES` (empty by
+   * default).
    */
   clientLanes: readonly string[];
 }
 
-/** The client lanes that are always excluded; the file and the variable only add to them. */
-export const DEFAULT_CLIENT_LANES: readonly string[] = ["regulis", "abaco", "goodword", "casco"];
+/** Built-in default client lanes (empty; operators configure lanes via `<runtime>/client-lanes` or `AK_LEARN_CLIENT_LANES`). */
+export const DEFAULT_CLIENT_LANES: readonly string[] = [];
 
 /** The client-lane file: names separated by whitespace, commas or colons; `#` starts a comment. */
 export function clientLanesFile(runtimeDir: string): string {

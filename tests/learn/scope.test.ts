@@ -7,7 +7,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type LearnConfig, loadConfig, repoAllowed, scopeFile } from "../../src/learn/core/config.ts";
+import { clientLanesFile, type LearnConfig, loadConfig, repoAllowed, scopeFile } from "../../src/learn/core/config.ts";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
 import { projectLedgerRoot, registryPath, tickLogPath } from "../../src/learn/core/paths.ts";
 import { run } from "../../src/learn/core/proc.ts";
@@ -195,11 +195,23 @@ describe("prompt", () => {
     expect(spansNamed(f.config, "hook.prompt").length).toBe(1);
   });
 
-  test("a prompt in a client lane leaves no span, detection or event, correction or not", async () => {
-    const f = fixture();
-    const lane = gitRepo(join(scratch(), "regulis-api"));
+  test("a prompt in a configured client lane leaves no span, detection or event; empty default skips nothing", async () => {
+    const lane = gitRepo(join(scratch(), "contoso-api"));
     const owned = gitRepo(join(scratch(), "app"));
-    run(["git", "-C", owned, "remote", "add", "origin", "git@gitlab.abaco.mx:dev/backend.git"]);
+    run(["git", "-C", owned, "remote", "add", "origin", "git@git.acme.example:dev/backend.git"]);
+
+    const unconfigured = fixture();
+    expect(await hook(unconfigured, "prompt", { cwd: lane, prompt: CORRECTION })).toEqual({
+      code: 0,
+      out: "",
+      err: "",
+    });
+    expect(loadEvents(reviewLedger(unconfigured.config, lane)).length).toBe(1);
+    expect(spansNamed(unconfigured.config, "hook.prompt").length).toBe(1);
+
+    const f = fixture();
+    mkdirSync(f.config.runtimeDir, { recursive: true });
+    writeFileSync(clientLanesFile(f.config.runtimeDir), "contoso\nacme\n");
     for (const root of [lane, owned]) {
       for (const prompt of [CORRECTION, "thanks, that works"]) {
         expect(await hook(f, "prompt", { cwd: root, prompt })).toEqual({ code: 0, out: "", err: "" });

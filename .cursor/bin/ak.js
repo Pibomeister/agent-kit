@@ -24859,7 +24859,7 @@ var init_config = __esm(() => {
   init_binding2();
   init_policy();
   import_ajv2 = __toESM(require_ajv(), 1);
-  DEFAULT_CLIENT_LANES = ["regulis", "abaco", "goodword", "casco"];
+  DEFAULT_CLIENT_LANES = [];
   DEFAULT_JUDGE = [
     "claude",
     "-p",

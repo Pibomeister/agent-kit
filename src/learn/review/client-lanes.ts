@@ -3,12 +3,12 @@
  * one records nothing, not even a fingerprint. The names come from `LearnConfig.clientLanes`.
  *
  * A lane matches a repository's directory name, its project name, or the host or a path segment of
- * one of its remotes, so a client's own forge such as `gitlab.abaco.mx` counts as well as the owner
- * and repository name. It matches a whole word or a run of
- * words, so `regulis` matches `Regulis`, `regulis-api`, `RegulisApi`, `regulis2` and an owner
- * `regulis-org`, and does not match `regulisation`. A name's words are split at separators, and
- * also at case and letter-digit boundaries, so the lanes `goodword` and `good-word` both match
- * `GoodWord`, `good-word` and `Good_Word`.
+ * one of its remotes, so a client's own forge such as `git.acme.example` counts as well as the
+ * owner and repository name. It matches a whole word or a run of
+ * words, so `contoso` matches `Contoso`, `contoso-api`, `ContosoApi`, `contoso2` and an owner
+ * `contoso-org`, and does not match `contosonation`. A name's words are split at separators, and
+ * also at case and letter-digit boundaries, so the lanes `northwind` and `north-wind` both match
+ * `NorthWind`, `north-wind` and `North_Wind`.
  */
 import { basename } from "node:path";
 import { run } from "../core/proc.ts";

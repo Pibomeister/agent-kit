@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { clientLanesFile } from "../../src/learn/core/config.ts";
 import { type LearnArgs, type LearnContext, parseLearnArgs } from "../../src/learn/core/context.ts";
 import { mainRepoRoot } from "../../src/learn/core/paths.ts";
 import { run } from "../../src/learn/core/proc.ts";
@@ -312,18 +313,29 @@ describe("prompt hook", () => {
     expect(existsSync(reviewLedgerDir(ctx.config, cached))).toBe(false);
   });
 
-  test("a client lane records nothing, matched by directory name or remote owner; configuration only adds lanes", async () => {
-    const named = gitRepo(join(scratch(), "regulis-api"));
+  test("a configured client lane records nothing by directory or remote owner; empty default skips nothing", async () => {
+    const named = gitRepo(join(scratch(), "contoso-api"));
     const owned = gitRepo(join(scratch(), "app"));
-    run(["git", "-C", owned, "remote", "add", "origin", "git@github.com:Casco-Labs/app.git"]);
+    run(["git", "-C", owned, "remote", "add", "origin", "git@github.com:Fabrikam-Labs/app.git"]);
     const plain = gitRepo(join(scratch(), "shop"));
+
+    const unconfigured = testContext();
+    for (const cwd of [named, owned, plain]) await hookPrompt(unconfigured.env, cwd, "no, use the fixture clock");
+    expect(loadEvents(reviewLedger(unconfigured.config, named))).toHaveLength(1);
+    expect(loadEvents(reviewLedger(unconfigured.config, owned))).toHaveLength(1);
+    expect(loadEvents(reviewLedger(unconfigured.config, plain))).toHaveLength(1);
+
     const ctx = testContext();
+    mkdirSync(ctx.config.runtimeDir, { recursive: true });
+    writeFileSync(clientLanesFile(ctx.config.runtimeDir), "contoso\nfabrikam\n");
     for (const cwd of [named, owned, plain]) await hookPrompt(ctx.env, cwd, "no, use the fixture clock");
     expect(existsSync(reviewLedgerDir(ctx.config, named))).toBe(false);
     expect(existsSync(reviewLedgerDir(ctx.config, owned))).toBe(false);
     expect(loadEvents(reviewLedger(ctx.config, plain))).toHaveLength(1);
 
     const custom = testContext({ env: { AK_LEARN_CLIENT_LANES: "shop" } });
+    mkdirSync(custom.config.runtimeDir, { recursive: true });
+    writeFileSync(clientLanesFile(custom.config.runtimeDir), "contoso\n");
     for (const cwd of [named, plain]) await hookPrompt(custom.env, cwd, "no, use the fixture clock");
     expect(existsSync(reviewLedgerDir(custom.config, plain))).toBe(false);
     expect(existsSync(reviewLedgerDir(custom.config, named))).toBe(false);
