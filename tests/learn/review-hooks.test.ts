@@ -332,11 +332,7 @@ describe("prompt hook", () => {
   test("a long `remember:` prompt is still captured", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext();
-    capture(
-      ctx,
-      { cwd: repo, prompt: `remember: ${"keep the fixture clock pinned ".repeat(30)}` },
-      parseLearnArgs([]),
-    );
+    capture(ctx, { cwd: repo, prompt: `remember: ${"keep the fixture clock pinned ".repeat(30)}` }, parseLearnArgs([]));
     expect(loadEvents(reviewLedger(ctx.config, repo))).toHaveLength(1);
   });
 });
