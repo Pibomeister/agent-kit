@@ -48,8 +48,8 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
     entries.push({ kind: "link", path: cohort.runtime, target: linkTarget(cohort.runtime) });
   for (const file of cohort.files) {
     const present = existsSync(file);
-    if (present) writeAtomic(join(data, `file-${entries.length}`), readFileSync(file));
     const mode = fileMode(file);
+    if (present) writeAtomic(join(data, `file-${entries.length}`), readFileSync(file), mode ?? undefined);
     entries.push({
       kind: "file",
       path: file,

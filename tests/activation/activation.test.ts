@@ -411,6 +411,32 @@ describe("ak rollback", () => {
     expect(statSync(join(homes.canaryClaude, "settings.json")).mode & 0o777).toBe(0o600);
   });
 
+  posixOnly("keeps a symlinked host file a symlink, and saves a 0600 --file copy at 0600", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const dotfiles = join(w.root, "dotfiles");
+    mkdirSync(dotfiles, { recursive: true });
+    const real = join(dotfiles, "config.toml");
+    const config = join(homes.canaryCodex, "config.toml");
+    writeFileSync(real, readFileSync(config));
+    rmSync(config);
+    symlinkSync(real, config);
+    const dropIn = join(w.root, "unit.conf");
+    writeFileSync(dropIn, "[Service]\nEnvironment=K=v\n");
+    chmodSync(dropIn, 0o600);
+    expect(w.activation("cohort", "add", "unit", "--claude", join(w.root, "rt"), "--file", dropIn).code).toBe(0);
+    mkdirSync(join(w.root, "rt"), { recursive: true });
+    expect(w.activation("snapshot", "unit").code).toBe(0);
+    const saved = join(w.root, "state", "generations", "unit", "000001");
+    const copy = readdirSync(saved).find((name) => name.startsWith("file-"));
+    expect(statSync(join(saved, copy ?? "")).mode & 0o777).toBe(0o600);
+
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(lstatSync(config).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(config)).toBe(real);
+    expect(codexEnabled(homes.canaryCodex)).toBe(false);
+  });
+
   test("a generation naming a home the cohort no longer holds is refused and writes nothing", () => {
     const w = world();
     const { homes } = twoCohorts(w);

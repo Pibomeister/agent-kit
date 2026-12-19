@@ -17,6 +17,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -118,15 +119,17 @@ export function fileMode(path: string): number | null {
 
 /**
  * Write `bytes` to `path` through a sibling temporary file and a rename. The
- * file keeps `mode`, or else the mode of the file it replaces.
+ * file keeps `mode`, or else the mode of the file it replaces. A symlink at
+ * `path` is kept: the write goes to the file it points to.
  */
 export function writeAtomic(path: string, bytes: string | Buffer, mode?: number): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.ak-${process.pid}.tmp`;
-  const keep = mode ?? fileMode(path);
+  const real = existsSync(path) ? realpathSync(path) : path;
+  mkdirSync(dirname(real), { recursive: true });
+  const temporary = `${real}.ak-${process.pid}.tmp`;
+  const keep = mode ?? fileMode(real);
   writeFileSync(temporary, bytes);
   if (keep !== null) chmodSync(temporary, keep);
-  renameSync(temporary, path);
+  renameSync(temporary, real);
 }
 
 /** The target a symlink records, or null when `path` is not a symlink. */
