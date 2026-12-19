@@ -10,10 +10,13 @@
  * - Codex (`CODEX_HOME`): `plugins/cache/agent-kit/ak/<version>/` and
  *   `config.toml` `[plugins."ak@agent-kit"] enabled`.
  *
- * Every write changes the `ak@agent-kit` record and nothing else in the file:
- * the other plugins, the hook trust records and every other setting are left
- * byte for byte, which is what keeps one cohort's switch from touching another
- * cohort's homes or anything else in its own.
+ * Every write changes the `ak@agent-kit` record and no other value. Codex
+ * `config.toml` is edited line by line, so every other line, the hook trust
+ * records included, stays byte for byte. Claude Code's two JSON files are
+ * parsed and written back as two-space JSON, the layout Claude Code itself
+ * writes: every other key and value is kept, but a file laid out differently
+ * by hand comes back in that layout. Only member homes are written, which is
+ * what keeps one cohort's switch from touching another cohort's homes.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -170,45 +173,65 @@ const AK_HEADER = /^\s*\[\s*plugins\s*\.\s*(?:"ak@agent-kit"|'ak@agent-kit')\s*\
 const ANY_HEADER = /^\s*\[/;
 const ENABLED_LINE = /^\s*enabled\s*=/;
 
+/** One line of a config file, split from the ending it carried. */
+interface Line {
+  text: string;
+  eol: string;
+}
+
+function splitLines(text: string): Line[] {
+  return (text.match(/[^\n]*\n|[^\n]+$/g) ?? []).map((part) => {
+    const eol = part.endsWith("\r\n") ? "\r\n" : part.endsWith("\n") ? "\n" : "";
+    return { text: part.slice(0, part.length - eol.length), eol };
+  });
+}
+
+const joinLines = (lines: Line[]): string => lines.map((line) => `${line.text}${line.eol}`).join("");
+
 /**
  * The config text with the `ak` table's `enabled` set to `value`, or with the
  * table removed when `value` is undefined and the table holds nothing else.
- * Every other line is kept as it was, line endings included.
+ * Every other line is kept as it was, each with its own line ending; a line
+ * this function adds takes the ending of the line it follows.
  */
 export function setCodexEnabled(text: string, value: boolean | undefined): string {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = text === "" ? [] : text.split(/\r?\n/);
-  const header = lines.findIndex((line) => AK_HEADER.test(line));
+  const lines = splitLines(text);
+  const header = lines.findIndex((line) => AK_HEADER.test(line.text));
   if (header === -1) {
     if (value === undefined) return text;
-    const body = text === "" || text.endsWith("\n") ? text : `${text}${eol}`;
-    const gap = body === "" ? "" : eol;
-    return `${body}${gap}[plugins."${PLUGIN_ID}"]${eol}enabled = ${String(value)}${eol}`;
+    const last = lines.at(-1);
+    const eol = lines.findLast((line) => line.eol !== "")?.eol ?? "\n";
+    const body = last !== undefined && last.eol === "" ? [...lines.slice(0, -1), { text: last.text, eol }] : lines;
+    const gap = body.length === 0 ? [] : [{ text: "", eol }];
+    return joinLines([
+      ...body,
+      ...gap,
+      { text: `[plugins."${PLUGIN_ID}"]`, eol },
+      { text: `enabled = ${String(value)}`, eol },
+    ]);
   }
   let end = lines.length;
   for (let i = header + 1; i < lines.length; i += 1)
-    if (ANY_HEADER.test(lines[i] ?? "")) {
+    if (ANY_HEADER.test(lines[i]?.text ?? "")) {
       end = i;
       break;
     }
   const block = lines.slice(header + 1, end);
-  const enabledAt = block.findIndex((line) => ENABLED_LINE.test(line));
+  const enabledAt = block.findIndex((line) => ENABLED_LINE.test(line.text));
   if (value === undefined) {
-    const rest = block.filter((line, index) => index !== enabledAt);
-    if (rest.every((line) => line.trim() === "")) {
-      const start = header > 0 && lines[header - 1]?.trim() === "" ? header - 1 : header;
-      const kept = [...lines.slice(0, start), ...lines.slice(end)];
-      // A table that ran to the end of the file took the final newline with it.
-      if (end === lines.length && kept.length > 0) kept.push("");
-      return kept.join(eol);
+    const rest = block.filter((_line, index) => index !== enabledAt);
+    if (rest.every((line) => line.text.trim() === "")) {
+      const start = header > 0 && lines[header - 1]?.text.trim() === "" ? header - 1 : header;
+      return joinLines([...lines.slice(0, start), ...lines.slice(end)]);
     }
-    return [...lines.slice(0, header + 1), ...rest, ...lines.slice(end)].join(eol);
+    return joinLines([...lines.slice(0, header + 1), ...rest, ...lines.slice(end)]);
   }
   const replacement = `enabled = ${String(value)}`;
   const nextBlock = [...block];
-  if (enabledAt === -1) nextBlock.unshift(replacement);
-  else nextBlock[enabledAt] = replacement;
-  return [...lines.slice(0, header + 1), ...nextBlock, ...lines.slice(end)].join(eol);
+  const current = enabledAt === -1 ? undefined : block[enabledAt];
+  if (current === undefined) nextBlock.unshift({ text: replacement, eol: lines[header]?.eol || "\n" });
+  else nextBlock[enabledAt] = { text: replacement, eol: current.eol };
+  return joinLines([...lines.slice(0, header + 1), ...nextBlock, ...lines.slice(end)]);
 }
 
 /** The marketplace source a Codex home installed `ak` from, when it is a local directory. */

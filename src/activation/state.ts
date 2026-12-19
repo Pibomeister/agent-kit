@@ -63,7 +63,7 @@ export function writeCohorts(dir: string, cohorts: Record<string, Cohort>): void
 export type Entry =
   | { kind: "cache"; host: HostKind; home: string; path: string; digest: string | null; files: Record<string, string> }
   | { kind: "record"; host: HostKind; home: string; enabled: boolean | undefined; installed?: string | undefined }
-  | { kind: "link"; path: string; target: string | null }
+  | { kind: "link"; path: string; target: string | null; target_present?: boolean }
   | { kind: "file"; path: string; sha256: string | null; mode?: number };
 
 export type CacheEntry = Extract<Entry, { kind: "cache" }>;

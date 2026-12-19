@@ -77,6 +77,11 @@ export function codexDrift(home: string, options: CodexDriftOptions = {}): Drift
   const add = (kind: DriftKind, detail: string, fails = true) => findings.push({ home, kind, detail, fails });
   const versions = cachedVersions(home);
   const { enabled } = readRecord("codex", home);
+  if (options.saved !== undefined) {
+    const now = treeDigest(cacheDir(home))?.digest ?? null;
+    if (now !== options.saved.digest)
+      add("changed-since-generation", `the cache changed since generation ${String(options.savedId)}`, false);
+  }
   if (versions.length === 0) {
     if (enabled === true) add("cache-missing", `${home} enables ak but ${cacheDir(home)} holds no version`);
     return findings;
@@ -118,23 +123,23 @@ export function codexDrift(home: string, options: CodexDriftOptions = {}): Drift
       }
     }
   }
-  if (options.saved !== undefined) {
-    const now = treeDigest(cacheDir(home))?.digest ?? null;
-    if (now !== options.saved.digest)
-      add("changed-since-generation", `the cache changed since generation ${String(options.savedId)}`, false);
-  }
   return findings;
+}
+
+/** The versions a home's cache holds, read from each directory's manifest, else its name. */
+function heldVersions(home: string, manifest: string): string[] {
+  return cachedVersions(home).map((name) => manifestVersion(join(cacheDir(home), name), manifest) ?? name);
 }
 
 /** Codex homes on a version none of the cohort's Claude Code homes hold. */
 export function hostSkew(claudeHomes: string[], codexHomes: string[]): DriftFinding[] {
-  const claude = new Set(claudeHomes.flatMap((home) => cachedVersions(home)));
+  const claude = new Set(claudeHomes.flatMap((home) => heldVersions(home, ".claude-plugin/plugin.json")));
   if (claude.size === 0) return [];
   const findings: DriftFinding[] = [];
   for (const home of codexHomes) {
-    const versions = cachedVersions(home);
+    const versions = heldVersions(home, ".codex-plugin/plugin.json");
     if (versions.length === 0) continue;
-    if (!versions.some((name) => [...claude].some((version) => dirHoldsVersion(name, version))))
+    if (!versions.some((version) => claude.has(version)))
       findings.push({
         home,
         kind: "host-version-skew",

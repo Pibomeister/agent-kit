@@ -28303,7 +28303,7 @@ function provenanceGate(lines, valid) {
   }
   return { kept, dropped, candidates };
 }
-function splitLines(text) {
+function splitLines2(text) {
   if (text === "")
     return [];
   const lines = text.split(`
@@ -31799,7 +31799,7 @@ import { existsSync as existsSync31 } from "fs";
 function sections(text3) {
   const out = [];
   let current = [null, []];
-  for (const line of splitLines(text3)) {
+  for (const line of splitLines2(text3)) {
     if (line.startsWith("## ")) {
       out.push(current);
       current = [line, []];
@@ -31872,7 +31872,7 @@ ${rows2.join(`
 `, shown, confirmed: confirmed.length, total: lessons.length };
 }
 function lessonsWithin(text3, cap) {
-  const [header = "", ...rows2] = splitLines(text3.trimEnd());
+  const [header = "", ...rows2] = splitLines2(text3.trimEnd());
   const section2 = () => `${[header, ...rows2].join(`
 `)}
 `;
@@ -32020,7 +32020,7 @@ var MAX_LESSONS = 8, LESSONS_SHARE = 0.25, TRIM_ORDER, TRUNCATED = `
 `, joined = (parts) => parts.length > 0 ? `${parts.join(`
 
 `)}
-` : "", guardrailBullets = (text3) => splitLines(text3).filter((line) => line.startsWith("- [")).length;
+` : "", guardrailBullets = (text3) => splitLines2(text3).filter((line) => line.startsWith("- [")).length;
 var init_session_context = __esm(() => {
   init_ledger();
   init_paths();
@@ -35138,7 +35138,7 @@ function reflectPrompt(ctx, previous, observations, summaries, today = todayLoca
   ], ctx.env);
 }
 function degenerate(text3, previous, inputTokens) {
-  const lines = splitLines(text3).filter((line) => line.trim() !== "" && !line.startsWith("#")).map((line) => line.trim());
+  const lines = splitLines2(text3).filter((line) => line.trim() !== "" && !line.startsWith("#")).map((line) => line.trim());
   const counts = new Map;
   for (const line of lines)
     counts.set(line, (counts.get(line) ?? 0) + 1);
@@ -35157,7 +35157,7 @@ function memoryText(lines, record = null) {
 `;
 }
 function trimToCap(text3, cap, record = null) {
-  const lines = splitLines(text3);
+  const lines = splitLines2(text3);
   const fits = () => tokens(memoryText(lines, record)) <= cap;
   while (!fits()) {
     const starts = [];
@@ -35204,7 +35204,7 @@ function markAttempt(ledger, failure = null) {
 }
 function screenReply(reply, valid, previous, inputTokens, cap, inputs) {
   const allowed = new Set([...valid, ...citedIds(previous)]);
-  const { kept, dropped, candidates } = provenanceGate(splitLines(reply.memory), allowed);
+  const { kept, dropped, candidates } = provenanceGate(splitLines2(reply.memory), allowed);
   const { notes, rejected } = parseSecurityNotes(reply.security_notes, valid);
   const observations = inputs.observations ?? [];
   const red = redact(kept, {
@@ -35229,7 +35229,7 @@ function screenReply(reply, valid, previous, inputTokens, cap, inputs) {
   let reason = degenerate(written, previous, inputTokens);
   let total = tokens(memoryText(keptLines, record));
   if (reason === null && total > cap && total <= 1.5 * cap) {
-    keptLines = splitLines(trimToCap(written, cap, record).trim());
+    keptLines = splitLines2(trimToCap(written, cap, record).trim());
     written = memoryText(keptLines);
     total = tokens(memoryText(keptLines, record));
     reason = total > cap ? "over cap" : degenerate(written, previous, inputTokens);
@@ -46034,47 +46034,60 @@ function codexEnabled(home) {
 var AK_HEADER = /^\s*\[\s*plugins\s*\.\s*(?:"ak@agent-kit"|'ak@agent-kit')\s*\]\s*(?:#.*)?$/;
 var ANY_HEADER = /^\s*\[/;
 var ENABLED_LINE = /^\s*enabled\s*=/;
-function setCodexEnabled(text, value) {
-  const eol = text.includes(`\r
+function splitLines(text) {
+  return (text.match(/[^\n]*\n|[^\n]+$/g) ?? []).map((part) => {
+    const eol = part.endsWith(`\r
 `) ? `\r
-` : `
-`;
-  const lines = text === "" ? [] : text.split(/\r?\n/);
-  const header = lines.findIndex((line) => AK_HEADER.test(line));
+` : part.endsWith(`
+`) ? `
+` : "";
+    return { text: part.slice(0, part.length - eol.length), eol };
+  });
+}
+var joinLines = (lines) => lines.map((line) => `${line.text}${line.eol}`).join("");
+function setCodexEnabled(text, value) {
+  const lines = splitLines(text);
+  const header = lines.findIndex((line) => AK_HEADER.test(line.text));
   if (header === -1) {
     if (value === undefined)
       return text;
-    const body = text === "" || text.endsWith(`
-`) ? text : `${text}${eol}`;
-    const gap = body === "" ? "" : eol;
-    return `${body}${gap}[plugins."${PLUGIN_ID}"]${eol}enabled = ${String(value)}${eol}`;
+    const last = lines.at(-1);
+    const eol = lines.findLast((line) => line.eol !== "")?.eol ?? `
+`;
+    const body = last !== undefined && last.eol === "" ? [...lines.slice(0, -1), { text: last.text, eol }] : lines;
+    const gap = body.length === 0 ? [] : [{ text: "", eol }];
+    return joinLines([
+      ...body,
+      ...gap,
+      { text: `[plugins."${PLUGIN_ID}"]`, eol },
+      { text: `enabled = ${String(value)}`, eol }
+    ]);
   }
   let end = lines.length;
   for (let i = header + 1;i < lines.length; i += 1)
-    if (ANY_HEADER.test(lines[i] ?? "")) {
+    if (ANY_HEADER.test(lines[i]?.text ?? "")) {
       end = i;
       break;
     }
   const block = lines.slice(header + 1, end);
-  const enabledAt = block.findIndex((line) => ENABLED_LINE.test(line));
+  const enabledAt = block.findIndex((line) => ENABLED_LINE.test(line.text));
   if (value === undefined) {
-    const rest = block.filter((line, index) => index !== enabledAt);
-    if (rest.every((line) => line.trim() === "")) {
-      const start = header > 0 && lines[header - 1]?.trim() === "" ? header - 1 : header;
-      const kept = [...lines.slice(0, start), ...lines.slice(end)];
-      if (end === lines.length && kept.length > 0)
-        kept.push("");
-      return kept.join(eol);
+    const rest = block.filter((_line, index) => index !== enabledAt);
+    if (rest.every((line) => line.text.trim() === "")) {
+      const start = header > 0 && lines[header - 1]?.text.trim() === "" ? header - 1 : header;
+      return joinLines([...lines.slice(0, start), ...lines.slice(end)]);
     }
-    return [...lines.slice(0, header + 1), ...rest, ...lines.slice(end)].join(eol);
+    return joinLines([...lines.slice(0, header + 1), ...rest, ...lines.slice(end)]);
   }
   const replacement = `enabled = ${String(value)}`;
   const nextBlock = [...block];
-  if (enabledAt === -1)
-    nextBlock.unshift(replacement);
+  const current = enabledAt === -1 ? undefined : block[enabledAt];
+  if (current === undefined)
+    nextBlock.unshift({ text: replacement, eol: lines[header]?.eol || `
+` });
   else
-    nextBlock[enabledAt] = replacement;
-  return [...lines.slice(0, header + 1), ...nextBlock, ...lines.slice(end)].join(eol);
+    nextBlock[enabledAt] = { text: replacement, eol: current.eol };
+  return joinLines([...lines.slice(0, header + 1), ...nextBlock, ...lines.slice(end)]);
 }
 function codexLocalSource(home) {
   const text = readText(configPath(home));
@@ -46126,6 +46139,11 @@ function codexDrift(home, options = {}) {
   const add = (kind, detail, fails = true) => findings.push({ home, kind, detail, fails });
   const versions = cachedVersions(home);
   const { enabled } = readRecord("codex", home);
+  if (options.saved !== undefined) {
+    const now = treeDigest(cacheDir(home))?.digest ?? null;
+    if (now !== options.saved.digest)
+      add("changed-since-generation", `the cache changed since generation ${String(options.savedId)}`, false);
+  }
   if (versions.length === 0) {
     if (enabled === true)
       add("cache-missing", `${home} enables ak but ${cacheDir(home)} holds no version`);
@@ -46169,23 +46187,21 @@ function codexDrift(home, options = {}) {
       }
     }
   }
-  if (options.saved !== undefined) {
-    const now = treeDigest(cacheDir(home))?.digest ?? null;
-    if (now !== options.saved.digest)
-      add("changed-since-generation", `the cache changed since generation ${String(options.savedId)}`, false);
-  }
   return findings;
 }
+function heldVersions(home, manifest) {
+  return cachedVersions(home).map((name) => manifestVersion(join13(cacheDir(home), name), manifest) ?? name);
+}
 function hostSkew(claudeHomes, codexHomes) {
-  const claude = new Set(claudeHomes.flatMap((home) => cachedVersions(home)));
+  const claude = new Set(claudeHomes.flatMap((home) => heldVersions(home, ".claude-plugin/plugin.json")));
   if (claude.size === 0)
     return [];
   const findings = [];
   for (const home of codexHomes) {
-    const versions = cachedVersions(home);
+    const versions = heldVersions(home, ".codex-plugin/plugin.json");
     if (versions.length === 0)
       continue;
-    if (!versions.some((name) => [...claude].some((version) => dirHoldsVersion(name, version))))
+    if (!versions.some((version) => claude.has(version)))
       findings.push({
         home,
         kind: "host-version-skew",
@@ -46316,8 +46332,11 @@ function takeGeneration(dir, cohort, reason, now) {
     });
     entries.push({ kind: "record", host: member.host, home: member.home, ...readRecord(member.host, member.home) });
   }
-  if (cohort.runtime !== undefined)
-    entries.push({ kind: "link", path: cohort.runtime, target: linkTarget(cohort.runtime) });
+  if (cohort.runtime !== undefined) {
+    const target = linkTarget(cohort.runtime);
+    const present = target !== null && existsSync12(resolve7(dirname7(cohort.runtime), target));
+    entries.push({ kind: "link", path: cohort.runtime, target, target_present: present });
+  }
   for (const file of cohort.files) {
     const present = existsSync12(file);
     const mode = fileMode(file);
@@ -46407,7 +46426,7 @@ function verifyGeneration(generation) {
       const holds = entry.target === null ? now === null && !existsSync12(entry.path) : sameTarget(entry.path, entry.target, now);
       if (!holds)
         problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
-      else if (entry.target !== null && !existsSync12(resolve7(dirname7(entry.path), entry.target)))
+      else if (entry.target !== null && entry.target_present !== false && !existsSync12(resolve7(dirname7(entry.path), entry.target)))
         problems.push(`${entry.path}: link target ${entry.target} does not exist`);
     }
   }

@@ -45,8 +45,11 @@ without a new `add` leaves Codex running the old copy. Remote Codex installs car
    (default `~/.local/share/agent-kit/activation`), outside every home and repository.
 2. **`ak activation on|off <cohort>`** checks every member's record files first and changes nothing if
    one cannot be read or edited. It then saves a generation and writes the `ak@agent-kit` value in each
-   member home, and nothing else: other plugins, hook trust records and every other line stay as they
-   were. A **session** joins a cohort by running with `AK_COHORT=<name>`. While that cohort is off,
+   member home, and no other value. Codex `config.toml` is edited line by line, so other plugins, hook
+   trust records and every other line stay byte for byte, each with its own line ending. Claude
+   Code's `settings.json` and `installed_plugins.json` are parsed and written back as two-space JSON,
+   the layout Claude Code writes: every other key and value is kept, but a file laid out differently
+   by hand comes back in that layout. A **session** joins a cohort by running with `AK_COHORT=<name>`. While that cohort is off,
    or when the name matches no cohort, `ak learn hook …` does nothing and says so on stderr. An
    untagged session is in no cohort.
 3. **A generation** saves, for each member, the whole `plugins/cache/agent-kit/ak/` tree (every

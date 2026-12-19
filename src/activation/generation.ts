@@ -44,8 +44,11 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
     });
     entries.push({ kind: "record", host: member.host, home: member.home, ...readRecord(member.host, member.home) });
   }
-  if (cohort.runtime !== undefined)
-    entries.push({ kind: "link", path: cohort.runtime, target: linkTarget(cohort.runtime) });
+  if (cohort.runtime !== undefined) {
+    const target = linkTarget(cohort.runtime);
+    const present = target !== null && existsSync(resolve(dirname(cohort.runtime), target));
+    entries.push({ kind: "link", path: cohort.runtime, target, target_present: present });
+  }
   for (const file of cohort.files) {
     const present = existsSync(file);
     const mode = fileMode(file);
@@ -135,7 +138,12 @@ export function verifyGeneration(generation: Generation): string[] {
       const holds =
         entry.target === null ? now === null && !existsSync(entry.path) : sameTarget(entry.path, entry.target, now);
       if (!holds) problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
-      else if (entry.target !== null && !existsSync(resolve(dirname(entry.path), entry.target)))
+      // A target missing when the generation was saved is put back as it was, dangling.
+      else if (
+        entry.target !== null &&
+        entry.target_present !== false &&
+        !existsSync(resolve(dirname(entry.path), entry.target))
+      )
         problems.push(`${entry.path}: link target ${entry.target} does not exist`);
     }
   }

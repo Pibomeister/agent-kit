@@ -371,6 +371,23 @@ describe("ak rollback", () => {
     expect(snapshotFiles(homes.otherCodex)).toEqual(before.other);
   });
 
+  posixOnly("puts back a runtime link that was dangling when it was saved", () => {
+    const w = world();
+    const share = join(w.root, "share", "ak-learn");
+    mkdirSync(join(share, "runtime-live"), { recursive: true });
+    symlinkSync("runtime-gone", join(share, "runtime"));
+    const home = join(w.root, ".claude");
+    installClaude(home, bundle(join(w.root, "dist"), "0.1.168", "scout v1\n"), "0.1.168");
+    expect(w.activation("cohort", "add", "rt", "--claude", home, "--runtime", join(share, "runtime")).code).toBe(0);
+    expect(w.activation("snapshot", "rt").code).toBe(0);
+    rmSync(join(share, "runtime"));
+    symlinkSync("runtime-live", join(share, "runtime"));
+    const done = w.rollback("rt");
+    expect(done.err).toBe("");
+    expect(done.code).toBe(0);
+    expect(readlinkSync(join(share, "runtime"))).toBe("runtime-gone");
+  });
+
   posixOnly("restores the previous runtime link and its wrapper, and leaves canary alone", () => {
     const { w, share, wrapper, homes, runtimeHome } = upgraded();
     const canary = snapshotFiles(homes.canaryCodex);
@@ -518,6 +535,28 @@ function codexHome() {
 }
 
 describe("Codex plugin cache drift", () => {
+  test("a Claude Code cache directory named with a hash still matches its Codex version", () => {
+    const w = world();
+    const v1 = bundle(join(w.root, "dist-168"), "0.1.168", "scout v1\n");
+    const claude = join(w.root, ".claude");
+    copyDir(v1, join(claude, "plugins", "cache", "agent-kit", "ak", "0.1.168-abcdef123456"));
+    installCodex(join(w.root, ".codex"), v1, "0.1.168");
+    expect(w.activation("cohort", "add", "m4", "--claude", claude, "--codex", join(w.root, ".codex")).code).toBe(0);
+    const r = w.activation("drift", "m4");
+    expect(r.out).not.toContain("host-version-skew");
+    expect(r.code).toBe(0);
+  });
+
+  test("a cache emptied since the newest generation is still noted as changed", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    rmSync(join(homes.canaryCodex, "plugins"), { recursive: true });
+    const r = w.activation("drift", "canary");
+    expect(r.out).toContain("NOTE  changed-since-generation");
+    expect(r.out).toContain("the cache changed since generation 1");
+  });
+
   test("a cache equal to its local marketplace source is not drift", () => {
     const { w, home } = codexHome();
     const r = w.activation("drift", "--codex", home);
@@ -597,6 +636,16 @@ describe("Codex plugin cache drift", () => {
 });
 
 describe("setCodexEnabled", () => {
+  test("keeps each line's own ending in a file that mixes them", () => {
+    const text = `[projects."/a"]\r\ntrust_level = "trusted"\r\n\n[plugins."ak@agent-kit"]\nenabled = true\r\n[tui]\nx = 1`;
+    expect(setCodexEnabled(text, false)).toBe(
+      `[projects."/a"]\r\ntrust_level = "trusted"\r\n\n[plugins."ak@agent-kit"]\nenabled = false\r\n[tui]\nx = 1`,
+    );
+    expect(setCodexEnabled(`a = 1\r\nb = 2`, true)).toBe(
+      `a = 1\r\nb = 2\r\n\r\n[plugins."ak@agent-kit"]\r\nenabled = true\r\n`,
+    );
+  });
+
   test("rewrites only the ak table's enabled line and keeps CRLF endings", () => {
     const text = `${CODEX_OTHER}\n\n[plugins."ak@agent-kit"]\nenabled = true\n`.replace(/\n/g, "\r\n");
     const off = setCodexEnabled(text, false);
