@@ -143,6 +143,7 @@ interface ToolOutput {
 
 /** One user prompt and everything the worker did until the next one. */
 interface Turn {
+  closed?: boolean;
   prompt: string;
   reply: string;
   calls: CapturedCall[];
@@ -174,8 +175,6 @@ export const RECORD_OUTPUT_CHARS = 200;
 const NAME_CHARS = 80;
 const PROMPT_CHARS = 110;
 const REPLY_CHARS = 110;
-/** How much of a prompt or reply line identifies its turn: short of where a redaction moves the line's cut. */
-const LEAD_CHARS = 50;
 const FAILED_CHARS = 50;
 const INPUT_CHARS = 120;
 const OUTPUT_CHARS = 300;
@@ -659,9 +658,13 @@ function session(
   times: { started: number; ended: number | null; modified: number; now: number; bytes?: number; freshness?: number },
   log: readonly Turn[],
 ): CapturedSession | null {
-  const settled = times.ended !== null || times.now - times.modified > IDLE_MS;
+  const idle = times.now - times.modified > IDLE_MS;
   const pending =
-    !settled && host === "claude" ? log.findIndex((turn) => turn.calls.some((call) => call.output === "")) : -1;
+    host === "claude" && !idle
+      ? log.findIndex((turn) => !turn.closed && turn.calls.some((call) => call.output === ""))
+      : -1;
+  const ended = pending < 0 ? times.ended : null;
+  const settled = ended !== null || idle;
   const turns = (settled ? log : log.slice(0, pending)).filter(
     (turn) => turn.prompt !== "" || turn.reply !== "" || turn.calls.length > 0 || turn.tokenBasis !== null,
   );
@@ -693,7 +696,7 @@ function session(
     platform: host,
     cwd,
     started_at_epoch: times.started,
-    completed_at_epoch: times.ended === null ? null : Math.max(times.started, times.ended),
+    completed_at_epoch: ended === null ? null : Math.max(times.started, ended),
     modified_at_epoch: times.freshness ?? times.modified,
     prompt_count: prompts.length,
     request: prompts[0]?.prompt ?? null,
@@ -712,7 +715,7 @@ function session(
     captured.tokens_out = nativeTurns.reduce((sum, turn) => sum + turn.tokensOut, 0);
     captured.usage_basis = nativeTurns.some((turn) => turn.tokenBasis === "raw_total") ? "raw_total" : "incremental";
   }
-  if (times.ended === null && settled && times.bytes !== undefined) captured.quiet_bytes = times.bytes;
+  if (ended === null && settled && times.bytes !== undefined) captured.quiet_bytes = times.bytes;
   return captured;
 }
 
@@ -860,6 +863,8 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
     open.ended = null;
   };
   const close = (by: string): void => {
+    const turn = log.turns.at(-1);
+    if (turn !== undefined) turn.closed = true;
     open.ended = at;
     open.closedBy = by;
   };
@@ -913,7 +918,14 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
       for (const part of calls)
         log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
       const stop = string(message.stop_reason);
-      if (calls.length === 0 && stop !== null && stop !== "tool_use" && stop !== "pause_turn") close(id);
+      if (
+        (hostWritten || text !== "") &&
+        calls.length === 0 &&
+        stop !== null &&
+        stop !== "tool_use" &&
+        stop !== "pause_turn"
+      )
+        close(id);
     }
   }
   return session("claude", claudeNativeId(path), cwd, { started, ended: open.ended, modified, now, bytes }, log.turns);
@@ -1603,12 +1615,27 @@ function refreshKey(title: string, text: string): string {
   return rowKey({ title, text: lines.toSorted().join("\n") });
 }
 
-function leadKey(title: string, text: string): string {
-  const lines = text
+function leadLines(text: string): string[] {
+  return text
     .split("\n")
     .filter((line) => /^(?:prompt:|reply:|tools:)/.test(line))
-    .map((line) => (line.startsWith("tools:") ? line : line.slice(0, LEAD_CHARS)));
-  return rowKey({ title, text: lines.toSorted().join("\n") });
+    .toSorted();
+}
+
+function sameLead(stored: readonly string[], current: readonly string[]): boolean {
+  const cut = (line: string, other: string) =>
+    !line.startsWith("tools:") &&
+    line.endsWith("…") &&
+    line.includes("[redacted:home-path]") &&
+    other.startsWith(line.slice(0, -1));
+  return (
+    stored.length > 0 &&
+    stored.length === current.length &&
+    stored.every((line, index) => {
+      const other = current[index];
+      return other !== undefined && (line === other || cut(line, other) || cut(other, line));
+    })
+  );
 }
 
 /** Whether a stored row holds distilled text rather than the excerpt its identity was taken from. */
@@ -1802,20 +1829,28 @@ export class WorkerSessionSource implements MemoryObservationSource {
       const identities = new Map<number, string>(
         stored.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]),
       );
-      const leads = new Map(stored.map((entry) => [entry.id, leadKey(entry.title ?? "", entry.facts ?? "")]));
+      const byTime = Map.groupBy(refresh ? stored : [], (entry) => entry.created_at_epoch);
+      const matchingLeads = (row: CapturedObservation) => {
+        const entries = byTime.get(row.at);
+        if (entries === undefined) return [];
+        const lines = leadLines(row.text);
+        return entries.filter((entry) => entry.title === row.title && sameLead(leadLines(entry.facts ?? ""), lines));
+      };
       const occurrences = new Map<string, number>();
       {
-        const known = new Set([...stored.map((entry) => entry.key), ...identities.values(), ...leads.values()]);
+        const known = new Set([...stored.map((entry) => entry.key), ...identities.values()]);
         const observations = refresh ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
         for (const observation of observations) {
           const identity = refreshKey(observation.title, observation.text);
-          const lead = leadKey(observation.title, observation.text);
-          if (!known.has(identity) && !known.has(rowKey(observation)) && !known.has(lead)) continue;
+          for (const entry of matchingLeads(observation)) {
+            const key = `lead:${entry.id}`;
+            occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
+          }
+          if (!known.has(identity) && !known.has(rowKey(observation))) continue;
           const usage = incrementalKey(observation);
           for (const key of [
             identity,
             `${identity}:${observation.at}`,
-            `lead:${lead}:${observation.at}`,
             ...(usage === null ? [] : [`${identity}:${usage}`]),
           ])
             occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
@@ -1842,13 +1877,8 @@ export class WorkerSessionSource implements MemoryObservationSource {
         const timed = candidates.filter((entry) => entry.created_at_epoch === row.at);
         const usage = incrementalKey(row);
         const counted = !refresh && usage !== null ? candidates.filter((entry) => incrementalKey(entry) === usage) : [];
-        const lead = leadKey(row.title, row.text);
-        const rewritten =
-          refresh && candidates.length === 0
-            ? stored.filter(
-                (entry) => !used.has(entry.id) && entry.created_at_epoch === row.at && leads.get(entry.id) === lead,
-              )
-            : [];
+        const rewritten = candidates.length === 0 ? matchingLeads(row) : [];
+        const unique = rewritten.length === 1 ? rewritten[0] : undefined;
         const previous =
           (timed.length === 1 && occurrences.get(`${identity}:${row.at}`) === 1 ? timed[0] : undefined) ??
           (counted.length === 1 && occurrences.get(`${identity}:${usage}`) === 1 ? counted[0] : undefined) ??
@@ -1863,7 +1893,9 @@ export class WorkerSessionSource implements MemoryObservationSource {
                   entry.files_modified === JSON.stringify(row.files_modified),
               )
             : undefined) ??
-          (rewritten.length === 1 && occurrences.get(`lead:${lead}:${row.at}`) === 1 ? rewritten[0] : undefined);
+          (unique !== undefined && !used.has(unique.id) && occurrences.get(`lead:${unique.id}`) === 1
+            ? unique
+            : undefined);
         if (previous === undefined) {
           if (
             available > 0 &&

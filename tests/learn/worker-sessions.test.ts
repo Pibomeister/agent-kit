@@ -22,6 +22,7 @@ import {
   parseKimiSession,
   workerRootResolver,
   scanWorkerSessions,
+  type CapturedObservation,
   type CapturedSession,
   type StoredObservation,
 } from "../../src/learn/sources/worker-sessions.ts";
@@ -943,6 +944,49 @@ describe("stored evidence refresh", () => {
       expect(source.capture([parsed])).toEqual({ observations: 0, sessions: 0 });
     },
   );
+
+  test.each(["prompt", "reply"])("refresh matches a %s cut inside an encoded home only once", (field) => {
+    const session = toolSessions("read_file", "contents")[0];
+    const turn = session?.observations[0];
+    if (session === undefined || turn === undefined) throw new Error("fixture turn did not parse");
+    const row: CapturedObservation = { ...turn, tokens_in: 7, tokens_out: 3, usage_basis: "incremental" };
+    const prefix = `${field}: inspect `;
+    const old = { ...row, text: `${prefix}-home-alice-${"x".repeat(89)}…` };
+    const current = { ...row, text: `${prefix}[redacted:home-path]/memory/a.md` };
+    const ledger = ensureMemoryLedger(scratch("ak-ws-cut-home-"));
+    WorkerSessionSource.open(ledger).capture([{ ...session, observations: [old] }]);
+    const store = RawStore.of(ledger.dir);
+    const held = store.workers<StoredObservation, { memory_session_id: string; capture_version?: number }>();
+    const db = new Database(store.path);
+    db.query("UPDATE worker_observations SET body = json_set(body, '$.facts', ?1)").run(old.text);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    const source = WorkerSessionSource.open(ledger);
+    const refreshed = { ...session, observations: [current], observationsForRefresh: () => [current] };
+    expect(source.capture([refreshed]).observations).toBe(0);
+    expect(source.observationsSince("", 0)).toMatchObject([{ id: held.observations[0]?.id, facts: current.text }]);
+    expect(source.newTokensSince("", 0).tokens).toBe(10);
+    expect(source.capture([refreshed]).observations).toBe(0);
+  });
+
+  test("refresh keeps distinct turns with the same timestamp and opening words", () => {
+    const session = toolSessions("read_file", "contents")[0];
+    const turn = session?.observations[0];
+    if (session === undefined || turn === undefined) throw new Error("fixture turn did not parse");
+    const prefix = "prompt: inspect the notes under the current project and update ";
+    const first = { ...turn, text: `${prefix}the index` };
+    const next = { ...turn, text: `${prefix}the contents` };
+    const ledger = ensureMemoryLedger(scratch("ak-ws-common-lead-"));
+    WorkerSessionSource.open(ledger).capture([{ ...session, observations: [first] }]);
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    const source = WorkerSessionSource.open(ledger);
+    expect(
+      source.capture([{ ...session, observations: [next], observationsForRefresh: () => [next] }]).observations,
+    ).toBe(1);
+    expect(source.observationsSince("", 0).map((row) => row.facts)).toEqual([first.text, next.text]);
+  });
 
   const LONG_REQUEST = "and then keep going through every remaining section of the document until all are tidy ".repeat(
     2,

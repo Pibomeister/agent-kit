@@ -236,6 +236,7 @@ describe("Claude Code transcript parser", () => {
     const path = writeClaude(home, "pending", CWD, rows);
     expect(parseClaudeSession(path)).toBeNull();
     expect(required(parseClaudeSession(path, Date.now() + QUIET_MS)).observations).toHaveLength(3);
+    expect(parseClaudeSession(writeClaude(home, "pending", CWD, [...rows, say("m3", "done")]))).toBeNull();
     rows.push(result("a", "contents"));
     const ready = required(parseClaudeSession(writeClaude(home, "pending", CWD, rows)));
     expect(ready.observations).toHaveLength(2);
@@ -361,6 +362,22 @@ describe("Claude Code transcript parser", () => {
     expect(texts(session)[0]).toContain("tools: Read x1, Bash x1");
   });
 
+  test.each(["C:\\Users\\John Smith", "/mnt/c/Users/John Smith"])(
+    "a quoted home at the end of a command hides %s",
+    (path) => {
+      const session = parsed([
+        user("check"),
+        call("m1", "a", "Bash", { command: `cd "${path}"` }),
+        result("a", ""),
+        say("m2", "done"),
+      ]);
+      expect(session.observations[0]?.detail?.calls[0]?.input).toBe(
+        JSON.stringify({ command: 'cd "[redacted:home-path]"' }),
+      );
+      expect(JSON.stringify(session)).not.toContain("Smith");
+    },
+  );
+
   test("a Windows account name is stored in none of a session's text or files", () => {
     const session = parsed([
       user("tidy C:\\Users\\alice\\notes.md"),
@@ -400,7 +417,10 @@ describe("Claude Code transcript parser", () => {
     const running = [...first, user("second"), call("m2", "a", "Bash", { command: "bun test" })];
     expect(texts(parsed(running))).toEqual(["prompt: first\nreply: one"]);
     expect(parsed(running, Date.now() + QUIET_MS).observations).toHaveLength(2);
-    const stopped = parsed([...running, user([{ type: "text", text: "[Request interrupted by user for tool use]" }])]);
+    const interrupted = [...running, user([{ type: "text", text: "[Request interrupted by user for tool use]" }])];
+    const stopped = parsed(interrupted);
+    const resumed = parsed([...interrupted, user("third"), say("m3", "three"), user("fourth")]);
+    expect(texts(resumed)).toEqual([...texts(stopped), "prompt: third\nreply: three"]);
     expect(stopped.observations).toHaveLength(2);
     expect(stopped.prompt_count).toBe(2);
     const failed = parsed([user("first"), { ...say("e", "API Error: overloaded"), isApiErrorMessage: true }]);
@@ -411,10 +431,11 @@ describe("Claude Code transcript parser", () => {
     const home = scratch("ak-claude-resumed-");
     const rows = [
       user("start the build"),
-      assistant("m1", { type: "thinking", thinking: "x" }, "end_turn"),
-      say("m1", "started"),
+      assistant("m1", { type: "thinking", thinking: "x" }, "end_turn", { input_tokens: 4, output_tokens: 1 }),
+      assistant("m1", { type: "text", text: "started" }, "end_turn", { input_tokens: 4, output_tokens: 9 }),
     ];
     const stored = WorkerSessionSource.open(ensureMemoryLedger(scratch("ak-claude-ledger-")));
+    expect(parseClaudeSession(writeClaude(home, "resumed", CWD, rows.slice(0, 2)))).toBeNull();
     const first = required(parseClaudeSession(writeClaude(home, "resumed", CWD, rows)));
     expect(stored.capture([first]).observations).toBe(1);
     const path = writeClaude(home, "resumed", CWD, [
@@ -425,6 +446,7 @@ describe("Claude Code transcript parser", () => {
     const second = required(parseClaudeSession(path));
     expect(texts(second)).toEqual(["prompt: start the build\nreply: started", "reply: the build passed"]);
     expect(stored.capture([second]).observations).toBe(1);
+    expect(stored.newTokensSince("", 0).tokens).toBe(13);
   });
 
   test("a transcript that names no cwd is not captured", () => {
