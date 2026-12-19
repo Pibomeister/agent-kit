@@ -56,11 +56,10 @@ function asTier(value: string): RoutingTier | undefined {
   return undefined;
 }
 
-function nextValue(argv: readonly string[], index: number, flag: string): string | null {
+function nextValue(argv: readonly string[], index: number): string | null {
   const value = argv[index + 1];
-  if (value === undefined || value.startsWith("--")) return null;
-  if (value.trim() === "") return null;
-  return flag.length > 0 ? value : null;
+  if (value === undefined || value.startsWith("--") || value.trim() === "") return null;
+  return value;
 }
 
 function parseCommonArgs(argv: readonly string[]): { ok: true; args: ParsedCommon } | { ok: false; error: string } {
@@ -70,7 +69,8 @@ function parseCommonArgs(argv: readonly string[]): { ok: true; args: ParsedCommo
     if (token === "--json") {
       args.json = true;
     } else if (token === "--config") {
-      const value = nextValue(argv, i, token);
+      if (args.config !== undefined) return { ok: false, error: "--config may only be specified once" };
+      const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--config requires a file path" };
       args.config = value;
       i += 1;
@@ -90,22 +90,26 @@ function parseSelectArgs(argv: readonly string[]): { ok: true; args: ParsedSelec
     } else if (token === "--quota") {
       args.quotaLive = true;
     } else if (token === "--quota-file") {
-      const value = nextValue(argv, i, token);
+      if (args.quotaFile !== undefined) return { ok: false, error: "--quota-file may only be specified once" };
+      const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--quota-file requires a file path" };
       args.quotaFile = value;
       i += 1;
     } else if (token === "--config") {
-      const value = nextValue(argv, i, token);
+      if (args.config !== undefined) return { ok: false, error: "--config may only be specified once" };
+      const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--config requires a file path" };
       args.config = value;
       i += 1;
     } else if (token === "--scenario") {
-      const value = nextValue(argv, i, token);
+      if (args.scenario !== undefined) return { ok: false, error: "--scenario may only be specified once" };
+      const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--scenario requires a scenario id" };
       args.scenario = value;
       i += 1;
     } else if (token === "--tier") {
-      const value = nextValue(argv, i, token);
+      if (args.tier !== undefined) return { ok: false, error: "--tier may only be specified once" };
+      const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--tier requires one of: small, mid, frontier" };
       const parsed = asTier(value);
       if (parsed === undefined) {
@@ -114,12 +118,12 @@ function parseSelectArgs(argv: readonly string[]): { ok: true; args: ParsedSelec
       args.tier = parsed;
       i += 1;
     } else if (token === "--exclude-family") {
-      const value = nextValue(argv, i, token);
+      const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--exclude-family requires a family id" };
       args.excludeFamilies.push(value);
       i += 1;
     } else if (token === "--exclude-model") {
-      const value = nextValue(argv, i, token);
+      const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--exclude-model requires an entry id" };
       args.excludeModels.push(value);
       i += 1;
@@ -150,7 +154,7 @@ function loadTable(configPath: string | undefined): ModelRoutingTable {
 
 function formatEntry(entry: ActiveModelEntry): string {
   const mult = entry.costMultiplier !== undefined ? ` (${entry.costMultiplier}x)` : "";
-  return `${entry.id} [${entry.label}] provider=${entry.provider} runner=${entry.runner} family=${entry.family}${mult}`;
+  return `${entry.id} [${entry.label}] provider=${entry.provider} runner=${entry.runner} family=${entry.family} placement=${entry.placementStatus}${mult}`;
 }
 
 function printTiers(summary: TierSummary, io: RouteIo): void {

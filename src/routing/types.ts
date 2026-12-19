@@ -20,6 +20,8 @@ export interface ActiveModelEntry {
   family: string;
   tier: RoutingTier;
   status: "active";
+  /** Whether tier placement is directly confirmed or inferred pending the full source artifact. */
+  placementStatus: "confirmed" | "inferred";
   /** Relative provider cost multiplier when published (e.g. 0.06 on Factory). */
   costMultiplier?: number;
   notes?: string;
@@ -80,6 +82,8 @@ export type RouteDecision =
   | {
       ok: true;
       scenario: string | null;
+      scenarioSourceStatus: "confirmed" | "provisional" | null;
+      tableCompleteness: "partial" | "complete";
       requestedTier: RoutingTier;
       tier: RoutingTier;
       usedFallbackTier: boolean;
@@ -91,6 +95,8 @@ export type RouteDecision =
   | {
       ok: false;
       scenario: string | null;
+      scenarioSourceStatus: "confirmed" | "provisional" | null;
+      tableCompleteness: "partial" | "complete";
       requestedTier: RoutingTier | null;
       tier: null;
       usedFallbackTier: false;

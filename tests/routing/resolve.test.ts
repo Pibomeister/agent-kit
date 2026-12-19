@@ -11,13 +11,15 @@ import type {
 } from "../../src/routing/types.ts";
 
 describe("resolveRoute", () => {
-  test("selects preferred small-tier model first for scout and preserves ordered fallbacks", () => {
+  test("selects preferred small-tier model first for scout and reports provisional/partial provenance", () => {
     const decision = resolveRoute(DEFAULT_ROUTING_TABLE, { scenario: "scout" });
     expect(decision.ok).toBe(true);
     if (!decision.ok) return;
     expect(decision.requestedTier).toBe("small");
     expect(decision.tier).toBe("small");
     expect(decision.usedFallbackTier).toBe(false);
+    expect(decision.scenarioSourceStatus).toBe("provisional");
+    expect(decision.tableCompleteness).toBe("partial");
     expect(decision.selected.id).toBe("factory/glm-5.3-flash");
     expect(decision.fallbacks.map((entry) => entry.id)).toEqual([
       "openai-codex/gpt-6-luna",
@@ -40,6 +42,32 @@ describe("resolveRoute", () => {
     expect(decision.fallbacks).toEqual([]);
     const reasons: SkipReason[] = decision.skipped.map((item: SkippedCandidate) => item.reason);
     expect(reasons).toEqual(["family-excluded", "family-excluded"]);
+  });
+
+  test("fails closed on unknown exclude-family or exclude-model values (never breaks independence)", () => {
+    // Runner name 'claude' instead of family 'anthropic' must fail closed, not return sonnet-5.5.
+    const wrongRunner = resolveRoute(DEFAULT_ROUTING_TABLE, {
+      scenario: "review",
+      excludeFamilies: ["claude"],
+    });
+    expect(wrongRunner.ok).toBe(false);
+    if (!wrongRunner.ok) expect(wrongRunner.error).toContain("unknown exclude-family 'claude'");
+
+    // Case mismatch must also fail closed.
+    const wrongCase = resolveRoute(DEFAULT_ROUTING_TABLE, {
+      scenario: "review",
+      excludeFamilies: ["Anthropic"],
+    });
+    expect(wrongCase.ok).toBe(false);
+    if (!wrongCase.ok) expect(wrongCase.error).toContain("unknown exclude-family 'Anthropic'");
+
+    // Short model name without provider prefix must fail closed.
+    const shortId = resolveRoute(DEFAULT_ROUTING_TABLE, {
+      scenario: "review",
+      excludeModels: ["sonnet-5.5"],
+    });
+    expect(shortId.ok).toBe(false);
+    if (!shortId.ok) expect(shortId.error).toContain("unknown exclude-model 'sonnet-5.5'");
   });
 
   test("falls back across tiers when primary tier candidates are excluded or out of quota", () => {
@@ -92,7 +120,7 @@ describe("resolveRoute", () => {
     }
   });
 
-  test("never selects excluded or unavailable models even if passed in an unvalidated table", () => {
+  test("never selects disqualified, excluded, or unavailable models even if marked active in an unvalidated table", () => {
     const active: ActiveModelEntry = {
       id: "anthropic/haiku-5.5",
       label: "Haiku 5.5",
@@ -101,15 +129,17 @@ describe("resolveRoute", () => {
       family: "anthropic",
       tier: "small",
       status: "active",
+      placementStatus: "inferred",
     };
-    const excluded: InactiveModelEntry = {
+    const reactivatedDisqualified: ActiveModelEntry = {
       id: "factory/minimax-m3",
       label: "MiniMax M3",
       provider: "factory",
       runner: "droid",
       family: "minimax",
-      status: "excluded",
-      reason: "below floor",
+      tier: "small",
+      status: "active",
+      placementStatus: "confirmed",
     };
     const unavailable: InactiveModelEntry = {
       id: "factory/minimax-m4",
@@ -123,7 +153,7 @@ describe("resolveRoute", () => {
     const custom: ModelRoutingTable = {
       schema_version: 1,
       source: DEFAULT_ROUTING_TABLE.source,
-      models: [excluded, unavailable, active],
+      models: [reactivatedDisqualified, unavailable, active],
       scenarios: [
         {
           scenario: "helper",

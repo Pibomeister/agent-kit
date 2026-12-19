@@ -45,6 +45,7 @@ describe("routing config validation", () => {
           family: "gemini",
           tier: "frontier",
           status: "active",
+          placementStatus: "confirmed",
         },
       ],
       scenarios: [
@@ -61,6 +62,49 @@ describe("routing config validation", () => {
     const loaded = readRoutingConfig(path);
     expect(loaded.source.completeness).toBe("complete");
     expect(loaded.models.length).toBe(DEFAULT_ROUTING_TABLE.models.length + 1);
+  });
+
+  test("rejects --config attempting to reactivate permanently disqualified MiniMax M3 or M3.1 Flash", () => {
+    const reactivated: ModelRoutingTable = {
+      schema_version: 1,
+      source: DEFAULT_ROUTING_TABLE.source,
+      models: [
+        {
+          id: "factory/minimax-m3",
+          label: "MiniMax M3",
+          provider: "factory",
+          runner: "droid",
+          family: "minimax",
+          tier: "small",
+          status: "active",
+          placementStatus: "confirmed",
+        },
+        {
+          id: "factory/minimax-m3.1-flash",
+          label: "MiniMax M3.1 Flash",
+          provider: "factory",
+          runner: "droid",
+          family: "minimax",
+          tier: "small",
+          status: "active",
+          placementStatus: "confirmed",
+        },
+      ],
+      scenarios: [
+        {
+          scenario: "helper",
+          tier: "small",
+          sourceStatus: "provisional",
+        },
+      ],
+    };
+    const problems = validateRoutingTable(reactivated);
+    expect(problems.some((p) => p.includes("'factory/minimax-m3' is permanently excluded"))).toBe(true);
+    expect(problems.some((p) => p.includes("'factory/minimax-m3.1-flash' is permanently excluded"))).toBe(true);
+    expect(problems.some((p) => p.includes("has no active entry across tiers [small]"))).toBe(true);
+
+    const path = writeTemp("reactivated.json", JSON.stringify(reactivated));
+    expect(() => readRoutingConfig(path)).toThrow("permanently excluded");
   });
 
   test("rejects scenarios pinning excluded or unavailable models", () => {
@@ -102,9 +146,15 @@ describe("routing config validation", () => {
     expect(problems).toEqual(["scenario 'plan' (tier frontier) pins entry 'kimi-code/k3.1-pro' from tier 'mid'"]);
   });
 
-  test("rejects duplicate ids, duplicate scenarios, and invalid fallback tiers", () => {
+  test("rejects empty scenarios, duplicate ids/scenarios, and invalid fallback tiers", () => {
     const first = DEFAULT_ROUTING_TABLE.models[0];
     if (first === undefined) throw new Error("expected at least one model in DEFAULT_ROUTING_TABLE");
+    const noScenarios: ModelRoutingTable = {
+      ...DEFAULT_ROUTING_TABLE,
+      scenarios: [],
+    };
+    expect(validateRoutingTable(noScenarios)).toContain("routing table must declare at least one scenario");
+
     const broken: ModelRoutingTable = {
       ...DEFAULT_ROUTING_TABLE,
       models: [first, first],

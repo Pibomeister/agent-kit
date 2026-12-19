@@ -1,11 +1,13 @@
 /**
  * Pure deterministic model route resolver (ADR-0020).
  *
- * Never selects an excluded or unavailable entry, never ignores caller family
- * or model exclusions, and fails closed when no eligible candidate remains.
- * Performs no I/O, clock reads, or process access.
+ * Never selects a disqualified, excluded, or unavailable entry; fails closed on
+ * unknown family/model exclusions (so typos or runner/family mixups cannot
+ * break cross-family independence); and fails closed when no eligible candidate
+ * remains. Performs no I/O, clock reads, or process access.
  */
 
+import { DISQUALIFIED_MODEL_IDS } from "./defaults.ts";
 import {
   ROUTING_TIERS,
   type ActiveModelEntry,
@@ -24,6 +26,12 @@ function buildModelIndex(entries: readonly ModelEntry[]): Map<string, ModelEntry
   const index = new Map<string, ModelEntry>();
   for (const entry of entries) index.set(entry.id, entry);
   return index;
+}
+
+function knownFamilies(entries: readonly ModelEntry[]): Set<string> {
+  const families = new Set<string>();
+  for (const entry of entries) families.add(entry.family);
+  return families;
 }
 
 function findScenario(scenarios: readonly ScenarioRoute[], name: string): ScenarioRoute | undefined {
@@ -48,6 +56,10 @@ function orderedTierCandidates(
     const found = index.get(id);
     if (found === undefined) continue;
     seen.add(id);
+    if (DISQUALIFIED_MODEL_IDS.has(found.id)) {
+      skipped.push({ id: found.id, reason: "excluded" });
+      continue;
+    }
     if (found.status !== "active") {
       skipped.push({ id: found.id, reason: found.status });
       continue;
@@ -60,6 +72,10 @@ function orderedTierCandidates(
     if (entry.tier !== tier) continue;
     if (seen.has(entry.id)) continue;
     seen.add(entry.id);
+    if (DISQUALIFIED_MODEL_IDS.has(entry.id)) {
+      skipped.push({ id: entry.id, reason: "excluded" });
+      continue;
+    }
     ordered.push(entry);
   }
 
@@ -67,7 +83,9 @@ function orderedTierCandidates(
 }
 
 function failClosed(
+  table: ModelRoutingTable,
   scenario: string | null,
+  scenarioSourceStatus: "confirmed" | "provisional" | null,
   requestedTier: RoutingTier | null,
   error: string,
   skipped: readonly SkippedCandidate[],
@@ -76,6 +94,8 @@ function failClosed(
   return {
     ok: false,
     scenario,
+    scenarioSourceStatus,
+    tableCompleteness: table.source.completeness,
     requestedTier,
     tier: null,
     usedFallbackTier: false,
@@ -89,13 +109,54 @@ function failClosed(
 export function resolveRoute(table: ModelRoutingTable, request: RouteRequest): RouteDecision {
   const quotaChecked = request.hasSpareQuota !== undefined;
   if (request.scenario !== undefined && request.tier !== undefined) {
-    return failClosed(request.scenario, request.tier, "specify either scenario or tier, not both", [], quotaChecked);
+    return failClosed(
+      table,
+      request.scenario,
+      null,
+      request.tier,
+      "specify either scenario or tier, not both",
+      [],
+      quotaChecked,
+    );
   }
   if (request.scenario === undefined && request.tier === undefined) {
-    return failClosed(null, null, "specify either scenario or tier", [], quotaChecked);
+    return failClosed(table, null, null, null, "specify either scenario or tier", [], quotaChecked);
+  }
+
+  const index = buildModelIndex(table.models);
+  const families = knownFamilies(table.models);
+
+  for (const family of request.excludeFamilies ?? []) {
+    if (!families.has(family)) {
+      const valid = [...families].toSorted().join(", ");
+      return failClosed(
+        table,
+        request.scenario ?? null,
+        null,
+        request.tier ?? null,
+        `unknown exclude-family '${family}' (known families: ${valid})`,
+        [],
+        quotaChecked,
+      );
+    }
+  }
+  for (const id of request.excludeModels ?? []) {
+    if (!index.has(id)) {
+      const valid = [...index.keys()].toSorted().join(", ");
+      return failClosed(
+        table,
+        request.scenario ?? null,
+        null,
+        request.tier ?? null,
+        `unknown exclude-model '${id}' (known entries: ${valid})`,
+        [],
+        quotaChecked,
+      );
+    }
   }
 
   let scenarioName: string | null = null;
+  let scenarioSourceStatus: "confirmed" | "provisional" | null = null;
   let primaryTier: RoutingTier;
   let searchTiers: readonly RoutingTier[];
   let preferredIds: readonly string[] = [];
@@ -105,17 +166,25 @@ export function resolveRoute(table: ModelRoutingTable, request: RouteRequest): R
     if (route === undefined) {
       const known = table.scenarios.map((item) => item.scenario).join(", ");
       const hint = known.length > 0 ? ` (known: ${known})` : "";
-      return failClosed(request.scenario, null, `unknown scenario '${request.scenario}'${hint}`, [], quotaChecked);
+      return failClosed(
+        table,
+        request.scenario,
+        null,
+        null,
+        `unknown scenario '${request.scenario}'${hint}`,
+        [],
+        quotaChecked,
+      );
     }
     scenarioName = route.scenario;
+    scenarioSourceStatus = route.sourceStatus;
     primaryTier = route.tier;
     searchTiers = route.fallbackTiers ? [route.tier, ...route.fallbackTiers] : [route.tier];
     preferredIds = route.preferredModels ?? [];
   } else {
-    // request.tier is defined because both-undefined returned above.
     const requested = request.tier;
     if (requested === undefined) {
-      return failClosed(null, null, "specify either scenario or tier", [], quotaChecked);
+      return failClosed(table, null, null, null, "specify either scenario or tier", [], quotaChecked);
     }
     primaryTier = requested;
     searchTiers = [requested];
@@ -123,7 +192,6 @@ export function resolveRoute(table: ModelRoutingTable, request: RouteRequest): R
 
   const excludedFamilies = new Set(request.excludeFamilies ?? []);
   const excludedModels = new Set(request.excludeModels ?? []);
-  const index = buildModelIndex(table.models);
   const skipped: SkippedCandidate[] = [];
   const eligible: ActiveModelEntry[] = [];
 
@@ -150,12 +218,22 @@ export function resolveRoute(table: ModelRoutingTable, request: RouteRequest): R
   const [selected, ...fallbacks] = eligible;
   if (selected === undefined) {
     const target = scenarioName !== null ? `scenario '${scenarioName}' (tier ${primaryTier})` : `tier '${primaryTier}'`;
-    return failClosed(scenarioName, primaryTier, `no eligible active model for ${target}`, skipped, quotaChecked);
+    return failClosed(
+      table,
+      scenarioName,
+      scenarioSourceStatus,
+      primaryTier,
+      `no eligible active model for ${target}`,
+      skipped,
+      quotaChecked,
+    );
   }
 
   return {
     ok: true,
     scenario: scenarioName,
+    scenarioSourceStatus,
+    tableCompleteness: table.source.completeness,
     requestedTier: primaryTier,
     tier: selected.tier,
     usedFallbackTier: selected.tier !== primaryTier,
@@ -177,8 +255,18 @@ export function summarizeTiers(table: ModelRoutingTable): TierSummary {
   const unavailable: InactiveModelEntry[] = [];
 
   for (const entry of table.models) {
-    if (entry.status === "active") {
+    if (entry.status === "active" && !DISQUALIFIED_MODEL_IDS.has(entry.id)) {
       buckets[entry.tier].push(entry);
+    } else if (entry.status === "active") {
+      excluded.push({
+        id: entry.id,
+        label: entry.label,
+        provider: entry.provider,
+        runner: entry.runner,
+        family: entry.family,
+        status: "excluded",
+        reason: "Disqualified by built-in policy; unused for any role.",
+      });
     } else if (entry.status === "excluded") {
       excluded.push(entry);
     } else {
@@ -186,7 +274,6 @@ export function summarizeTiers(table: ModelRoutingTable): TierSummary {
     }
   }
 
-  // Ensure every declared tier key exists in canonical order.
   const tiers: Record<RoutingTier, readonly ActiveModelEntry[]> = {
     small: buckets[ROUTING_TIERS[0]],
     mid: buckets[ROUTING_TIERS[1]],
