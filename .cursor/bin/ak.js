@@ -41256,11 +41256,10 @@ function detectPatterns(text3) {
     confidence = Math.max(0.55, confidence - 0.1);
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
-function promptLane(ctx, cwd) {
-  const root = mainRepoRoot(cwd);
-  return root === null ? null : clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
+function promptLane(ctx, root) {
+  return clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
 }
-function promptHook(ctx, payload, args) {
+function promptHook(ctx, payload, args, root) {
   const raw = typeof payload.prompt === "string" ? payload.prompt : typeof payload.user_prompt === "string" ? payload.user_prompt : "";
   const prompt = raw.trim();
   ctx.span?.status("nothing");
@@ -41276,12 +41275,9 @@ function promptHook(ctx, payload, args) {
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/"))
     return;
-  const root = mainRepoRoot(cwd);
   if (root === null)
     return;
   const project = memProject(ctx, root);
-  if (clientLaneOf(ctx.config.clientLanes, root, project) !== null)
-    return;
   ctx.span?.project(root);
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
@@ -41434,12 +41430,9 @@ function inScope(label, ctx) {
   const payload = parsePayload(ctx.stdin);
   return repoAllowed(ctx.config, HOOK_ROOT[label](payloadCwd(payload, ctx.cwd)));
 }
-function inClientLane(label, ctx) {
-  return label === "prompt" && promptLane(ctx, payloadCwd(parsePayload(ctx.stdin), ctx.cwd)) !== null;
-}
-function reported(label, ctx, body) {
+function reported(label, ctx, admitted, body) {
   try {
-    if (!inScope(label, ctx) || inClientLane(label, ctx))
+    if (!admitted())
       return 0;
     body();
   } catch (error2) {
@@ -41448,7 +41441,15 @@ function reported(label, ctx, body) {
   return 0;
 }
 function guarded(label, ctx, body) {
-  return reported(label, ctx, () => span(ctx, `hook.${label}`, "hook", body));
+  return reported(label, ctx, () => inScope(label, ctx), () => span(ctx, `hook.${label}`, "hook", body));
+}
+function promptEntry(args, ctx) {
+  const payload = parsePayload(ctx.stdin);
+  let root = null;
+  return reported("prompt", ctx, () => {
+    root = mainRepoRoot(payloadCwd(payload, ctx.cwd));
+    return repoAllowed(ctx.config, root) && (root === null || promptLane(ctx, root) === null);
+  }, () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, root)));
 }
 function shownIds2(block) {
   return {
@@ -41598,8 +41599,7 @@ var init_hooks2 = __esm(() => {
   import_ajv24 = __toESM(require_ajv(), 1);
   HOOK_ROOT = {
     "session-start": sessionRoot,
-    stop: mainRepoRoot,
-    prompt: mainRepoRoot
+    stop: mainRepoRoot
   };
   isSessionPayload = new import_ajv24.default({ strict: false }).compile({
     type: "object",
@@ -41622,7 +41622,7 @@ var init_hooks2 = __esm(() => {
     verbs: {
       "session-start": {
         usage: "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form (codex: fitted to AK_LEARN_CODEX_CHARS, default 9000, 0 uncapped), --host: once per session, --arm: allow it again; AK_LEARN_HOLDOUT_PERCENT (default 20) of sessions get guardrails and roster only",
-        run: (args, ctx) => reported("session-start", ctx, () => sessionStartHook(args, ctx))
+        run: (args, ctx) => reported("session-start", ctx, () => inScope("session-start", ctx), () => sessionStartHook(args, ctx))
       },
       stop: {
         usage: "hook stop [--source codex]    debounced: detach the review pipeline for this project",
@@ -41630,7 +41630,7 @@ var init_hooks2 = __esm(() => {
       },
       prompt: {
         usage: "hook prompt                   capture a user correction from a submitted prompt",
-        run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args))
+        run: promptEntry
       }
     }
   };
