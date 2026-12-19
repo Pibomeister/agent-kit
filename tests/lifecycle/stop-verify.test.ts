@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { main } from "../../src/lifecycle/gate.ts";
@@ -47,7 +47,7 @@ function deadPid(): number {
 }
 
 function observers(alive: boolean, observed: string): StopObservers {
-  return { alive: () => alive, head: () => ({ observed }) };
+  return { alive: () => alive, heads: (refs) => new Map(refs.map((ref) => [ref, observed])) };
 }
 
 function capture() {
@@ -145,6 +145,19 @@ describe("ak lifecycle stop-verify against a real remote", () => {
     expect(run.err).toEqual([]);
     expect(code).toBe(0);
     expect(run.out.at(-1)).toContain("stop verified against origin");
+  });
+
+  test("a multi-branch stop uses one remote advertisement and checks each requested ref", () => {
+    const repo = laneRepo();
+    git(repo.clone, "push", "-q", "origin", "lane:other");
+    git(repo.clone, "config", "remote.origin.uploadpack", "echo read >> advertisements && git-upload-pack");
+    const run = capture();
+    const heads = `other=${repo.sha},refs/heads/lane=${LATER},missing=${repo.sha}`;
+    expect(main(["stop-verify", "--pid", String(deadPid()), "--head", heads], run.io, repo.clone)).toBe(1);
+    expect(readFileSync(join(repo.clone, "advertisements"), "utf8")).toBe("read\n");
+    expect(run.out).toContain(`verified: refs/heads/other is still at ${repo.sha.slice(0, 12)}`);
+    expect(run.err.join("\n")).toContain("refs/heads/lane moved after the stop");
+    expect(run.err.join("\n")).toContain("refs/heads/missing no longer exists");
   });
 
   test("a worker still running is refused", () => {

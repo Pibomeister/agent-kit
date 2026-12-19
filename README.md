@@ -62,7 +62,8 @@ on demand. Use `ak lifecycle stop-verify --pid <pid> --head <branch>=<sha>`
 to check that the process has exited and the remote branch still points
 to the full commit SHA recorded at the stop. For multiple processes or
 branches, supply comma-separated lists. The remote defaults to `origin`.
-Use `ak lifecycle lanes unpublished` to check for overdue unpublished commits.
+Run `git fetch origin` before `ak lifecycle lanes unpublished` for a current
+answer. The check reads local remote-tracking refs for `origin` and never fetches.
 
 On every run, `ak doctor` probes gate and available checks with synthetic
 cases. Each check must refuse a failure case and pass a normal one. A failed

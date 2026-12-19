@@ -19,7 +19,7 @@
   },
   {
     "failure": "committed work sat unpushed for more than 80 minutes behind a queued gate, and reviews then hit stale heads",
-    "lesson": "Publish committed work promptly; a commit origin does not hold after 30 minutes is overdue",
+    "lesson": "Publish committed work promptly. Run git fetch origin first. By default, a commit older than 30 minutes is overdue if no local origin-tracking ref contains it",
     "check": "unpublished-commit-age",
     "issue": "https://github.com/Pibomeister/agent-kit/issues/194"
   }

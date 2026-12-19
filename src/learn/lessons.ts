@@ -110,9 +110,8 @@ export const RUNNABLE_LESSON_CHECKS: readonly RunnableLessonCheck[] = [
     id: "exact-head-receipts",
     kind: "gate",
     doctorCheck: "lesson check exact-head-receipts",
-    summary:
-      "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head; recording ship-preflight applies the same refusal on an opened run whose ticket declares evidence, or a runner-owned store",
-    at: "ak lifecycle check, and ak lifecycle record --gate ship-preflight on an opened run whose ticket declares evidence",
+    summary: "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head",
+    at: "ak lifecycle check and, outside unattended policy, ak lifecycle record --gate ship-preflight for runner-owned stores without a run record or tickets declaring evidence (validated Firstmate children are exempt unless structured checks are required)",
   },
   {
     id: "verified-stop",
@@ -127,7 +126,7 @@ export const RUNNABLE_LESSON_CHECKS: readonly RunnableLessonCheck[] = [
     kind: "available",
     doctorCheck: "lesson check unpublished-commit-age",
     summary:
-      "a commit origin does not hold is reported overdue once it is older than the limit (30 minutes by default)",
+      "the oldest commit on HEAD unreachable from local origin-tracking refs is overdue past the limit (30 minutes by default). Run git fetch origin first",
     at: "ak lifecycle lanes unpublished",
   },
 ];

@@ -141,32 +141,38 @@ interface RemoteRead {
   error?: string;
 }
 
-/** The commit `remote` names for `ref`, read with `git ls-remote`; null when the remote has no such ref. */
-function remoteHead(project: string, remote: string, ref: string): RemoteRead {
-  const result = spawnSync("git", ["-C", project, "ls-remote", "--exit-code", remote, ref], {
+function remoteHeads(project: string, remote: string, refs: readonly string[]): ReadonlyMap<string, string> | string {
+  const result = spawnSync("git", ["-C", project, "ls-remote", remote, ...refs], {
     encoding: "utf8",
     timeout: 60_000,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
-  if (result.error !== undefined) return { observed: null, error: result.error.message };
-  if (result.status === 2) return { observed: null };
-  if (result.status !== 0)
-    return { observed: null, error: (result.stderr ?? "").trim() || `git ls-remote exited ${String(result.status)}` };
-  const line = (result.stdout ?? "").split("\n").find((row) => row.split("\t")[1] === ref);
-  if (line === undefined) return { observed: null };
-  return { observed: line.split("\t")[0]?.toLowerCase() ?? null };
+  if (result.error !== undefined) return result.error.message;
+  if (result.status !== 0) return (result.stderr ?? "").trim() || `git ls-remote exited ${String(result.status)}`;
+  const advertised = new Map<string, string>();
+  for (const row of result.stdout.split("\n")) {
+    const [sha, ref] = row.split("\t");
+    if (sha !== undefined && ref !== undefined) advertised.set(ref, sha.toLowerCase());
+  }
+  return advertised;
 }
 
 export interface StopObservers {
   alive: (pid: number) => boolean;
-  head: (ref: string) => RemoteRead;
+  heads: (refs: readonly string[]) => ReadonlyMap<string, string> | string;
 }
 
 /** Observe every named pid and head, then judge. Observers are injectable for tests. */
 function verifyStop(pids: readonly number[], heads: readonly ExpectedHead[], observers: StopObservers): StopVerdict {
+  const processes = pids.map((pid) => ({ pid, alive: observers.alive(pid) }));
+  const advertised = observers.heads(heads.map((head) => head.ref));
   return judgeStop({
-    processes: pids.map((pid) => ({ pid, alive: observers.alive(pid) })),
-    heads: heads.map((head) => ({ ...head, ...observers.head(head.ref) })),
+    processes,
+    heads: heads.map((head) =>
+      typeof advertised === "string"
+        ? { ...head, observed: null, error: advertised }
+        : { ...head, observed: advertised.get(head.ref) ?? null },
+    ),
   });
 }
 
@@ -208,7 +214,7 @@ export function runStopVerify(
   const verdict = verifyStop(
     pids,
     heads,
-    observers ?? { alive: processAlive, head: (ref) => remoteHead(args.project, remote, ref) },
+    observers ?? { alive: processAlive, heads: (refs) => remoteHeads(args.project, remote, refs) },
   );
   if (args.json) {
     io.out(JSON.stringify({ remote, ...verdict }));

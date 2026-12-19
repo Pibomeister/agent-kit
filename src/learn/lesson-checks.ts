@@ -99,7 +99,6 @@ function probeVerifiedStop(): ProbeResult {
   };
 }
 
-/** A commit origin does not hold goes overdue past the limit, and not before it. */
 function probeUnpublishedAge(): ProbeResult {
   const now = Date.UTC(2026, 0, 1, 12, 0, 0);
   const minutesAgo =

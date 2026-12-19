@@ -31152,8 +31152,8 @@ var init_lessons = __esm(() => {
       id: "exact-head-receipts",
       kind: "gate",
       doctorCheck: "lesson check exact-head-receipts",
-      summary: "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head; recording ship-preflight applies the same refusal on an opened run whose ticket declares evidence, or a runner-owned store",
-      at: "ak lifecycle check, and ak lifecycle record --gate ship-preflight on an opened run whose ticket declares evidence"
+      summary: "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head",
+      at: "ak lifecycle check and, outside unattended policy, ak lifecycle record --gate ship-preflight for runner-owned stores without a run record or tickets declaring evidence (validated Firstmate children are exempt unless structured checks are required)"
     },
     {
       id: "verified-stop",
@@ -31166,7 +31166,7 @@ var init_lessons = __esm(() => {
       id: "unpublished-commit-age",
       kind: "available",
       doctorCheck: "lesson check unpublished-commit-age",
-      summary: "a commit origin does not hold is reported overdue once it is older than the limit (30 minutes by default)",
+      summary: "the oldest commit on HEAD unreachable from local origin-tracking refs is overdue past the limit (30 minutes by default). Run git fetch origin first",
       at: "ak lifecycle lanes unpublished"
     }
   ];
@@ -58008,28 +58008,31 @@ function processAlive(pid) {
     return true;
   }
 }
-function remoteHead(project, remote, ref) {
-  const result2 = spawnSync12("git", ["-C", project, "ls-remote", "--exit-code", remote, ref], {
+function remoteHeads(project, remote, refs) {
+  const result2 = spawnSync12("git", ["-C", project, "ls-remote", remote, ...refs], {
     encoding: "utf8",
     timeout: 60000,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
   });
   if (result2.error !== undefined)
-    return { observed: null, error: result2.error.message };
-  if (result2.status === 2)
-    return { observed: null };
+    return result2.error.message;
   if (result2.status !== 0)
-    return { observed: null, error: (result2.stderr ?? "").trim() || `git ls-remote exited ${String(result2.status)}` };
-  const line = (result2.stdout ?? "").split(`
-`).find((row) => row.split("\t")[1] === ref);
-  if (line === undefined)
-    return { observed: null };
-  return { observed: line.split("\t")[0]?.toLowerCase() ?? null };
+    return (result2.stderr ?? "").trim() || `git ls-remote exited ${String(result2.status)}`;
+  const advertised = new Map;
+  for (const row of result2.stdout.split(`
+`)) {
+    const [sha3, ref] = row.split("\t");
+    if (sha3 !== undefined && ref !== undefined)
+      advertised.set(ref, sha3.toLowerCase());
+  }
+  return advertised;
 }
 function verifyStop(pids, heads, observers) {
+  const processes = pids.map((pid) => ({ pid, alive: observers.alive(pid) }));
+  const advertised = observers.heads(heads.map((head) => head.ref));
   return judgeStop({
-    processes: pids.map((pid) => ({ pid, alive: observers.alive(pid) })),
-    heads: heads.map((head) => ({ ...head, ...observers.head(head.ref) }))
+    processes,
+    heads: heads.map((head) => typeof advertised === "string" ? { ...head, observed: null, error: advertised } : { ...head, observed: advertised.get(head.ref) ?? null })
   });
 }
 function runStopVerify(io, args, observers) {
@@ -58051,7 +58054,7 @@ function runStopVerify(io, args, observers) {
     io.err(`ak lifecycle stop-verify: --remote takes a remote name or URL, not ${JSON.stringify(remote)}`);
     return 2;
   }
-  const verdict = verifyStop(pids, heads, observers ?? { alive: processAlive, head: (ref) => remoteHead(args.project, remote, ref) });
+  const verdict = verifyStop(pids, heads, observers ?? { alive: processAlive, heads: (refs) => remoteHeads(args.project, remote, refs) });
   if (args.json) {
     io.out(JSON.stringify({ remote, ...verdict }));
     return verdict.verified ? 0 : 1;
