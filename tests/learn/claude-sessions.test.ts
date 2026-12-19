@@ -145,6 +145,8 @@ function claudeOnly(...claude: string[]) {
   return { claude, codex: [], droid: [], grok: [], kimi: [] };
 }
 
+const quotedHomeCommand = (home: string) => `cd "${home}"; pwd\ncd "${home}"\ncd "${home}"`;
+
 describe("Claude Code transcript parser", () => {
   test("condenses the captured fixture, with private reasoning, injections and sub-agent rows left out", () => {
     const session = required(
@@ -365,15 +367,14 @@ describe("Claude Code transcript parser", () => {
   test.each(["C:\\Users\\John Smith", "/mnt/c/Users/John Smith"])(
     "a quoted home in a serialized command hides %s",
     (path) => {
-      const command = (home: string) => `cd "${home}"; pwd\ncd "${home}"\ncd "${home}"`;
       const session = parsed([
         user("check"),
-        call("m1", "a", "Bash", { command: command(path) }),
+        call("m1", "a", "Bash", { command: quotedHomeCommand(path) }),
         result("a", ""),
         say("m2", "done"),
       ]);
       expect(session.observations[0]?.detail?.calls[0]?.input).toBe(
-        JSON.stringify({ command: command("[redacted:home-path]") }),
+        JSON.stringify({ command: quotedHomeCommand("[redacted:home-path]") }),
       );
       expect(JSON.stringify(session)).not.toContain("Smith");
     },

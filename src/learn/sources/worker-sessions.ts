@@ -1629,43 +1629,44 @@ function leadLines(text: string): string[] {
     .toSorted();
 }
 
+function matchesCutLead(line: string, other: string): boolean {
+  if (line.startsWith("tools:") || !line.endsWith("…")) return false;
+  const marker = redactionMarker("home-path");
+  if (line.includes(marker) && other.startsWith(line.slice(0, -1))) return true;
+  const start = line.lastIndexOf("[");
+  if (start < 0 || line.length !== other.length || !other.endsWith("…")) return false;
+  if (!marker.startsWith(line.slice(start, -1)) || line.slice(0, start) !== other.slice(0, start)) return false;
+  const path = other
+    .slice(start, -1)
+    .toLowerCase()
+    .replace(/\\+/g, "/")
+    .replace(/^([a-z])(?=[:-]|$)/, "c")
+    .replace(/^([/-](?:mnt[/-])?)[a-z](?=[/-]|$)/, "$1c");
+  return [
+    "c:/users/",
+    "/c/users/",
+    "/mnt/c/users/",
+    "/users/",
+    "/home/",
+    "/var/home/",
+    "/root",
+    "c--users-",
+    "-c-users-",
+    "-mnt-c-users-",
+    "-users-",
+    "-home-",
+    "-var-home-",
+    "/?/c:/users/",
+  ].some((prefix) => prefix.startsWith(path));
+}
+
 function sameLead(stored: readonly string[], current: readonly string[]): boolean {
-  const cut = (line: string, other: string) => {
-    if (line.startsWith("tools:") || !line.endsWith("…")) return false;
-    const marker = redactionMarker("home-path");
-    if (line.includes(marker) && other.startsWith(line.slice(0, -1))) return true;
-    const start = line.lastIndexOf("[");
-    if (start < 0 || line.length !== other.length || !other.endsWith("…")) return false;
-    if (!marker.startsWith(line.slice(start, -1)) || line.slice(0, start) !== other.slice(0, start)) return false;
-    const path = other
-      .slice(start, -1)
-      .toLowerCase()
-      .replace(/\\+/g, "/")
-      .replace(/^([a-z])(?=[:-]|$)/, "c")
-      .replace(/^([/-](?:mnt[/-])?)[a-z](?=[/-]|$)/, "$1c");
-    return [
-      "c:/users/",
-      "/c/users/",
-      "/mnt/c/users/",
-      "/users/",
-      "/home/",
-      "/var/home/",
-      "/root",
-      "c--users-",
-      "-c-users-",
-      "-mnt-c-users-",
-      "-users-",
-      "-home-",
-      "-var-home-",
-      "/?/c:/users/",
-    ].some((prefix) => prefix.startsWith(path));
-  };
   return (
     stored.length > 0 &&
     stored.length === current.length &&
     stored.every((line, index) => {
       const other = current[index];
-      return other !== undefined && (line === other || cut(line, other) || cut(other, line));
+      return other !== undefined && (line === other || matchesCutLead(line, other) || matchesCutLead(other, line));
     })
   );
 }
