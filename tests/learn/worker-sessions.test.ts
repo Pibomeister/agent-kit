@@ -945,14 +945,20 @@ describe("stored evidence refresh", () => {
     },
   );
 
-  test.each(["prompt", "reply"])("refresh matches a %s cut inside an encoded home only once", (field) => {
+  const encoded = `inspect -home-alice-${"x".repeat(89)}…`;
+  const longPrefix = `${"x".repeat(94)} `;
+  test.each([
+    ["prompt", encoded, "inspect [redacted:home-path]/memory/a.md"],
+    ["reply", encoded, "inspect [redacted:home-path]/memory/a.md"],
+    ["prompt", `${longPrefix}C:/Users/bob/x…`, `${longPrefix}[redacted:home…`],
+    ["reply", `${longPrefix}C:/Users/bob/x…`, `${longPrefix}[redacted:home…`],
+  ])("refresh matches a %s cut inside a home or its redaction only once", (field, previous, fresh) => {
     const session = toolSessions("read_file", "contents")[0];
     const turn = session?.observations[0];
     if (session === undefined || turn === undefined) throw new Error("fixture turn did not parse");
     const row: CapturedObservation = { ...turn, tokens_in: 7, tokens_out: 3, usage_basis: "incremental" };
-    const prefix = `${field}: inspect `;
-    const old = { ...row, text: `${prefix}-home-alice-${"x".repeat(89)}…` };
-    const current = { ...row, text: `${prefix}[redacted:home-path]/memory/a.md` };
+    const old = { ...row, text: `${field}: ${previous}` };
+    const current = { ...row, text: `${field}: ${fresh}` };
     const ledger = ensureMemoryLedger(scratch("ak-ws-cut-home-"));
     WorkerSessionSource.open(ledger).capture([{ ...session, observations: [old] }]);
     const store = RawStore.of(ledger.dir);

@@ -503,11 +503,12 @@ function toolOutput(value: JsonValue | undefined, envelope: JsonObject): ToolOut
 }
 
 function normalizedFile(path: string, cwd: string): string | null {
-  const clean = hostPath(path.trim());
+  const original = path.trim();
+  const clean = hostPath(original);
   if (clean === "" || clean.includes("\n")) return null;
-  if (!isAbsolute(clean)) return scrubCaptured(clean.replace(/^\.\//, ""));
+  if (!isAbsolute(clean)) return scrubCaptured(original.replace(/^\.\//, ""));
   const rel = relative(hostPath(cwd), clean);
-  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : clean);
+  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : original);
 }
 
 function filesFromValue(value: JsonValue | undefined, cwd: string): string[] {
@@ -1619,6 +1620,11 @@ function leadLines(text: string): string[] {
   return text
     .split("\n")
     .filter((line) => /^(?:prompt:|reply:|tools:)/.test(line))
+    .map((line) => {
+      if (line.startsWith("prompt: ")) return `prompt: ${excerpt(line.slice("prompt: ".length), PROMPT_CHARS)}`;
+      if (line.startsWith("reply: ")) return `reply: ${excerpt(line.slice("reply: ".length), REPLY_CHARS)}`;
+      return line;
+    })
     .toSorted();
 }
 

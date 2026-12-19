@@ -71,7 +71,7 @@ const NAME_CHARS = String.raw`\p{L}\p{M}\p{N}._-`;
 const ACCOUNT = `[${NAME_CHARS}]+`;
 const NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
 const WINDOWS_WORD = `[~${NAME_CHARS}]+(?:'[~${NAME_CHARS}]+)*`;
-const WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>|["'\x60]|\\"(?=["\s]|$)|$))?`;
+const WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>|["'\x60]|\\"(?=["\s;&|()<>]|\\[rn]|$)|$))?`;
 const DRIVE_HOME =
   String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` +
   `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;

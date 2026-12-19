@@ -24999,7 +24999,7 @@ var init_secrets = __esm(() => {
   ACCOUNT = `[${NAME_CHARS}]+`;
   NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
   WINDOWS_WORD = `[~${NAME_CHARS}]+(?:'[~${NAME_CHARS}]+)*`;
-  WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>|["'\x60]|\\"(?=\s|$)|$))?`;
+  WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>|["'\x60]|\\"(?=["\s;&|()<>]|\\[rn]|$)|$))?`;
   DRIVE_HOME = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` + `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;
   WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
   PATH_START = String.raw`^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt]`;
@@ -32622,14 +32622,15 @@ function toolOutput(value, envelope) {
   return { text: text3, failed: false, fidelity: "none" };
 }
 function normalizedFile(path, cwd) {
-  const clean2 = hostPath(path.trim());
+  const original = path.trim();
+  const clean2 = hostPath(original);
   if (clean2 === "" || clean2.includes(`
 `))
     return null;
   if (!isAbsolute12(clean2))
-    return scrubCaptured(clean2.replace(/^\.\//, ""));
+    return scrubCaptured(original.replace(/^\.\//, ""));
   const rel = relative11(hostPath(cwd), clean2);
-  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute12(rel) ? rel : clean2);
+  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute12(rel) ? rel : original);
 }
 function filesFromValue(value, cwd) {
   const found = new Set;
@@ -32759,8 +32760,10 @@ function turnObservation(turn) {
   return row;
 }
 function session(host, nativeId, cwd, times, log) {
-  const settled = times.ended !== null || times.now - times.modified > IDLE_MS;
-  const pending = !settled && host === "claude" ? log.findIndex((turn) => turn.calls.some((call) => call.output === "")) : -1;
+  const idle = times.now - times.modified > IDLE_MS;
+  const pending = host === "claude" && !idle ? log.findIndex((turn) => !turn.closed && turn.calls.some((call) => call.output === "")) : -1;
+  const ended = pending < 0 ? times.ended : null;
+  const settled = ended !== null || idle;
   const turns = (settled ? log : log.slice(0, pending)).filter((turn) => turn.prompt !== "" || turn.reply !== "" || turn.calls.length > 0 || turn.tokenBasis !== null);
   if (turns.length === 0)
     return null;
@@ -32788,7 +32791,7 @@ function session(host, nativeId, cwd, times, log) {
     platform: host,
     cwd,
     started_at_epoch: times.started,
-    completed_at_epoch: times.ended === null ? null : Math.max(times.started, times.ended),
+    completed_at_epoch: ended === null ? null : Math.max(times.started, ended),
     modified_at_epoch: times.freshness ?? times.modified,
     prompt_count: prompts.length,
     request: prompts[0]?.prompt ?? null,
@@ -32808,7 +32811,7 @@ function session(host, nativeId, cwd, times, log) {
     captured.tokens_out = nativeTurns.reduce((sum, turn) => sum + turn.tokensOut, 0);
     captured.usage_basis = nativeTurns.some((turn) => turn.tokenBasis === "raw_total") ? "raw_total" : "incremental";
   }
-  if (times.ended === null && settled && times.bytes !== undefined)
+  if (ended === null && settled && times.bytes !== undefined)
     captured.quiet_bytes = times.bytes;
   return captured;
 }
@@ -32921,6 +32924,9 @@ function parseClaudeSession(path, now = Date.now()) {
     open.ended = null;
   };
   const close = (by) => {
+    const turn = log.turns.at(-1);
+    if (turn !== undefined)
+      turn.closed = true;
     open.ended = at;
     open.closedBy = by;
   };
@@ -32979,7 +32985,7 @@ function parseClaudeSession(path, now = Date.now()) {
       for (const part of calls)
         log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
       const stop = string(message.stop_reason);
-      if (calls.length === 0 && stop !== null && stop !== "tool_use" && stop !== "pause_turn")
+      if ((hostWritten || text3 !== "") && calls.length === 0 && stop !== null && stop !== "tool_use" && stop !== "pause_turn")
         close(id);
     }
   }
@@ -33542,11 +33548,22 @@ function refreshKey(title, text3) {
   return rowKey({ title, text: lines.toSorted().join(`
 `) });
 }
-function leadKey(title, text3) {
-  const lines = text3.split(`
-`).filter((line) => /^(?:prompt:|reply:|tools:)/.test(line)).map((line) => line.startsWith("tools:") ? line : line.slice(0, LEAD_CHARS));
-  return rowKey({ title, text: lines.toSorted().join(`
-`) });
+function leadLines(text3) {
+  return text3.split(`
+`).filter((line) => /^(?:prompt:|reply:|tools:)/.test(line)).map((line) => {
+    if (line.startsWith("prompt: "))
+      return `prompt: ${excerpt(line.slice("prompt: ".length), PROMPT_CHARS)}`;
+    if (line.startsWith("reply: "))
+      return `reply: ${excerpt(line.slice("reply: ".length), REPLY_CHARS)}`;
+    return line;
+  }).toSorted();
+}
+function sameLead(stored2, current) {
+  const cut2 = (line, other) => !line.startsWith("tools:") && line.endsWith("\u2026") && line.includes("[redacted:home-path]") && other.startsWith(line.slice(0, -1));
+  return stored2.length > 0 && stored2.length === current.length && stored2.every((line, index) => {
+    const other = current[index];
+    return other !== undefined && (line === other || cut2(line, other) || cut2(other, line));
+  });
 }
 function distilled(row) {
   return row.identity_key !== undefined && row.identity_key !== refreshKey(row.title ?? "", row.facts ?? "");
@@ -33682,21 +33699,30 @@ class WorkerSessionSource {
       const stored2 = refresh ? before.map(rescrubbed) : before;
       const used = new Set;
       const identities2 = new Map(stored2.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]));
-      const leads = new Map(stored2.map((entry) => [entry.id, leadKey(entry.title ?? "", entry.facts ?? "")]));
+      const byTime = Map.groupBy(refresh ? stored2 : [], (entry) => entry.created_at_epoch);
+      const matchingLeads = (row) => {
+        const entries = byTime.get(row.at);
+        if (entries === undefined)
+          return [];
+        const lines = leadLines(row.text);
+        return entries.filter((entry) => entry.title === row.title && sameLead(leadLines(entry.facts ?? ""), lines));
+      };
       const occurrences2 = new Map;
       {
-        const known2 = new Set([...stored2.map((entry) => entry.key), ...identities2.values(), ...leads.values()]);
+        const known2 = new Set([...stored2.map((entry) => entry.key), ...identities2.values()]);
         const observations2 = refresh ? item.observationsForRefresh?.() ?? item.observations : item.observations;
         for (const observation of observations2) {
           const identity3 = refreshKey(observation.title, observation.text);
-          const lead = leadKey(observation.title, observation.text);
-          if (!known2.has(identity3) && !known2.has(rowKey(observation)) && !known2.has(lead))
+          for (const entry of matchingLeads(observation)) {
+            const key = `lead:${entry.id}`;
+            occurrences2.set(key, (occurrences2.get(key) ?? 0) + 1);
+          }
+          if (!known2.has(identity3) && !known2.has(rowKey(observation)))
             continue;
           const usage3 = incrementalKey(observation);
           for (const key of [
             identity3,
             `${identity3}:${observation.at}`,
-            `lead:${lead}:${observation.at}`,
             ...usage3 === null ? [] : [`${identity3}:${usage3}`]
           ])
             occurrences2.set(key, (occurrences2.get(key) ?? 0) + 1);
@@ -33722,9 +33748,9 @@ class WorkerSessionSource {
         const timed = candidates.filter((entry) => entry.created_at_epoch === row.at);
         const usage3 = incrementalKey(row);
         const counted = !refresh && usage3 !== null ? candidates.filter((entry) => incrementalKey(entry) === usage3) : [];
-        const lead = leadKey(row.title, row.text);
-        const rewritten2 = refresh && candidates.length === 0 ? stored2.filter((entry) => !used.has(entry.id) && entry.created_at_epoch === row.at && leads.get(entry.id) === lead) : [];
-        const previous = (timed.length === 1 && occurrences2.get(`${identity3}:${row.at}`) === 1 ? timed[0] : undefined) ?? (counted.length === 1 && occurrences2.get(`${identity3}:${usage3}`) === 1 ? counted[0] : undefined) ?? (candidates.length === 1 && occurrences2.get(identity3) === 1 ? candidates[0] : undefined) ?? (!refresh ? timed.find((entry) => entry.key === key && entry.type === row.type && entry.tokens_in === (row.tokens_in ?? null) && entry.tokens_out === (row.tokens_out ?? null) && entry.files_modified === JSON.stringify(row.files_modified)) : undefined) ?? (rewritten2.length === 1 && occurrences2.get(`lead:${lead}:${row.at}`) === 1 ? rewritten2[0] : undefined);
+        const rewritten2 = candidates.length === 0 ? matchingLeads(row) : [];
+        const unique = rewritten2.length === 1 ? rewritten2[0] : undefined;
+        const previous = (timed.length === 1 && occurrences2.get(`${identity3}:${row.at}`) === 1 ? timed[0] : undefined) ?? (counted.length === 1 && occurrences2.get(`${identity3}:${usage3}`) === 1 ? counted[0] : undefined) ?? (candidates.length === 1 && occurrences2.get(identity3) === 1 ? candidates[0] : undefined) ?? (!refresh ? timed.find((entry) => entry.key === key && entry.type === row.type && entry.tokens_in === (row.tokens_in ?? null) && entry.tokens_out === (row.tokens_out ?? null) && entry.files_modified === JSON.stringify(row.files_modified)) : undefined) ?? (unique !== undefined && !used.has(unique.id) && occurrences2.get(`lead:${unique.id}`) === 1 ? unique : undefined);
         if (previous === undefined) {
           if (available > 0 && rewritten2.length === 0 && (candidates.length === 0 || timed.length === 0 && occurrences2.get(`${identity3}:${row.at}`) === 1))
             pending.push({ row, key });
@@ -33932,7 +33958,7 @@ class ProjectMemorySource {
     ].toSorted();
   }
 }
-var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 4, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, LEAD_CHARS = 50, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_REMINDER, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, validateStrings, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
+var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 4, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_REMINDER, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, validateStrings, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, PROTECTED_FOLDER;
 var init_worker_sessions = __esm(() => {
   init_identity();
   init_paths();

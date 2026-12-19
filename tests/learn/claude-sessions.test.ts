@@ -363,16 +363,17 @@ describe("Claude Code transcript parser", () => {
   });
 
   test.each(["C:\\Users\\John Smith", "/mnt/c/Users/John Smith"])(
-    "a quoted home at the end of a command hides %s",
+    "a quoted home in a serialized command hides %s",
     (path) => {
+      const command = (home: string) => `cd "${home}"; pwd\ncd "${home}"\ncd "${home}"`;
       const session = parsed([
         user("check"),
-        call("m1", "a", "Bash", { command: `cd "${path}"` }),
+        call("m1", "a", "Bash", { command: command(path) }),
         result("a", ""),
         say("m2", "done"),
       ]);
       expect(session.observations[0]?.detail?.calls[0]?.input).toBe(
-        JSON.stringify({ command: 'cd "[redacted:home-path]"' }),
+        JSON.stringify({ command: command("[redacted:home-path]") }),
       );
       expect(JSON.stringify(session)).not.toContain("Smith");
     },
@@ -549,6 +550,8 @@ describe("Claude Code homes and scan", () => {
       user("tidy the cart"),
       call("m1", "a", "Edit", { file_path: "C:\\code\\shop\\src\\cart.ts", old_string: "a", new_string: "b" }),
       result("a", "updated"),
+      call("m1", "b", "Edit", { file_path: "C:\\Users\\alice\\notes.md", old_string: "a", new_string: "b" }),
+      result("b", "updated"),
       say("m2", "tidy"),
     ]);
     const previous = process.env.AK_LEARN_WSL_MOUNT;
@@ -560,7 +563,9 @@ describe("Claude Code homes and scan", () => {
         { home: scratch("ak-fake-home-"), platform: "linux" },
       );
       const sessions = scanWorkerSessions(claudeOnly(home), rootFor).sessions.get(root) ?? [];
-      expect(sessions.map((session) => session.files_modified)).toEqual([["src/cart.ts"]]);
+      const files = ["[redacted:home-path]\\notes.md", "src/cart.ts"];
+      expect(sessions.map((session) => session.files_modified)).toEqual([files]);
+      expect(sessions[0]?.observations[0]?.files_modified).toEqual(files);
     } finally {
       if (previous === undefined) delete process.env.AK_LEARN_WSL_MOUNT;
       else process.env.AK_LEARN_WSL_MOUNT = previous;
