@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.176
+## 0.1.185
 
 A user correction recorded in the review ledger keeps a fingerprint of its text and the detector's
 pattern names and confidence, never the text, whether it comes from the Codex prompt hook or
@@ -16,6 +16,13 @@ regulis, abaco, goodword and casco, and `AK_LEARN_CLIENT_LANES` or `<runtime>/cl
 lanes but never remove one. The pattern maintainer no longer sends corrections to its judge, so a correction no
 longer creates or backs a pattern. Ledgers keep the text they already hold;
 `docs/learn-correction-bodies.md` describes how to purge it.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
 
 ## 0.1.175
 

@@ -268,7 +268,8 @@ claude-code run.
 `ak learn setup wire` registers three hooks in `$CODEX_HOME` when it exists, and skips this host
 with a message when it does not: `ak learn hook session-start --source codex` on `SessionStart`,
 whose roster names human-only commands as `$ak:<id>` (ADR-0011),
-`ak learn hook prompt` on `UserPromptSubmit`, which captures user corrections, and
+`ak learn hook prompt --source codex` on `UserPromptSubmit`, which captures user corrections under the
+Codex platform label, and
 `ak learn hook stop --source codex` on `Stop`. A captured correction keeps a fingerprint of the
 prompt and the detector's metadata, never its text, and a prompt in a client lane records nothing.
 The lanes are regulis, abaco, goodword and casco, plus any names `<runtime>/client-lanes` or
