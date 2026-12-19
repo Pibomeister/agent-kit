@@ -141,14 +141,15 @@ interface RemoteRead {
   error?: string;
 }
 
-function remoteHeads(project: string, remote: string, refs: readonly string[]): ReadonlyMap<string, string> | string {
+function remoteHeads(project: string, remote: string, refs: readonly string[]): ReadonlyMap<string, string> | Error {
   const result = spawnSync("git", ["-C", project, "ls-remote", remote, ...refs], {
     encoding: "utf8",
     timeout: 60_000,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
-  if (result.error !== undefined) return result.error.message;
-  if (result.status !== 0) return (result.stderr ?? "").trim() || `git ls-remote exited ${String(result.status)}`;
+  if (result.error !== undefined) return result.error;
+  if (result.status !== 0)
+    return new Error((result.stderr ?? "").trim() || `git ls-remote exited ${String(result.status)}`);
   const advertised = new Map<string, string>();
   for (const row of result.stdout.split("\n")) {
     const [sha, ref] = row.split("\t");
@@ -159,7 +160,7 @@ function remoteHeads(project: string, remote: string, refs: readonly string[]): 
 
 export interface StopObservers {
   alive: (pid: number) => boolean;
-  heads: (refs: readonly string[]) => ReadonlyMap<string, string> | string;
+  heads: (refs: readonly string[]) => ReadonlyMap<string, string> | Error;
 }
 
 /** Observe every named pid and head, then judge. Observers are injectable for tests. */
@@ -169,8 +170,8 @@ function verifyStop(pids: readonly number[], heads: readonly ExpectedHead[], obs
   return judgeStop({
     processes,
     heads: heads.map((head) =>
-      typeof advertised === "string"
-        ? { ...head, observed: null, error: advertised }
+      advertised instanceof Error
+        ? { ...head, observed: null, error: advertised.message }
         : { ...head, observed: advertised.get(head.ref) ?? null },
     ),
   });
