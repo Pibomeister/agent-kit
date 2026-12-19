@@ -48,10 +48,11 @@ export class StateError extends Error {}
 
 export function readCohorts(dir: string): Record<string, Cohort> {
   const path = registryPath(dir);
-  if (!existsSync(path)) return {};
+  const cohorts: Record<string, Cohort> = Object.create(null);
+  if (!existsSync(path)) return cohorts;
   const registry = parseJsonAs(readFileSync(path, "utf8"), validRegistry);
   if (registry === null) throw new StateError(`${path} is not an activation registry (version 1)`);
-  return registry.cohorts;
+  return Object.assign(cohorts, registry.cohorts);
 }
 
 export function writeCohorts(dir: string, cohorts: Record<string, Cohort>): void {

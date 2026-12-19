@@ -279,6 +279,25 @@ describe("cohort-scoped activation", () => {
     expect(claudeEnabled(homes.canaryClaude)).toBe(true);
   });
 
+  test("a cohort name that is an Object.prototype member names no cohort", () => {
+    const w = world();
+    twoCohorts(w);
+    const before = readFileSync(join(w.root, "state", "cohorts.json"), "utf8");
+    for (const name of ["constructor", "toString", "hasOwnProperty"]) {
+      expect(sessionActive({ ...w.env, AK_COHORT: name })).toEqual({
+        active: false,
+        reason: `AK_COHORT=${name} names no cohort`,
+      });
+      for (const run of [w.activation("on", name), w.activation("status", name), w.rollback(name)]) {
+        expect(run.code).toBe(1);
+        expect(run.err).toContain(`no cohort named ${name}`);
+      }
+    }
+    expect(readFileSync(join(w.root, "state", "cohorts.json"), "utf8")).toBe(before);
+    expect(w.activation("cohort", "add", "constructor", "--claude", join(w.root, "fresh", ".claude")).code).toBe(0);
+    expect(sessionActive({ ...w.env, AK_COHORT: "constructor" })).toEqual({ active: true });
+  });
+
   test("a session tagged with an off cohort runs no learning hook; untagged and on sessions do", async () => {
     const w = world();
     twoCohorts(w);
