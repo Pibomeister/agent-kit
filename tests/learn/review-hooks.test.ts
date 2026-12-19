@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseLearnArgs } from "../../src/learn/core/context.ts";
+import { type LearnArgs, type LearnContext, parseLearnArgs } from "../../src/learn/core/context.ts";
+import { mainRepoRoot } from "../../src/learn/core/paths.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { PACKAGE_ROOT } from "../../src/learn/core/roles.ts";
 import { loadEvents, textFingerprint } from "../../src/learn/review/events.ts";
@@ -9,6 +10,7 @@ import {
   detectPatterns,
   LAST_RUN_FILE,
   PIPELINE_LOG,
+  payloadCwd,
   pipelineCommand,
   promptHook,
   type Spawner,
@@ -16,6 +18,8 @@ import {
 } from "../../src/learn/review/hooks.ts";
 import { EVENTS_FILE, reviewLedger, reviewLedgerDir } from "../../src/learn/review/ledger.ts";
 import { reviewArea } from "../../src/learn/review/cli.ts";
+import { runLearn } from "../../src/learn/cli.ts";
+import type { HookPayload } from "../../src/learn/hooks.ts";
 import { gitRepo, inOutsideRepo, scratch, testContext } from "./helpers.ts";
 
 function recorder(): { spawner: Spawner; calls: Array<{ argv: readonly string[]; cwd: string }> } {
@@ -242,12 +246,23 @@ describe("correction detection (ported from claude-reflect)", () => {
   });
 });
 
+/** The prompt hook body, handed the root the hook entry would resolve. */
+function capture(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
+  promptHook(ctx, payload, args, mainRepoRoot(payloadCwd(payload, ctx.cwd)));
+}
+
+/** `ak learn hook prompt` through its entry, as the host runs it. */
+async function hookPrompt(env: NodeJS.ProcessEnv, cwd: string, prompt: string): Promise<number> {
+  const io = { out: () => undefined, err: () => undefined };
+  return runLearn(["hook", "prompt"], { cwd, io, env, stdin: JSON.stringify({ cwd, prompt }) });
+}
+
 describe("prompt hook", () => {
   test("a correction becomes one review event with source `correction`; the hook prints nothing", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext();
-    promptHook(ctx, { cwd: repo, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
-    promptHook(ctx, { cwd: repo, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
+    capture(ctx, { cwd: repo, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
+    capture(ctx, { cwd: repo, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
     const events = loadEvents(reviewLedger(ctx.config, repo));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
@@ -266,7 +281,7 @@ describe("prompt hook", () => {
   test("codex prompts are recorded with their platform, from `user_prompt` too", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext();
-    promptHook(ctx, { cwd: repo, user_prompt: "don't use that library" }, parseLearnArgs(["--source", "codex"]));
+    capture(ctx, { cwd: repo, user_prompt: "don't use that library" }, parseLearnArgs(["--source", "codex"]));
     expect(loadEvents(reviewLedger(ctx.config, repo))[0]!.platform).toBe("codex");
   });
 
@@ -282,13 +297,13 @@ describe("prompt hook", () => {
       { cwd: cached, prompt: "no, use the other one" },
       { cwd: repo },
     ];
-    for (const payload of skipped) promptHook(ctx, payload, parseLearnArgs([]));
+    for (const payload of skipped) capture(ctx, payload, parseLearnArgs([]));
     const outside = inOutsideRepo((cwd) => {
-      promptHook(ctx, { cwd, prompt: "no, use the other one" }, parseLearnArgs([]));
+      capture(ctx, { cwd, prompt: "no, use the other one" }, parseLearnArgs([]));
       return cwd;
     });
     expect(existsSync(reviewLedgerDir(ctx.config, outside))).toBe(false);
-    promptHook(
+    capture(
       testContext({ env: { AK_LEARN_DRY_RUN: "1" } }),
       { cwd: repo, prompt: "no, use the other one" },
       parseLearnArgs([]),
@@ -297,21 +312,19 @@ describe("prompt hook", () => {
     expect(existsSync(reviewLedgerDir(ctx.config, cached))).toBe(false);
   });
 
-  test("a client lane records nothing, matched by directory name or remote owner; configuration only adds lanes", () => {
+  test("a client lane records nothing, matched by directory name or remote owner; configuration only adds lanes", async () => {
     const named = gitRepo(join(scratch(), "regulis-api"));
     const owned = gitRepo(join(scratch(), "app"));
     run(["git", "-C", owned, "remote", "add", "origin", "git@github.com:Casco-Labs/app.git"]);
     const plain = gitRepo(join(scratch(), "shop"));
     const ctx = testContext();
-    for (const cwd of [named, owned, plain])
-      promptHook(ctx, { cwd, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
+    for (const cwd of [named, owned, plain]) await hookPrompt(ctx.env, cwd, "no, use the fixture clock");
     expect(existsSync(reviewLedgerDir(ctx.config, named))).toBe(false);
     expect(existsSync(reviewLedgerDir(ctx.config, owned))).toBe(false);
     expect(loadEvents(reviewLedger(ctx.config, plain))).toHaveLength(1);
 
     const custom = testContext({ env: { AK_LEARN_CLIENT_LANES: "shop" } });
-    for (const cwd of [named, plain])
-      promptHook(custom, { cwd, prompt: "no, use the fixture clock" }, parseLearnArgs([]));
+    for (const cwd of [named, plain]) await hookPrompt(custom.env, cwd, "no, use the fixture clock");
     expect(existsSync(reviewLedgerDir(custom.config, plain))).toBe(false);
     expect(existsSync(reviewLedgerDir(custom.config, named))).toBe(false);
   });
@@ -319,7 +332,7 @@ describe("prompt hook", () => {
   test("a long `remember:` prompt is still captured", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext();
-    promptHook(
+    capture(
       ctx,
       { cwd: repo, prompt: `remember: ${"keep the fixture clock pinned ".repeat(30)}` },
       parseLearnArgs([]),

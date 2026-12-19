@@ -48,29 +48,23 @@ export function parsePayload(stdin: string | undefined): HookPayload {
 
 type HookLabel = "session-start" | "stop" | "prompt";
 
-/** The root each verb acts on, resolved the way that verb resolves it. */
-const HOOK_ROOT: Record<HookLabel, (cwd: string) => string | null> = {
+/** The root each verb acts on, resolved the way that verb resolves it; the prompt entry resolves its own. */
+const HOOK_ROOT: Record<Exclude<HookLabel, "prompt">, (cwd: string) => string | null> = {
   "session-start": sessionRoot,
   stop: mainRepoRoot,
-  prompt: mainRepoRoot,
 };
 
 /** Whether the session's root is in the repo scope. Unscoped, nothing is resolved. */
-function inScope(label: HookLabel, ctx: LearnContext): boolean {
+function inScope(label: Exclude<HookLabel, "prompt">, ctx: LearnContext): boolean {
   if (ctx.config.repos === null) return true;
   const payload = parsePayload(ctx.stdin);
   return repoAllowed(ctx.config, HOOK_ROOT[label](payloadCwd(payload, ctx.cwd)));
 }
 
-/** Whether a prompt comes from a client lane; checked before the span opens, so it leaves no row. */
-function inClientLane(label: HookLabel, ctx: LearnContext): boolean {
-  return label === "prompt" && promptLane(ctx, payloadCwd(parsePayload(ctx.stdin), ctx.cwd)) !== null;
-}
-
-/** Runs `body` when the session is in scope and not a client lane; a throw is reported on stderr and the hook still exits 0. */
-function reported(label: HookLabel, ctx: LearnContext, body: () => void): number {
+/** Runs `body` when `admitted` holds; a throw is reported on stderr and the hook still exits 0. */
+function reported(label: HookLabel, ctx: LearnContext, admitted: () => boolean, body: () => void): number {
   try {
-    if (!inScope(label, ctx) || inClientLane(label, ctx)) return 0;
+    if (!admitted()) return 0;
     body();
   } catch (error) {
     ctx.io.err(`ak learn ${label}: ${(error as Error).message}`);
@@ -78,9 +72,33 @@ function reported(label: HookLabel, ctx: LearnContext, body: () => void): number
   return 0;
 }
 
-/** Runs `body` as the hook's span, reported as above. */
-function guarded(label: HookLabel, ctx: LearnContext, body: (ctx: LearnContext) => void): number {
-  return reported(label, ctx, () => span(ctx, `hook.${label}`, "hook", body));
+/** Runs `body` as the hook's span when the session is in scope, reported as above. */
+function guarded(label: Exclude<HookLabel, "prompt">, ctx: LearnContext, body: (ctx: LearnContext) => void): number {
+  return reported(
+    label,
+    ctx,
+    () => inScope(label, ctx),
+    () => span(ctx, `hook.${label}`, "hook", body),
+  );
+}
+
+/**
+ * The prompt hook's entry. The root is resolved once, for the scope, the client lane and the
+ * capture; an out-of-scope root or a client lane is left out before the span opens, so it leaves
+ * no row.
+ */
+function promptEntry(args: LearnArgs, ctx: LearnContext): number {
+  const payload = parsePayload(ctx.stdin);
+  let root: string | null = null;
+  return reported(
+    "prompt",
+    ctx,
+    () => {
+      root = mainRepoRoot(payloadCwd(payload, ctx.cwd));
+      return repoAllowed(ctx.config, root) && (root === null || promptLane(ctx, root) === null);
+    },
+    () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, root)),
+  );
 }
 
 interface ShownIds {
@@ -339,7 +357,13 @@ export const hookArea: LearnArea = {
     "session-start": {
       usage:
         "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form (codex: fitted to AK_LEARN_CODEX_CHARS, default 9000, 0 uncapped), --host: once per session, --arm: allow it again; AK_LEARN_HOLDOUT_PERCENT (default 20) of sessions get guardrails and roster only",
-      run: (args, ctx) => reported("session-start", ctx, () => sessionStartHook(args, ctx)),
+      run: (args, ctx) =>
+        reported(
+          "session-start",
+          ctx,
+          () => inScope("session-start", ctx),
+          () => sessionStartHook(args, ctx),
+        ),
     },
     stop: {
       usage: "hook stop [--source codex]    debounced: detach the review pipeline for this project",
@@ -347,7 +371,7 @@ export const hookArea: LearnArea = {
     },
     prompt: {
       usage: "hook prompt                   capture a user correction from a submitted prompt",
-      run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args)),
+      run: promptEntry,
     },
   },
 };

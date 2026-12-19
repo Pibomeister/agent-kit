@@ -322,18 +322,17 @@ export function detectPatterns(text: string): Detection {
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
 
-/** The client lane (`client-lanes.ts`) a prompt's repository is in; null outside a repository or a lane. */
-export function promptLane(ctx: LearnContext, cwd: string): string | null {
-  const root = mainRepoRoot(cwd);
-  return root === null ? null : clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
+/** The client lane (`client-lanes.ts`) a prompt's repository root is in; null outside a lane. */
+export function promptLane(ctx: LearnContext, root: string): string | null {
+  return clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
 }
 
 /**
- * Prompt hook. The hook entry resolves the root before this runs, one git call a prompt, so a
- * client lane is left out before the span opens; a prompt that is not a correction writes nothing
- * else.
+ * Prompt hook. The hook entry resolves `root` once and leaves client lanes out before the span
+ * opens, so this neither resolves the root again nor checks the lane; a prompt that is not a
+ * correction writes nothing else.
  */
-export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
+export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnArgs, root: string | null): void {
   const raw =
     typeof payload.prompt === "string"
       ? payload.prompt
@@ -350,11 +349,8 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   if (detection.type === null || detection.sentiment !== "correction") return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
-  const root = mainRepoRoot(cwd);
   if (root === null) return;
   const project = memProject(ctx, root);
-  // The entry already left client lanes out; this guards a direct caller.
-  if (clientLaneOf(ctx.config.clientLanes, root, project) !== null) return;
   ctx.span?.project(root);
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
