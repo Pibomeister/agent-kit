@@ -46,10 +46,8 @@ export interface RunnableLessonCheck {
 }
 
 /**
- * Every check `ak doctor` runs or probes on each invocation. A lesson that
- * names one is checked on each doctor run; extending enforcement means
- * adding a real check, its row here and, for a gate check, its probe in
- * `lesson-checks.ts`, together.
+ * Register a check alongside its implementation. Gate and available checks
+ * also need a probe in `lesson-checks.ts` or every doctor run will fail.
  */
 export const RUNNABLE_LESSON_CHECKS: readonly RunnableLessonCheck[] = [
   {
@@ -192,8 +190,7 @@ function liveLessons(lessons: readonly LessonRecord[]): LessonRecord[] {
 }
 
 /**
- * Coverage for every live lesson. Superseded and conflicting lessons are
- * history: they are neither enforced nor prose-only, so they are omitted.
+ * Coverage excludes superseded and conflicting lessons because they are history.
  */
 export function classifyLessons(lessons: readonly LessonRecord[]): LessonCoverage[] {
   return liveLessons(lessons).flatMap((lesson): LessonCoverage[] => {

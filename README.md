@@ -54,18 +54,21 @@ available or prose-only (superseded and conflicting lessons are history and
 are skipped). A lesson is enforced only when its `check` field names a
 doctor or gate check in the registry in `src/learn/lessons.ts`. A doctor
 check is one `ak doctor` itself runs (tracker token, tracker binding, plugin
-enabled and the rest). A gate check refuses the failure where it happens: a
-verdict read only from its final field, and verify and review-readiness
-records refused by `ak lifecycle check` unless they match the exact head (and
-by ship-preflight on an opened run whose ticket declares evidence). An
-available check is an opt-in command that nothing requires, so a lesson
-naming it is reported as available, not enforced: a stop verified by
-`ak lifecycle stop-verify` (every pid gone, every branch head unchanged), and
-the overdue-unpublished commit alert in `ak lifecycle lanes unpublished`.
-`ak doctor` probes each gate and available check on every run with its own
-predicate, which must refuse a synthetic failure case and pass a normal one.
-A lesson whose check currently FAILs fails that lesson's finding too.
-Available and prose-only lessons warn; they never fail the run on their own. That report is the AFK
+enabled and the rest). Gate checks include the council's requirement for
+one final verdict field and the exact head match that `ak lifecycle check`
+requires for verify and review-readiness records. See [the lifecycle gate](src/lifecycle/gate.ts)
+for when ship-preflight applies the same check. Available checks run
+on demand. Use `ak lifecycle stop-verify --pid <pid> --head <branch>=<sha>`
+to check that the process has exited and the remote branch still points
+to the full commit SHA recorded at the stop. For multiple processes or
+branches, supply comma-separated lists. The remote defaults to `origin`.
+Use `ak lifecycle lanes unpublished` to check for overdue unpublished commits.
+
+On every run, `ak doctor` probes gate and available checks with synthetic
+cases. Each check must refuse a failure case and pass a normal one. A failed
+check or probe gives every lesson naming it a FAIL. Otherwise, enforced
+lessons pass and available lessons warn. Lessons with a missing or unknown
+check are prose-only and always warn. That report is the AFK
 preflight surface for lessons: captains and workers already get the
 confirmed lessons at session start through the learning runtime's
 session-start block, and running `ak doctor` before dispatch shows which of
