@@ -946,8 +946,11 @@ describe("stored evidence refresh", () => {
   );
 
   const encoded = `inspect -home-alice-${"x".repeat(89)}…`;
+  const shortCut = `${"x".repeat(103)} `;
   const longPrefix = `${"x".repeat(94)} `;
   test.each([
+    ["prompt", `${shortCut}C:/Us…`, `${shortCut}[reda…`],
+    ["reply", `${shortCut}C:/Us…`, `${shortCut}[reda…`],
     ["prompt", encoded, "inspect [redacted:home-path]/memory/a.md"],
     ["reply", encoded, "inspect [redacted:home-path]/memory/a.md"],
     ["prompt", `${longPrefix}C:/Users/bob/x…`, `${longPrefix}[redacted:home…`],

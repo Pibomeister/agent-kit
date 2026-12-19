@@ -24945,11 +24945,16 @@ function run(cmd, options = {}) {
 var init_proc = () => {};
 
 // src/learn/core/secrets.ts
-function scrubSecrets(text) {
+function homePattern(separator) {
+  const account = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=${separator}|["'\x60]|\\"(?=["\s;&|()<>]|\\[rn]|$)|$))?`;
+  const drive = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])${SEP}${WINDOWS_USERS}${SEP}${NOT_SHARED}${account}`;
+  return new RegExp(`(?<=${PATH_START})` + String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${drive}|${WSL_HOME})` + `(?![${NAME_CHARS}])`, "gmu");
+}
+function scrubSecrets(text, serialized = false) {
   const found = {};
   let out = text;
-  for (const { kind, pattern } of RULES) {
-    out = out.replace(pattern, () => {
+  for (const { kind, pattern, jsonPattern } of RULES) {
+    out = out.replace(serialized ? jsonPattern ?? pattern : pattern, () => {
       found[kind] = (found[kind] ?? 0) + 1;
       return redactionMarker(kind);
     });
@@ -24965,13 +24970,13 @@ function addCounts(a, b) {
 function scrubJsonText(json) {
   const found = {};
   const text = json.replace(JSON_STRING, (literal) => {
-    const inner = scrubSecrets(literal.slice(1, -1));
+    const inner = scrubSecrets(literal.slice(1, -1), true);
     addCounts(found, inner.found);
     return `"${inner.text}"`;
   });
   return { text, found };
 }
-var SECRET_KINDS, END, PEM_LABEL, SEP, NAME_CHARS, ACCOUNT, NOT_SHARED, WINDOWS_WORD, WINDOWS_ACCOUNT, DRIVE_HOME, WSL_HOME, PATH_START, FOLDER_CHARS, CLAUDE_PROJECT, ENCODED_HOME, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
+var SECRET_KINDS, END, PEM_LABEL, SEP, NAME_CHARS, ACCOUNT, NOT_SHARED, WINDOWS_USERS = "[Uu][Ss][Ee][Rr][Ss]", WINDOWS_WORD, WSL_HOME, PATH_START, FOLDER_CHARS, CLAUDE_PROJECT, ENCODED_HOME, RULES, redactionMarker = (kind) => `[redacted:${kind}]`, JSON_STRING;
 var init_secrets = __esm(() => {
   SECRET_KINDS = [
     "private-key",
@@ -24999,13 +25004,11 @@ var init_secrets = __esm(() => {
   ACCOUNT = `[${NAME_CHARS}]+`;
   NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
   WINDOWS_WORD = `[~${NAME_CHARS}]+(?:'[~${NAME_CHARS}]+)*`;
-  WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>|["'\x60]|\\"(?=["\s;&|()<>]|\\[rn]|$)|$))?`;
-  DRIVE_HOME = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` + `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;
   WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
   PATH_START = String.raw`^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt]`;
   FOLDER_CHARS = String.raw`\p{L}\p{M}\p{N}_-`;
   CLAUDE_PROJECT = String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` + `[${FOLDER_CHARS}]{2,}`;
-  ENCODED_HOME = String.raw`(?<=${PATH_START}|[\\/])` + String.raw`(?:-(?:var-)?home-|-Users-|(?:[A-Zac-eg-mo-qsv-z]--|-(?:mnt-)?[A-Za-z]-)[Uu]sers-|--wsl-[A-Za-z0-9-]*?-home-)` + `[${FOLDER_CHARS}]+`;
+  ENCODED_HOME = String.raw`(?<=${PATH_START}|[\\/])` + String.raw`(?:-(?:var-)?home-|-Users-|(?:[A-Zac-eg-mo-qsv-z]--|-(?:mnt-)?[A-Za-z]-)${WINDOWS_USERS}-|--wsl-[A-Za-z0-9-]*?-home-)` + `[${FOLDER_CHARS}]+`;
   RULES = [
     {
       kind: "private-key",
@@ -25049,7 +25052,8 @@ var init_secrets = __esm(() => {
     },
     {
       kind: "home-path",
-      pattern: new RegExp(`(?<=${PATH_START})` + String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${DRIVE_HOME}|${WSL_HOME})` + `(?![${NAME_CHARS}])`, "gmu")
+      pattern: homePattern(String.raw`/|\\(?!")`),
+      jsonPattern: homePattern(String.raw`/|\\\\`)
     },
     { kind: "home-path", pattern: new RegExp(`${CLAUDE_PROJECT}|${ENCODED_HOME}`, "gmu") }
   ];
@@ -32761,7 +32765,7 @@ function turnObservation(turn) {
 }
 function session(host, nativeId, cwd, times, log) {
   const idle = times.now - times.modified > IDLE_MS;
-  const pending = host === "claude" && !idle ? log.findIndex((turn) => !turn.closed && turn.calls.some((call) => call.output === "")) : -1;
+  const pending = host === "claude" ? log.findIndex((turn) => !turn.closed && turn.calls.some((call) => call.output === "")) : -1;
   const ended = pending < 0 ? times.ended : null;
   const settled = ended !== null || idle;
   const turns = (settled ? log : log.slice(0, pending)).filter((turn) => turn.prompt !== "" || turn.reply !== "" || turn.calls.length > 0 || turn.tokenBasis !== null);
@@ -32953,9 +32957,12 @@ function parseClaudeSession(path, now = Date.now()) {
         continue;
       const raw = rawPublicText(parts.filter((part) => part.type === "text")).replace(CLAUDE_INJECTED, "");
       const name = CLAUDE_COMMAND.exec(raw)?.[1];
-      if (CLAUDE_INTERRUPT.test(raw))
+      if (CLAUDE_INTERRUPT.test(raw)) {
+        for (const turn of log.turns)
+          if (turn.calls.some((call) => call.output === ""))
+            turn.closed = true;
         close("");
-      else if (CLAUDE_COMMAND_OUTPUT.test(raw))
+      } else if (CLAUDE_COMMAND_OUTPUT.test(raw))
         open.command = null;
       else if (name !== undefined)
         open.command = { text: clipped2(`/${name} ${CLAUDE_COMMAND_ARGS.exec(raw)?.[1] ?? ""}`), at };
@@ -33559,7 +33566,35 @@ function leadLines(text3) {
   }).toSorted();
 }
 function sameLead(stored2, current) {
-  const cut2 = (line, other) => !line.startsWith("tools:") && line.endsWith("\u2026") && line.includes("[redacted:home-path]") && other.startsWith(line.slice(0, -1));
+  const cut2 = (line, other) => {
+    if (line.startsWith("tools:") || !line.endsWith("\u2026"))
+      return false;
+    const marker = redactionMarker("home-path");
+    if (line.includes(marker) && other.startsWith(line.slice(0, -1)))
+      return true;
+    const start = line.lastIndexOf("[");
+    if (start < 0 || line.length !== other.length || !other.endsWith("\u2026"))
+      return false;
+    if (!marker.startsWith(line.slice(start, -1)) || line.slice(0, start) !== other.slice(0, start))
+      return false;
+    const path = other.slice(start, -1).toLowerCase().replace(/\\+/g, "/").replace(/^([a-z])(?=[:-]|$)/, "c").replace(/^([/-](?:mnt[/-])?)[a-z](?=[/-]|$)/, "$1c");
+    return [
+      "c:/users/",
+      "/c/users/",
+      "/mnt/c/users/",
+      "/users/",
+      "/home/",
+      "/var/home/",
+      "/root",
+      "c--users-",
+      "-c-users-",
+      "-mnt-c-users-",
+      "-users-",
+      "-home-",
+      "-var-home-",
+      "/?/c:/users/"
+    ].some((prefix) => prefix.startsWith(path));
+  };
   return stored2.length > 0 && stored2.length === current.length && stored2.every((line, index) => {
     const other = current[index];
     return other !== undefined && (line === other || cut2(line, other) || cut2(other, line));
@@ -33699,18 +33734,39 @@ class WorkerSessionSource {
       const stored2 = refresh ? before.map(rescrubbed) : before;
       const used = new Set;
       const identities2 = new Map(stored2.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]));
-      const byTime = Map.groupBy(refresh ? stored2 : [], (entry) => entry.created_at_epoch);
+      const quiet = item.platform === "claude" && sessionRow?.quiet_bytes !== undefined;
+      const byTime = Map.groupBy(refresh || quiet ? stored2 : [], (entry) => entry.created_at_epoch);
+      const last = quiet ? stored2.findLast((entry) => entry.type !== "truncated") : undefined;
       const matchingLeads = (row) => {
         const entries = byTime.get(row.at);
-        if (entries === undefined)
+        if (entries === undefined && last === undefined)
           return [];
         const lines = leadLines(row.text);
-        return entries.filter((entry) => entry.title === row.title && sameLead(leadLines(entry.facts ?? ""), lines));
+        const matches = entries?.filter((entry) => entry.title === row.title && sameLead(leadLines(entry.facts ?? ""), lines)) ?? [];
+        if (matches.length > 0 || last === undefined)
+          return matches;
+        const unfinished = entries?.includes(last) ? entries : [...entries ?? [], last];
+        const prompt = lines.find((line) => line.startsWith("prompt:"));
+        return unfinished.filter((entry) => {
+          if (entry.title !== row.title)
+            return false;
+          const facts = entry.facts ?? "";
+          const prior = leadLines(facts);
+          if (prior.find((line) => line.startsWith("prompt:")) !== prompt)
+            return false;
+          const calls = facts.split(`
+`).filter((line) => line.endsWith(" -> "));
+          if (calls.length > 0 && !distilled(entry))
+            return calls.every((call) => row.text.split(`
+`).some((line) => line.startsWith(call)));
+          const tools = prior.find((line) => line.startsWith("tools:"));
+          return tools === undefined ? prompt !== undefined : lines.includes(tools);
+        });
       };
       const occurrences2 = new Map;
       {
         const known2 = new Set([...stored2.map((entry) => entry.key), ...identities2.values()]);
-        const observations2 = refresh ? item.observationsForRefresh?.() ?? item.observations : item.observations;
+        const observations2 = refresh || quiet ? item.observationsForRefresh?.() ?? item.observations : item.observations;
         for (const observation of observations2) {
           const identity3 = refreshKey(observation.title, observation.text);
           for (const entry of matchingLeads(observation)) {
@@ -33736,7 +33792,7 @@ class WorkerSessionSource {
         const key = `${rowKey(observation)}:${observation.at}`;
         eligible.set(key, (eligible.get(key) ?? 0) + 1);
       }
-      const observations = refresh ? item.observationsForRefresh?.() ?? item.observations : item.observations;
+      const observations = refresh || quiet ? item.observationsForRefresh?.() ?? item.observations : item.observations;
       for (const row of observations) {
         const key = rowKey(row);
         const eligibility = `${key}:${row.at}`;
@@ -33962,6 +34018,7 @@ var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBS
 var init_worker_sessions = __esm(() => {
   init_identity();
   init_paths();
+  init_secrets();
   init_ledger2();
   init_raw_store();
   init_redact();

@@ -212,6 +212,11 @@ describe("home paths", () => {
     ],
     ["listed: /home/alice/a,/home/bob/b;/Users/carol/c|/Users/dan/d", `listed: ${H}/a,${H}/b;${H}/c|${H}/d`],
     ["Windows: C:\\Users\\alice\\notes.md", `Windows: ${H}\\notes.md`],
+    ["C:\\USERS\\John Smith/src/app.ts", `${H}/src/app.ts`],
+    ["C:/uSeRs/John Smith\\notes.md", `${H}\\notes.md`],
+    ["/mnt/c/USERS/John Smith\\\\src", `${H}\\\\src`],
+    ["C--USERS-alice-shop/memory", `${H}/memory`],
+    ["-mnt-c-uSerS-alice-shop/memory", `${H}/memory`],
     ["Windows, lower case: c:\\users\\alice", `Windows, lower case: ${H}`],
     ["Windows, short name: C:\\Users\\ALICES~1\\AppData", `Windows, short name: ${H}\\AppData`],
     ["Windows, escaped: C:\\\\Users\\\\alice\\\\notes.md", `Windows, escaped: ${H}\\\\notes.md`],
@@ -237,7 +242,7 @@ describe("home paths", () => {
     ["next argument, relative: cp -r /mnt/c/Users/bob ./backup/x", `next argument, relative: cp -r ${H} ./backup/x`],
     ["next argument, hidden: cp C:/Users/bob .config/x", `next argument, hidden: cp ${H} .config/x`],
     ["next argument, option: ls C:/Users/bob -I/x", `next argument, option: ls ${H} -I/x`],
-    ["next argument, other separator: cp C:\\Users\\bob src/app", `next argument, other separator: cp ${H} src/app`],
+    ["next argument, other separator: cp C:\\Users\\bob src/app", `next argument, other separator: cp ${H}/app`],
     ["next argument, ambiguous: rsync C:/Users/bob src/app", `next argument, ambiguous: rsync ${H}/app`],
     ["WSL mount, spaced name: /mnt/c/Users/John Smith/x.ts", `WSL mount, spaced name: ${H}/x.ts`],
     ["Linux, accented name: /home/josé/x", `Linux, accented name: ${H}/x`],
@@ -346,12 +351,14 @@ describe("home paths", () => {
       slashes: "ls C:/Users/bob src\nbun test",
       backslashes: "open C:\\Users\\bob then rerun\nthe failing test",
       quoted: 'say "C:\\Users\\bob is home"\tdone',
+      mixed: "C:/USERS/John Smith\\temp",
       spaced: "C:\\Users\\John Smith\\notes.md",
     };
     expect(JSON.parse(scrubJsonText(JSON.stringify(row)).text)).toEqual({
       slashes: "ls [redacted:home-path] src\nbun test",
       backslashes: "open [redacted:home-path] then rerun\nthe failing test",
       quoted: 'say "[redacted:home-path] is home"\tdone',
+      mixed: "[redacted:home-path]\\temp",
       spaced: "[redacted:home-path]\\notes.md",
     });
   });

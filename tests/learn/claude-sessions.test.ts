@@ -428,6 +428,38 @@ describe("Claude Code transcript parser", () => {
     expect(texts(failed)).toEqual(["prompt: first"]);
   });
 
+  test("an interruption ends outstanding work even after prompts queue", () => {
+    const session = parsed([
+      user("start"),
+      call("m1", "a", "Read", {}),
+      queued("next", {}),
+      queued("last", {}),
+      user("[Request interrupted by user for tool use]"),
+      user("resume"),
+      say("m2", "done"),
+    ]);
+    expect(session.observations).toHaveLength(4);
+    expect(texts(session).at(-1)).toBe("prompt: resume\nreply: done");
+  });
+
+  test("a quiet tool result and reply update the original turn and usage once", () => {
+    const home = scratch("ak-claude-late-");
+    const rows = [
+      user("start"),
+      assistant("m1", { type: "tool_use", id: "a", name: "Read" }, "tool_use", { input_tokens: 7, output_tokens: 2 }),
+    ];
+    const parse = (now: number) => required(parseClaudeSession(writeClaude(home, "late", CWD, rows), now));
+    const stored = WorkerSessionSource.open(ensureMemoryLedger(scratch("ak-claude-ledger-")));
+    expect(stored.capture([parse(Date.now() + QUIET_MS)]).observations).toBe(1);
+    const id = stored.observationsSince("", 0)[0]?.id;
+    rows.push(result("a", "contents"), say("m2", "done"));
+    const complete = parse(Date.now());
+    expect(stored.capture([complete]).observations).toBe(0);
+    expect(stored.observationsSince("", 0)).toMatchObject([{ id, facts: texts(complete)[0] }]);
+    expect(stored.newTokensSince("", 0).tokens).toBe(9);
+    expect(stored.capture([complete]).observations).toBe(0);
+  });
+
   test("work resumed after a turn ended is its own turn, so the stored one is not captured twice", () => {
     const home = scratch("ak-claude-resumed-");
     const rows = [

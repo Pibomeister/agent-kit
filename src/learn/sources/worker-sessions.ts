@@ -17,6 +17,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { normalizeOrigin } from "../core/identity.ts";
 import type { Ledger } from "../core/ledger.ts";
 import { hostPath, inProtectedFolder, linkedWorktree } from "../core/paths.ts";
+import { redactionMarker } from "../core/secrets.ts";
 import { sid8 } from "../memory/ledger.ts";
 import { RawStore } from "../memory/raw-store.ts";
 import { scrubCaptured } from "../memory/redact.ts";
@@ -661,9 +662,7 @@ function session(
 ): CapturedSession | null {
   const idle = times.now - times.modified > IDLE_MS;
   const pending =
-    host === "claude" && !idle
-      ? log.findIndex((turn) => !turn.closed && turn.calls.some((call) => call.output === ""))
-      : -1;
+    host === "claude" ? log.findIndex((turn) => !turn.closed && turn.calls.some((call) => call.output === "")) : -1;
   const ended = pending < 0 ? times.ended : null;
   const settled = ended !== null || idle;
   const turns = (settled ? log : log.slice(0, pending)).filter(
@@ -893,8 +892,10 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
       if (row.isMeta === true || row.isCompactSummary === true) continue;
       const raw = rawPublicText(parts.filter((part) => part.type === "text")).replace(CLAUDE_INJECTED, "");
       const name = CLAUDE_COMMAND.exec(raw)?.[1];
-      if (CLAUDE_INTERRUPT.test(raw)) close("");
-      else if (CLAUDE_COMMAND_OUTPUT.test(raw)) open.command = null;
+      if (CLAUDE_INTERRUPT.test(raw)) {
+        for (const turn of log.turns) if (turn.calls.some((call) => call.output === "")) turn.closed = true;
+        close("");
+      } else if (CLAUDE_COMMAND_OUTPUT.test(raw)) open.command = null;
       else if (name !== undefined)
         open.command = { text: clipped(`/${name} ${CLAUDE_COMMAND_ARGS.exec(raw)?.[1] ?? ""}`), at };
       else if (!CLAUDE_NOTICE.test(raw) && (object(row.origin)?.kind ?? "human") === "human") {
@@ -1629,11 +1630,36 @@ function leadLines(text: string): string[] {
 }
 
 function sameLead(stored: readonly string[], current: readonly string[]): boolean {
-  const cut = (line: string, other: string) =>
-    !line.startsWith("tools:") &&
-    line.endsWith("…") &&
-    line.includes("[redacted:home-path]") &&
-    other.startsWith(line.slice(0, -1));
+  const cut = (line: string, other: string) => {
+    if (line.startsWith("tools:") || !line.endsWith("…")) return false;
+    const marker = redactionMarker("home-path");
+    if (line.includes(marker) && other.startsWith(line.slice(0, -1))) return true;
+    const start = line.lastIndexOf("[");
+    if (start < 0 || line.length !== other.length || !other.endsWith("…")) return false;
+    if (!marker.startsWith(line.slice(start, -1)) || line.slice(0, start) !== other.slice(0, start)) return false;
+    const path = other
+      .slice(start, -1)
+      .toLowerCase()
+      .replace(/\\+/g, "/")
+      .replace(/^([a-z])(?=[:-]|$)/, "c")
+      .replace(/^([/-](?:mnt[/-])?)[a-z](?=[/-]|$)/, "$1c");
+    return [
+      "c:/users/",
+      "/c/users/",
+      "/mnt/c/users/",
+      "/users/",
+      "/home/",
+      "/var/home/",
+      "/root",
+      "c--users-",
+      "-c-users-",
+      "-mnt-c-users-",
+      "-users-",
+      "-home-",
+      "-var-home-",
+      "/?/c:/users/",
+    ].some((prefix) => prefix.startsWith(path));
+  };
   return (
     stored.length > 0 &&
     stored.length === current.length &&
@@ -1835,17 +1861,35 @@ export class WorkerSessionSource implements MemoryObservationSource {
       const identities = new Map<number, string>(
         stored.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]),
       );
-      const byTime = Map.groupBy(refresh ? stored : [], (entry) => entry.created_at_epoch);
+      const quiet = item.platform === "claude" && sessionRow?.quiet_bytes !== undefined;
+      const byTime = Map.groupBy(refresh || quiet ? stored : [], (entry) => entry.created_at_epoch);
+      const last = quiet ? stored.findLast((entry) => entry.type !== "truncated") : undefined;
       const matchingLeads = (row: CapturedObservation) => {
         const entries = byTime.get(row.at);
-        if (entries === undefined) return [];
+        if (entries === undefined && last === undefined) return [];
         const lines = leadLines(row.text);
-        return entries.filter((entry) => entry.title === row.title && sameLead(leadLines(entry.facts ?? ""), lines));
+        const matches =
+          entries?.filter((entry) => entry.title === row.title && sameLead(leadLines(entry.facts ?? ""), lines)) ?? [];
+        if (matches.length > 0 || last === undefined) return matches;
+        const unfinished = entries?.includes(last) ? entries : [...(entries ?? []), last];
+        const prompt = lines.find((line) => line.startsWith("prompt:"));
+        return unfinished.filter((entry) => {
+          if (entry.title !== row.title) return false;
+          const facts = entry.facts ?? "";
+          const prior = leadLines(facts);
+          if (prior.find((line) => line.startsWith("prompt:")) !== prompt) return false;
+          const calls = facts.split("\n").filter((line) => line.endsWith(" -> "));
+          if (calls.length > 0 && !distilled(entry))
+            return calls.every((call) => row.text.split("\n").some((line) => line.startsWith(call)));
+          const tools = prior.find((line) => line.startsWith("tools:"));
+          return tools === undefined ? prompt !== undefined : lines.includes(tools);
+        });
       };
       const occurrences = new Map<string, number>();
       {
         const known = new Set([...stored.map((entry) => entry.key), ...identities.values()]);
-        const observations = refresh ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
+        const observations =
+          refresh || quiet ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
         for (const observation of observations) {
           const identity = refreshKey(observation.title, observation.text);
           for (const entry of matchingLeads(observation)) {
@@ -1870,7 +1914,8 @@ export class WorkerSessionSource implements MemoryObservationSource {
         const key = `${rowKey(observation)}:${observation.at}`;
         eligible.set(key, (eligible.get(key) ?? 0) + 1);
       }
-      const observations = refresh ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
+      const observations =
+        refresh || quiet ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
       for (const row of observations) {
         const key = rowKey(row);
         const eligibility = `${key}:${row.at}`;
