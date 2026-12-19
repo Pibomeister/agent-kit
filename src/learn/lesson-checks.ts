@@ -3,12 +3,10 @@
  * kind `gate` or `available`).
  *
  * A gate check bites inside a preflight or gate that needs a run to judge, which `ak doctor` does
- * not have; an available check runs only in its opt-in command. So on every doctor run each such
- * check's own predicate is run twice, offline and
- * against synthetic fixtures: once on the failure its lesson records, which it must refuse, and
- * once on the normal case, which it must let through. A check that lets the failure through no
- * longer enforces its lesson; one that refuses the normal case is a false block. Either fails the
- * probe, and `lessonsFindings` then fails every lesson that names the check.
+ * not have. An available check runs only in its opt-in command. On every doctor run, offline
+ * probes exercise each predicate against synthetic fixtures. It must refuse every failure case
+ * and allow the normal case. Either kind of error fails the probe, and `lessonsFindings` then
+ * fails every lesson that names the check.
  *
  * The fixtures are constructed here, never read from a run: no transcript, prompt or run record
  * is an input.
