@@ -4220,6 +4220,10 @@ export function main(
       io.err(`ak lifecycle ${sub}: unexpected ${token}`);
       return 2;
     }
+    if (sub === "stop-verify" && flags.has(name)) {
+      io.err(`ak lifecycle ${sub}: duplicate --${name}`);
+      return 2;
+    }
     if (BOOLEAN_FLAGS.has(name)) {
       flags.set(name, true);
       continue;

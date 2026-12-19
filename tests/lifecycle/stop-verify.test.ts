@@ -115,6 +115,22 @@ describe("stop verification input", () => {
     }
   });
 
+  test("duplicate stop flags are usage errors even when the last targets would verify", () => {
+    const repo = laneRepo();
+    const valid = ["--pid", String(deadPid()), `--head=lane=${repo.sha}`];
+    for (const flags of [
+      [`--pid=${process.pid}`, ...valid],
+      ["--head", `lane=${LATER}`, ...valid],
+      [...valid, "--remote", "missing", "--remote=origin"],
+      [...valid, "--project=missing", "--project", "."],
+      [...valid, "--json", "--json"],
+    ]) {
+      const run = capture();
+      expect(main(["stop-verify", ...flags], run.io, repo.clone), flags.join(" ")).toBe(2);
+      expect(run.out).toEqual([]);
+    }
+  });
+
   test("the current process is alive and a reaped child is gone", () => {
     expect(processAlive(process.pid)).toBe(true);
     expect(processAlive(deadPid())).toBe(false);
