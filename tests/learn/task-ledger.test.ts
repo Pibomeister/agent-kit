@@ -205,6 +205,29 @@ describe("ak learn stats tasks", () => {
     expect(report(at).rows[0]?.shown).toEqual([`${at.id}:ls-001`, `${at.id}:rp-001`]);
   });
 
+  test("Episode.shown unions across registered roots after start spans rotate", async () => {
+    const at = shop();
+    const otherRoot = gitRepo(join(scratch(), "other-shop"));
+    registerRoot(at.ctx.config, otherRoot);
+    const otherMemory = ensureMemoryLedger(memoryDir(at.ctx.config, otherRoot));
+    const otherId = ledgerId(otherMemory.dir);
+    await work(at, "s-1", "fix-login");
+    const spans = join(at.ctx.config.runtimeDir, SPAN_FILE);
+    const kept = readFileSync(spans, "utf8")
+      .split("\n")
+      .filter((text) => !text.includes("hook.session-start"));
+    writeFileSync(spans, kept.join("\n"));
+    const key = sessionKey(at.ctx.config, "s-1");
+    RawStore.of(at.dir).putEpisodes([{ sid: "mem-a", obs: 1, session: key, shown: ["rp-001", "ls-001"] }], at.dir);
+    RawStore.of(otherMemory.dir).putEpisodes(
+      [{ sid: "mem-b", obs: 1, session: key, shown: ["rp-002", "ls-002"] }],
+      otherMemory.dir,
+    );
+    expect(report(at).rows[0]?.shown).toEqual(
+      [`${at.id}:ls-001`, `${at.id}:rp-001`, `${otherId}:ls-002`, `${otherId}:rp-002`].toSorted(),
+    );
+  });
+
   test("a correction another detector recorded is counted under its class, and one with no class is not", async () => {
     const at = shop();
     await work(at, "s-1", "fix-login");
@@ -222,6 +245,19 @@ describe("ak learn stats tasks", () => {
     ];
     appendFileSync(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\nnot json\n`);
     expect(report(at).rows[0]?.corrections).toEqual({ C1: 0, C2: 2 });
+  });
+
+  test("claude-mem episode sid resolves non-prompt-hook corrections without a worker session row", async () => {
+    const at = shop();
+    await work(at, "claude-s-1", "fix-claude");
+    const key = sessionKey(at.ctx.config, "claude-s-1");
+    RawStore.of(at.dir).putEpisodes([{ sid: "cmem-sid-1", obs: 1, session: key }], at.dir);
+    const path = reviewLedger(at.ctx.config, at.root).path(EVENTS_FILE);
+    appendFileSync(
+      path,
+      `${JSON.stringify({ kind: "correction", class: "C3", source: "claude-mem", session: "cmem-sid-1" })}\n`,
+    );
+    expect(report(at).rows[0]?.corrections).toEqual({ C1: 0, C3: 1 });
   });
 
   test("ieq weighs the token split and is null without a cache-write counter", async () => {
@@ -367,14 +403,57 @@ describe("the fleet ledger reader", () => {
     });
   });
 
-  test("unknown events are ignored, bad records counted, and a half-written last line is neither", () => {
+  test("unknown events are ignored, bad records counted without creating tasks, and a half-written last line is neither", () => {
     const path = fleetFile(
-      record({ event: "task.invented", extra: 1 }) +
-        record({ event: "task.finished", outcome: "shipped the thing, see notes" }) +
-        record({ event: "task.verified_outcome", outcome: "a whole sentence", checker: "x" }) +
+      record({ task: "valid", event: "task.dispatched", kind: "ship" }) +
+        record({ task: "valid", event: "task.invented", extra: 1 }) +
+        record({ task: "valid", event: "task.finished", outcome: "shipped the thing, see notes" }) +
+        record({ task: "valid", event: "task.verified_outcome", outcome: "a whole sentence", checker: "x" }) +
+        record({ task: "ghost-dispatched", event: "task.dispatched", kind: "invalid kind" }) +
+        record({ task: "ghost-finished", event: "task.finished", outcome: "bad" }) +
+        record({ task: "ghost-verified", event: "task.verified_outcome", outcome: "ok", checker: "bad checker" }) +
+        record({ task: "ghost-unknown", event: "task.invented", extra: 1 }) +
         record({ v: 2, event: "task.finished", outcome: "done" }) +
         'not json\n{"v":1,"ts":100,"event":"task.fin',
     );
-    expect(readFleetLedger(path)).toMatchObject({ malformed: 4, tasks: [{ claimed: null, verified: null }] });
+    expect(readFleetLedger(path)).toEqual({
+      state: "read",
+      malformed: 7,
+      tasks: [
+        {
+          id: "valid",
+          kind: "ship",
+          started: 100_000,
+          after: 0,
+          cleanedUp: null,
+          claimed: null,
+          verified: null,
+        },
+      ],
+    });
+  });
+
+  test("malformed fleet-ledger records for unseen tasks do not create phantom open tasks in taskLedger", async () => {
+    const at = shop();
+    await work(at, "s-1", "real-task");
+    captured(at, "s-1");
+    fleet(
+      at,
+      dispatched("real-task"),
+      merged("real-task"),
+      { event: "task.dispatched", task: "bad-dispatch", kind: "not a word" },
+      { event: "task.finished", task: "bad-finish", outcome: "invalid" },
+      { event: "task.verified_outcome", task: "bad-verify", outcome: "merged", checker: "invalid checker" },
+      { event: "task.invented", task: "unknown-only" },
+    );
+    const found = report(at);
+    expect(found).toMatchObject({
+      tasks: 1,
+      complete: 1,
+      completeness_pct: 100,
+      open: 0,
+      fleet_ledger: { state: "read", malformed: 3 },
+    });
+    expect(found.rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "real-task") ?? ""]);
   });
 });

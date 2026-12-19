@@ -33776,7 +33776,7 @@ class ProjectMemorySource {
     ].toSorted();
   }
 }
-var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 3, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, NO_TOKENS, PROTECTED_FOLDER;
+var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 4, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, NO_TOKENS, PROTECTED_FOLDER;
 var init_worker_sessions = __esm(() => {
   init_identity();
   init_paths();
@@ -39614,14 +39614,17 @@ function readFleetLedger(path) {
       tasks.set(row.task, { ...fresh, kind: row.kind ?? null, after: before?.cleanedUp ?? before?.after ?? 0 });
       continue;
     }
-    const task = before ?? { ...fresh, after: 0 };
-    tasks.set(row.task, task);
+    const ensure = () => {
+      const task = before ?? { ...fresh, after: 0 };
+      tasks.set(row.task, task);
+      return task;
+    };
     if (isFinished(row))
-      task.claimed = row.outcome;
+      ensure().claimed = row.outcome;
     else if (isVerified(row))
-      task.verified = { outcome: row.outcome, checker: row.checker };
+      ensure().verified = { outcome: row.outcome, checker: row.checker };
     else if (row.event === "task.cleaned_up")
-      task.cleanedUp = at;
+      ensure().cleanedUp = at;
     else if (["task.dispatched", "task.finished", "task.verified_outcome"].includes(row.event))
       malformed += 1;
   }
@@ -39694,14 +39697,24 @@ function sessionEvidence(config, starts) {
   for (const [sid, rows2] of startRows)
     if (evidence.corrections.get(sid)?.has("C1") === true && (startSpans.get(sid) ?? 0) >= rows2.length)
       evidence.watched.add(sid);
-  for (const root of registeredRoots(config)) {
+  const roots = registeredRoots(config);
+  const keys = new Map;
+  for (const root of roots) {
     const dir = memoryDir(config, root);
     const ledger = ledgerId(dir);
     const store = RawStore.of(dir);
-    for (const { row } of store.episodes())
-      if (row.session !== undefined && row.shown !== undefined)
-        evidence.episodeShown.set(row.session, row.shown.map((id) => qualified(id, ledger)));
-    const keys = new Map;
+    for (const { row } of store.episodes()) {
+      if (row.session === undefined)
+        continue;
+      keys.set(row.sid, row.session);
+      if (row.shown !== undefined)
+        evidence.episodeShown.set(row.session, [
+          ...new Set([
+            ...evidence.episodeShown.get(row.session) ?? [],
+            ...row.shown.map((id) => qualified(id, ledger))
+          ])
+        ]);
+    }
     for (const row of store.workers().sessions) {
       const key = sessionKey(config, row.native_id);
       if (key === null)
@@ -39710,6 +39723,8 @@ function sessionEvidence(config, starts) {
       if (row.token_split !== undefined)
         evidence.tokens.set(key, row.token_split);
     }
+  }
+  for (const root of roots) {
     for (const event of jsonLines(join44(reviewLedgerDir(config, root), EVENTS_FILE)).rows)
       if (isCorrection(event) && event.source !== CORRECTION_SOURCE)
         count2(evidence.corrections, keys.get(event.session) ?? event.session, event.class, 1);

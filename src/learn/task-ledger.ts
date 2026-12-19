@@ -160,23 +160,31 @@ function sessionEvidence(config: LearnConfig, starts: readonly Start[]): Session
   for (const [sid, rows] of startRows)
     if (evidence.corrections.get(sid)?.has("C1") === true && (startSpans.get(sid) ?? 0) >= rows.length)
       evidence.watched.add(sid);
-  for (const root of registeredRoots(config)) {
+  const roots = registeredRoots(config);
+  const keys = new Map<string, string>();
+  for (const root of roots) {
     const dir = memoryDir(config, root);
     const ledger = ledgerId(dir);
     const store = RawStore.of(dir);
-    for (const { row } of store.episodes<Episode>())
-      if (row.session !== undefined && row.shown !== undefined)
-        evidence.episodeShown.set(
-          row.session,
-          row.shown.map((id) => qualified(id, ledger)),
-        );
-    const keys = new Map<string, string>();
+    for (const { row } of store.episodes<Episode>()) {
+      if (row.session === undefined) continue;
+      keys.set(row.sid, row.session);
+      if (row.shown !== undefined)
+        evidence.episodeShown.set(row.session, [
+          ...new Set([
+            ...(evidence.episodeShown.get(row.session) ?? []),
+            ...row.shown.map((id) => qualified(id, ledger)),
+          ]),
+        ]);
+    }
     for (const row of store.workers<StoredObservation, StoredSession>().sessions) {
       const key = sessionKey(config, row.native_id);
       if (key === null) continue;
       keys.set(row.memory_session_id, key);
       if (row.token_split !== undefined) evidence.tokens.set(key, row.token_split);
     }
+  }
+  for (const root of roots) {
     // The prompt hook's own events are the spans counted above; any other detector's are counted here.
     for (const event of jsonLines(join(reviewLedgerDir(config, root), EVENTS_FILE)).rows)
       if (isCorrection(event) && event.source !== CORRECTION_SOURCE)

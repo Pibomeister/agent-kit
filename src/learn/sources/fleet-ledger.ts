@@ -129,11 +129,14 @@ export function readFleetLedger(path: string | null): FleetRead {
       tasks.set(row.task, { ...fresh, kind: row.kind ?? null, after: before?.cleanedUp ?? before?.after ?? 0 });
       continue;
     }
-    const task = before ?? { ...fresh, after: 0 };
-    tasks.set(row.task, task);
-    if (isFinished(row)) task.claimed = row.outcome;
-    else if (isVerified(row)) task.verified = { outcome: row.outcome, checker: row.checker };
-    else if (row.event === "task.cleaned_up") task.cleanedUp = at;
+    const ensure = () => {
+      const task = before ?? { ...fresh, after: 0 };
+      tasks.set(row.task, task);
+      return task;
+    };
+    if (isFinished(row)) ensure().claimed = row.outcome;
+    else if (isVerified(row)) ensure().verified = { outcome: row.outcome, checker: row.checker };
+    else if (row.event === "task.cleaned_up") ensure().cleanedUp = at;
     else if (["task.dispatched", "task.finished", "task.verified_outcome"].includes(row.event)) malformed += 1;
   }
   return { state: "read", malformed, tasks: [...tasks.values()] };

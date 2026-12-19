@@ -1259,6 +1259,82 @@ describe("stored evidence refresh", () => {
     expect(refreshed.capture(sessions)).toEqual({ observations: 0, sessions: 0 });
   });
 
+  test.each(["codex", "droid"] as const)(
+    "version-3 %s sessions refresh once on upgrade to persist token_split",
+    (host) => {
+      const home = scratch(`ak-ws-v3-${host}-`);
+      const quiet = new Date(Date.now() - 2 * 3_600_000);
+      if (host === "codex") {
+        writeRollout(home, "v3-codex", "/fixture/worktree", [
+          codexMessage("user", "inspect"),
+          cachedTotal(1000, 750, 120),
+          codexMessage("assistant", "done"),
+          CODEX_TASK_COMPLETE,
+        ]);
+      } else {
+        const record = writeJsonl(join(home, "sessions", "fixture", "v3-droid.jsonl"), [
+          { type: "session_start", id: "v3-droid", cwd: "/fixture/worktree" },
+          { type: "message", message: { role: "user", content: [{ type: "text", text: "inspect" }] } },
+          {
+            type: "message",
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "done" }],
+              usage: {
+                input_tokens: 250,
+                cache_read_input_tokens: 750,
+                cache_creation_input_tokens: 50,
+                output_tokens: 120,
+              },
+            },
+          },
+        ]);
+        utimesSync(record, quiet, quiet);
+      }
+      const homes = {
+        codex: host === "codex" ? [home] : [],
+        droid: host === "droid" ? [home] : [],
+        grok: [],
+        kimi: [],
+      };
+      const ledger = ensureMemoryLedger(join(home, "ledger"));
+      const initial = WorkerSessionSource.open(ledger);
+      initial.capture(
+        scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => initial }).sessions.get(
+          "/fixture/worktree",
+        ) ?? [],
+      );
+      const store = RawStore.of(ledger.dir);
+      const before = store.workers<StoredObservation, StoredSession>();
+      const priorId = before.observations[0]?.id;
+      const downgraded = before.sessions.map((row) => {
+        const copy: StoredSession = { ...row, capture_version: 3 };
+        Reflect.deleteProperty(copy, "token_split");
+        return copy;
+      });
+      store.addWorkers([], downgraded, ledger.dir);
+
+      const source = WorkerSessionSource.open(ledger);
+      const rescanned =
+        scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source }).sessions.get(
+          "/fixture/worktree",
+        ) ?? [];
+      expect(rescanned).toHaveLength(1);
+      expect(source.capture(rescanned, { rewrite: rejectStoredRewrite })).toEqual({ observations: 0, sessions: 1 });
+      const after = store.workers<StoredObservation, StoredSession>();
+      expect(after.observations[0]?.id).toBe(priorId);
+      expect(after.sessions[0]?.token_split).toEqual({
+        input_uncached: 250,
+        cache_read: 750,
+        cache_write: host === "codex" ? null : 50,
+        output: 120,
+      });
+      const reloaded = WorkerSessionSource.open(ledger);
+      expect(scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => reloaded }).sessions.size).toBe(0);
+      expect(reloaded.capture(rescanned, { rewrite: rejectStoredRewrite })).toEqual({ observations: 0, sessions: 0 });
+    },
+  );
+
   test.each(["grok", "droid"])("late %s counter metadata invalidates a cached session", (host) => {
     const home = scratch("ak-ws-late-counters-");
     const dir = join(home, "sessions", "fixture");
