@@ -71,12 +71,7 @@ const NAME_CHARS = String.raw`\p{L}\p{M}\p{N}._-`;
 const ACCOUNT = `[${NAME_CHARS}]+`;
 const NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
 const WINDOWS_WORD = `[~${NAME_CHARS}]+(?:'[~${NAME_CHARS}]+)*`;
-/**
- * A Windows account name. A space is part of it only where the name ends in the separator it began
- * with, so prose, a next argument and an escaped line break stay. `C:/Users/bob src/app` could be
- * either and reads as the account `bob src`: losing a word is preferred to storing a surname.
- */
-const WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>))?`;
+const WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>|["'\x60]|\\"(?=\s|$)|$))?`;
 const DRIVE_HOME =
   String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` +
   `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;

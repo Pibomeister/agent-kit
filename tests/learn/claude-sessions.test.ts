@@ -55,6 +55,8 @@ interface Queued {
 
 /** The fields of a transcript row the parser reads. */
 interface Row {
+  cwd?: string;
+  isSidechain?: boolean;
   type: string;
   message?: {
     role: string;
@@ -219,6 +221,30 @@ describe("Claude Code transcript parser", () => {
       say("m2", "done"),
     ]);
     expect(texts(session)).toEqual(["prompt: fix the cart\nreply: fixed", "prompt: now the checkout\nreply: done"]);
+  });
+
+  test("queued prompts wait for every outstanding result before a turn enters the ledger", () => {
+    const home = scratch("ak-claude-pending-");
+    const rows = [
+      user("start"),
+      assistant("m1", { type: "tool_use", id: "a", name: "Read" }, "tool_use", { input_tokens: 7, output_tokens: 2 }),
+      call("m2", "b", "Read", {}),
+      queued("next", {}),
+      queued("last", {}),
+      result("b", "", { is_error: true }),
+    ];
+    const path = writeClaude(home, "pending", CWD, rows);
+    expect(parseClaudeSession(path)).toBeNull();
+    expect(required(parseClaudeSession(path, Date.now() + QUIET_MS)).observations).toHaveLength(3);
+    rows.push(result("a", "contents"));
+    const ready = required(parseClaudeSession(writeClaude(home, "pending", CWD, rows)));
+    expect(ready.observations).toHaveLength(2);
+    expect(ready.tokens_in).toBe(7);
+    const stored = WorkerSessionSource.open(ensureMemoryLedger(scratch("ak-claude-pending-ledger-")));
+    expect(stored.capture([ready]).observations).toBe(2);
+    rows.push(say("m3", "done"));
+    const done = required(parseClaudeSession(writeClaude(home, "pending", CWD, rows)));
+    expect(stored.capture([done]).observations).toBe(1);
   });
 
   test("a prompt the user queued mid-turn opens a turn, and a queued host notice does not", () => {
@@ -434,6 +460,31 @@ describe("Claude Code homes and scan", () => {
     expect((scan.sessions.get(CWD) ?? []).map((session) => [session.native_id, session.prompt_count])).toEqual([
       ["one", 2],
     ]);
+  });
+
+  test("copied and sidechain directories cannot claim the live conversation", () => {
+    const home = scratch("ak-claude-fork-");
+    writeClaude(home, "fork", CWD, [
+      user("history", { cwd: "/old", forkedFrom: { sessionId: "old" } }),
+      user("peer", { cwd: "/peer", isSidechain: true }),
+      user("live"),
+      say("m", "done"),
+    ]);
+    const scan = scanWorkerSessions(claudeOnly(home), (cwd) => cwd);
+    expect([...scan.sessions.keys()]).toEqual([CWD]);
+    expect(scan.sessions.get(CWD)?.[0]?.request).toBe("live");
+  });
+
+  test("a transcript replaced after placement cannot enter the original ledger", () => {
+    const home = scratch("ak-claude-replaced-");
+    const path = writeClaude(home, "one", CWD, [user("original"), say("m", "done")]);
+    const scan = scanWorkerSessions(claudeOnly(home), (cwd) => cwd, {
+      wanted: () => {
+        copyFileSync(writeClaude(home, "two", "/other", [user("private"), say("m", "done")]), path);
+        return true;
+      },
+    });
+    expect(scan.sessions.size).toBe(0);
   });
 
   test("a cwd behind a long first row is found, and an unregistered project is counted without being parsed", () => {

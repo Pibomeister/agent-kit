@@ -660,7 +660,9 @@ function session(
   log: readonly Turn[],
 ): CapturedSession | null {
   const settled = times.ended !== null || times.now - times.modified > IDLE_MS;
-  const turns = (settled ? log : log.slice(0, -1)).filter(
+  const pending =
+    !settled && host === "claude" ? log.findIndex((turn) => turn.calls.some((call) => call.output === "")) : -1;
+  const turns = (settled ? log : log.slice(0, pending)).filter(
     (turn) => turn.prompt !== "" || turn.reply !== "" || turn.calls.length > 0 || turn.tokenBasis !== null,
   );
   if (turns.length === 0) return null;
@@ -755,10 +757,16 @@ function droidOutput(part: JsonObject): ToolOutput {
   return status === undefined ? output : { text: output.text, failed: Number(status) !== 0, fidelity: "inferred" };
 }
 
+function liveClaudeRow(row: JsonObject): boolean {
+  return row.isSidechain !== true && object(row.forkedFrom) === null;
+}
+
 /** The working directory of the first Claude Code row that names one; the rows before it carry host settings only. */
 function claudeCwd(path: string): string | null {
   for (const line of linesOf(path)) {
-    const cwd = string(object(parseJson(line))?.cwd);
+    const row = object(parseJson(line));
+    if (row === null || !liveClaudeRow(row)) continue;
+    const cwd = string(row.cwd);
     if (cwd !== null) return cwd;
   }
   return null;
@@ -827,10 +835,13 @@ interface ClaudeProgress {
  * summary that opens a compacted context and messages from anyone but the user are not prompts.
  */
 export function parseClaudeSession(path: string, now = Date.now()): CapturedSession | null {
-  const rows = readJsonLines(path).filter((row) => row.isSidechain !== true && object(row.forkedFrom) === null);
+  const before = statSync(path, { throwIfNoEntry: false });
+  if (before === undefined) return null;
+  const rows = readJsonLines(path).filter(liveClaudeRow);
   const cwd = string(rows.find((row) => string(row.cwd) !== null)?.cwd);
   if (cwd === null) return null;
   const { mtimeMs: modified, size: bytes } = statSync(path);
+  if (before.mtimeMs !== modified || before.size !== bytes) return null;
   const started = epoch(rows.find((row) => row.timestamp !== undefined)?.timestamp, modified);
   const usages = new Map<string, { tokensIn: number; tokensOut: number }>();
   for (const row of rows) {
@@ -1498,7 +1509,7 @@ export function scanWorkerSessions(
             return;
           }
           const parsed = parse();
-          if (parsed === null) return;
+          if (parsed === null || (parsed.cwd !== cwd && rootFor(parsed.cwd) !== root)) return;
           scan.sessions.set(root, [...(scan.sessions.get(root) ?? []), parsed]);
           active(root, parsed.completed_at_epoch ?? parsed.observations.at(-1)?.at ?? parsed.started_at_epoch);
         }),

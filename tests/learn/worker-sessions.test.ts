@@ -1161,25 +1161,25 @@ describe("stored evidence refresh", () => {
     const db = new Database(RawStore.of(ledger.dir).path);
     const windowsFile = "C:\\Users\\mary-jane\\notes.md";
     db.query("UPDATE worker_observations SET body = json_set(body, '$.facts', ?1, '$.files_modified', ?2)").run(
-      "prompt: tidy C:\\Users\\mary-jane\\notes.md\nreply: done",
+      'prompt: tidy "C:\\Users\\Mary Jane"\nreply: done',
       JSON.stringify([windowsFile]),
     );
     db.query(
       "UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3, '$.request', ?1, '$.files_modified', json_array(?2))",
-    ).run("tidy C:\\Users\\mary-jane\\notes.md", windowsFile);
+    ).run('tidy "C:\\Users\\Mary Jane"', windowsFile);
     db.close();
     expect(WorkerSessionSource.open(ledger).capture([], { dryRun: true })).toEqual({ observations: 0, sessions: 1 });
     expect(JSON.stringify(RawStore.of(ledger.dir).workers())).toContain("mary-jane");
     WorkerSessionSource.open(ledger).capture([]);
     const rows = WorkerSessionSource.open(ledger).observationsSince("", 0);
-    expect(rows.map((row) => row.facts)).toEqual(["prompt: tidy [redacted:home-path]\\notes.md\nreply: done"]);
+    expect(rows.map((row) => row.facts)).toEqual(['prompt: tidy "[redacted:home-path]"\nreply: done']);
     expect(rows.map((row) => row.files_modified)).toEqual([JSON.stringify(["[redacted:home-path]\\notes.md"])]);
     const stored = RawStore.of(ledger.dir).workers<
       StoredObservation,
       { memory_session_id: string; request: string; files_modified: string[] }
     >();
     expect(stored.sessions.map((row) => [row.request, row.files_modified])).toEqual([
-      ["tidy [redacted:home-path]\\notes.md", ["[redacted:home-path]\\notes.md"]],
+      ['tidy "[redacted:home-path]"', ["[redacted:home-path]\\notes.md"]],
     ]);
     expect(JSON.stringify(RawStore.of(ledger.dir).workers())).not.toContain("mary-jane");
     expect(WorkerSessionSource.open(ledger).capture([])).toEqual({ observations: 0, sessions: 0 });
