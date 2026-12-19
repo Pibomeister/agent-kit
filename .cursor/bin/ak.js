@@ -46323,12 +46323,14 @@ function takeGeneration(dir, cohort, reason, now) {
     const mode = fileMode(file);
     if (present)
       writeAtomic(join15(data, `file-${entries.length}`), readFileSync10(file), mode ?? undefined);
-    entries.push({
+    const entry = {
       kind: "file",
       path: file,
-      sha256: present ? sha256(readFileSync10(file)) : null,
-      ...mode === null ? {} : { mode }
-    });
+      sha256: present ? sha256(readFileSync10(file)) : null
+    };
+    if (mode !== null)
+      entry.mode = mode;
+    entries.push(entry);
   }
   const generation = {
     id,
