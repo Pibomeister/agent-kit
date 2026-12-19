@@ -6,6 +6,8 @@
  *
  * With a repo scope set, a session whose root is out of it is a strict no-op:
  * the check runs before the hook's span opens, so it leaves no row either.
+ * A prompt from a client lane (`review/client-lanes.ts`) is the same strict
+ * no-op, checked at the same point.
  *
  * A session start draws the session's holdout arm first (`memory/holdout.ts`): a control session
  * is shown guardrails and the roster only. The arm goes on the span, and one row per start goes to
@@ -24,7 +26,7 @@ import { type Arm, type UnitAssignment, assignUnit, fallbackKey } from "./memory
 import { memoryDir } from "./memory/ledger.ts";
 import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
 import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
-import { payloadCwd, promptHook, stopHook } from "./review/hooks.ts";
+import { payloadCwd, promptHook, promptLane, stopHook } from "./review/hooks.ts";
 
 export interface HookPayload {
   cwd?: string;
@@ -60,10 +62,15 @@ function inScope(label: HookLabel, ctx: LearnContext): boolean {
   return repoAllowed(ctx.config, HOOK_ROOT[label](payloadCwd(payload, ctx.cwd)));
 }
 
-/** Runs `body` when the session is in scope; a throw is reported on stderr and the hook still exits 0. */
+/** Whether a prompt comes from a client lane; checked before the span opens, so it leaves no row. */
+function inClientLane(label: HookLabel, ctx: LearnContext): boolean {
+  return label === "prompt" && promptLane(ctx, payloadCwd(parsePayload(ctx.stdin), ctx.cwd)) !== null;
+}
+
+/** Runs `body` when the session is in scope and not a client lane; a throw is reported on stderr and the hook still exits 0. */
 function reported(label: HookLabel, ctx: LearnContext, body: () => void): number {
   try {
-    if (!inScope(label, ctx)) return 0;
+    if (!inScope(label, ctx) || inClientLane(label, ctx)) return 0;
     body();
   } catch (error) {
     ctx.io.err(`ak learn ${label}: ${(error as Error).message}`);

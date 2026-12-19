@@ -194,6 +194,22 @@ describe("prompt", () => {
     expect(loadEvents(reviewLedger(f.config, f.inside)).length).toBe(1);
     expect(spansNamed(f.config, "hook.prompt").length).toBe(1);
   });
+
+  test("a prompt in a client lane leaves no span, detection or event, correction or not", async () => {
+    const f = fixture();
+    const lane = gitRepo(join(scratch(), "regulis-api"));
+    const owned = gitRepo(join(scratch(), "app"));
+    run(["git", "-C", owned, "remote", "add", "origin", "git@gitlab.abaco.mx:dev/backend.git"]);
+    for (const root of [lane, owned]) {
+      for (const prompt of [CORRECTION, "thanks, that works"]) {
+        expect(await hook(f, "prompt", { cwd: root, prompt })).toEqual({ code: 0, out: "", err: "" });
+      }
+      expect(existsSync(projectLedgerRoot(f.config, root))).toBe(false);
+    }
+    expect(spansNamed(f.config, "hook.prompt")).toEqual([]);
+    await hook(f, "prompt", { cwd: f.inside, prompt: CORRECTION });
+    expect(spansNamed(f.config, "hook.prompt").length).toBe(1);
+  });
 });
 
 /** Two projects claude-mem saw yesterday, both discoverable by the scheduled tick. */

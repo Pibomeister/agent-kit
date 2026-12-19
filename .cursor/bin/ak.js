@@ -41256,6 +41256,10 @@ function detectPatterns(text3) {
     confidence = Math.max(0.55, confidence - 0.1);
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
+function promptLane(ctx, cwd) {
+  const root = mainRepoRoot(cwd);
+  return root === null ? null : clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
+}
 function promptHook(ctx, payload, args) {
   const raw = typeof payload.prompt === "string" ? payload.prompt : typeof payload.user_prompt === "string" ? payload.user_prompt : "";
   const prompt = raw.trim();
@@ -41430,9 +41434,12 @@ function inScope(label, ctx) {
   const payload = parsePayload(ctx.stdin);
   return repoAllowed(ctx.config, HOOK_ROOT[label](payloadCwd(payload, ctx.cwd)));
 }
+function inClientLane(label, ctx) {
+  return label === "prompt" && promptLane(ctx, payloadCwd(parsePayload(ctx.stdin), ctx.cwd)) !== null;
+}
 function reported(label, ctx, body) {
   try {
-    if (!inScope(label, ctx))
+    if (!inScope(label, ctx) || inClientLane(label, ctx))
       return 0;
     body();
   } catch (error2) {
