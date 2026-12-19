@@ -131,7 +131,13 @@ export function preflightRecord(kind: HostKind, home: string): void {
   const text = readText(configPath(home));
   if (text === null) return;
   for (const value of [true, false]) {
-    if (tomlEnabled(setCodexEnabled(text, value)) !== value)
+    let edited: boolean | undefined;
+    try {
+      edited = tomlEnabled(setCodexEnabled(text, value));
+    } catch {
+      edited = undefined;
+    }
+    if (edited !== value)
       throw new HostFileError(`${configPath(home)} has an ak table this tool cannot edit; nothing was changed`);
   }
 }

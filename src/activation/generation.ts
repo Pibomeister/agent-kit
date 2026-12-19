@@ -20,7 +20,7 @@ import {
   type Entry,
   type Generation,
 } from "./state.ts";
-import { copyTree, linkTarget, pointLink, replaceTree, sha256, treeDigest, writeAtomic } from "./tree.ts";
+import { copyTree, fileMode, linkTarget, pointLink, replaceTree, sha256, treeDigest, writeAtomic } from "./tree.ts";
 
 const KEEP = 20;
 
@@ -49,7 +49,13 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
   for (const file of cohort.files) {
     const present = existsSync(file);
     if (present) writeAtomic(join(data, `file-${entries.length}`), readFileSync(file));
-    entries.push({ kind: "file", path: file, sha256: present ? sha256(readFileSync(file)) : null });
+    const mode = fileMode(file);
+    entries.push({
+      kind: "file",
+      path: file,
+      sha256: present ? sha256(readFileSync(file)) : null,
+      ...(mode === null ? {} : { mode }),
+    });
   }
   const generation: Generation = {
     id,
@@ -75,7 +81,7 @@ export function restoreGeneration(dir: string, generation: Generation): void {
       writeRecord(entry.host, entry.home, record);
     } else if (entry.kind === "file") {
       if (entry.sha256 === null) rmSync(entry.path, { force: true });
-      else writeAtomic(entry.path, readFileSync(join(data, `file-${index}`)));
+      else writeAtomic(entry.path, readFileSync(join(data, `file-${index}`)), entry.mode);
     } else if (entry.target === null) rmSync(entry.path, { force: true });
     else pointLink(entry.path, entry.target);
   });
@@ -106,6 +112,9 @@ export function verifyGeneration(generation: Generation): string[] {
       const now = existsSync(entry.path) ? sha256(readFileSync(entry.path)) : null;
       if (now !== entry.sha256)
         problems.push(`${entry.path}: reads ${now ?? "absent"}, saved ${entry.sha256 ?? "absent"}`);
+      const mode = fileMode(entry.path);
+      if (entry.mode !== undefined && now !== null && mode !== entry.mode)
+        problems.push(`${entry.path}: mode reads ${mode?.toString(8)}, saved ${entry.mode.toString(8)}`);
     } else {
       const now = linkTarget(entry.path);
       const holds =

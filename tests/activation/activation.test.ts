@@ -14,6 +14,7 @@ import { describe, expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -21,6 +22,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -249,6 +251,19 @@ describe("cohort-scoped activation", () => {
     expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
   });
 
+  test("an ak table this tool cannot edit is refused before any write", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const config = join(homes.canaryCodex, "config.toml");
+    const inline = `[plugins]\n"ak@agent-kit" = { enabled = true }\n\n${CODEX_OTHER}\n`;
+    writeFileSync(config, inline);
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(1);
+    expect(off.err).toContain(`${config} has an ak table this tool cannot edit; nothing was changed`);
+    expect(readFileSync(config, "utf8")).toBe(inline);
+    expect(claudeEnabled(homes.canaryClaude)).toBe(true);
+  });
+
   test("a session tagged with an off cohort runs no learning hook; untagged and on sessions do", async () => {
     const w = world();
     twoCohorts(w);
@@ -282,6 +297,7 @@ function upgraded() {
   symlinkSync("runtime-aaaa1111", join(share, "runtime"));
   const wrapper = join(share, "ak");
   writeFileSync(wrapper, '#!/bin/sh\nexport AK_LEARN_HOLDOUT_PERCENT=0\nexec bun runtime/src/cli.ts "$@"\n');
+  chmodSync(wrapper, 0o755);
   const runtimeHome = join(w.root, "rt", ".claude");
   installClaude(runtimeHome, v1, "0.1.168");
   expect(
@@ -380,6 +396,34 @@ describe("ak rollback", () => {
     );
     expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
     expect(w.rollback("canary", "--list").out).toContain("not restored");
+  });
+
+  posixOnly("restores the wrapper's mode, and keeps a 0600 host file at 0600 through off", () => {
+    const { w, wrapper, homes } = upgraded();
+    chmodSync(wrapper, 0o644);
+    const done = w.rollback("m4");
+    expect(done.code).toBe(0);
+    expect(statSync(wrapper).mode & 0o777).toBe(0o755);
+    chmodSync(join(homes.canaryCodex, "config.toml"), 0o600);
+    chmodSync(join(homes.canaryClaude, "settings.json"), 0o600);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(statSync(join(homes.canaryCodex, "config.toml")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(homes.canaryClaude, "settings.json")).mode & 0o777).toBe(0o600);
+  });
+
+  test("a generation naming a home the cohort no longer holds is refused and writes nothing", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(w.activation("cohort", "remove", "canary").code).toBe(0);
+    expect(w.activation("cohort", "add", "moved", "--claude", homes.canaryClaude).code).toBe(0);
+    expect(w.activation("cohort", "add", "canary", "--codex", homes.canaryCodex).code).toBe(0);
+    const moved = snapshotFiles(homes.canaryClaude);
+    const done = w.rollback("canary");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`names ${homes.canaryClaude}, which cohort canary does not hold now`);
+    expect(snapshotFiles(homes.canaryClaude)).toEqual(moved);
+    expect(codexEnabled(homes.canaryCodex)).toBe(false);
   });
 
   test("rolling back an off restores enablement and the cohort's session state", () => {

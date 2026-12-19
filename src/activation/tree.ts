@@ -9,6 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -18,6 +19,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -105,11 +107,25 @@ export function replaceTree(target: string, saved: string | null): void {
   rmSync(aside, { recursive: true, force: true });
 }
 
-/** Write `bytes` to `path` through a sibling temporary file and a rename. */
-export function writeAtomic(path: string, bytes: string | Buffer): void {
+/** The permission bits of the file at `path`, or null when nothing is there. */
+export function fileMode(path: string): number | null {
+  try {
+    return statSync(path).mode & 0o7777;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write `bytes` to `path` through a sibling temporary file and a rename. The
+ * file keeps `mode`, or else the mode of the file it replaces.
+ */
+export function writeAtomic(path: string, bytes: string | Buffer, mode?: number): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.ak-${process.pid}.tmp`;
+  const keep = mode ?? fileMode(path);
   writeFileSync(temporary, bytes);
+  if (keep !== null) chmodSync(temporary, keep);
   renameSync(temporary, path);
 }
 

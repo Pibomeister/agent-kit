@@ -31,6 +31,7 @@ import {
   writeGeneration,
   type Cohort,
   type CacheEntry,
+  type Generation,
 } from "./state.ts";
 
 interface ActivationIo {
@@ -108,6 +109,17 @@ function preflight(cohort: Cohort): void {
     if (!existsSync(member.home)) throw new HostFileError(`${member.home} does not exist; nothing was changed`);
     preflightRecord(member.host, member.home);
   }
+}
+
+/** The paths `generation` would write that are not members of `cohort` now. */
+function outsideCohort(cohort: Cohort, generation: Generation): string[] {
+  const homes = new Set(cohort.homes.map((member) => `${member.host}:${member.home}`));
+  return generation.entries.flatMap((entry) => {
+    if (entry.kind === "cache" || entry.kind === "record")
+      return homes.has(`${entry.host}:${entry.home}`) ? [] : [entry.home];
+    if (entry.kind === "link") return entry.path === cohort.runtime ? [] : [entry.path];
+    return cohort.files.includes(entry.path) ? [] : [entry.path];
+  });
 }
 
 function addCohort(dir: string, args: Args, io: ActivationIo): number {
@@ -261,6 +273,11 @@ function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: D
       io.err(`ak rollback: cohort ${cohort.name} has no unrestored generation`);
       return 1;
     }
+    const outside = [...new Set(outsideCohort(cohort, target))];
+    if (outside.length > 0)
+      throw new StateError(
+        `generation ${target.id} names ${outside.join(", ")}, which cohort ${cohort.name} does not hold now; nothing was changed`,
+      );
     preflight(cohort);
     restoreGeneration(dir, target);
     const problems = verifyGeneration(target);
