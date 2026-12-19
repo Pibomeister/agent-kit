@@ -86,6 +86,13 @@ function captured(at: Shop, name: string, token_split: TokenSplit | null = SPLIT
   RawStore.of(at.dir).addWorkers([], [row], at.dir);
 }
 
+/** One episode row in a memory ledger, with the session key and shown ids `taskLedger` joins on. */
+function putEpisode(dir: string, sid: string, session: string | null, shown?: string[]): void {
+  if (session === null) throw new Error("the fixture has a salt");
+  const episode = { sid, obs: 1, session, ...(shown !== undefined && { shown }) };
+  RawStore.of(dir).putEpisodes([episode], dir);
+}
+
 function report(at: Shop, days = 7, now = Date.now()) {
   const found = taskLedger(at.ctx.config, now, days);
   if (found === null) throw new Error("the fixture has a salt");
@@ -199,9 +206,7 @@ describe("ak learn stats tasks", () => {
     writeFileSync(spans, kept.join("\n"));
     // The start's row counts one guardrail no source names, so the ids are incomplete.
     expect(report(at).rows[0]?.shown).toBeNull();
-    const key = sessionKey(at.ctx.config, "s-1");
-    const episode = { sid: "mem-s-1", obs: 1, session: key, shown: ["rp-001", "ls-001"] };
-    RawStore.of(at.dir).putEpisodes([episode], at.dir);
+    putEpisode(at.dir, "mem-s-1", sessionKey(at.ctx.config, "s-1"), ["rp-001", "ls-001"]);
     expect(report(at).rows[0]?.shown).toEqual([`${at.id}:ls-001`, `${at.id}:rp-001`]);
   });
 
@@ -218,11 +223,8 @@ describe("ak learn stats tasks", () => {
       .filter((text) => !text.includes("hook.session-start"));
     writeFileSync(spans, kept.join("\n"));
     const key = sessionKey(at.ctx.config, "s-1");
-    RawStore.of(at.dir).putEpisodes([{ sid: "mem-a", obs: 1, session: key, shown: ["rp-001", "ls-001"] }], at.dir);
-    RawStore.of(otherMemory.dir).putEpisodes(
-      [{ sid: "mem-b", obs: 1, session: key, shown: ["rp-002", "ls-002"] }],
-      otherMemory.dir,
-    );
+    putEpisode(at.dir, "mem-a", key, ["rp-001", "ls-001"]);
+    putEpisode(otherMemory.dir, "mem-b", key, ["rp-002", "ls-002"]);
     expect(report(at).rows[0]?.shown).toEqual(
       [`${at.id}:ls-001`, `${at.id}:rp-001`, `${otherId}:ls-002`, `${otherId}:rp-002`].toSorted(),
     );
@@ -250,8 +252,7 @@ describe("ak learn stats tasks", () => {
   test("claude-mem episode sid resolves non-prompt-hook corrections without a worker session row", async () => {
     const at = shop();
     await work(at, "claude-s-1", "fix-claude");
-    const key = sessionKey(at.ctx.config, "claude-s-1");
-    RawStore.of(at.dir).putEpisodes([{ sid: "cmem-sid-1", obs: 1, session: key }], at.dir);
+    putEpisode(at.dir, "cmem-sid-1", sessionKey(at.ctx.config, "claude-s-1"));
     const path = reviewLedger(at.ctx.config, at.root).path(EVENTS_FILE);
     appendFileSync(
       path,
