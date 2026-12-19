@@ -7,6 +7,14 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.177
+
+`ak activation` switches `ak` on and off for one named cohort of Claude Code and Codex homes and
+changes nothing outside them. `ak rollback <cohort>` restores the plugin caches, the `ak` records, the
+runtime symlink and named files saved before the cohort's last change, and exits 0 only when every
+path reads back as saved. `ak activation drift` reports Codex plugin cache drift. A session run with
+`AK_COHORT=<name>` skips the learning hooks while that cohort is off. See ADR-0020.
+
 ## 0.1.176
 
 `ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,

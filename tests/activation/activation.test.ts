@@ -1,0 +1,714 @@
+/**
+ * Cohort-scoped activation, `ak rollback` and Codex plugin cache drift.
+ *
+ * Every fixture home is laid out the way the hosts lay it out (verified with
+ * isolated homes, `docs/decisions/0020-cohort-activation-and-rollback.md`):
+ * the plugin under `plugins/cache/agent-kit/ak/<version>/`, Claude Code's
+ * enablement in `settings.json` and its install record in
+ * `plugins/installed_plugins.json`, Codex's enablement and local marketplace
+ * in `config.toml`. Assertions read those files raw and compare them with the
+ * literal bytes the fixture wrote, never through the module's own readers, so
+ * a restore that does nothing, or writes the wrong thing, fails here.
+ */
+import { describe, expect, test } from "bun:test";
+import Ajv2020 from "ajv/dist/2020.js";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+import { runActivation, runRollback } from "../../src/activation/cli.ts";
+import { setCodexEnabled } from "../../src/activation/hosts.ts";
+import {
+  parseJsonAs,
+  parseTomlAs,
+  validClaudeSettings,
+  validCodexConfig,
+  validJsonObject,
+} from "../../src/activation/json.ts";
+import { sessionActive } from "../../src/activation/state.ts";
+import { runCli } from "../../src/cli.ts";
+import { runLearn } from "../../src/learn/cli.ts";
+import { processScratch } from "../helpers/process-tmp.ts";
+
+interface DriftReport {
+  drift: boolean;
+  findings: { kind: string; detail: string }[];
+}
+const validDriftReport = new Ajv2020({ strict: false }).compile<DriftReport>({
+  type: "object",
+  required: ["drift", "findings"],
+  properties: {
+    drift: { type: "boolean" },
+    findings: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["kind", "detail"],
+        properties: { kind: { type: "string" }, detail: { type: "string" } },
+      },
+    },
+  },
+});
+
+const posixOnly = process.platform === "win32" ? test.skip : test;
+
+function capture() {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { io: { out: (line: string) => out.push(line), err: (line: string) => err.push(line) }, out, err };
+}
+
+interface World {
+  root: string;
+  env: NodeJS.ProcessEnv;
+  activation: (...argv: string[]) => { code: number; out: string; err: string };
+  rollback: (...argv: string[]) => { code: number; out: string; err: string };
+}
+
+function world(): World {
+  const root = processScratch("ak-activation-");
+  const env = { ...process.env, AK_ACTIVATION_DIR: join(root, "state") };
+  const call =
+    (fn: typeof runActivation) =>
+    (...argv: string[]) => {
+      const c = capture();
+      const code = fn(argv, { io: c.io, env, now: () => new Date("2026-12-18T12:00:00Z") });
+      return { code, out: c.out.join("\n"), err: c.err.join("\n") };
+    };
+  return { root, env, activation: call(runActivation), rollback: call(runRollback) };
+}
+
+/** A bundle as `ak build` writes it, reduced to the files the checks read. */
+function bundle(dir: string, version: string, body: string): string {
+  mkdirSync(join(dir, ".codex-plugin"), { recursive: true });
+  mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
+  mkdirSync(join(dir, "skills", "scout"), { recursive: true });
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, ".codex-plugin", "plugin.json"), `{"name":"ak","version":"${version}"}\n`);
+  writeFileSync(join(dir, ".claude-plugin", "plugin.json"), `{"name":"ak","version":"${version}"}\n`);
+  writeFileSync(join(dir, "skills", "scout", "SKILL.md"), body);
+  writeFileSync(join(dir, "bin", "ak"), `#!/bin/sh\necho ${version}\n`);
+  return dir;
+}
+
+function copyDir(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const name of readdirSync(from)) {
+    const source = join(from, name);
+    if (lstatSync(source).isDirectory()) copyDir(source, join(to, name));
+    else writeFileSync(join(to, name), readFileSync(source));
+  }
+}
+
+const CODEX_OTHER = [
+  `[projects."/work/repo"]`,
+  `trust_level = "trusted"`,
+  ``,
+  `[hooks.state."/home/u/.codex/hooks.json:stop:0:0"]`,
+  `enabled = true`,
+  `trusted_hash = "sha256:00ff"`,
+  ``,
+  `[plugins."github@openai-curated"]`,
+  `enabled = true`,
+].join("\n");
+
+/** What `codex plugin marketplace add <bundle>` and `codex plugin add ak@agent-kit` leave. */
+function installCodex(home: string, source: string, version: string): void {
+  copyDir(source, join(home, "plugins", "cache", "agent-kit", "ak", version));
+  writeFileSync(
+    join(home, "config.toml"),
+    `${CODEX_OTHER}\n\n[marketplaces.agent-kit]\nsource_type = "local"\nsource = '${source}'\n\n[plugins."ak@agent-kit"]\nenabled = true\n`,
+  );
+}
+
+function installedJson(home: string, version: string): string {
+  const path = join(home, "plugins", "cache", "agent-kit", "ak", version);
+  return `${JSON.stringify({ version: 2, plugins: { "ak@agent-kit": [{ scope: "user", installPath: path, version }], "other@x": [{ scope: "user", version: "1.0.0" }] } }, null, 2)}\n`;
+}
+
+/** What `claude plugin marketplace add <bundle>` and `claude plugin install ak@agent-kit` leave. */
+function installClaude(home: string, source: string, version: string): void {
+  copyDir(source, join(home, "plugins", "cache", "agent-kit", "ak", version));
+  writeFileSync(
+    join(home, "settings.json"),
+    `${JSON.stringify({ model: "kept", enabledPlugins: { "ak@agent-kit": true, "other@x": true } }, null, 2)}\n`,
+  );
+  writeFileSync(join(home, "plugins", "installed_plugins.json"), installedJson(home, version));
+}
+
+/** Every file under `dir`, path -> bytes, read without the module under test. */
+interface FileMap {
+  [path: string]: string;
+}
+
+function snapshotFiles(dir: string): FileMap {
+  const files: FileMap = {};
+  const walk = (at: string, prefix: string) => {
+    for (const name of readdirSync(at).toSorted()) {
+      const full = join(at, name);
+      const rel = `${prefix}${name}`;
+      if (lstatSync(full).isSymbolicLink()) files[rel] = `link:${readlinkSync(full)}`;
+      else if (lstatSync(full).isDirectory()) walk(full, `${rel}/`);
+      else files[rel] = readFileSync(full, "latin1");
+    }
+  };
+  walk(dir, "");
+  return files;
+}
+
+/** The shape checks only; the reads are the test's own. */
+const claudeEnabled = (home: string): boolean | undefined =>
+  parseJsonAs(readFileSync(join(home, "settings.json"), "utf8"), validClaudeSettings)?.enabledPlugins?.["ak@agent-kit"];
+const codexEnabled = (home: string): boolean | undefined =>
+  parseTomlAs(readFileSync(join(home, "config.toml"), "utf8"), validCodexConfig)?.plugins?.["ak@agent-kit"]?.enabled;
+const cacheVersions = (home: string): string[] =>
+  readdirSync(join(home, "plugins", "cache", "agent-kit", "ak")).toSorted();
+
+/** Two Claude Code homes and two Codex homes on 0.1.168; `canary` holds the first of each. */
+function twoCohorts(w: World) {
+  const v1 = bundle(join(w.root, "dist-168"), "0.1.168", "scout v1\n");
+  const homes = {
+    canaryClaude: join(w.root, "canary", ".claude"),
+    canaryCodex: join(w.root, "canary", ".codex"),
+    otherClaude: join(w.root, "other", ".claude"),
+    otherCodex: join(w.root, "other", ".codex"),
+  };
+  installClaude(homes.canaryClaude, v1, "0.1.168");
+  installCodex(homes.canaryCodex, v1, "0.1.168");
+  installClaude(homes.otherClaude, v1, "0.1.168");
+  installCodex(homes.otherCodex, v1, "0.1.168");
+  expect(
+    w.activation("cohort", "add", "canary", "--claude", homes.canaryClaude, "--codex", homes.canaryCodex).code,
+  ).toBe(0);
+  expect(w.activation("cohort", "add", "rest", "--claude", homes.otherClaude, "--codex", homes.otherCodex).code).toBe(
+    0,
+  );
+  return { v1, homes };
+}
+
+describe("cohort-scoped activation", () => {
+  test("off and on change only the cohort's homes, and only the ak record in them", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const others = { claude: snapshotFiles(homes.otherClaude), codex: snapshotFiles(homes.otherCodex) };
+    const canaryConfig = readFileSync(join(homes.canaryCodex, "config.toml"), "utf8");
+    const canaryCache = snapshotFiles(join(homes.canaryCodex, "plugins"));
+
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(0);
+    expect(claudeEnabled(homes.canaryClaude)).toBe(false);
+    expect(codexEnabled(homes.canaryCodex)).toBe(false);
+    // The other cohort's homes are byte-for-byte as they were.
+    expect(snapshotFiles(homes.otherClaude)).toEqual(others.claude);
+    expect(snapshotFiles(homes.otherCodex)).toEqual(others.codex);
+    // Inside the cohort, one line of config.toml changed and the cache did not.
+    expect(readFileSync(join(homes.canaryCodex, "config.toml"), "utf8")).toBe(
+      canaryConfig.replace(`[plugins."ak@agent-kit"]\nenabled = true`, `[plugins."ak@agent-kit"]\nenabled = false`),
+    );
+    expect(snapshotFiles(join(homes.canaryCodex, "plugins"))).toEqual(canaryCache);
+    expect(parseJsonAs(readFileSync(join(homes.canaryClaude, "settings.json"), "utf8"), validJsonObject)).toEqual({
+      model: "kept",
+      enabledPlugins: { "ak@agent-kit": false, "other@x": true },
+    });
+
+    expect(w.activation("on", "canary").code).toBe(0);
+    expect(claudeEnabled(homes.canaryClaude)).toBe(true);
+    expect(codexEnabled(homes.canaryCodex)).toBe(true);
+    expect(snapshotFiles(homes.otherCodex)).toEqual(others.codex);
+  });
+
+  test("a home already in one cohort cannot join another", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const before = readFileSync(join(w.root, "state", "cohorts.json"), "utf8");
+    const clash = w.activation("cohort", "add", "late", "--codex", homes.canaryCodex);
+    expect(clash.code).toBe(1);
+    expect(clash.err).toContain("already belongs to cohort canary");
+    expect(readFileSync(join(w.root, "state", "cohorts.json"), "utf8")).toBe(before);
+  });
+
+  test("an unreadable member file changes nothing in any member and saves no generation", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    writeFileSync(join(homes.canaryClaude, "settings.json"), "{ not json");
+    const codexBefore = readFileSync(join(homes.canaryCodex, "config.toml"), "utf8");
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(1);
+    expect(off.err).toContain("settings.json is not valid JSON of the expected shape; nothing was changed");
+    expect(readFileSync(join(homes.canaryCodex, "config.toml"), "utf8")).toBe(codexBefore);
+    expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
+  });
+
+  test("a member record file that cannot be read is named, not thrown, and nothing changes", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const settings = join(homes.canaryClaude, "settings.json");
+    rmSync(settings);
+    mkdirSync(settings);
+    const codexBefore = readFileSync(join(homes.canaryCodex, "config.toml"), "utf8");
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(1);
+    expect(off.err).toContain(`${settings} cannot be read`);
+    expect(off.err).toContain("nothing was changed");
+    expect(readFileSync(join(homes.canaryCodex, "config.toml"), "utf8")).toBe(codexBefore);
+    expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
+  });
+
+  test("an ak table this tool cannot edit is refused before any write", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const config = join(homes.canaryCodex, "config.toml");
+    const inline = `[plugins]\n"ak@agent-kit" = { enabled = true }\n\n${CODEX_OTHER}\n`;
+    writeFileSync(config, inline);
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(1);
+    expect(off.err).toContain(`${config} has an ak table this tool cannot edit; nothing was changed`);
+    expect(readFileSync(config, "utf8")).toBe(inline);
+    expect(claudeEnabled(homes.canaryClaude)).toBe(true);
+  });
+
+  test("a cohort name that is an Object.prototype member names no cohort", () => {
+    const w = world();
+    twoCohorts(w);
+    const before = readFileSync(join(w.root, "state", "cohorts.json"), "utf8");
+    for (const name of ["constructor", "toString", "hasOwnProperty"]) {
+      expect(sessionActive({ ...w.env, AK_COHORT: name })).toEqual({
+        active: false,
+        reason: `AK_COHORT=${name} names no cohort`,
+      });
+      for (const run of [w.activation("on", name), w.activation("status", name), w.rollback(name)]) {
+        expect(run.code).toBe(1);
+        expect(run.err).toContain(`no cohort named ${name}`);
+      }
+    }
+    expect(readFileSync(join(w.root, "state", "cohorts.json"), "utf8")).toBe(before);
+    expect(w.activation("cohort", "add", "constructor", "--claude", join(w.root, "fresh", ".claude")).code).toBe(0);
+    expect(sessionActive({ ...w.env, AK_COHORT: "constructor" })).toEqual({ active: true });
+  });
+
+  test("a session tagged with an off cohort runs no learning hook; untagged and on sessions do", async () => {
+    const w = world();
+    twoCohorts(w);
+    expect(sessionActive({ ...w.env, AK_COHORT: "canary" })).toEqual({ active: true });
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(sessionActive({ ...w.env, AK_COHORT: "canary" })).toEqual({ active: false, reason: "cohort canary is off" });
+    expect(sessionActive({ ...w.env, AK_COHORT: "rest" })).toEqual({ active: true });
+    expect(sessionActive({ ...w.env, AK_COHORT: "nobody" }).active).toBe(false);
+    expect(sessionActive({ ...w.env, AK_COHORT: undefined })).toEqual({ active: true });
+
+    const c = capture();
+    const code = await runLearn(["hook", "session-start"], {
+      cwd: w.root,
+      io: c.io,
+      env: { ...w.env, AK_COHORT: "canary" },
+      stdin: "{}",
+    });
+    expect(code).toBe(0);
+    expect(c.out).toEqual([]);
+    expect(c.err).toEqual(["ak learn hook: skipped; cohort canary is off"]);
+  });
+});
+
+/** A cohort on 0.1.168 with a runtime link and its wrapper, snapshotted, then upgraded to 0.1.169. */
+function upgraded() {
+  const w = world();
+  const { v1, homes } = twoCohorts(w);
+  const share = join(w.root, "share", "ak-learn");
+  mkdirSync(join(share, "runtime-aaaa1111", "src"), { recursive: true });
+  mkdirSync(join(share, "runtime-bbbb2222", "src"), { recursive: true });
+  symlinkSync("runtime-aaaa1111", join(share, "runtime"));
+  const wrapper = join(share, "ak");
+  writeFileSync(wrapper, '#!/bin/sh\nexport AK_LEARN_HOLDOUT_PERCENT=0\nexec bun runtime/src/cli.ts "$@"\n');
+  chmodSync(wrapper, 0o755);
+  const runtimeHome = join(w.root, "rt", ".claude");
+  installClaude(runtimeHome, v1, "0.1.168");
+  expect(
+    w.activation("cohort", "add", "m4", "--claude", runtimeHome, "--runtime", join(share, "runtime"), "--file", wrapper)
+      .code,
+  ).toBe(0);
+  const before = {
+    canaryClaude: snapshotFiles(homes.canaryClaude),
+    canaryCodex: snapshotFiles(homes.canaryCodex),
+    other: snapshotFiles(homes.otherCodex),
+  };
+  expect(w.activation("snapshot", "canary").code).toBe(0);
+  expect(w.activation("snapshot", "m4").code).toBe(0);
+
+  // The upgrade a host performs: a new version directory, the old one removed, records moved on.
+  const v2 = bundle(join(w.root, "dist-169"), "0.1.169", "scout v2\n");
+  for (const home of [homes.canaryClaude, homes.canaryCodex, runtimeHome]) {
+    rmSync(join(home, "plugins", "cache", "agent-kit", "ak", "0.1.168"), { recursive: true });
+    copyDir(v2, join(home, "plugins", "cache", "agent-kit", "ak", "0.1.169"));
+  }
+  writeFileSync(
+    join(homes.canaryClaude, "plugins", "installed_plugins.json"),
+    installedJson(homes.canaryClaude, "0.1.169"),
+  );
+  rmSync(join(share, "runtime"));
+  symlinkSync("runtime-bbbb2222", join(share, "runtime"));
+  writeFileSync(wrapper, '#!/bin/sh\nexec bun runtime/src/cli.ts "$@"\n');
+  return { w, homes, share, wrapper, before, runtimeHome };
+}
+
+describe("ak rollback", () => {
+  posixOnly("restores the previous plugin caches and install records, byte for byte", () => {
+    const { w, homes, before } = upgraded();
+    const done = w.rollback("canary");
+    expect(done.err).toBe("");
+    expect(done.code).toBe(0);
+    expect(cacheVersions(homes.canaryClaude)).toEqual(["0.1.168"]);
+    expect(cacheVersions(homes.canaryCodex)).toEqual(["0.1.168"]);
+    expect(
+      readFileSync(
+        join(homes.canaryCodex, "plugins", "cache", "agent-kit", "ak", "0.1.168", "skills", "scout", "SKILL.md"),
+        "utf8",
+      ),
+    ).toBe("scout v1\n");
+    expect(
+      readFileSync(join(homes.canaryClaude, "plugins", "cache", "agent-kit", "ak", "0.1.168", "bin", "ak"), "utf8"),
+    ).toBe("#!/bin/sh\necho 0.1.168\n");
+    expect(readFileSync(join(homes.canaryClaude, "plugins", "installed_plugins.json"), "utf8")).toBe(
+      installedJson(homes.canaryClaude, "0.1.168"),
+    );
+    expect(snapshotFiles(homes.canaryClaude)).toEqual(before.canaryClaude);
+    expect(snapshotFiles(homes.canaryCodex)).toEqual(before.canaryCodex);
+    // No leftovers from the swap.
+    expect(readdirSync(join(homes.canaryCodex, "plugins", "cache", "agent-kit"))).toEqual(["ak"]);
+    // The other cohort was never on the path.
+    expect(snapshotFiles(homes.otherCodex)).toEqual(before.other);
+  });
+
+  posixOnly("puts back a runtime link that was dangling when it was saved", () => {
+    const w = world();
+    const share = join(w.root, "share", "ak-learn");
+    mkdirSync(join(share, "runtime-live"), { recursive: true });
+    symlinkSync("runtime-gone", join(share, "runtime"));
+    const home = join(w.root, ".claude");
+    installClaude(home, bundle(join(w.root, "dist"), "0.1.168", "scout v1\n"), "0.1.168");
+    expect(w.activation("cohort", "add", "rt", "--claude", home, "--runtime", join(share, "runtime")).code).toBe(0);
+    expect(w.activation("snapshot", "rt").code).toBe(0);
+    rmSync(join(share, "runtime"));
+    symlinkSync("runtime-live", join(share, "runtime"));
+    const done = w.rollback("rt");
+    expect(done.err).toBe("");
+    expect(done.code).toBe(0);
+    expect(readlinkSync(join(share, "runtime"))).toBe("runtime-gone");
+  });
+
+  posixOnly("restores the previous runtime link and its wrapper, and leaves canary alone", () => {
+    const { w, share, wrapper, homes, runtimeHome } = upgraded();
+    const canary = snapshotFiles(homes.canaryCodex);
+    const done = w.rollback("m4");
+    expect(done.code).toBe(0);
+    expect(readlinkSync(join(share, "runtime"))).toBe("runtime-aaaa1111");
+    expect(readFileSync(wrapper, "utf8")).toBe(
+      '#!/bin/sh\nexport AK_LEARN_HOLDOUT_PERCENT=0\nexec bun runtime/src/cli.ts "$@"\n',
+    );
+    expect(cacheVersions(runtimeHome)).toEqual(["0.1.168"]);
+    // canary is still on the upgrade: rolling back m4 did not reach it.
+    expect(snapshotFiles(homes.canaryCodex)).toEqual(canary);
+    expect(cacheVersions(homes.canaryCodex)).toEqual(["0.1.169"]);
+  });
+
+  posixOnly("a generation is restored once; a second rollback has nothing to restore", () => {
+    const { w } = upgraded();
+    expect(w.rollback("canary").code).toBe(0);
+    const again = w.rollback("canary");
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("no unrestored generation");
+    expect(w.rollback("canary", "--list").out).toContain("restored 2026-12-18T12:00:00.000Z");
+  });
+
+  posixOnly("a restore that does not read back as saved exits 1 and stays unrestored", () => {
+    const { w, homes } = upgraded();
+    // Damage the saved copy: the restore now writes bytes the snapshot never had.
+    const saved = join(w.root, "state", "generations", "canary", "000001");
+    const index = readdirSync(saved)
+      .filter((name) => name.startsWith("cache-"))
+      .toSorted()[1];
+    expect(index).toBeDefined();
+    appendFileSync(join(saved, index ?? "", "0.1.168", "skills", "scout", "SKILL.md"), "tampered\n");
+    const done = w.rollback("canary");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(
+      `FAIL ${join(homes.canaryCodex, "plugins", "cache", "agent-kit", "ak")}: plugin cache reads`,
+    );
+    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(w.rollback("canary", "--list").out).toContain("not restored");
+  });
+
+  posixOnly("a restore write that fails is named, the rest still restored, and the generation stays unrestored", () => {
+    const { w, share, wrapper } = upgraded();
+    // The wrapper's path is now a directory: writing the saved bytes back fails.
+    rmSync(wrapper);
+    mkdirSync(wrapper);
+    writeFileSync(join(wrapper, "keep"), "x\n");
+    const done = w.rollback("m4");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`FAIL ${wrapper}: could not restore:`);
+    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(done.err).not.toContain("    at ");
+    expect(readlinkSync(join(share, "runtime"))).toBe("runtime-aaaa1111");
+    expect(w.rollback("m4", "--list").out).toContain("not restored");
+  });
+
+  posixOnly("a restored path that cannot be read back is a FAIL line, not a stack trace", () => {
+    if (process.getuid?.() === 0) return; // root reads a mode-000 file
+    const { w, share, wrapper } = upgraded();
+    // The wrapper is unreadable and its directory read-only: the restore write and the read-back both fail.
+    chmodSync(wrapper, 0o000);
+    chmodSync(share, 0o555);
+    let done;
+    try {
+      done = w.rollback("m4");
+    } finally {
+      chmodSync(share, 0o755);
+      chmodSync(wrapper, 0o644);
+    }
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`FAIL ${wrapper}: could not read back:`);
+    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(done.err).not.toContain("    at ");
+    expect(w.rollback("m4", "--list").out).toContain("not restored");
+  });
+
+  posixOnly("restores the wrapper's mode, and keeps a 0600 host file at 0600 through off", () => {
+    const { w, wrapper, homes } = upgraded();
+    chmodSync(wrapper, 0o644);
+    const done = w.rollback("m4");
+    expect(done.code).toBe(0);
+    expect(statSync(wrapper).mode & 0o777).toBe(0o755);
+    chmodSync(join(homes.canaryCodex, "config.toml"), 0o600);
+    chmodSync(join(homes.canaryClaude, "settings.json"), 0o600);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(statSync(join(homes.canaryCodex, "config.toml")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(homes.canaryClaude, "settings.json")).mode & 0o777).toBe(0o600);
+  });
+
+  posixOnly("keeps a symlinked host file a symlink, and saves a 0600 --file copy at 0600", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const dotfiles = join(w.root, "dotfiles");
+    mkdirSync(dotfiles, { recursive: true });
+    const real = join(dotfiles, "config.toml");
+    const config = join(homes.canaryCodex, "config.toml");
+    writeFileSync(real, readFileSync(config));
+    rmSync(config);
+    symlinkSync(real, config);
+    const dropIn = join(w.root, "unit.conf");
+    writeFileSync(dropIn, "[Service]\nEnvironment=K=v\n");
+    chmodSync(dropIn, 0o600);
+    expect(w.activation("cohort", "add", "unit", "--claude", join(w.root, "rt"), "--file", dropIn).code).toBe(0);
+    mkdirSync(join(w.root, "rt"), { recursive: true });
+    expect(w.activation("snapshot", "unit").code).toBe(0);
+    const saved = join(w.root, "state", "generations", "unit", "000001");
+    const copy = readdirSync(saved).find((name) => name.startsWith("file-"));
+    expect(statSync(join(saved, copy ?? "")).mode & 0o777).toBe(0o600);
+
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(lstatSync(config).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(config)).toBe(real);
+    expect(codexEnabled(homes.canaryCodex)).toBe(false);
+  });
+
+  posixOnly("writes through a dangling symlinked host file and keeps it a link", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const settings = join(homes.canaryClaude, "settings.json");
+    const real = join(w.root, "dotfiles", "settings.json");
+    rmSync(settings);
+    symlinkSync(real, settings);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(readlinkSync(settings)).toBe(real);
+    expect(readFileSync(real, "utf8")).toBe(
+      `${JSON.stringify({ enabledPlugins: { "ak@agent-kit": false } }, null, 2)}\n`,
+    );
+  });
+
+  test("a generation naming a home the cohort no longer holds is refused and writes nothing", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(w.activation("cohort", "remove", "canary").code).toBe(0);
+    expect(w.activation("cohort", "add", "moved", "--claude", homes.canaryClaude).code).toBe(0);
+    expect(w.activation("cohort", "add", "canary", "--codex", homes.canaryCodex).code).toBe(0);
+    const moved = snapshotFiles(homes.canaryClaude);
+    const done = w.rollback("canary");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`names ${homes.canaryClaude}, which cohort canary does not hold now`);
+    expect(snapshotFiles(homes.canaryClaude)).toEqual(moved);
+    expect(codexEnabled(homes.canaryCodex)).toBe(false);
+  });
+
+  test("rolling back an off restores enablement and the cohort's session state", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(sessionActive({ ...w.env, AK_COHORT: "canary" }).active).toBe(false);
+    expect(w.rollback("canary").code).toBe(0);
+    expect(claudeEnabled(homes.canaryClaude)).toBe(true);
+    expect(codexEnabled(homes.canaryCodex)).toBe(true);
+    expect(sessionActive({ ...w.env, AK_COHORT: "canary" }).active).toBe(true);
+  });
+});
+
+function codexHome() {
+  const w = world();
+  const source = bundle(join(w.root, "dist-codex"), "0.1.168", "scout v1\n");
+  const home = join(w.root, ".codex");
+  installCodex(home, source, "0.1.168");
+  const cached = join(home, "plugins", "cache", "agent-kit", "ak", "0.1.168");
+  return { w, source, home, cached };
+}
+
+describe("Codex plugin cache drift", () => {
+  test("a Claude Code cache directory named with a hash still matches its Codex version", () => {
+    const w = world();
+    const v1 = bundle(join(w.root, "dist-168"), "0.1.168", "scout v1\n");
+    const claude = join(w.root, ".claude");
+    copyDir(v1, join(claude, "plugins", "cache", "agent-kit", "ak", "0.1.168-abcdef123456"));
+    installCodex(join(w.root, ".codex"), v1, "0.1.168");
+    expect(w.activation("cohort", "add", "m4", "--claude", claude, "--codex", join(w.root, ".codex")).code).toBe(0);
+    const r = w.activation("drift", "m4");
+    expect(r.out).not.toContain("host-version-skew");
+    expect(r.code).toBe(0);
+  });
+
+  test("a cache emptied since the newest generation is still noted as changed", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    rmSync(join(homes.canaryCodex, "plugins"), { recursive: true });
+    const r = w.activation("drift", "canary");
+    expect(r.out).toContain("NOTE  changed-since-generation");
+    expect(r.out).toContain("the cache changed since generation 1");
+  });
+
+  test("a cache equal to its local marketplace source is not drift", () => {
+    const { w, home } = codexHome();
+    const r = w.activation("drift", "--codex", home);
+    expect(r.out).toContain("no drift in 1 Codex home(s)");
+    expect(r.code).toBe(0);
+  });
+
+  test("an edited cached file is content drift naming the file", () => {
+    const { w, home, cached } = codexHome();
+    appendFileSync(join(cached, "skills", "scout", "SKILL.md"), "edited\n");
+    const r = w.activation("drift", "--codex", home);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("DRIFT content");
+    expect(r.out).toContain("skills/scout/SKILL.md");
+  });
+
+  test("a source rebuilt in place without a new codex plugin add is content drift", () => {
+    const { w, home, source } = codexHome();
+    writeFileSync(join(source, "bin", "ak"), "#!/bin/sh\necho rebuilt\n");
+    writeFileSync(join(source, "skills", "new.md"), "new\n");
+    const r = w.activation("drift", "--codex", home, "--json");
+    expect(r.code).toBe(1);
+    const report = parseJsonAs(r.out, validDriftReport);
+    expect(report?.drift).toBe(true);
+    expect(report?.findings.map((f) => f.kind)).toEqual(["content"]);
+    expect(report?.findings[0]?.detail).toContain("bin/ak");
+    expect(report?.findings[0]?.detail).toContain("skills/new.md (missing from the cache)");
+  });
+
+  test("a stale version beside the current one, a mislabelled version and a broken integrity file are drift", () => {
+    const { w, home, source } = codexHome();
+    const stale = join(home, "plugins", "cache", "agent-kit", "ak", "0.1.150");
+    copyDir(source, stale);
+    writeFileSync(
+      join(stale, "integrity.json"),
+      JSON.stringify({ files: [{ path: "bin/ak", sha256: "0".repeat(64) }] }),
+    );
+    const r = w.activation("drift", "--codex", home);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("DRIFT multiple-versions");
+    expect(r.out).toContain("DRIFT manifest-version");
+    expect(r.out).toContain("0.1.150: .codex-plugin/plugin.json says 0.1.168");
+    expect(r.out).toContain("DRIFT integrity");
+    expect(r.out).toContain("bin/ak changed");
+  });
+
+  test("a source at a newer version than the cache, as after a rollback, is content drift", () => {
+    const { w, home, source } = codexHome();
+    writeFileSync(join(source, ".codex-plugin", "plugin.json"), `{"name":"ak","version":"0.1.169"}\n`);
+    const r = w.activation("drift", "--codex", home);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("the reference bundle is 0.1.169; the cache holds 0.1.168");
+  });
+
+  test("a home that enables ak with an empty cache is drift", () => {
+    const { w, home } = codexHome();
+    rmSync(join(home, "plugins"), { recursive: true });
+    const r = w.activation("drift", "--codex", home);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("DRIFT cache-missing");
+  });
+
+  test("a cohort's Codex home left behind its Claude Code homes is host version skew", () => {
+    const w = world();
+    const v1 = bundle(join(w.root, "dist-168"), "0.1.168", "scout v1\n");
+    const v2 = bundle(join(w.root, "dist-169"), "0.1.169", "scout v2\n");
+    installClaude(join(w.root, ".claude"), v2, "0.1.169");
+    installCodex(join(w.root, ".codex"), v1, "0.1.168");
+    expect(
+      w.activation("cohort", "add", "m4", "--claude", join(w.root, ".claude"), "--codex", join(w.root, ".codex")).code,
+    ).toBe(0);
+    const r = w.activation("drift", "m4");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("DRIFT host-version-skew");
+    expect(r.out).toContain("Codex holds 0.1.168; the cohort's Claude Code homes hold 0.1.169");
+  });
+});
+
+describe("setCodexEnabled", () => {
+  test("keeps each line's own ending in a file that mixes them", () => {
+    const text = `[projects."/a"]\r\ntrust_level = "trusted"\r\n\n[plugins."ak@agent-kit"]\nenabled = true\r\n[tui]\nx = 1`;
+    expect(setCodexEnabled(text, false)).toBe(
+      `[projects."/a"]\r\ntrust_level = "trusted"\r\n\n[plugins."ak@agent-kit"]\nenabled = false\r\n[tui]\nx = 1`,
+    );
+    expect(setCodexEnabled(`a = 1\r\nb = 2`, true)).toBe(
+      `a = 1\r\nb = 2\r\n\r\n[plugins."ak@agent-kit"]\r\nenabled = true\r\n`,
+    );
+  });
+
+  test("rewrites only the ak table's enabled line and keeps CRLF endings", () => {
+    const text = `${CODEX_OTHER}\n\n[plugins."ak@agent-kit"]\nenabled = true\n`.replace(/\n/g, "\r\n");
+    const off = setCodexEnabled(text, false);
+    expect(off).toBe(
+      text.replace(`[plugins."ak@agent-kit"]\r\nenabled = true`, `[plugins."ak@agent-kit"]\r\nenabled = false`),
+    );
+    expect(off).not.toBe(text);
+  });
+
+  test("appends a table when there is none, and removes it again when the saved state had none", () => {
+    const added = setCodexEnabled(`${CODEX_OTHER}\n`, true);
+    expect(added).toBe(`${CODEX_OTHER}\n\n[plugins."ak@agent-kit"]\nenabled = true\n`);
+    expect(setCodexEnabled(added, undefined)).toBe(`${CODEX_OTHER}\n`);
+    expect(setCodexEnabled("", false)).toBe(`[plugins."ak@agent-kit"]\nenabled = false\n`);
+  });
+});
+
+describe("ak CLI wiring", () => {
+  test("activation and rollback are commands of the source CLI", () => {
+    const c = capture();
+    expect(runCli(["activation"], { cwd: process.cwd(), io: c.io })).toBe(2);
+    expect(c.err.join("\n")).toContain("ak activation on <name> | off <name>");
+    const r = capture();
+    expect(runCli(["rollback"], { cwd: process.cwd(), io: r.io })).toBe(2);
+    expect(r.err.join("\n")).toContain("usage: ak rollback <cohort> [--list]");
+  });
+});
