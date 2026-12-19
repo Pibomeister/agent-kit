@@ -83,21 +83,24 @@ function guarded(label: Exclude<HookLabel, "prompt">, ctx: LearnContext, body: (
 }
 
 /**
- * The prompt hook's entry. The root is resolved once, for the scope, the client lane and the
- * capture; an out-of-scope root or a client lane is left out before the span opens, so it leaves
- * no row.
+ * The prompt hook's entry. The root is resolved at most once, for the scope, the client lane and
+ * the capture, and only when one of them needs it: with no scope and no client lanes a prompt that
+ * is not a correction costs no git call. An out-of-scope root or a client lane is left out before
+ * the span opens, so it leaves no row.
  */
 function promptEntry(args: LearnArgs, ctx: LearnContext): number {
   const payload = parsePayload(ctx.stdin);
-  let root: string | null = null;
+  let root: string | null | undefined;
+  const rootOf = (): string | null => (root === undefined ? (root = mainRepoRoot(payloadCwd(payload, ctx.cwd))) : root);
   return reported(
     "prompt",
     ctx,
     () => {
-      root = mainRepoRoot(payloadCwd(payload, ctx.cwd));
-      return repoAllowed(ctx.config, root) && (root === null || promptLane(ctx, root) === null);
+      if (ctx.config.repos === null && ctx.config.clientLanes.length === 0) return true;
+      const resolved = rootOf();
+      return repoAllowed(ctx.config, resolved) && (resolved === null || promptLane(ctx, resolved) === null);
     },
-    () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, root)),
+    () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, rootOf)),
   );
 }
 

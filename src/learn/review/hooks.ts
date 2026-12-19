@@ -328,11 +328,16 @@ export function promptLane(ctx: LearnContext, root: string): string | null {
 }
 
 /**
- * Prompt hook. The hook entry resolves `root` once and leaves client lanes out before the span
- * opens, so this neither resolves the root again nor checks the lane; a prompt that is not a
- * correction writes nothing else.
+ * Prompt hook. The hook entry leaves client lanes out before the span opens, so this does not check
+ * the lane; `rootOf` resolves the root once, and is called only for a correction, so a prompt that
+ * is not a correction writes nothing else.
  */
-export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnArgs, root: string | null): void {
+export function promptHook(
+  ctx: LearnContext,
+  payload: HookPayload,
+  args: LearnArgs,
+  rootOf: () => string | null,
+): void {
   const raw =
     typeof payload.prompt === "string"
       ? payload.prompt
@@ -349,6 +354,7 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   if (detection.type === null || detection.sentiment !== "correction") return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
+  const root = rootOf();
   if (root === null) return;
   const project = memProject(ctx, root);
   ctx.span?.project(root);

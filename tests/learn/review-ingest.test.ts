@@ -186,7 +186,7 @@ describe("raw layer", () => {
     expect(a.hash).toBe(b.hash);
     expect(a.text).toBe("");
     expect(JSON.stringify(a)).not.toContain("fixture clock");
-    expect(a.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+    expect(a.fingerprint).toBe("a3c9efb990d583e6");
     expect(correctionEvent("No,  use the FIXTURE clock ", "2026-09-20T10:00:00Z", "app", "claude").fingerprint).toBe(
       a.fingerprint,
     );

@@ -6,7 +6,7 @@ import { type LearnArgs, type LearnContext, parseLearnArgs } from "../../src/lea
 import { mainRepoRoot } from "../../src/learn/core/paths.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { PACKAGE_ROOT } from "../../src/learn/core/roles.ts";
-import { loadEvents, textFingerprint } from "../../src/learn/review/events.ts";
+import { loadEvents } from "../../src/learn/review/events.ts";
 import {
   detectPatterns,
   LAST_RUN_FILE,
@@ -249,7 +249,7 @@ describe("correction detection (ported from claude-reflect)", () => {
 
 /** The prompt hook body, handed the root the hook entry would resolve. */
 function capture(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
-  promptHook(ctx, payload, args, mainRepoRoot(payloadCwd(payload, ctx.cwd)));
+  promptHook(ctx, payload, args, () => mainRepoRoot(payloadCwd(payload, ctx.cwd)));
 }
 
 /** `ak learn hook prompt` through its entry, as the host runs it. */
@@ -272,7 +272,7 @@ describe("prompt hook", () => {
       project: "app",
       platform: "claude",
       text: "",
-      fingerprint: textFingerprint("no, use the fixture clock"),
+      fingerprint: "a3c9efb990d583e6",
       patterns: "no,",
     });
     expect(readFileSync(reviewLedger(ctx.config, repo).path(EVENTS_FILE), "utf8")).not.toContain("fixture clock");
