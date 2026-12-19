@@ -46232,13 +46232,12 @@ class StateError extends Error {
 }
 function readCohorts(dir) {
   const path = registryPath2(dir);
-  const cohorts = Object.create(null);
-  if (!existsSync11(path))
-    return cohorts;
-  const registry = parseJsonAs(readFileSync9(path, "utf8"), validRegistry2);
+  const registry = existsSync11(path) ? parseJsonAs(readFileSync9(path, "utf8"), validRegistry2) : undefined;
   if (registry === null)
     throw new StateError(`${path} is not an activation registry (version 1)`);
-  return Object.assign(cohorts, registry.cohorts);
+  const cohorts = Object.fromEntries(Object.entries(registry?.cohorts ?? {}));
+  Object.setPrototypeOf(cohorts, null);
+  return cohorts;
 }
 function writeCohorts(dir, cohorts) {
   const registry = { version: 1, cohorts };
