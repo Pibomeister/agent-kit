@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.176
+## 0.1.178
 
 Four fleet lessons are now runnable checks rather than prose (issue #196). Two are enforced and two
 are opt-in. `ak lifecycle stop-verify` reports a stop as verified only when every named pid is gone
@@ -20,6 +20,13 @@ enforced; wiring them into a gate is follow-up ak-lessons-wire-opt-in-checks. `a
 all four on every run against a synthetic failure case, which it must refuse, and a normal case,
 which it must pass. `src/learn/fleet-lessons.json` records the four lessons for
 `ak learn memory triage`.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
 
 ## 0.1.175
 
