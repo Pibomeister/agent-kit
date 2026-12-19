@@ -38472,7 +38472,7 @@ function hookCommands(deps) {
     droidSessionStart: `${base} session-start --source droid`,
     claudeStop: `${base} stop`,
     codexStop: `${base} stop --source codex`,
-    codexPrompt: `${base} prompt`,
+    codexPrompt: `${base} prompt --source codex`,
     grokContext: `${base} session-start --host grok`,
     grokArm: `${base} session-start --host grok --arm`,
     kimiContext: `${base} session-start --host kimi`,
@@ -38489,25 +38489,42 @@ function ensureHook(doc, event, command, options = {}) {
   const timeout = options.timeout ?? 10;
   doc.hooks ??= {};
   const entries = doc.hooks[event] ??= [];
-  const hooks = entries.flatMap((entry2) => entry2.hooks ?? []);
-  if (hooks.some((hook) => hook.command === command))
-    return false;
+  const hooks = entries.flatMap((entry) => entry.hooks ?? []);
   const verb = ourHookVerb(command);
   const ours = hooks.filter((hook) => {
     const found = ourHookVerb(hook.command);
     return found !== null && (found === verb || found === options.supersedes);
   });
-  const stale = ours[0];
-  if (stale !== undefined) {
-    stale.command = command;
-    stale.timeout = timeout;
+  const kept = hooks.find((hook) => hook.command === command) ?? ours[0];
+  let changed = false;
+  if (kept === undefined) {
+    const entry = { hooks: [{ type: "command", command, timeout }] };
+    if (options.matcher !== undefined)
+      entry.matcher = options.matcher;
+    entries.push(entry);
     return true;
   }
-  const entry = { hooks: [{ type: "command", command, timeout }] };
-  if (options.matcher !== undefined)
-    entry.matcher = options.matcher;
-  entries.push(entry);
-  return true;
+  if (kept.command !== command) {
+    kept.command = command;
+    kept.timeout = timeout;
+    changed = true;
+  }
+  if (options.supersedes === undefined)
+    return changed;
+  const remaining = [];
+  for (const entry of entries) {
+    const before = entry.hooks ?? [];
+    const after = before.filter((hook) => hook === kept || ourHookVerb(hook.command) !== options.supersedes);
+    if (after.length !== before.length) {
+      changed = true;
+      if (after.length === 0)
+        continue;
+      entry.hooks = after;
+    }
+    remaining.push(entry);
+  }
+  entries.splice(0, entries.length, ...remaining);
+  return changed;
 }
 function dropHooks(doc) {
   let touched = 0;
@@ -38622,7 +38639,7 @@ function hostHooks(commands) {
     ],
     codex: [
       { event: "SessionStart", command: commands.codexSessionStart, supersedes: "session-start" },
-      { event: "UserPromptSubmit", command: commands.codexPrompt },
+      { event: "UserPromptSubmit", command: commands.codexPrompt, supersedes: "prompt" },
       { event: "Stop", command: commands.codexStop, timeout: 30 }
     ],
     droid: [{ event: "SessionStart", command: commands.droidSessionStart, supersedes: "session-start" }],
@@ -38708,7 +38725,7 @@ function openHookFile(file) {
   };
   return { doc, unreadable: unreadable3, contents: () => file.bare ? merged() : { ...raw, hooks: merged() } };
 }
-function hookFilePlan(ctx, file, specs) {
+function hookFilePlan(ctx, file, specs, onChange) {
   const opened = openHookFile(file);
   if ("refuse" in opened)
     return opened;
@@ -38726,6 +38743,8 @@ function hookFilePlan(ctx, file, specs) {
       if (changed > 0)
         writeJsonWithBackup(file.path, opened.contents());
       ctx.io.out(changed > 0 ? `${file.path}: ${changed} hook entries added or updated` : `${file.path}: already wired`);
+      if (changed > 0 && onChange !== undefined)
+        ctx.io.out(onChange);
     }
   };
 }
@@ -38786,7 +38805,7 @@ function kimiPlan(ctx, path, specs) {
 }
 function hostPlan(ctx, deps, host) {
   const specs = hostHooks(hookCommands(deps))[host];
-  return host === "kimi" ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs) : hookFilePlan(ctx, hookFile(ctx, deps, host), specs);
+  return host === "kimi" ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs) : hookFilePlan(ctx, hookFile(ctx, deps, host), specs, host === "codex" ? CODEX_RETRUST : undefined);
 }
 function wireRefusal(ctx, deps, host) {
   const plan = hostPlan(ctx, deps, host);
@@ -38886,7 +38905,7 @@ function wire(ctx, deps, options = {}) {
   }
   return refused2.size > 0 ? 1 : 0;
 }
-var import_ajv20, OUR_HOOK, ajv8, isJsonObject2, isEventList, declaresSessionStart, MEM_MODE = "code--review-learning", CONTEXT_OBSERVATIONS = "25", SESSION_MATCHER = "startup|resume|clear|compact", WIRE_HOSTS, HOST_LABEL, GROK_HOOKS_FILE = "agent-kit-learn.json";
+var import_ajv20, OUR_HOOK, ajv8, isJsonObject2, isEventList, declaresSessionStart, MEM_MODE = "code--review-learning", CONTEXT_OBSERVATIONS = "25", SESSION_MATCHER = "startup|resume|clear|compact", WIRE_HOSTS, HOST_LABEL, GROK_HOOKS_FILE = "agent-kit-learn.json", CODEX_RETRUST = "Codex runs an added or changed hook only once it is trusted: re-trust it in Codex /hooks";
 var init_wire = __esm(() => {
   init_proc();
   init_roles();
@@ -40743,13 +40762,15 @@ function verifyChecks(ctx, deps, repo) {
   if (existsSync43(codexHooks)) {
     const codex = readJson(codexHooks, {});
     hookLines.push(...ourHookCommands(codex));
-    for (const [event, verb] of [
-      ["SessionStart", "session-start --source codex"],
-      ["UserPromptSubmit", "prompt"],
-      ["Stop", "stop --source codex"]
+    for (const [event, verb, unlabeled] of [
+      ["SessionStart", "session-start --source codex", "session-start"],
+      ["UserPromptSubmit", "prompt --source codex", "prompt"],
+      ["Stop", "stop --source codex", null]
     ]) {
       const n = countHook(codex, event, verb);
-      check2(`codex ${event} hook`, n === 1, `${n} entries`);
+      const old = unlabeled === null ? 0 : countHook(codex, event, unlabeled);
+      const detail = old === 0 ? `${n} entries` : `${n} entries, ${old} without --source codex: run \`ak learn setup wire\`, then re-trust it in Codex /hooks`;
+      check2(`codex ${event} hook`, n === 1 && old === 0, detail);
     }
   }
   const hooks = hostHooks(hookCommands(deps));
@@ -41554,7 +41575,7 @@ var init_hooks2 = __esm(() => {
         run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args))
       },
       prompt: {
-        usage: "hook prompt                   capture a user correction from a submitted prompt",
+        usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
         run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args))
       }
     }
