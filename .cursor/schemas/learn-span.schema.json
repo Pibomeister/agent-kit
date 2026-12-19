@@ -130,6 +130,7 @@
         "required_dropped": { "$ref": "#/$defs/count" },
         "arm": { "enum": ["control", "treated"] },
         "arm_basis": { "enum": ["task", "host", "fallback", "unsalted", "disabled"] },
+        "unit_basis": { "enum": ["task", "session"] },
         "spawned": { "type": "boolean" },
         "detection": { "enum": ["explicit", "guardrail", "positive", "auto", "none"] },
         "captured": { "type": "boolean" }

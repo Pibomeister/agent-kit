@@ -26845,6 +26845,7 @@ var init_learn_span_schema = __esm(() => {
           required_dropped: { $ref: "#/$defs/count" },
           arm: { enum: ["control", "treated"] },
           arm_basis: { enum: ["task", "host", "fallback", "unsalted", "disabled"] },
+          unit_basis: { enum: ["task", "session"] },
           spawned: { type: "boolean" },
           detection: { enum: ["explicit", "guardrail", "positive", "auto", "none"] },
           captured: { type: "boolean" }
@@ -27120,6 +27121,7 @@ var init_trace = __esm(() => {
       "session",
       "arm",
       "arm_basis",
+      "unit_basis",
       "payload_chars",
       "rendered",
       "shown_rev",
@@ -39177,6 +39179,13 @@ function assignArm(config, env, hostSessionId, fallback) {
     return { arm: "treated", basis: "unsalted", key };
   return { arm: draw * 100 < percent ? "control" : "treated", basis: fromHost ? "host" : "fallback", key };
 }
+function unitTask(env) {
+  const runner = env.AK_LEARN_TASK_ID?.trim() ?? "";
+  if (runner !== "")
+    return { id: runner, source: "runner" };
+  const firstmate = env.FM_TASK_ID?.trim() ?? "";
+  return firstmate === "" ? undefined : { id: firstmate, source: "firstmate" };
+}
 function experimentId(env) {
   const version2 = env.AK_LEARN_HOLDOUT_VERSION?.trim() ?? "";
   return `holdout@${/^[A-Za-z0-9._-]{1,32}$/.test(version2) ? version2 : "1"}`;
@@ -39203,7 +39212,7 @@ function loadAssignments(config) {
     }
   });
 }
-function assignUnit(config, env, hostSessionId, fallback, taskId, now = new Date) {
+function assignUnit(config, env, hostSessionId, fallback, taskId, keepSession = false, now = new Date) {
   const experiment = experimentId(env);
   const task = taskId?.trim() ?? "";
   const session2 = hostSessionId ?? "";
@@ -39216,13 +39225,13 @@ function assignUnit(config, env, hostSessionId, fallback, taskId, now = new Date
   const unit = sessionKey(config, basis === "task" ? `task:${task}` : session2);
   if (unit === null)
     return outside;
-  const assigned = (arm) => ({
+  const assigned = (arm, held = unit, heldBasis = basis) => ({
     arm,
-    basis: basis === "task" ? "task" : "host",
+    basis: heldBasis === "task" ? "task" : "host",
     key: own.key,
     experiment,
-    unit,
-    unit_basis: basis
+    unit: held,
+    unit_basis: heldBasis
   });
   const unrecorded = { ...outside, arm: "treated" };
   const withheld = { ...outside, arm: "control" };
@@ -39234,6 +39243,12 @@ function assignUnit(config, env, hostSessionId, fallback, taskId, now = new Date
     const rows2 = loadAssignments(config);
     if (rows2 === null)
       return withheld;
+    if (keepSession && basis === "task" && session2 !== "") {
+      const ownUnit = sessionKey(config, session2);
+      const held = rows2.find((row2) => row2.experiment === experiment && row2.unit === ownUnit && row2.unit_basis === "session");
+      if (held !== undefined)
+        return assigned(held.arm, held.unit, "session");
+    }
     const recorded = rows2.find((row2) => row2.experiment === experiment && row2.unit === unit);
     if (recorded !== undefined)
       return assigned(recorded.arm);
@@ -41421,11 +41436,14 @@ function recordDelivery(ctx, block, ledger, fit2, capped) {
 }
 function drawArm(ctx, host, hostSessionId) {
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
-  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, ctx.env.AK_LEARN_TASK_ID);
+  const task = unitTask(ctx.env);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "firstmate");
 }
 function recordArm(ctx, host, assignment, built) {
   ctx.span?.attr("arm", assignment.arm);
   ctx.span?.attr("arm_basis", assignment.basis);
+  if (assignment.unit_basis !== null)
+    ctx.span?.attr("unit_basis", assignment.unit_basis);
   if (built.root === null)
     return;
   const ledger = memoryDir(ctx.config, built.root);
@@ -41437,6 +41455,7 @@ function recordArm(ctx, host, assignment, built) {
     sid_basis: assignment.basis,
     experiment: assignment.experiment,
     unit: assignment.unit,
+    unit_basis: assignment.unit_basis,
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),
     ledger_id: id,
