@@ -50,12 +50,13 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
     const present = existsSync(file);
     const mode = fileMode(file);
     if (present) writeAtomic(join(data, `file-${entries.length}`), readFileSync(file), mode ?? undefined);
-    entries.push({
+    const entry: Extract<Entry, { kind: "file" }> = {
       kind: "file",
       path: file,
       sha256: present ? sha256(readFileSync(file)) : null,
-      ...(mode === null ? {} : { mode }),
-    });
+    };
+    if (mode !== null) entry.mode = mode;
+    entries.push(entry);
   }
   const generation: Generation = {
     id,
