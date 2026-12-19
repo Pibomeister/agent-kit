@@ -22,7 +22,7 @@ import { codexBudget, type FitReport, serializedChars } from "./memory/capped-bl
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
 import { type Arm, type UnitAssignment, assignUnit, fallbackKey } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
-import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
+import { ledgerId, pathId, recordOutcome, taskKey } from "./memory/outcomes.ts";
 import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
 import { payloadCwd, promptHook, stopHook } from "./review/hooks.ts";
 
@@ -94,6 +94,12 @@ function blockLedger(ctx: LearnContext, root: string | null): string | null {
   return root === null ? null : ledgerId(memoryDir(ctx.config, root));
 }
 
+/** The session's salted key on the hook's span, when the host named the session. */
+function recordSession(ctx: LearnContext, hostSessionId: string | undefined): void {
+  const session = sessionKey(ctx.config, hostSessionId ?? "");
+  if (session !== null) ctx.span?.attr("session", session);
+}
+
 /**
  * What the session was shown, read back from the printed block. Lesson ids are
  * qualified by the memory ledger they came from (`<ledger_id>:ls-N`), so the
@@ -109,8 +115,7 @@ function recordExposure(
   fit: FitReport | null = null,
   capped = 0,
 ): void {
-  const session = sessionKey(ctx.config, hostSessionId ?? "");
-  if (session !== null) ctx.span?.attr("session", session);
+  recordSession(ctx, hostSessionId);
   const { guardrails, lessons } = shownIds(block);
   const qualified = ledger === null ? lessons : lessons.map((lesson) => `${ledger}:${lesson}`);
   ctx.span?.attr("shown", [...guardrails, ...qualified]);
@@ -171,6 +176,15 @@ function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefi
   return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, ctx.env.AK_LEARN_TASK_ID);
 }
 
+/**
+ * The task this session works on, for the task ledger (`task-ledger.ts`): the runner's
+ * `AK_LEARN_TASK_ID`, else the `FM_TASK_ID` Firstmate gives every worker it launches. Only the first
+ * one is also the holdout unit (`drawArm`), so reading the second moves no session's arm.
+ */
+function sessionTask(ctx: LearnContext): string | null {
+  return taskKey(ctx.config, ctx.env.AK_LEARN_TASK_ID) ?? taskKey(ctx.config, ctx.env.FM_TASK_ID);
+}
+
 /** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
 function recordArm(
   ctx: LearnContext,
@@ -190,6 +204,7 @@ function recordArm(
     sid_basis: assignment.basis,
     experiment: assignment.experiment,
     unit: assignment.unit,
+    task: sessionTask(ctx),
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),
     ledger_id: id,
@@ -340,7 +355,12 @@ export const hookArea: LearnArea = {
     },
     prompt: {
       usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
-      run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args)),
+      run: (args, ctx) =>
+        guarded("prompt", ctx, (hook) => {
+          const { session_id, sessionId } = parseSessionPayload(hook.stdin);
+          recordSession(hook, session_id ?? sessionId);
+          promptHook(hook, parsePayload(hook.stdin), args);
+        }),
     },
   },
 };

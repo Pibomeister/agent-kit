@@ -256,6 +256,13 @@ available. `discovery_tokens` remains the stored text's size estimate, character
 and rounded up. The worker source's `newTokensSince` sums native input and output counters only;
 episode priority still uses `discovery_tokens` for its token component.
 
+The session row also keeps `token_split`, the same counters as four disjoint buckets:
+`input_uncached`, `cache_read`, `cache_write` and `output`. It is kept only where every counted record
+says what the host read from its cache, so a reader never takes cached input for fresh input:
+`cache_read_input_tokens` is counted beside the input, and `cached_input_tokens` or a details
+record's `cached_tokens` inside it. `cache_write` is null for a host that reports no cache writes,
+Codex among them. A session with a record that names no cache counter has no `token_split`.
+
 Codex uses cumulative `total_token_usage` deltas when available, with `last_token_usage` as a
 fallback. Droid and Grok use transcript usage, or their settings sidecar and summary respectively
 when no transcript counter exists. Kimi prefers `usage.record`, summing ordinary, cache-read and

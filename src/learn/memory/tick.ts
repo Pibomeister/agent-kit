@@ -33,6 +33,7 @@ import {
   type SpanReason,
   type SpanStatus,
   type SpanTrigger,
+  sessionKey,
 } from "../core/trace.ts";
 import { loadEvents } from "../review/events.ts";
 import { deferredObservationIds } from "../review/ingest.ts";
@@ -341,6 +342,7 @@ export function runProject(
           const fresh = buildEpisodes(source, ledger, memProject, reviewEvents(ctx, root), {
             dryRun,
             shown: shownLookup(ctx.config, ledgerId(ledger.dir)),
+            key: (hostSessionId) => sessionKey(ctx.config, hostSessionId),
           });
           if ((fresh.length > 0 || captured > 0) && !dryRun) {
             appendRun(ledger, {

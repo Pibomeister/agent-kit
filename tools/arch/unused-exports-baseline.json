@@ -137,13 +137,7 @@
   ],
   "src/learn/memory/deep.ts": ["PairResult", "deepPrompt", "lessonObsSessions"],
   "src/learn/memory/delivery.ts": ["CARRIER_HOSTS"],
-  "src/learn/memory/episodes.ts": [
-    "CORRECTION_SOURCE",
-    "ConsolidationMark",
-    "STALE_ACTIVE_MS",
-    "rawEpisode",
-    "undoneRuns"
-  ],
+  "src/learn/memory/episodes.ts": ["ConsolidationMark", "STALE_ACTIVE_MS", "rawEpisode", "undoneRuns"],
   "src/learn/memory/ledger.ts": ["FAILURE_TYPES", "LESSONS_INDEX_HEAD"],
   "src/learn/memory/raw-store.ts": [
     "LEGACY_EPISODES_FILE",

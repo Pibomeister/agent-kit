@@ -233,6 +233,7 @@ describe("session-start under the holdout", () => {
           "sid_basis",
           "experiment",
           "unit",
+          "task",
           "config_dir_id",
           "root_key",
           "ledger_id",

@@ -57,6 +57,10 @@
       "type": "number",
       "minimum": 0,
       "maximum": 1
+    },
+    "class": {
+      "description": "Only meaningful on kind 'correction' events: the eval-plan correction class. C1 owner correction, C2 stall nag, C3 unanswered-question nudge, C4 supervisor hold/stop, C5 extra gate session, C6 repeated review finding, C7 abort/revert. src/learn/task-ledger.ts counts non-prompt-hook corrections (C1-C7) by it.",
+      "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7"]
     }
   }
 }
