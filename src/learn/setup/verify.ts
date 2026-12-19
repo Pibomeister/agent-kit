@@ -76,13 +76,19 @@ export function verifyChecks(ctx: LearnContext, deps: SetupDeps, repo?: string):
   if (existsSync(codexHooks)) {
     const codex = readJson<HookDoc>(codexHooks, {});
     hookLines.push(...ourHookCommands(codex));
-    for (const [event, verb] of [
-      ["SessionStart", "session-start --source codex"],
-      ["UserPromptSubmit", "prompt"],
-      ["Stop", "stop --source codex"],
+    for (const [event, verb, unlabeled] of [
+      ["SessionStart", "session-start --source codex", "session-start"],
+      ["UserPromptSubmit", "prompt --source codex", "prompt"],
+      ["Stop", "stop --source codex", null],
     ] as const) {
       const n = countHook(codex, event, verb);
-      check(`codex ${event} hook`, n === 1, `${n} entries`);
+      // An entry wired before it carried --source codex labels Codex events as Claude's; `setup wire` updates it in place.
+      const old = unlabeled === null ? 0 : countHook(codex, event, unlabeled);
+      const detail =
+        old === 0
+          ? `${n} entries`
+          : `${n} entries, ${old} without --source codex: run \`ak learn setup wire\`, then re-trust it in Codex /hooks`;
+      check(`codex ${event} hook`, n === 1 && old === 0, detail);
     }
   }
   // A host installed after the last wire shows up here as a failed check, which is the prompt to wire again.

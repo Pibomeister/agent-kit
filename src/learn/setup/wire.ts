@@ -74,7 +74,7 @@ export function hookCommands(deps: SetupDeps): HookCommands {
     claudeStop: `${base} stop`,
     claudePrompt: `${base} prompt --machine-only`,
     codexStop: `${base} stop --source codex`,
-    codexPrompt: `${base} prompt`,
+    codexPrompt: `${base} prompt --source codex`,
     grokContext: `${base} session-start --host grok`,
     grokArm: `${base} session-start --host grok --arm`,
     kimiContext: `${base} session-start --host kimi`,
@@ -129,7 +129,8 @@ const declaresSessionStart = ajv.compile<{ hooks: { SessionStart: Json } }>({
 /**
  * Add one hook entry unless it is already there. An entry of ours for the same
  * verb whose command line differs (the package moved), or for the verb this
- * one supersedes, is updated in place. Returns true when the document changed.
+ * one supersedes, is updated in place, and any other hook of the superseded
+ * verb is removed. Returns true when the document changed.
  */
 export function ensureHook(
   doc: HookDoc,
@@ -141,22 +142,38 @@ export function ensureHook(
   doc.hooks ??= {};
   const entries = (doc.hooks[event] ??= []);
   const hooks = entries.flatMap((entry) => entry.hooks ?? []);
-  if (hooks.some((hook) => hook.command === command)) return false;
   const verb = ourHookVerb(command);
   const ours = hooks.filter((hook) => {
     const found = ourHookVerb(hook.command);
     return found !== null && (found === verb || found === options.supersedes);
   });
-  const stale = ours[0];
-  if (stale !== undefined) {
-    stale.command = command;
-    stale.timeout = timeout;
+  const kept = hooks.find((hook) => hook.command === command) ?? ours[0];
+  let changed = false;
+  if (kept === undefined) {
+    const entry: HookEntry = { hooks: [{ type: "command", command, timeout }] };
+    if (options.matcher !== undefined) entry.matcher = options.matcher;
+    entries.push(entry);
     return true;
   }
-  const entry: HookEntry = { hooks: [{ type: "command", command, timeout }] };
-  if (options.matcher !== undefined) entry.matcher = options.matcher;
-  entries.push(entry);
-  return true;
+  if (kept.command !== command) {
+    kept.command = command;
+    kept.timeout = timeout;
+    changed = true;
+  }
+  if (options.supersedes === undefined) return changed;
+  const remaining: HookEntry[] = [];
+  for (const entry of entries) {
+    const before = entry.hooks ?? [];
+    const after = before.filter((hook) => hook === kept || ourHookVerb(hook.command) !== options.supersedes);
+    if (after.length !== before.length) {
+      changed = true;
+      if (after.length === 0) continue;
+      entry.hooks = after;
+    }
+    remaining.push(entry);
+  }
+  entries.splice(0, entries.length, ...remaining);
+  return changed;
 }
 
 /** Remove every hook of ours. An entry left with no hooks goes, and so does an event left with no entries. Returns entries touched. */
@@ -335,7 +352,7 @@ export function hostHooks(commands: HookCommands): Record<WireHost, HookSpec[]> 
     ],
     codex: [
       { event: "SessionStart", command: commands.codexSessionStart, supersedes: "session-start" },
-      { event: "UserPromptSubmit", command: commands.codexPrompt },
+      { event: "UserPromptSubmit", command: commands.codexPrompt, supersedes: "prompt" },
       { event: "Stop", command: commands.codexStop, timeout: 30 },
     ],
     droid: [{ event: "SessionStart", command: commands.droidSessionStart, supersedes: "session-start" }],
@@ -460,7 +477,7 @@ export function openHookFile(file: HookFile): OpenHookFile | { refuse: string } 
 /** One part of a wire: the reason it cannot be done, or the write to make. */
 type Plan = { refuse: string } | { apply: () => void };
 
-function hookFilePlan(ctx: LearnContext, file: HookFile, specs: readonly HookSpec[]): Plan {
+function hookFilePlan(ctx: LearnContext, file: HookFile, specs: readonly HookSpec[], onChange?: string): Plan {
   const opened = openHookFile(file);
   if ("refuse" in opened) return opened;
   const blocked = specs.find((spec) => opened.unreadable.includes(spec.event));
@@ -477,6 +494,7 @@ function hookFilePlan(ctx: LearnContext, file: HookFile, specs: readonly HookSpe
       ctx.io.out(
         changed > 0 ? `${file.path}: ${changed} hook entries added or updated` : `${file.path}: already wired`,
       );
+      if (changed > 0 && onChange !== undefined) ctx.io.out(onChange);
     },
   };
 }
@@ -549,11 +567,13 @@ function kimiPlan(ctx: LearnContext, path: string, specs: readonly HookSpec[]): 
   };
 }
 
+const CODEX_RETRUST = "Codex runs an added or changed hook only once it is trusted: re-trust it in Codex /hooks";
+
 function hostPlan(ctx: LearnContext, deps: SetupDeps, host: WireHost): Plan {
   const specs = hostHooks(hookCommands(deps))[host];
   return host === "kimi"
     ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs)
-    : hookFilePlan(ctx, hookFile(ctx, deps, host), specs);
+    : hookFilePlan(ctx, hookFile(ctx, deps, host), specs, host === "codex" ? CODEX_RETRUST : undefined);
 }
 
 /** Why `wire` leaves a host's configuration alone as it stands, or null when it can be wired. */

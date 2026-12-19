@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.176
+## 0.1.182
 
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
 reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
@@ -18,6 +18,13 @@ corrections and never a person's prompt. Claude needs `ak learn setup wire` agai
 `ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
 a person's corrections with their text; it now records machine corrections as well. The detectors are
 scored on a synthetic labeled set; measuring them on real traffic is a follow-up.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
 
 ## 0.1.175
 
