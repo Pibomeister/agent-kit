@@ -42,6 +42,21 @@ ak doctor
 ak update
 ```
 
+To switch `ak` for some homes and not others, name them as a cohort and save a generation before any
+change. Close the cohort's host sessions first:
+
+```bash
+ak activation cohort add canary --claude ~/.claude --codex ~/.codex --runtime ~/.local/share/ak-learn/runtime
+ak activation snapshot canary      # before ak update or a runtime switch
+ak activation off canary           # or on; saves a generation itself
+ak activation drift canary         # Codex plugin cache drift; exit 1 on drift
+ak rollback canary                 # restore the last generation; exit 1 unless every path reads back
+```
+
+`on` and `off` write only the `ak@agent-kit` record in each member home. A session started with
+`AK_COHORT=canary` runs no learning hook while `canary` is off. Activation records no Codex hook
+trust ([ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md)).
+
 `ak doctor` prints PASS, WARN or FAIL with a remedy for each host and project check, and exits
 nonzero on FAIL. Where the project has review-isolation probe notes under `research/host-facts/`,
 it warns, without a model call or network access, when an installed host's `--version` differs
