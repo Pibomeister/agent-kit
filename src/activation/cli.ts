@@ -279,8 +279,8 @@ function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: D
         `generation ${target.id} names ${outside.join(", ")}, which cohort ${cohort.name} does not hold now; nothing was changed`,
       );
     preflight(cohort);
-    restoreGeneration(dir, target);
-    const problems = verifyGeneration(target);
+    const failures = restoreGeneration(dir, target);
+    const problems = [...failures, ...verifyGeneration(target)];
     if (problems.length > 0) {
       for (const problem of problems) io.err(`FAIL ${problem}`);
       io.err(`ak rollback: generation ${target.id} did not read back; it stays unrestored`);

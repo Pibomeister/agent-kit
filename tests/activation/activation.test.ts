@@ -398,6 +398,21 @@ describe("ak rollback", () => {
     expect(w.rollback("canary", "--list").out).toContain("not restored");
   });
 
+  posixOnly("a restore write that fails is named, the rest still restored, and the generation stays unrestored", () => {
+    const { w, share, wrapper } = upgraded();
+    // The wrapper's path is now a directory: writing the saved bytes back fails.
+    rmSync(wrapper);
+    mkdirSync(wrapper);
+    writeFileSync(join(wrapper, "keep"), "x\n");
+    const done = w.rollback("m4");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`FAIL ${wrapper}: could not restore:`);
+    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(done.err).not.toContain("    at ");
+    expect(readlinkSync(join(share, "runtime"))).toBe("runtime-aaaa1111");
+    expect(w.rollback("m4", "--list").out).toContain("not restored");
+  });
+
   posixOnly("restores the wrapper's mode, and keeps a 0600 host file at 0600 through off", () => {
     const { w, wrapper, homes } = upgraded();
     chmodSync(wrapper, 0o644);

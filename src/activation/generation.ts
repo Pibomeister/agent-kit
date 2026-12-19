@@ -7,7 +7,7 @@
  * then re-reads every one of them from disk against the digests taken when
  * the generation was saved; only a restore that reads back equal counts.
  */
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { cacheDir, readRecord, writeRecord } from "./hosts.ts";
@@ -70,21 +70,31 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
   return generation;
 }
 
-/** Put every entry of `generation` back. Throws on the first write that fails. */
-export function restoreGeneration(dir: string, generation: Generation): void {
+/**
+ * Put every entry of `generation` back. An entry whose write fails does not
+ * stop the others; each failure is returned as `<path>: could not restore: <error>`.
+ */
+export function restoreGeneration(dir: string, generation: Generation): string[] {
   const data = generationPath(dir, generation.cohort, generation.id);
+  const failures: string[] = [];
   generation.entries.forEach((entry, index) => {
-    if (entry.kind === "cache") replaceTree(entry.path, entry.digest === null ? null : join(data, `cache-${index}`));
-    else if (entry.kind === "record") {
-      const record =
-        entry.host === "claude" ? { enabled: entry.enabled, installed: entry.installed } : { enabled: entry.enabled };
-      writeRecord(entry.host, entry.home, record);
-    } else if (entry.kind === "file") {
-      if (entry.sha256 === null) rmSync(entry.path, { force: true });
-      else writeAtomic(entry.path, readFileSync(join(data, `file-${index}`)), entry.mode);
-    } else if (entry.target === null) rmSync(entry.path, { force: true });
-    else pointLink(entry.path, entry.target);
+    try {
+      if (entry.kind === "cache") replaceTree(entry.path, entry.digest === null ? null : join(data, `cache-${index}`));
+      else if (entry.kind === "record") {
+        const record =
+          entry.host === "claude" ? { enabled: entry.enabled, installed: entry.installed } : { enabled: entry.enabled };
+        writeRecord(entry.host, entry.home, record);
+      } else if (entry.kind === "file") {
+        if (entry.sha256 === null) rmSync(entry.path, { force: true });
+        else writeAtomic(entry.path, readFileSync(join(data, `file-${index}`)), entry.mode);
+      } else if (entry.target === null) rmSync(entry.path, { force: true });
+      else pointLink(entry.path, entry.target);
+    } catch (error) {
+      const path = entry.kind === "record" ? entry.home : entry.path;
+      failures.push(`${path}: could not restore: ${error instanceof Error ? error.message : String(error)}`);
+    }
   });
+  return failures;
 }
 
 function sameTarget(link: string, expected: string, actual: string | null): boolean {
@@ -109,6 +119,10 @@ export function verifyGeneration(generation: Generation): string[] {
       if (entry.host === "claude" && now.installed !== entry.installed)
         problems.push(`${entry.home}: ak install record differs from the saved one`);
     } else if (entry.kind === "file") {
+      if (existsSync(entry.path) && !statSync(entry.path).isFile()) {
+        problems.push(`${entry.path}: is not a file, saved ${entry.sha256 ?? "absent"}`);
+        continue;
+      }
       const now = existsSync(entry.path) ? sha256(readFileSync(entry.path)) : null;
       if (now !== entry.sha256)
         problems.push(`${entry.path}: reads ${now ?? "absent"}, saved ${entry.sha256 ?? "absent"}`);
