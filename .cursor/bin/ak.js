@@ -58015,9 +58015,9 @@ function remoteHeads(project, remote, refs) {
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
   });
   if (result2.error !== undefined)
-    return result2.error.message;
+    return result2.error;
   if (result2.status !== 0)
-    return (result2.stderr ?? "").trim() || `git ls-remote exited ${String(result2.status)}`;
+    return new Error((result2.stderr ?? "").trim() || `git ls-remote exited ${String(result2.status)}`);
   const advertised = new Map;
   for (const row of result2.stdout.split(`
 `)) {
@@ -58032,7 +58032,7 @@ function verifyStop(pids, heads, observers) {
   const advertised = observers.heads(heads.map((head) => head.ref));
   return judgeStop({
     processes,
-    heads: heads.map((head) => typeof advertised === "string" ? { ...head, observed: null, error: advertised } : { ...head, observed: advertised.get(head.ref) ?? null })
+    heads: heads.map((head) => advertised instanceof Error ? { ...head, observed: null, error: advertised.message } : { ...head, observed: advertised.get(head.ref) ?? null })
   });
 }
 function runStopVerify(io, args, observers) {
