@@ -41280,7 +41280,7 @@ function detectPatterns(text3) {
 function promptLane(ctx, root) {
   return clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
 }
-function promptHook(ctx, payload, args, root) {
+function promptHook(ctx, payload, args, rootOf2) {
   const raw = typeof payload.prompt === "string" ? payload.prompt : typeof payload.user_prompt === "string" ? payload.user_prompt : "";
   const prompt = raw.trim();
   ctx.span?.status("nothing");
@@ -41296,6 +41296,7 @@ function promptHook(ctx, payload, args, root) {
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/"))
     return;
+  const root = rootOf2();
   if (root === null)
     return;
   const project = memProject(ctx, root);
@@ -41466,11 +41467,14 @@ function guarded(label, ctx, body) {
 }
 function promptEntry(args, ctx) {
   const payload = parsePayload(ctx.stdin);
-  let root = null;
+  let root;
+  const rootOf2 = () => root === undefined ? root = mainRepoRoot(payloadCwd(payload, ctx.cwd)) : root;
   return reported("prompt", ctx, () => {
-    root = mainRepoRoot(payloadCwd(payload, ctx.cwd));
-    return repoAllowed(ctx.config, root) && (root === null || promptLane(ctx, root) === null);
-  }, () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, root)));
+    if (ctx.config.repos === null && ctx.config.clientLanes.length === 0)
+      return true;
+    const resolved = rootOf2();
+    return repoAllowed(ctx.config, resolved) && (resolved === null || promptLane(ctx, resolved) === null);
+  }, () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, rootOf2)));
 }
 function shownIds2(block) {
   return {
