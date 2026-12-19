@@ -46401,37 +46401,45 @@ function sameTarget(link, expected, actual) {
 function verifyGeneration(generation) {
   const problems = [];
   for (const entry of generation.entries) {
-    if (entry.kind === "cache") {
-      const now = treeDigest(entry.path)?.digest ?? null;
-      if (now !== entry.digest)
-        problems.push(`${entry.path}: plugin cache reads ${now ?? "absent"}, saved ${entry.digest ?? "absent"}`);
-    } else if (entry.kind === "record") {
-      const now = readRecord(entry.host, entry.home);
-      if (now.enabled !== entry.enabled)
-        problems.push(`${entry.home}: ak enabled reads ${String(now.enabled)}, saved ${String(entry.enabled)}`);
-      if (entry.host === "claude" && now.installed !== entry.installed)
-        problems.push(`${entry.home}: ak install record differs from the saved one`);
-    } else if (entry.kind === "file") {
-      if (existsSync12(entry.path) && !statSync6(entry.path).isFile()) {
-        problems.push(`${entry.path}: is not a file, saved ${entry.sha256 ?? "absent"}`);
-        continue;
-      }
-      const now = existsSync12(entry.path) ? sha256(readFileSync10(entry.path)) : null;
-      if (now !== entry.sha256)
-        problems.push(`${entry.path}: reads ${now ?? "absent"}, saved ${entry.sha256 ?? "absent"}`);
-      const mode = fileMode(entry.path);
-      if (entry.mode !== undefined && now !== null && mode !== entry.mode)
-        problems.push(`${entry.path}: mode reads ${mode?.toString(8)}, saved ${entry.mode.toString(8)}`);
-    } else {
-      const now = linkTarget(entry.path);
-      const holds = entry.target === null ? now === null && !existsSync12(entry.path) : sameTarget(entry.path, entry.target, now);
-      if (!holds)
-        problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
-      else if (entry.target !== null && entry.target_present !== false && !existsSync12(resolve7(dirname7(entry.path), entry.target)))
-        problems.push(`${entry.path}: link target ${entry.target} does not exist`);
+    try {
+      verifyEntry(entry, problems);
+    } catch (error2) {
+      const path = entry.kind === "record" ? entry.home : entry.path;
+      problems.push(`${path}: could not read back: ${error2 instanceof Error ? error2.message : String(error2)}`);
     }
   }
   return problems;
+}
+function verifyEntry(entry, problems) {
+  if (entry.kind === "cache") {
+    const now = treeDigest(entry.path)?.digest ?? null;
+    if (now !== entry.digest)
+      problems.push(`${entry.path}: plugin cache reads ${now ?? "absent"}, saved ${entry.digest ?? "absent"}`);
+  } else if (entry.kind === "record") {
+    const now = readRecord(entry.host, entry.home);
+    if (now.enabled !== entry.enabled)
+      problems.push(`${entry.home}: ak enabled reads ${String(now.enabled)}, saved ${String(entry.enabled)}`);
+    if (entry.host === "claude" && now.installed !== entry.installed)
+      problems.push(`${entry.home}: ak install record differs from the saved one`);
+  } else if (entry.kind === "file") {
+    if (existsSync12(entry.path) && !statSync6(entry.path).isFile()) {
+      problems.push(`${entry.path}: is not a file, saved ${entry.sha256 ?? "absent"}`);
+      return;
+    }
+    const now = existsSync12(entry.path) ? sha256(readFileSync10(entry.path)) : null;
+    if (now !== entry.sha256)
+      problems.push(`${entry.path}: reads ${now ?? "absent"}, saved ${entry.sha256 ?? "absent"}`);
+    const mode = fileMode(entry.path);
+    if (entry.mode !== undefined && now !== null && mode !== entry.mode)
+      problems.push(`${entry.path}: mode reads ${mode?.toString(8)}, saved ${entry.mode.toString(8)}`);
+  } else {
+    const now = linkTarget(entry.path);
+    const holds = entry.target === null ? now === null && !existsSync12(entry.path) : sameTarget(entry.path, entry.target, now);
+    if (!holds)
+      problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
+    else if (entry.target !== null && entry.target_present !== false && !existsSync12(resolve7(dirname7(entry.path), entry.target)))
+      problems.push(`${entry.path}: link target ${entry.target} does not exist`);
+  }
 }
 
 // src/activation/cli.ts

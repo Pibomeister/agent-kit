@@ -112,40 +112,49 @@ function sameTarget(link: string, expected: string, actual: string | null): bool
 export function verifyGeneration(generation: Generation): string[] {
   const problems: string[] = [];
   for (const entry of generation.entries) {
-    if (entry.kind === "cache") {
-      const now = treeDigest(entry.path)?.digest ?? null;
-      if (now !== entry.digest)
-        problems.push(`${entry.path}: plugin cache reads ${now ?? "absent"}, saved ${entry.digest ?? "absent"}`);
-    } else if (entry.kind === "record") {
-      const now = readRecord(entry.host, entry.home);
-      if (now.enabled !== entry.enabled)
-        problems.push(`${entry.home}: ak enabled reads ${String(now.enabled)}, saved ${String(entry.enabled)}`);
-      if (entry.host === "claude" && now.installed !== entry.installed)
-        problems.push(`${entry.home}: ak install record differs from the saved one`);
-    } else if (entry.kind === "file") {
-      if (existsSync(entry.path) && !statSync(entry.path).isFile()) {
-        problems.push(`${entry.path}: is not a file, saved ${entry.sha256 ?? "absent"}`);
-        continue;
-      }
-      const now = existsSync(entry.path) ? sha256(readFileSync(entry.path)) : null;
-      if (now !== entry.sha256)
-        problems.push(`${entry.path}: reads ${now ?? "absent"}, saved ${entry.sha256 ?? "absent"}`);
-      const mode = fileMode(entry.path);
-      if (entry.mode !== undefined && now !== null && mode !== entry.mode)
-        problems.push(`${entry.path}: mode reads ${mode?.toString(8)}, saved ${entry.mode.toString(8)}`);
-    } else {
-      const now = linkTarget(entry.path);
-      const holds =
-        entry.target === null ? now === null && !existsSync(entry.path) : sameTarget(entry.path, entry.target, now);
-      if (!holds) problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
-      // A target missing when the generation was saved is put back as it was, dangling.
-      else if (
-        entry.target !== null &&
-        entry.target_present !== false &&
-        !existsSync(resolve(dirname(entry.path), entry.target))
-      )
-        problems.push(`${entry.path}: link target ${entry.target} does not exist`);
+    try {
+      verifyEntry(entry, problems);
+    } catch (error) {
+      const path = entry.kind === "record" ? entry.home : entry.path;
+      problems.push(`${path}: could not read back: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return problems;
+}
+
+function verifyEntry(entry: Entry, problems: string[]): void {
+  if (entry.kind === "cache") {
+    const now = treeDigest(entry.path)?.digest ?? null;
+    if (now !== entry.digest)
+      problems.push(`${entry.path}: plugin cache reads ${now ?? "absent"}, saved ${entry.digest ?? "absent"}`);
+  } else if (entry.kind === "record") {
+    const now = readRecord(entry.host, entry.home);
+    if (now.enabled !== entry.enabled)
+      problems.push(`${entry.home}: ak enabled reads ${String(now.enabled)}, saved ${String(entry.enabled)}`);
+    if (entry.host === "claude" && now.installed !== entry.installed)
+      problems.push(`${entry.home}: ak install record differs from the saved one`);
+  } else if (entry.kind === "file") {
+    if (existsSync(entry.path) && !statSync(entry.path).isFile()) {
+      problems.push(`${entry.path}: is not a file, saved ${entry.sha256 ?? "absent"}`);
+      return;
+    }
+    const now = existsSync(entry.path) ? sha256(readFileSync(entry.path)) : null;
+    if (now !== entry.sha256)
+      problems.push(`${entry.path}: reads ${now ?? "absent"}, saved ${entry.sha256 ?? "absent"}`);
+    const mode = fileMode(entry.path);
+    if (entry.mode !== undefined && now !== null && mode !== entry.mode)
+      problems.push(`${entry.path}: mode reads ${mode?.toString(8)}, saved ${entry.mode.toString(8)}`);
+  } else {
+    const now = linkTarget(entry.path);
+    const holds =
+      entry.target === null ? now === null && !existsSync(entry.path) : sameTarget(entry.path, entry.target, now);
+    if (!holds) problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
+    // A target missing when the generation was saved is put back as it was, dangling.
+    else if (
+      entry.target !== null &&
+      entry.target_present !== false &&
+      !existsSync(resolve(dirname(entry.path), entry.target))
+    )
+      problems.push(`${entry.path}: link target ${entry.target} does not exist`);
+  }
 }

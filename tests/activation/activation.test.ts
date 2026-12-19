@@ -464,6 +464,26 @@ describe("ak rollback", () => {
     expect(w.rollback("m4", "--list").out).toContain("not restored");
   });
 
+  posixOnly("a restored path that cannot be read back is a FAIL line, not a stack trace", () => {
+    if (process.getuid?.() === 0) return; // root reads a mode-000 file
+    const { w, share, wrapper } = upgraded();
+    // The wrapper is unreadable and its directory read-only: the restore write and the read-back both fail.
+    chmodSync(wrapper, 0o000);
+    chmodSync(share, 0o555);
+    let done;
+    try {
+      done = w.rollback("m4");
+    } finally {
+      chmodSync(share, 0o755);
+      chmodSync(wrapper, 0o644);
+    }
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`FAIL ${wrapper}: could not read back:`);
+    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(done.err).not.toContain("    at ");
+    expect(w.rollback("m4", "--list").out).toContain("not restored");
+  });
+
   posixOnly("restores the wrapper's mode, and keeps a 0600 host file at 0600 through off", () => {
     const { w, wrapper, homes } = upgraded();
     chmodSync(wrapper, 0o644);
