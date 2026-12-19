@@ -116,14 +116,7 @@
     "renderImpactPage"
   ],
   "src/learn/kb.ts": ["DraftEvidence", "LessonDraftInput", "ProjectIdentity"],
-  "src/learn/lessons.ts": [
-    "LessonCoverage",
-    "LessonRecord",
-    "RunnableLessonCheck",
-    "TriageResult",
-    "lessonKey",
-    "nextLessonId"
-  ],
+  "src/learn/lessons.ts": ["LessonCoverage", "RunnableLessonCheck", "TriageResult", "lessonKey", "nextLessonId"],
   "src/learn/memory/consolidate.ts": [
     "ConsolidateSummary",
     "INPUT_CHARS",
@@ -255,7 +248,6 @@
     "AcquireResult",
     "DEFAULT_UNPUBLISHED_MAX_AGE_MINUTES",
     "GitResult",
-    "GitRunner",
     "LaneHolder",
     "LanePublish",
     "LaneStatus",
