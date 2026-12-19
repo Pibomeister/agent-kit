@@ -24999,7 +24999,7 @@ var init_secrets = __esm(() => {
   ACCOUNT = `[${NAME_CHARS}]+`;
   NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
   WINDOWS_WORD = `[~${NAME_CHARS}]+(?:'[~${NAME_CHARS}]+)*`;
-  WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>))?`;
+  WINDOWS_ACCOUNT = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=\k<sep>|["'\x60]|\\"(?=\s|$)|$))?`;
   DRIVE_HOME = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])` + `${SEP}[Uu]sers(?<sep>${SEP})${NOT_SHARED}${WINDOWS_ACCOUNT}`;
   WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
   PATH_START = String.raw`^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt]`;
@@ -32760,7 +32760,8 @@ function turnObservation(turn) {
 }
 function session(host, nativeId, cwd, times, log) {
   const settled = times.ended !== null || times.now - times.modified > IDLE_MS;
-  const turns = (settled ? log : log.slice(0, -1)).filter((turn) => turn.prompt !== "" || turn.reply !== "" || turn.calls.length > 0 || turn.tokenBasis !== null);
+  const pending = !settled && host === "claude" ? log.findIndex((turn) => turn.calls.some((call) => call.output === "")) : -1;
+  const turns = (settled ? log : log.slice(0, pending)).filter((turn) => turn.prompt !== "" || turn.reply !== "" || turn.calls.length > 0 || turn.tokenBasis !== null);
   if (turns.length === 0)
     return null;
   const prompts = turns.filter((turn) => turn.prompt !== "");
@@ -32841,9 +32842,15 @@ function droidOutput(part) {
   const status = DROID_EXIT.exec(rawPublicText(part.content))?.[1];
   return status === undefined ? output : { text: output.text, failed: Number(status) !== 0, fidelity: "inferred" };
 }
+function liveClaudeRow(row) {
+  return row.isSidechain !== true && object2(row.forkedFrom) === null;
+}
 function claudeCwd(path) {
   for (const line of linesOf(path)) {
-    const cwd = string(object2(parseJson(line))?.cwd);
+    const row = object2(parseJson(line));
+    if (row === null || !liveClaudeRow(row))
+      continue;
+    const cwd = string(row.cwd);
     if (cwd !== null)
       return cwd;
   }
@@ -32885,11 +32892,16 @@ function kimiNativeId(dir, state) {
   return string(state?.id) ?? basename15(dir);
 }
 function parseClaudeSession(path, now = Date.now()) {
-  const rows2 = readJsonLines(path).filter((row) => row.isSidechain !== true && object2(row.forkedFrom) === null);
+  const before = statSync15(path, { throwIfNoEntry: false });
+  if (before === undefined)
+    return null;
+  const rows2 = readJsonLines(path).filter(liveClaudeRow);
   const cwd = string(rows2.find((row) => string(row.cwd) !== null)?.cwd);
   if (cwd === null)
     return null;
   const { mtimeMs: modified, size: bytes } = statSync15(path);
+  if (before.mtimeMs !== modified || before.size !== bytes)
+    return null;
   const started = epoch(rows2.find((row) => row.timestamp !== undefined)?.timestamp, modified);
   const usages = new Map;
   for (const row of rows2) {
@@ -33469,7 +33481,7 @@ function scanWorkerSessions(homes, rootFor2, options = {}) {
           return;
         }
         const parsed = parse();
-        if (parsed === null)
+        if (parsed === null || parsed.cwd !== cwd && rootFor2(parsed.cwd) !== root)
           return;
         scan.sessions.set(root, [...scan.sessions.get(root) ?? [], parsed]);
         active(root, parsed.completed_at_epoch ?? parsed.observations.at(-1)?.at ?? parsed.started_at_epoch);
