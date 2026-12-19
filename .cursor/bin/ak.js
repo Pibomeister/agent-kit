@@ -45885,7 +45885,8 @@ function fileMode(path) {
   }
 }
 function writeAtomic(path, bytes, mode) {
-  const real = existsSync8(path) ? realpathSync8(path) : path;
+  const link = linkTarget(path);
+  const real = existsSync8(path) ? realpathSync8(path) : link === null ? path : resolve5(dirname6(path), link);
   mkdirSync4(dirname6(real), { recursive: true });
   const temporary = `${real}.ak-${process.pid}.tmp`;
   const keep = mode ?? fileMode(real);

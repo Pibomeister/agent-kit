@@ -123,7 +123,8 @@ export function fileMode(path: string): number | null {
  * `path` is kept: the write goes to the file it points to.
  */
 export function writeAtomic(path: string, bytes: string | Buffer, mode?: number): void {
-  const real = existsSync(path) ? realpathSync(path) : path;
+  const link = linkTarget(path);
+  const real = existsSync(path) ? realpathSync(path) : link === null ? path : resolve(dirname(path), link);
   mkdirSync(dirname(real), { recursive: true });
   const temporary = `${real}.ak-${process.pid}.tmp`;
   const keep = mode ?? fileMode(real);

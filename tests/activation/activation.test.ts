@@ -437,6 +437,20 @@ describe("ak rollback", () => {
     expect(codexEnabled(homes.canaryCodex)).toBe(false);
   });
 
+  posixOnly("writes through a dangling symlinked host file and keeps it a link", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const settings = join(homes.canaryClaude, "settings.json");
+    const real = join(w.root, "dotfiles", "settings.json");
+    rmSync(settings);
+    symlinkSync(real, settings);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(readlinkSync(settings)).toBe(real);
+    expect(readFileSync(real, "utf8")).toBe(
+      `${JSON.stringify({ enabledPlugins: { "ak@agent-kit": false } }, null, 2)}\n`,
+    );
+  });
+
   test("a generation naming a home the cohort no longer holds is refused and writes nothing", () => {
     const w = world();
     const { homes } = twoCohorts(w);
