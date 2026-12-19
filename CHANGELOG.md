@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.176
+## 0.1.181
 
 `ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
 corrections by class, its tokens with cache reads apart, and its outcome. It also reports the share
@@ -23,6 +23,13 @@ Corrections are measured only where the host has a prompt hook wired: Codex now,
 PR 337 lands its hook, not yet Droid, Grok or Kimi, whose tasks report corrections as missing. The
 holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
 task can read `mixed`; making the task the holdout unit is a follow-up decision.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
 
 ## 0.1.175
 
