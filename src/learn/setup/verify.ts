@@ -65,6 +65,7 @@ export function verifyChecks(ctx: LearnContext, deps: SetupDeps, repo?: string):
   const claude = readJson<HookDoc>(claudeSettingsPath(ctx), {});
   for (const [event, verb] of [
     ["SessionStart", "session-start"],
+    ["UserPromptSubmit", "prompt --machine-only"],
     ["Stop", "stop"],
   ] as const) {
     const n = countHook(claude, event, verb);

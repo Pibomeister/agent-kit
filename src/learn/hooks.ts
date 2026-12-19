@@ -30,6 +30,7 @@ export interface HookPayload {
   cwd?: string;
   prompt?: string;
   user_prompt?: string;
+  session_id?: string;
   stop_hook_active?: boolean;
   [key: string]: unknown;
 }
@@ -339,7 +340,8 @@ export const hookArea: LearnArea = {
       run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args)),
     },
     prompt: {
-      usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
+      usage:
+        "hook prompt [--source codex] [--machine-only]  capture a correction from a submitted prompt: a person's with its text, unless --machine-only; a machine's by class and fingerprint",
       run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args)),
     },
   },

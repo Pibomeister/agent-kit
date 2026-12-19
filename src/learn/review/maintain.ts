@@ -15,7 +15,7 @@ import { buildPrompt } from "../core/roles.ts";
 import { type Candidate, contentKey, similarLine, similarTo } from "../core/similar.ts";
 import { readJson, readText, todayUtc, writeJson } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
-import { loadEvents, type ReviewEvent } from "./events.ts";
+import { isMachineCorrection, loadEvents, type ReviewEvent } from "./events.ts";
 import {
   addEvidence,
   impactRow,
@@ -325,7 +325,7 @@ const MAINTAINER_GATES = "pattern-maintainer@1";
 export function maintain(ctx: LearnContext, ledger: Ledger, project: string): string {
   const work = workOf(ctx);
   const processed = readJson<Record<string, string[]>>(ledger.path(PROCESSED_FILE), {});
-  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed));
+  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed) && !isMachineCorrection(event));
   if (pending.length === 0) {
     ctx.span?.status("nothing");
     return "no new events";

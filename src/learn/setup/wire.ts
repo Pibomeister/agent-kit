@@ -54,6 +54,7 @@ export interface HookCommands {
   codexSessionStart: string;
   droidSessionStart: string;
   claudeStop: string;
+  claudePrompt: string;
   codexStop: string;
   codexPrompt: string;
   /** The block, once per session, on a hook whose output the host does hand the model. */
@@ -71,6 +72,7 @@ export function hookCommands(deps: SetupDeps): HookCommands {
     codexSessionStart: `${base} session-start --source codex`,
     droidSessionStart: `${base} session-start --source droid`,
     claudeStop: `${base} stop`,
+    claudePrompt: `${base} prompt --machine-only`,
     codexStop: `${base} stop --source codex`,
     codexPrompt: `${base} prompt --source codex`,
     grokContext: `${base} session-start --host grok`,
@@ -345,6 +347,7 @@ export function hostHooks(commands: HookCommands): Record<WireHost, HookSpec[]> 
   return {
     claude: [
       { event: "SessionStart", command: commands.sessionStart, matcher: SESSION_MATCHER, timeout: 10 },
+      { event: "UserPromptSubmit", command: commands.claudePrompt },
       { event: "Stop", command: commands.claudeStop, timeout: 120 },
     ],
     codex: [

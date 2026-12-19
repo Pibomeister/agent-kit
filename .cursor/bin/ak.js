@@ -28773,6 +28773,9 @@ raw/.pipeline.1.log
 // src/learn/review/events.ts
 import { createHash as createHash10 } from "crypto";
 import { existsSync as existsSync19, readFileSync as readFileSync16 } from "fs";
+function isMachineCorrection(event) {
+  return event.class !== undefined;
+}
 function eventHash(source, key) {
   return createHash10("sha1").update(`${source}\x00${key}`, "utf8").digest("hex").slice(0, 16);
 }
@@ -28813,6 +28816,130 @@ var init_events = __esm(() => {
   SEVERITY = /alt="(P[0-3])"|\b(P[0-3])\b/;
 });
 
+// src/learn/review/machine.ts
+import { createHash as createHash11 } from "crypto";
+function soleItem(text) {
+  const items = new Set([...text.matchAll(/\bitem #?(\d+)\b/gi)].map((match) => match[1]));
+  return items.size === 1 ? `item-${[...items].join("")}` : undefined;
+}
+function ownWords(text) {
+  return text.replace(/^[ \t]*```[\s\S]*?^[ \t]*```[^\n]*$/gm, "").replace(/^[ \t]*>.*$/gm, "");
+}
+function relayDirectives(message) {
+  const relay = RELAY_HEADER.exec(message);
+  if (relay === null)
+    return [];
+  const kind = relay[1]?.toLowerCase() ?? "";
+  const body = ownWords(message.slice(relay[0].length)).slice(0, RELAY_WINDOW);
+  const found = DIRECTIVES.flatMap(([name, pattern]) => kind === name || pattern.test(body) ? [name] : []);
+  if (kind !== "handoff" && DO_NOT.test(body))
+    found.push("do-not");
+  return found;
+}
+function detectMachineCorrections(text) {
+  const message = text.replace(ORCA_CONTEXT, "").trim();
+  if (message === "" || message.length > MAX_MACHINE_PROMPT_LENGTH || INSTRUCTIONS_FILE.test(message))
+    return [];
+  const said = ownWords(message);
+  const out = [];
+  for (const item of new Set([...said.matchAll(STALL_NAG)].map((match) => match[1])))
+    out.push({ class: "C2", source: "orca", patterns: "stall-nag", task_id: `item-${item}` });
+  const task = soleItem(message);
+  const named = task === undefined ? {} : { task_id: task };
+  if (UNANSWERED_QUESTION.test(said))
+    out.push({ class: "C3", source: "orca", patterns: "unanswered-question", ...named });
+  const directives = out.length > 0 ? [] : relayDirectives(message);
+  if (directives.length > 0)
+    out.push({ class: "C4", source: "supervisor-relay", patterns: directives.join(" "), ...named });
+  return out;
+}
+function textFingerprint(text) {
+  return createHash11("sha256").update(text.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 16);
+}
+function machineCorrectionEvent(found, seen) {
+  const fingerprint = textFingerprint(seen.text);
+  const task = found.task_id ?? (seen.task?.trim() || undefined);
+  const event = makeEvent({
+    source: found.source,
+    kind: "correction",
+    project: seen.project,
+    pr: null,
+    sha: null,
+    author: null,
+    severity: null,
+    path: null,
+    line: null,
+    text: "",
+    url: null,
+    ts: seen.ts,
+    platform: seen.platform
+  }, [found.class, seen.session ?? "", task ?? "", fingerprint, seen.ts.slice(0, 16)].join("|"));
+  event.class = found.class;
+  event.patterns = found.patterns;
+  event.fingerprint = fingerprint;
+  if (task !== undefined)
+    event.task_id = task;
+  if (seen.session !== null)
+    event.session = seen.session;
+  return event;
+}
+function findingFingerprint(text) {
+  const words = text.toLowerCase().replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, "").replace(/\blines?\s+\d+(?:\s*[-\u2013]\s*\d+)?|:\d+(?:[-:]\d+)*|#?\bl\d+(?:-l?\d+)?\b/g, "").replace(/\s+/g, " ").trim();
+  return words.length < MIN_FINDING_LENGTH ? null : textFingerprint(words);
+}
+function repeatedFindings(events) {
+  const findings = new Map;
+  for (const event of events) {
+    if (event.kind !== "finding" || event.path === null || event.ts === null)
+      continue;
+    if (!findings.has(event.hash) || event.round !== undefined)
+      findings.set(event.hash, event);
+  }
+  const ordered = [...findings.values()].toSorted((a, b) => Date.parse(a.ts ?? "") - Date.parse(b.ts ?? ""));
+  const raised = new Map;
+  const out = [];
+  for (const finding of ordered) {
+    const fingerprint = findingFingerprint(finding.text);
+    if (fingerprint === null || finding.round === undefined)
+      continue;
+    const key = JSON.stringify([finding.source, finding.pr, finding.path, fingerprint]);
+    const known2 = raised.get(key);
+    if (known2 === undefined) {
+      raised.set(key, { first: finding.hash, rounds: new Set([finding.round]) });
+      continue;
+    }
+    if (known2.rounds.has(finding.round))
+      continue;
+    known2.rounds.add(finding.round);
+    out.push({
+      ...makeEvent({ ...finding, source: "repeated-finding", kind: "correction", author: null, text: "" }, finding.hash),
+      class: "C6",
+      patterns: "repeated-finding",
+      fingerprint,
+      repeats: known2.first
+    });
+  }
+  return out;
+}
+var MAX_MACHINE_PROMPT_LENGTH = 8000, RELAY_WINDOW = 1500, ORCA_CONTEXT, INSTRUCTIONS_FILE, STALL_NAG, UNANSWERED_QUESTION, RELAY_HEADER, CLAUSE, OBJECT, DIRECTIVES, DO_NOT, MIN_FINDING_LENGTH = 24;
+var init_machine = __esm(() => {
+  init_events();
+  ORCA_CONTEXT = /^\s*<orca_context>[\s\S]*?<\/orca_context>\s*/;
+  INSTRUCTIONS_FILE = /^# AGENTS\.md instructions/;
+  STALL_NAG = /(?:^[ \t]*(?:\[Orca[^\]\n]*\][ \t]*|[-*\u2022][ \t]+)?|[.!?:][ \t]+)Item #?(\d+) is In progress but nothing is running/gm;
+  UNANSWERED_QUESTION = /^(?![ \t]*[>+#]).*?(?<!["'`\u201C\u2018])\bif you asked your owner a question\b/im;
+  RELAY_HEADER = /^(?:\[Orca:[^\]\n]*\]\s*)?\u2500{2,} From: [^\n]*?\(([a-z][a-z -]*)\)[ \t\u2500]*/i;
+  CLAUSE = String.raw`(?:^[ \t]*(?:[-*\u2022][ \t]+)?(?:\*\*)?|[.!?:;][ \t]+(?:\*\*)?|[ \t][-\u2013\u2014][ \t]+|\b(?:please|now)[ \t]+)`;
+  OBJECT = String.raw`(?:[ \t]*(?:$|[.,;:!*\u2014\u2013]|-[ \t])|[ \t]+(?:all|any|everything|further|here|immediately|now|off|that|the|this|until|work|your)\b)`;
+  DIRECTIVES = [
+    ["hold", new RegExp(`${CLAUSE}hold(?:${OBJECT}|[ \\t]+(?:for|position)\\b|[ \\t]+on\\b(?![ \\t]+to\\b))`, "im")],
+    ["stop", new RegExp(`${CLAUSE}stop(?:${OBJECT}|[ \\t]+\\w+ing\\b)`, "im")],
+    ["stand-down", new RegExp(`${CLAUSE}stand down\\b`, "im")],
+    ["pause", new RegExp(`${CLAUSE}pause${OBJECT}`, "im")]
+  ];
+  DO_NOT = new RegExp(`${CLAUSE}(?:do not|don['\u2019]t)[ \\t]+(?:continue|deploy|merge|proceed|push|restart|resume|run|send|spend|start|touch)\\b`, "im");
+});
+
 // src/learn/review/ingest.ts
 import { basename as basename11, join as join25 } from "path";
 import { homedir as homedir3 } from "os";
@@ -28834,6 +28961,8 @@ function githubCommentEvent(comment, byId, pr, sha, prAuthor, project) {
     url: comment.html_url,
     ts: comment.created_at
   });
+  if (kind === "finding" && comment.original_commit_id)
+    event.round = comment.original_commit_id;
   const parentComment = parent === null ? undefined : byId.get(parent);
   if (parentComment !== undefined)
     event.in_reply_to = eventHash("github", parentComment.html_url);
@@ -29042,13 +29171,18 @@ function eventsFromKbFindings(kbRoot, project) {
       url: null,
       ts: artifact.created_at
     }, record.ref);
-    if (artifact.run_id)
+    if (artifact.run_id) {
       event.session = artifact.run_id;
+      event.round = artifact.run_id;
+    }
     events.push(event);
   }
   return events;
 }
 function correctionEvent(text, ts, project, platform, extra = {}) {
+  const body = text.trim();
+  const parsed = Date.parse(ts);
+  const day = Number.isNaN(parsed) ? ts.slice(0, 10) : new Date(parsed).toISOString().slice(0, 10);
   const event = makeEvent({
     source: "correction",
     kind: "correction",
@@ -29059,14 +29193,14 @@ function correctionEvent(text, ts, project, platform, extra = {}) {
     severity: null,
     path: null,
     line: null,
-    text,
+    text: body,
     url: null,
     ts,
     platform
-  }, `${ts.slice(0, 10)}|${text.slice(0, 200)}`);
+  }, `${day}|${body.slice(0, 200)}`);
   return { ...event, ...extra };
 }
-function eventsFromReflectQueue(ctx, root, project) {
+function eventsFromReflectQueue(ctx, root, project, recorded = new Set) {
   const folder = reflectFolderName(root);
   const bases = [...new Set([ctx.config.configDir, join25(homedir3(), ".claude")])];
   const events = [];
@@ -29077,7 +29211,10 @@ function eventsFromReflectQueue(ctx, root, project) {
     for (const item of items) {
       if (item.sentiment !== "correction" || typeof item.message !== "string" || item.message.trim() === "")
         continue;
-      events.push(correctionEvent(item.message, item.timestamp ?? nowIso(), project, "claude"));
+      const ts = item.timestamp ?? nowIso();
+      if (recorded.has(eventHash("correction", `${ts.slice(0, 10)}|${item.message.slice(0, 200)}`)))
+        continue;
+      events.push(correctionEvent(item.message, ts, project, "claude"));
     }
   }
   return events;
@@ -29136,8 +29273,10 @@ function ingest(ctx, ledger, root, options = {}) {
     unavailable2.push("kb-finding");
     ctx.io.err(`ak learn review: review source kb-finding unavailable: ${kb.issues.map((issue) => issue.message).join("; ")}`);
   }
+  const logged = loadEvents(ledger);
   if (options.source !== "codex")
-    events.push(...eventsFromReflectQueue(ctx, root, project));
+    events.push(...eventsFromReflectQueue(ctx, root, project, new Set(logged.map((event) => event.hash))));
+  events.push(...repeatedFindings([...logged, ...events]));
   if (ctx.config.dryRun)
     return { events, fresh: 0, unavailable: unavailable2, deferred: deferred.length };
   const fresh = appendEvents(ledger, events);
@@ -29169,6 +29308,7 @@ var init_ingest = __esm(() => {
   init_claude_mem();
   init_github();
   init_events();
+  init_machine();
   import_ajv7 = __toESM(require_ajv(), 1);
   NOISE = /railway-pr-env-link|Mergify Payload|^@greptileai|^@Mergifyio|greptile_summary/im;
   REPORT = /^\s*##\s*(re-)?review\b/im;
@@ -30290,7 +30430,7 @@ function repeatRate(tally) {
 function maintain(ctx, ledger, project) {
   const work = workOf(ctx);
   const processed = readJson(ledger.path(PROCESSED_FILE), {});
-  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed));
+  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed) && !isMachineCorrection(event));
   if (pending.length === 0) {
     ctx.span?.status("nothing");
     return "no new events";
@@ -32041,7 +32181,7 @@ var init_session_context = __esm(() => {
 });
 
 // src/learn/core/distill.ts
-import { createHash as createHash11 } from "crypto";
+import { createHash as createHash12 } from "crypto";
 import { mkdirSync as mkdirSync16, readFileSync as readFileSync20 } from "fs";
 import { join as join30 } from "path";
 function hostEnvelope2(stdout) {
@@ -32124,7 +32264,7 @@ function commandDistiller(config) {
       host: request.host,
       project: request.project,
       calls: request.calls,
-      prompt_sha256: createHash11("sha256").update(request.prompt).digest("hex"),
+      prompt_sha256: createHash12("sha256").update(request.prompt).digest("hex"),
       prompt_chars: request.prompt.length,
       reply_chars: result.stdout.length,
       outcome: outcomeOf(result, parsed),
@@ -32383,7 +32523,7 @@ var init_redact = __esm(() => {
 });
 
 // src/learn/sources/worker-sessions.ts
-import { createHash as createHash12 } from "crypto";
+import { createHash as createHash13 } from "crypto";
 import { closeSync as closeSync2, existsSync as existsSync26, openSync as openSync2, readdirSync as readdirSync7, readFileSync as readFileSync21, readSync, statSync as statSync15 } from "fs";
 import { homedir as homedir4 } from "os";
 import { basename as basename15, delimiter as delimiter4, dirname as dirname15, isAbsolute as isAbsolute12, join as join31, relative as relative11, resolve as resolve11, sep as sep8 } from "path";
@@ -32514,7 +32654,7 @@ function rawPublicText(value) {
 `);
 }
 function stableSessionId(host, nativeId) {
-  return createHash12("sha256").update(`${host}:${nativeId}`).digest("hex").slice(0, 32);
+  return createHash13("sha256").update(`${host}:${nativeId}`).digest("hex").slice(0, 32);
 }
 function reportsFailure(text3) {
   return FAILURE_TEXT.test(text3.replace(ZERO_FAILURES, ""));
@@ -33357,7 +33497,7 @@ function scanWorkerSessions(homes, rootFor2, options = {}) {
   return scan;
 }
 function rowKey(row) {
-  return createHash12("sha256").update(`${row.title}
+  return createHash13("sha256").update(`${row.title}
 ${row.text}`).digest("hex").slice(0, 16);
 }
 function refreshKey(title, text3) {
@@ -33984,7 +34124,7 @@ var init_reply_schema = __esm(() => {
 });
 
 // src/learn/memory/consolidate.ts
-import { createHash as createHash13 } from "crypto";
+import { createHash as createHash14 } from "crypto";
 import { existsSync as existsSync27, rmSync as rmSync10 } from "fs";
 import { basename as basename16, join as join32 } from "path";
 function stratify(episodes, batch) {
@@ -34239,7 +34379,7 @@ function buildReviewEvents(project, events, valid, runId, sessions) {
 (evidence: ${ids.join(", ")})`,
         url: runId === null ? null : `${MEMORY_SOURCE}:run/${runId}`,
         ts: nowIso()
-      }, createHash13("sha1").update(JSON.stringify([project, kind, text3, session2 ?? ids.toSorted()])).digest("hex"));
+      }, createHash14("sha1").update(JSON.stringify([project, kind, text3, session2 ?? ids.toSorted()])).digest("hex"));
       const obs = ids.find((id) => id.startsWith("obs:"));
       if (obs !== undefined)
         forwarded.obs_id = Number(obs.slice(4));
@@ -35016,7 +35156,7 @@ var init_exposure = __esm(() => {
 });
 
 // src/learn/memory/outcomes.ts
-import { createHash as createHash14 } from "crypto";
+import { createHash as createHash15 } from "crypto";
 import { appendFileSync as appendFileSync7, existsSync as existsSync30, mkdirSync as mkdirSync17, realpathSync as realpathSync12 } from "fs";
 import { join as join35 } from "path";
 function real2(path) {
@@ -35027,7 +35167,7 @@ function real2(path) {
   }
 }
 function pathId(path) {
-  return createHash14("sha256").update(real2(path)).digest("hex").slice(0, 12);
+  return createHash15("sha256").update(real2(path)).digest("hex").slice(0, 12);
 }
 function ledgerId(ledgerDir) {
   return `lg-${pathId(ledgerDir)}`;
@@ -35866,9 +36006,9 @@ var init_tick = __esm(() => {
 });
 
 // src/learn/memory/tidy-ops.ts
-import { createHash as createHash15 } from "crypto";
+import { createHash as createHash16 } from "crypto";
 function hashOf2(raw) {
-  return createHash15("sha256").update(raw.trimEnd()).digest("hex").slice(0, 4);
+  return createHash16("sha256").update(raw.trimEnd()).digest("hex").slice(0, 4);
 }
 function lossCap(snapshotLines) {
   return Math.max(1, Math.floor(snapshotLines * TIDY_OPS_MAX_LOSS));
@@ -38469,6 +38609,7 @@ function hookCommands(deps) {
     codexSessionStart: `${base} session-start --source codex`,
     droidSessionStart: `${base} session-start --source droid`,
     claudeStop: `${base} stop`,
+    claudePrompt: `${base} prompt --machine-only`,
     codexStop: `${base} stop --source codex`,
     codexPrompt: `${base} prompt --source codex`,
     grokContext: `${base} session-start --host grok`,
@@ -38633,6 +38774,7 @@ function hostHooks(commands) {
   return {
     claude: [
       { event: "SessionStart", command: commands.sessionStart, matcher: SESSION_MATCHER, timeout: 10 },
+      { event: "UserPromptSubmit", command: commands.claudePrompt },
       { event: "Stop", command: commands.claudeStop, timeout: 120 }
     ],
     codex: [
@@ -39485,7 +39627,7 @@ var init_cohort = __esm(() => {
 });
 
 // src/learn/work-report.ts
-import { createHash as createHash16 } from "crypto";
+import { createHash as createHash17 } from "crypto";
 import { existsSync as existsSync40, mkdtempSync as mkdtempSync3, readFileSync as readFileSync30, rmSync as rmSync16 } from "fs";
 import { tmpdir as tmpdir4 } from "os";
 import { join as join44 } from "path";
@@ -39652,7 +39794,7 @@ function parseReplayInput(text3) {
   return { input: parsed };
 }
 function digest(text3) {
-  return createHash16("sha256").update(text3).digest("hex");
+  return createHash17("sha256").update(text3).digest("hex");
 }
 function retryHint(text3) {
   if (/daily cap/i.test(text3))
@@ -40737,6 +40879,7 @@ function verifyChecks(ctx, deps, repo) {
   const claude = readJson(claudeSettingsPath(ctx), {});
   for (const [event, verb] of [
     ["SessionStart", "session-start"],
+    ["UserPromptSubmit", "prompt --machine-only"],
     ["Stop", "stop"]
   ]) {
     const n = countHook(claude, event, verb);
@@ -41012,7 +41155,7 @@ var init_cli4 = __esm(() => {
 });
 
 // src/learn/memory/delivery.ts
-import { createHash as createHash17 } from "crypto";
+import { createHash as createHash18 } from "crypto";
 import { existsSync as existsSync44, mkdirSync as mkdirSync25, readdirSync as readdirSync13, rmSync as rmSync18, statSync as statSync18, writeFileSync as writeFileSync17 } from "fs";
 import { join as join48 } from "path";
 function isCarrierHost(value) {
@@ -41022,7 +41165,7 @@ function marksDir(config, host) {
   return join48(config.runtimeDir, "delivered", host);
 }
 function markPath(config, host, sessionId) {
-  return join48(marksDir(config, host), createHash17("sha256").update(sessionId).digest("hex").slice(0, 32));
+  return join48(marksDir(config, host), createHash18("sha256").update(sessionId).digest("hex").slice(0, 32));
 }
 function delivered(config, host, sessionId) {
   return existsSync44(markPath(config, host, sessionId));
@@ -41194,18 +41337,27 @@ function detectPatterns(text3) {
     confidence = Math.max(0.55, confidence - 0.1);
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
+function humanCorrection(ctx, prompt) {
+  if (prompt.startsWith("<"))
+    return null;
+  if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt))
+    return null;
+  const detection = detectPatterns(prompt);
+  ctx.span?.attr("detection", detection.type ?? "none");
+  return detection.type === null || detection.sentiment !== "correction" ? null : detection;
+}
 function promptHook(ctx, payload, args) {
   const raw = typeof payload.prompt === "string" ? payload.prompt : typeof payload.user_prompt === "string" ? payload.user_prompt : "";
   const prompt = raw.trim();
   ctx.span?.status("nothing");
   ctx.span?.attr("captured", false);
-  if (prompt === "" || prompt.startsWith("<"))
+  if (prompt === "")
     return;
-  if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt))
-    return;
-  const detection = detectPatterns(prompt);
-  ctx.span?.attr("detection", detection.type ?? "none");
-  if (detection.type === null || detection.sentiment !== "correction")
+  const machine = detectMachineCorrections(prompt);
+  const human = args.flags.has("machine-only") ? null : humanCorrection(ctx, prompt);
+  if (machine.length > 0)
+    ctx.span?.attr("detection", machine.map((found) => found.class).join(" "));
+  else if (human === null)
     return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/"))
@@ -41221,12 +41373,20 @@ function promptHook(ctx, payload, args) {
   recordWorktree(ctx.config, cwd, root);
   const ledger = reviewLedger(ctx.config, root);
   const platform = hookSource(args, ctx);
-  appendEvents(ledger, [
-    correctionEvent(prompt, nowIso(), memProject(ctx, root), platform, {
-      patterns: detection.patterns,
-      confidence: detection.confidence
-    })
-  ]);
+  const ts = nowIso();
+  const project = memProject(ctx, root);
+  const session2 = machine.length > 0 ? sessionKey(ctx.config, payload.session_id ?? "") : null;
+  const events = machine.map((found) => machineCorrectionEvent(found, {
+    text: prompt,
+    ts,
+    project,
+    platform,
+    session: session2,
+    task: ctx.env.AK_LEARN_TASK_ID
+  }));
+  if (human !== null)
+    events.push(correctionEvent(prompt, ts, project, platform, { patterns: human.patterns, confidence: human.confidence }));
+  appendEvents(ledger, events);
   ctx.span?.status("ok");
   ctx.span?.attr("captured", true);
 }
@@ -41253,6 +41413,7 @@ var init_hooks = __esm(() => {
   init_events();
   init_ingest();
   init_ledger3();
+  init_machine();
   DEBOUNCE_MS2 = 10 * 60 * 1000;
   EXPLICIT = [["remember:", "remember:", 0.9, 120]];
   POSITIVE = [
@@ -41347,7 +41508,7 @@ __export(exports_hooks, {
   hookArea: () => hookArea,
   GROK_CONTEXT_CHARS: () => GROK_CONTEXT_CHARS
 });
-import { createHash as createHash18 } from "crypto";
+import { createHash as createHash19 } from "crypto";
 function parsePayload(stdin) {
   if (stdin === undefined || stdin.trim() === "")
     return {};
@@ -41509,7 +41670,7 @@ function sessionStartHook(args, ctx) {
     recordArm(traced, source ?? "claude-code", assignment, built);
   });
 }
-var import_ajv24, HOOK_ROOT, sha = (text3, chars) => createHash18("sha256").update(text3).digest("hex").slice(0, chars), isSessionPayload, GROK_CONTEXT_CHARS = 1e4, CARRIERS, hookArea;
+var import_ajv24, HOOK_ROOT, sha = (text3, chars) => createHash19("sha256").update(text3).digest("hex").slice(0, chars), isSessionPayload, GROK_CONTEXT_CHARS = 1e4, CARRIERS, hookArea;
 var init_hooks2 = __esm(() => {
   init_config();
   init_context();
@@ -41556,7 +41717,7 @@ var init_hooks2 = __esm(() => {
         run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args))
       },
       prompt: {
-        usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
+        usage: "hook prompt [--source codex] [--machine-only]  capture a correction from a submitted prompt: a person's with its text, unless --machine-only; a machine's by class and fingerprint",
         run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args))
       }
     }
@@ -41627,7 +41788,7 @@ var init_json = __esm(() => {
 });
 
 // src/learn/doctor/collect.ts
-import { createHash as createHash19 } from "crypto";
+import { createHash as createHash20 } from "crypto";
 import { existsSync as existsSync46, openSync as openSync4, readFileSync as readFileSync35, readSync as readSync2, closeSync as closeSync4, readdirSync as readdirSync14, statSync as statSync20 } from "fs";
 import { basename as basename22, dirname as dirname19, join as join50, resolve as resolve17, sep as sep10 } from "path";
 function parseLine(line) {
@@ -42102,7 +42263,7 @@ function collect(options, env) {
     const natural = `${entry.host}-${parsed.id}`.replaceAll(/[^A-Za-z0-9._-]/g, "_");
     let key = natural;
     for (let attempt = 0;claimed.has(key); attempt += 1)
-      key = `${natural}-${createHash19("sha256").update(`${source}\x00${attempt}`).digest("hex").slice(0, 10)}`;
+      key = `${natural}-${createHash20("sha256").update(`${source}\x00${attempt}`).digest("hex").slice(0, 10)}`;
     claimed.add(key);
     sessions.push({
       key,
@@ -43245,7 +43406,7 @@ var init_rewrite = __esm(() => {
 });
 
 // src/learn/doctor/loop.ts
-import { createHash as createHash20 } from "crypto";
+import { createHash as createHash21 } from "crypto";
 import { chmodSync as chmodSync2, existsSync as existsSync48, mkdirSync as mkdirSync27, readFileSync as readFileSync37, realpathSync as realpathSync14 } from "fs";
 import { dirname as dirname21, isAbsolute as isAbsolute15, join as join53, relative as relative12, resolve as resolve18 } from "path";
 function loadRewrites(ledger) {
@@ -43383,7 +43544,7 @@ function passProposal(input, suggestion, openSkills) {
   const file = trackedFile(repo, ctx.env, target.baseSha, path);
   if (file === null)
     return skip2(`${path} is not a tracked file on ${target.base}`);
-  const hash = createHash20("sha256").update(normalRule(suggestion.rule)).digest("hex").slice(0, 10);
+  const hash = createHash21("sha256").update(normalRule(suggestion.rule)).digest("hex").slice(0, 10);
   const branch = `ak-learn/skill-rewrite/${suggestion.skill}-${hash}`;
   if (loadRewrites(ledger).some((entry2) => entry2.branch === branch))
     return skip2("this rule already had a pull request");
@@ -49121,7 +49282,7 @@ import { dirname as dirname30, isAbsolute as isAbsolute23, join as join67, relat
 // src/runner/core.ts
 init_dist();
 init_hash();
-import { createHash as createHash27 } from "crypto";
+import { createHash as createHash28 } from "crypto";
 import { existsSync as existsSync54, mkdirSync as mkdirSync35, readFileSync as readFileSync48, realpathSync as realpathSync21, renameSync as renameSync11, writeFileSync as writeFileSync24 } from "fs";
 import { basename as basename26, dirname as dirname28, isAbsolute as isAbsolute21, join as join65, relative as relative16, resolve as resolve22 } from "path";
 
@@ -49136,7 +49297,7 @@ function isDesignReport(value) {
 // src/lifecycle/gate.ts
 init_hash();
 import { spawnSync as spawnSync12 } from "child_process";
-import { createHash as createHash26, randomBytes as randomBytes8 } from "crypto";
+import { createHash as createHash27, randomBytes as randomBytes8 } from "crypto";
 import {
   closeSync as closeSync5,
   copyFileSync as copyFileSync2,
@@ -49430,7 +49591,7 @@ function structuredOutcome(stdout, exitCode, required, expectedFailure) {
 }
 
 // src/lifecycle/reviewer-evidence.ts
-import { createHash as createHash21 } from "crypto";
+import { createHash as createHash22 } from "crypto";
 import { mkdirSync as mkdirSync30, readFileSync as readFileSync41, writeFileSync as writeFileSync19 } from "fs";
 import { basename as basename24, join as join58 } from "path";
 var htmlText = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -49530,7 +49691,7 @@ function renderReviewerEvidence(bundle) {
 `);
   return { html, markdown };
 }
-var digest2 = (bytes) => `sha256:${createHash21("sha256").update(bytes).digest("hex")}`;
+var digest2 = (bytes) => `sha256:${createHash22("sha256").update(bytes).digest("hex")}`;
 var EXTENSIONS = new Map([
   ["ticket", "json"],
   ["review-ledger", "jsonl"],
@@ -49715,7 +49876,7 @@ function writeReviewerEvidence(directory, input) {
 init_common_schema();
 var import__202011 = __toESM(require_2020(), 1);
 var import_ajv_formats5 = __toESM(require_dist(), 1);
-import { createHash as createHash22 } from "crypto";
+import { createHash as createHash23 } from "crypto";
 import { appendFileSync as appendFileSync9, existsSync as existsSync50, readFileSync as readFileSync42, realpathSync as realpathSync17, statSync as statSync23 } from "fs";
 import { join as join59, sep as sep12 } from "path";
 // schemas/review-ledger.schema.json
@@ -51128,7 +51289,7 @@ function decide3(events, policy, context) {
 // src/review/ledger.ts
 var SCHEMA_ID = review_ledger_schema_default.$id;
 function sha256(text4) {
-  return `sha256:${createHash22("sha256").update(text4).digest("hex")}`;
+  return `sha256:${createHash23("sha256").update(text4).digest("hex")}`;
 }
 function fingerprint(category, file, symbol, causeKey) {
   return sha256(JSON.stringify([category, file, symbol, causeKey]));
@@ -51683,7 +51844,7 @@ function runPublishScan(a) {
 
 // src/lifecycle/unattended.ts
 import { spawnSync as spawnSync10 } from "child_process";
-import { createHash as createHash23 } from "crypto";
+import { createHash as createHash24 } from "crypto";
 var POLICY_ENV = "AK_LIFECYCLE_POLICY";
 var SUPERVISOR_ENV = "AK_LIFECYCLE_SUPERVISOR";
 var SUPERVISOR_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -51719,7 +51880,7 @@ var parseJson3 = (source) => {
   }
   return isJson(value) ? value : undefined;
 };
-var sha256Digest = (bytes) => `sha256:${createHash23("sha256").update(bytes).digest("hex")}`;
+var sha256Digest = (bytes) => `sha256:${createHash24("sha256").update(bytes).digest("hex")}`;
 var exec = (cmd, args, cwd, env) => {
   const r = spawnSync10(cmd, args, { cwd, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return { code: r.status ?? 1, out: r.stdout ?? "" };
@@ -51882,7 +52043,7 @@ function bodyCarriesDisclosure(body, supervisor) {
 
 // src/lifecycle/gate-lanes.ts
 import { spawnSync as spawnSync11 } from "child_process";
-import { createHash as createHash24, randomBytes as randomBytes7 } from "crypto";
+import { createHash as createHash25, randomBytes as randomBytes7 } from "crypto";
 import {
   chmodSync as chmodSync4,
   existsSync as existsSync52,
@@ -51904,7 +52065,7 @@ var LANE_HOLDER_ENV = "AK_GATE_LANE_HOLDER";
 var PUBLICATION_REMOTE = "origin";
 var DEFAULT_UNPUBLISHED_MAX_AGE_MINUTES = 30;
 function sha2(text4) {
-  return createHash24("sha256").update(text4).digest("hex");
+  return createHash25("sha256").update(text4).digest("hex");
 }
 function laneKey(identity3) {
   const slug = identity3.branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -57938,7 +58099,7 @@ function charterAllowsProtectedStart(charter, hash, extras = {}) {
 }
 
 // src/lifecycle/persist-run.ts
-import { createHash as createHash25 } from "crypto";
+import { createHash as createHash26 } from "crypto";
 import { lstatSync as lstatSync10, mkdirSync as mkdirSync32, readFileSync as readFileSync45, renameSync as renameSync9, unlinkSync as unlinkSync2, writeFileSync as writeFileSync21 } from "fs";
 import { dirname as dirname26, join as join62 } from "path";
 var safeRunId = (id) => id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 128);
@@ -57949,7 +58110,7 @@ var confirmBytes = (path, expected, observed) => {
     throw new Error(`lifecycle persist: read-back mismatch: ${path}`);
 };
 var stagingFor = (path) => `${path}.partial-${process.pid}`;
-var sha2562 = (value) => `sha256:${createHash25("sha256").update(value).digest("hex")}`;
+var sha2562 = (value) => `sha256:${createHash26("sha256").update(value).digest("hex")}`;
 var isEnoent2 = (cause) => cause instanceof Error && ("code" in cause) && cause.code === "ENOENT";
 var removeRegularFile = (path) => {
   let st;
@@ -58289,7 +58450,7 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
           return `cannot diff ${project} against ${head.text}: ${diff.stderr}`;
       }
     }
-    let digest3 = createHash26("sha256").update(diff.stdout).digest("hex");
+    let digest3 = createHash27("sha256").update(diff.stdout).digest("hex");
     if (diff.stdout.length === 0) {
       const staged2 = raw(["ls-files", "-s", "-z"]);
       if (staged2.code !== 0)
@@ -58301,7 +58462,7 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
       const rows2 = new TextEncoder().encode([...settled.values()].map((row) => `${row}\x00`).join(""));
       const moved = unfilteredTrackedDirt(workTree, rows2);
       if (moved !== undefined)
-        digest3 = createHash26("sha256").update(diff.stdout).update(moved.digest).digest("hex");
+        digest3 = createHash27("sha256").update(diff.stdout).update(moved.digest).digest("hex");
     }
     const remote = git6(workTree, isolate(["config", "--get", "remote.origin.url"]), env);
     return {
@@ -58471,7 +58632,7 @@ function storedFailure(dir, run2, ref, snapshot) {
   return receipt !== undefined && receipt.status === "failed" && boundTo(receipt, snapshot);
 }
 var runRecordPath = (dir, run2) => join63(dir, "runs", safeRunId2(run2), "run.json");
-var branchPointerPath = (dir, branch) => join63(dir, "branches", `${safeRunId2(branch)}-${createHash26("sha256").update(branch).digest("hex").slice(0, 12)}.json`);
+var branchPointerPath = (dir, branch) => join63(dir, "branches", `${safeRunId2(branch)}-${createHash27("sha256").update(branch).digest("hex").slice(0, 12)}.json`);
 function readObject3(path) {
   if (!existsSync53(path))
     return;
@@ -58901,7 +59062,7 @@ function openRun(a) {
   const canonical = new TextEncoder().encode(canonicalJson3(Object.fromEntries(Object.entries(ticketDoc).filter(([key]) => key !== "approvals"))));
   const ticketHash = sha256Digest(canonical);
   const nonce = randomBytes8(16).toString("hex");
-  const suffix = createHash26("sha256").update(JSON.stringify([id, ticketHash, head.text, openedAt, nonce])).digest("hex").slice(0, 12);
+  const suffix = createHash27("sha256").update(JSON.stringify([id, ticketHash, head.text, openedAt, nonce])).digest("hex").slice(0, 12);
   const branchId = safeRunId2(branch.text).replace(/^[^A-Za-z0-9]+/, "").slice(0, 128 - suffix.length - 1);
   const runId = branchId === "" ? suffix : `${branchId}-${suffix}`;
   const run2 = {
@@ -59224,7 +59385,7 @@ function readRecords(dir, run2, gate) {
   return out;
 }
 var isAncestor = (project, older, newer) => older === newer || git6(project, ["merge-base", "--is-ancestor", older, newer]).code === 0;
-var EMPTY_DIFF = `sha256:${createHash26("sha256").digest("hex")}`;
+var EMPTY_DIFF = `sha256:${createHash27("sha256").digest("hex")}`;
 var gitFailed = (r) => r.code === -1 || r.code >= 128;
 function forkPoint(project, head) {
   const branchRef = gitMustPrint(project, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -62113,7 +62274,7 @@ function canonicalFuturePath(path) {
   return join65(realpathSync21(existing), ...missing2);
 }
 function digest3(bytes) {
-  return `sha256:${createHash27("sha256").update(bytes).digest("hex")}`;
+  return `sha256:${createHash28("sha256").update(bytes).digest("hex")}`;
 }
 function unjudged(card2) {
   const frozen = { ...card2, judgments: [] };
@@ -64031,7 +64192,7 @@ function chainFailures(seat2, attempts) {
 }
 
 // src/runner/lifecycle-verify.ts
-import { createHash as createHash28 } from "crypto";
+import { createHash as createHash29 } from "crypto";
 import { mkdirSync as mkdirSync36, mkdtempSync as mkdtempSync7, rmSync as rmSync23, writeFileSync as writeFileSync25 } from "fs";
 import { arch, platform, release } from "os";
 import { basename as basename28, join as join66, resolve as resolve24 } from "path";
@@ -64078,7 +64239,7 @@ var ATTESTATION_SCHEMA = "runner-verifier-attestation";
 var ARTIFACT_ID3 = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 var DEFAULT_TIMEOUT_MS2 = 30 * 60 * 1000;
 var WITHHELD_ENV = /^(GIT_|AK_RUNNER_)/;
-var sha2563 = (bytes) => `sha256:${createHash28("sha256").update(bytes).digest("hex")}`;
+var sha2563 = (bytes) => `sha256:${createHash29("sha256").update(bytes).digest("hex")}`;
 function lifecycleConfigProblems(config) {
   const problems = [];
   if (!ARTIFACT_ID3.test(config.verifier_seat))
@@ -65494,7 +65655,7 @@ async function runRunner(argv, io) {
 
 // src/council/cli.ts
 var import__202015 = __toESM(require_2020(), 1);
-import { createHash as createHash29 } from "crypto";
+import { createHash as createHash30 } from "crypto";
 import { mkdtempSync as mkdtempSync8, readFileSync as readFileSync53, rmSync as rmSync24, writeFileSync as writeFileSync26 } from "fs";
 import { tmpdir as tmpdir7 } from "os";
 import { basename as basename29, join as join68 } from "path";
@@ -65659,7 +65820,7 @@ var isCouncilCard = new import__202015.default({ strict: false }).compile({
   }
 });
 function sha2564(text5) {
-  return `sha256:${createHash29("sha256").update(text5).digest("hex")}`;
+  return `sha256:${createHash30("sha256").update(text5).digest("hex")}`;
 }
 function seatEntry(role, seat2, result2) {
   if (!result2.ok)
@@ -65866,18 +66027,18 @@ import { existsSync as existsSync65, readFileSync as readFileSync61 } from "fs";
 import { basename as basename32, join as join80, resolve as resolve30 } from "path";
 
 // src/firstmate/audit.ts
-import { createHash as createHash32 } from "crypto";
+import { createHash as createHash33 } from "crypto";
 import { existsSync as existsSync58, readFileSync as readFileSync56, realpathSync as realpathSync28 } from "fs";
 import { join as join71 } from "path";
 
 // src/firstmate/grant.ts
 init_fs();
-import { createHash as createHash31 } from "crypto";
+import { createHash as createHash32 } from "crypto";
 import { existsSync as existsSync57, mkdirSync as mkdirSync38, readFileSync as readFileSync55, realpathSync as realpathSync27, renameSync as renameSync13, statSync as statSync29, writeFileSync as writeFileSync27 } from "fs";
 import { dirname as dirname31, join as join70, resolve as resolve26 } from "path";
 
 // src/firstmate/pin.ts
-import { createHash as createHash30 } from "crypto";
+import { createHash as createHash31 } from "crypto";
 import { cpSync, existsSync as existsSync56, mkdirSync as mkdirSync37, readdirSync as readdirSync17, readFileSync as readFileSync54, renameSync as renameSync12, rmSync as rmSync25, statSync as statSync28 } from "fs";
 import { join as join69, relative as relative19 } from "path";
 function files2(dir, root = dir) {
@@ -65892,9 +66053,9 @@ function files2(dir, root = dir) {
   return out;
 }
 function treeHash2(dir) {
-  const outer = createHash30("sha256");
+  const outer = createHash31("sha256");
   for (const rel of files2(dir).sort()) {
-    const inner = createHash30("sha256").update(readFileSync54(join69(dir, rel))).digest("hex");
+    const inner = createHash31("sha256").update(readFileSync54(join69(dir, rel))).digest("hex");
     outer.update(`${rel}\x00${inner}
 `);
   }
@@ -65999,7 +66160,7 @@ function grant2(args, akRoot, ledgerDir) {
     return no(`binding ${path} does not validate: ${invalid.join("; ")}`);
   const binding = parsed;
   const at = realpathSync27(path);
-  const sha3 = `sha256:${createHash31("sha256").update(bytes).digest("hex")}`;
+  const sha3 = `sha256:${createHash32("sha256").update(bytes).digest("hex")}`;
   const entry = join70(ledgerDir, `${binding.run_id}.json`);
   if (!existsSync57(entry))
     return no(`binding ${path} names run ${binding.run_id}, which ak firstmate bind never registered in ${ledgerDir}`);
@@ -66073,7 +66234,7 @@ function auditRun(a) {
     refusals.push(`refused: no ledger record for run ${b.run_id} in ${a.ledgerDir}`);
   }
   const bytes = readFileSync56(a.bindingPath);
-  const sha3 = `sha256:${createHash32("sha256").update(bytes).digest("hex")}`;
+  const sha3 = `sha256:${createHash33("sha256").update(bytes).digest("hex")}`;
   const at = realpathSync28(a.bindingPath);
   if (ledger !== undefined) {
     if (ledger.binding_path !== at)
@@ -66126,7 +66287,7 @@ function auditRun(a) {
 init_dist();
 init_fs();
 init_hash();
-import { createHash as createHash33 } from "crypto";
+import { createHash as createHash34 } from "crypto";
 import {
   existsSync as existsSync61,
   mkdirSync as mkdirSync40,
@@ -66526,7 +66687,7 @@ function bind(args, opts) {
   let charter = null;
   if (args.charter !== undefined) {
     const bytes = readFileSync58(args.charter);
-    charter = { ref: resolve28(args.charter), hash: `sha256:${createHash33("sha256").update(bytes).digest("hex")}` };
+    charter = { ref: resolve28(args.charter), hash: `sha256:${createHash34("sha256").update(bytes).digest("hex")}` };
   }
   const action = store.store === "mock" || args.dryRun === true ? "dry-run" : "publish";
   const gates = [...DEFAULT_GATES];
@@ -66608,7 +66769,7 @@ function bind(args, opts) {
     run_id: runId,
     task_id: args.taskId,
     binding_path: realpathSync29(out),
-    binding_sha256: `sha256:${createHash33("sha256").update(text5).digest("hex")}`
+    binding_sha256: `sha256:${createHash34("sha256").update(text5).digest("hex")}`
   };
   mkdirSync40(opts.ledgerDir, { recursive: true });
   writeFileSync28(join76(opts.ledgerDir, `${runId}.json`), `${JSON.stringify(record, null, 2)}
@@ -66849,7 +67010,7 @@ judgments before calling decide; do not poll for them.
 
 // src/firstmate/seat.ts
 var import__202018 = __toESM(require_2020(), 1);
-import { createHash as createHash34 } from "crypto";
+import { createHash as createHash35 } from "crypto";
 import { existsSync as existsSync64, readFileSync as readFileSync60, readdirSync as readdirSync20, realpathSync as realpathSync30, writeFileSync as writeFileSync30 } from "fs";
 import { basename as basename31, dirname as dirname34, isAbsolute as isAbsolute24, join as join79, relative as relative20 } from "path";
 var ajv13 = new import__202018.default({ strict: false });
@@ -66932,7 +67093,7 @@ function evidenceText2(home, directory, packet) {
       throw new Error(`evidence ${evidence.id} needs exactly one private file`);
     const file = privateFile(home, join79(at, matches2[0] ?? ""));
     const bytes = readFileSync60(file);
-    const hash = `sha256:${createHash34("sha256").update(bytes).digest("hex")}`;
+    const hash = `sha256:${createHash35("sha256").update(bytes).digest("hex")}`;
     if (hash !== evidence.hash)
       throw new Error(`evidence ${evidence.id} does not match its runner hash`);
     return `--- ${evidence.id} (${hash}) ---
@@ -67499,11 +67660,11 @@ import { tmpdir as tmpdir9 } from "os";
 import { join as join81 } from "path";
 
 // src/review/scope.ts
-import { createHash as createHash35 } from "crypto";
+import { createHash as createHash36 } from "crypto";
 var MODE = /^(old mode|new mode|new file mode|deleted file mode) /;
 var GITLINK_MODE = / 160000$/;
 function readPatch(diff) {
-  const hash = createHash35("sha256");
+  const hash = createHash36("sha256");
   const counts = new Map;
   let lines = 0;
   let file = "";
@@ -69007,7 +69168,7 @@ async function askBatch(input, options2) {
 // src/semantic-lint/claim.ts
 init_trace();
 var import_ajv29 = __toESM(require_ajv(), 1);
-import { createHash as createHash36, randomBytes as randomBytes9 } from "crypto";
+import { createHash as createHash37, randomBytes as randomBytes9 } from "crypto";
 import { mkdirSync as mkdirSync43, readdirSync as readdirSync21, readFileSync as readFileSync64, renameSync as renameSync15, statSync as statSync33, writeFileSync as writeFileSync33 } from "fs";
 import { join as join83 } from "path";
 var CLAIM_VERSION = 1;
@@ -69025,7 +69186,7 @@ var isRecord = ajv15.compile({
 });
 var GENERATION = /^[1-9][0-9]*$/;
 function claimKey(body) {
-  return createHash36("sha256").update(JSON.stringify([CLAIM_VERSION, semantic_lint_default.revision, semantic_lint_default.endpoint, body])).digest("hex");
+  return createHash37("sha256").update(JSON.stringify([CLAIM_VERSION, semantic_lint_default.revision, semantic_lint_default.endpoint, body])).digest("hex");
 }
 function line(record) {
   return `${JSON.stringify(record)}

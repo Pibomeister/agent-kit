@@ -303,6 +303,7 @@ describe("setup verify", () => {
       .map((r) => r.label);
     expect(failed).toEqual([
       "claude SessionStart hook",
+      "claude UserPromptSubmit hook",
       "claude Stop hook",
       "launchd unit written",
       "launchd job loaded",
@@ -310,7 +311,7 @@ describe("setup verify", () => {
       "judge command resolvable",
     ]);
     expect(verify(ctx, deps)).toBe(1);
-    expect(ctx.out.at(-1)).toBe("\n6 checks failed");
+    expect(ctx.out.at(-1)).toBe("\n7 checks failed");
   });
 
   test("after wire, schedule and seed everything passes", () => {
