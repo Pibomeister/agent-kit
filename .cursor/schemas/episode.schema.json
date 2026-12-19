@@ -42,7 +42,7 @@
       "items": { "type": "string", "pattern": "^(rp|ls)-[0-9]{1,6}$" }
     },
     "session": {
-      "description": "The salted session key (sessionKey of the host's session id) that joins this episode's shown ids to its task in .cursor/bin/ak learn stats tasks. Absent on rows written before it was recorded.",
+      "description": "The salted session key (sessionKey of the host's session id) that joins this episode's shown ids and sid-keyed review-ledger corrections to its task in .cursor/bin/ak learn stats tasks. Absent on rows written before it was recorded.",
       "type": "string",
       "pattern": "^[0-9a-f]{16}$"
     },
