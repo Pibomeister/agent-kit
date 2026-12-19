@@ -45928,7 +45928,14 @@ function cachedVersions(home) {
 class HostFileError extends Error {
 }
 function readText(path) {
-  return existsSync9(path) ? readFileSync7(path, "utf8") : null;
+  if (!existsSync9(path))
+    return null;
+  try {
+    return readFileSync7(path, "utf8");
+  } catch (error2) {
+    const reason = error2 instanceof Error ? error2.message : String(error2);
+    throw new HostFileError(`${path} cannot be read (${reason}); nothing was changed`);
+  }
 }
 function readJsonFile(path, validate, empty) {
   const text = readText(path);

@@ -61,7 +61,13 @@ interface HostRecord {
 export class HostFileError extends Error {}
 
 function readText(path: string): string | null {
-  return existsSync(path) ? readFileSync(path, "utf8") : null;
+  if (!existsSync(path)) return null;
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new HostFileError(`${path} cannot be read (${reason}); nothing was changed`);
+  }
 }
 
 function readJsonFile<T>(path: string, validate: ValidateFunction<T>, empty: T): T {

@@ -251,6 +251,21 @@ describe("cohort-scoped activation", () => {
     expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
   });
 
+  test("a member record file that cannot be read is named, not thrown, and nothing changes", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const settings = join(homes.canaryClaude, "settings.json");
+    rmSync(settings);
+    mkdirSync(settings);
+    const codexBefore = readFileSync(join(homes.canaryCodex, "config.toml"), "utf8");
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(1);
+    expect(off.err).toContain(`${settings} cannot be read`);
+    expect(off.err).toContain("nothing was changed");
+    expect(readFileSync(join(homes.canaryCodex, "config.toml"), "utf8")).toBe(codexBefore);
+    expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
+  });
+
   test("an ak table this tool cannot edit is refused before any write", () => {
     const w = world();
     const { homes } = twoCohorts(w);
