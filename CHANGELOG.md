@@ -7,13 +7,38 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.172
+## 0.1.183
 
 `ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
 `AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File paths a host recorded in
 Windows form are now stored relative to the project. The secret gate redacts Windows home directories and the
 folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
 turns a ledger already holds.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
+
+## 0.1.175
+
+Ship-preflight's command-evidence check and supervisor-name check now select
+the review-delta that covers the head through one shared function, so the two
+checks cannot read different records. A full review that is itself current at
+the head does not consult a delta.
+
+## 0.1.173
+
+A partial amend of a terminal commit is counted by the lines that changed,
+not as a rewrite of the whole commit. Range-diff pairs the reviewed work,
+and a move still counts.
+
+## 0.1.170
+
+`ak learn doctor` no longer fails a session on writing style. Verbosity is still scored, but
+only efficiency, code quality and procedure compliance can fail a session (Issue #253).
 
 ## 0.1.169
 

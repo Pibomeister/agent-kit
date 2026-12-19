@@ -339,7 +339,7 @@ export const hookArea: LearnArea = {
       run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args)),
     },
     prompt: {
-      usage: "hook prompt                   capture a user correction from a submitted prompt",
+      usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
       run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args)),
     },
   },

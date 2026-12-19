@@ -38656,7 +38656,7 @@ function hookCommands(deps) {
     droidSessionStart: `${base} session-start --source droid`,
     claudeStop: `${base} stop`,
     codexStop: `${base} stop --source codex`,
-    codexPrompt: `${base} prompt`,
+    codexPrompt: `${base} prompt --source codex`,
     grokContext: `${base} session-start --host grok`,
     grokArm: `${base} session-start --host grok --arm`,
     kimiContext: `${base} session-start --host kimi`,
@@ -38673,25 +38673,42 @@ function ensureHook(doc, event, command, options = {}) {
   const timeout = options.timeout ?? 10;
   doc.hooks ??= {};
   const entries = doc.hooks[event] ??= [];
-  const hooks = entries.flatMap((entry2) => entry2.hooks ?? []);
-  if (hooks.some((hook) => hook.command === command))
-    return false;
+  const hooks = entries.flatMap((entry) => entry.hooks ?? []);
   const verb = ourHookVerb(command);
   const ours = hooks.filter((hook) => {
     const found = ourHookVerb(hook.command);
     return found !== null && (found === verb || found === options.supersedes);
   });
-  const stale = ours[0];
-  if (stale !== undefined) {
-    stale.command = command;
-    stale.timeout = timeout;
+  const kept = hooks.find((hook) => hook.command === command) ?? ours[0];
+  let changed = false;
+  if (kept === undefined) {
+    const entry = { hooks: [{ type: "command", command, timeout }] };
+    if (options.matcher !== undefined)
+      entry.matcher = options.matcher;
+    entries.push(entry);
     return true;
   }
-  const entry = { hooks: [{ type: "command", command, timeout }] };
-  if (options.matcher !== undefined)
-    entry.matcher = options.matcher;
-  entries.push(entry);
-  return true;
+  if (kept.command !== command) {
+    kept.command = command;
+    kept.timeout = timeout;
+    changed = true;
+  }
+  if (options.supersedes === undefined)
+    return changed;
+  const remaining = [];
+  for (const entry of entries) {
+    const before = entry.hooks ?? [];
+    const after = before.filter((hook) => hook === kept || ourHookVerb(hook.command) !== options.supersedes);
+    if (after.length !== before.length) {
+      changed = true;
+      if (after.length === 0)
+        continue;
+      entry.hooks = after;
+    }
+    remaining.push(entry);
+  }
+  entries.splice(0, entries.length, ...remaining);
+  return changed;
 }
 function dropHooks(doc) {
   let touched = 0;
@@ -38806,7 +38823,7 @@ function hostHooks(commands) {
     ],
     codex: [
       { event: "SessionStart", command: commands.codexSessionStart, supersedes: "session-start" },
-      { event: "UserPromptSubmit", command: commands.codexPrompt },
+      { event: "UserPromptSubmit", command: commands.codexPrompt, supersedes: "prompt" },
       { event: "Stop", command: commands.codexStop, timeout: 30 }
     ],
     droid: [{ event: "SessionStart", command: commands.droidSessionStart, supersedes: "session-start" }],
@@ -38892,7 +38909,7 @@ function openHookFile(file) {
   };
   return { doc, unreadable: unreadable3, contents: () => file.bare ? merged() : { ...raw, hooks: merged() } };
 }
-function hookFilePlan(ctx, file, specs) {
+function hookFilePlan(ctx, file, specs, onChange) {
   const opened = openHookFile(file);
   if ("refuse" in opened)
     return opened;
@@ -38910,6 +38927,8 @@ function hookFilePlan(ctx, file, specs) {
       if (changed > 0)
         writeJsonWithBackup(file.path, opened.contents());
       ctx.io.out(changed > 0 ? `${file.path}: ${changed} hook entries added or updated` : `${file.path}: already wired`);
+      if (changed > 0 && onChange !== undefined)
+        ctx.io.out(onChange);
     }
   };
 }
@@ -38970,7 +38989,7 @@ function kimiPlan(ctx, path, specs) {
 }
 function hostPlan(ctx, deps, host) {
   const specs = hostHooks(hookCommands(deps))[host];
-  return host === "kimi" ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs) : hookFilePlan(ctx, hookFile(ctx, deps, host), specs);
+  return host === "kimi" ? kimiPlan(ctx, kimiConfigPath(ctx, deps), specs) : hookFilePlan(ctx, hookFile(ctx, deps, host), specs, host === "codex" ? CODEX_RETRUST : undefined);
 }
 function wireRefusal(ctx, deps, host) {
   const plan = hostPlan(ctx, deps, host);
@@ -39070,7 +39089,7 @@ function wire(ctx, deps, options = {}) {
   }
   return refused2.size > 0 ? 1 : 0;
 }
-var import_ajv20, OUR_HOOK, ajv8, isJsonObject2, isEventList, declaresSessionStart, MEM_MODE = "code--review-learning", CONTEXT_OBSERVATIONS = "25", SESSION_MATCHER = "startup|resume|clear|compact", WIRE_HOSTS, HOST_LABEL, GROK_HOOKS_FILE = "agent-kit-learn.json";
+var import_ajv20, OUR_HOOK, ajv8, isJsonObject2, isEventList, declaresSessionStart, MEM_MODE = "code--review-learning", CONTEXT_OBSERVATIONS = "25", SESSION_MATCHER = "startup|resume|clear|compact", WIRE_HOSTS, HOST_LABEL, GROK_HOOKS_FILE = "agent-kit-learn.json", CODEX_RETRUST = "Codex runs an added or changed hook only once it is trusted: re-trust it in Codex /hooks";
 var init_wire = __esm(() => {
   init_proc();
   init_roles();
@@ -40915,13 +40934,15 @@ function verifyChecks(ctx, deps, repo) {
   if (existsSync43(codexHooks)) {
     const codex = readJson(codexHooks, {});
     hookLines.push(...ourHookCommands(codex));
-    for (const [event, verb] of [
-      ["SessionStart", "session-start --source codex"],
-      ["UserPromptSubmit", "prompt"],
-      ["Stop", "stop --source codex"]
+    for (const [event, verb, unlabeled] of [
+      ["SessionStart", "session-start --source codex", "session-start"],
+      ["UserPromptSubmit", "prompt --source codex", "prompt"],
+      ["Stop", "stop --source codex", null]
     ]) {
       const n = countHook(codex, event, verb);
-      check2(`codex ${event} hook`, n === 1, `${n} entries`);
+      const old = unlabeled === null ? 0 : countHook(codex, event, unlabeled);
+      const detail = old === 0 ? `${n} entries` : `${n} entries, ${old} without --source codex: run \`ak learn setup wire\`, then re-trust it in Codex /hooks`;
+      check2(`codex ${event} hook`, n === 1 && old === 0, detail);
     }
   }
   const hooks = hostHooks(hookCommands(deps));
@@ -41722,7 +41743,7 @@ var init_hooks2 = __esm(() => {
         run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args))
       },
       prompt: {
-        usage: "hook prompt                   capture a user correction from a submitted prompt",
+        usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
         run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args))
       }
     }
@@ -42440,7 +42461,7 @@ function parseScore(session2, reply) {
   }
   if (missing2.length > 0)
     return { ...base, status: "unavailable", why: `invalid or missing: ${missing2.join(", ")}`, results, failed: false };
-  const failed2 = SCORERS.some((scorer) => {
+  const failed2 = FAILURE_SCORERS.some((scorer) => {
     const score2 = results[scorer]?.score;
     return score2 !== null && score2 !== undefined && score2 < FAIL_BELOW;
   });
@@ -42525,7 +42546,7 @@ function aggregate(scores, skillsFound) {
     notes: [...notes, ...unavailableNotes]
   };
 }
-var SCORERS, LABEL_SCORES, FAIL_BELOW = 0.5, WEIGHTS, GRADES, REASON_CHARS = 600, SESSION_SCORER_CONTRACT = `{
+var SCORERS, LABEL_SCORES, FAIL_BELOW = 0.5, FAILURE_SCORERS, WEIGHTS, GRADES, REASON_CHARS = 600, SESSION_SCORER_CONTRACT = `{
   "efficiency": {"label": "highly_efficient | mostly_efficient | mostly_inefficient | highly_inefficient", "reason": "<1-3 sentences>"},
   "code_quality": {"label": "approve | block | insufficient_evidence", "reason": "<1-3 sentences>"},
   "procedure_compliance": {"label": "fully_compliant | mostly_compliant | noncompliant", "reason": "<1-3 sentences>"},
@@ -42544,6 +42565,7 @@ var init_score = __esm(() => {
     procedure_compliance: { fully_compliant: 1, mostly_compliant: 0.8, noncompliant: 0.2 },
     verbosity: { proportionate: 1, verbose: 0.2, terse: 0.1 }
   };
+  FAILURE_SCORERS = ["efficiency", "code_quality", "procedure_compliance"];
   WEIGHTS = {
     efficiency: 0.25,
     code_quality: 0.25,
@@ -42647,10 +42669,10 @@ function renderReport(input) {
   const findings = advice.findings.length === 0 ? "<p>No finding was returned.</p>" : `<ol class="findings">${advice.findings.map((f) => `<li>${e(f)}</li>`).join("")}</ol>`;
   const decision = advice.suggestions.length === 0 ? "No decision is required." : input.decideRepo === null ? "No decision is required to read this report; these edits are not recorded, and each one below says how to record it." : "No decision is required to read this report; each edit below names the command that accepts or rejects it.";
   const edits = advice.status === "unavailable" ? "The suggestion step was unavailable, so no edit is proposed." : `${advice.suggestions.length} skill edit(s) passed every gate.`;
-  const tldr = aggregate2.scores === null ? "No sampled session could be scored, so there is no grade. Raise the window or check the judge command." : `${aggregate2.sessions_scored} recent sessions were scored against four rubrics. The overall grade is ${aggregate2.grade} (${percent2(aggregate2.scores.overall)} of 100). ${aggregate2.failed.length} session(s) failed at least one rubric. ${edits} ${decision}`;
+  const tldr = aggregate2.scores === null ? "No sampled session could be scored, so there is no grade. Raise the window or check the judge command." : `${aggregate2.sessions_scored} recent sessions were scored against four rubrics. The overall grade is ${aggregate2.grade} (${percent2(aggregate2.scores.overall)} of 100). ${aggregate2.failed.length} session(s) failed efficiency, code quality or procedure compliance. ${edits} ${decision}`;
   const notes = [
     ...aggregate2.notes,
-    `Scores are curved as 0.5 + 0.5 \xD7 the rubric mean. A session fails when any applicable rubric scores below 0.5.`,
+    `Scores are curved as 0.5 + 0.5 \xD7 the rubric mean. A session fails when any applicable rubric other than verbosity scores below 0.5. Verbosity is scored but never fails a session.`,
     `Skill coverage is the share of scored sessions that used an installed skill.`,
     `Transcripts were read on this machine and are not part of this report. User corrections are counted by the claude-reflect detector; claude-mem summaries were read when present.`
   ];
@@ -59953,22 +59975,30 @@ function countedRecord(a, gate, head, fork) {
     return atHead[atHead.length - 1];
   return EARLIER.has(gate) ? records3.filter((r) => onBranchLine(a.project, r.snapshot, head.revision, fork)).at(-1) : undefined;
 }
+function coveringDelta(dir, run2, head, full) {
+  if (same(full.snapshot, head) && full.verdict !== "changes-requested")
+    return;
+  return readRecords(dir, run2, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= full.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1);
+}
 function commandRefusals(a, gate, head, fork) {
   const record = countedRecord(a, gate, head, fork);
   if (record === undefined)
     return [];
   const own = entryRefusals(a, gate, record);
-  if (gate !== "review-full" || same(record.snapshot, head) && record.verdict !== "changes-requested")
+  if (gate !== "review-full")
     return own;
-  const delta = readRecords(a.dir, a.run, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= record.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1);
+  const delta = coveringDelta(a.dir, a.run, head, record);
   return delta === undefined ? own : [...own, ...entryRefusals(a, "review-delta", delta)];
 }
 function supervisorMismatch(a, head, supervisor) {
   for (const gate of a.gates) {
     const first = countedRecord(a, gate, head, undefined);
     const counted = [first];
-    if (gate === "review-full" && first !== undefined && !(same(first.snapshot, head) && first.verdict !== "changes-requested"))
-      counted.push(readRecords(a.dir, a.run, "review-delta").filter((r) => same(r.snapshot, head) && r.recorded_at >= first.recorded_at).toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at)).at(-1));
+    if (gate === "review-full" && first !== undefined) {
+      const delta = coveringDelta(a.dir, a.run, head, first);
+      if (delta !== undefined)
+        counted.push(delta);
+    }
     for (const record of counted) {
       const named = record?.policy?.supervisor;
       if (record !== undefined && named !== undefined && named !== supervisor)
@@ -60187,7 +60217,7 @@ function checkGates(a) {
       if (deltas.some((r) => same(r.snapshot, head) && r.recorded_at >= counted.recorded_at))
         continue;
       const verdict = counted.verdict === "changes-requested" ? ", which requested changes," : "";
-      stale(gate, `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} after it`);
+      stale(gate, `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} at or after it`);
       continue;
     }
     const latest = records3[records3.length - 1];
@@ -60687,7 +60717,7 @@ var LIFECYCLE_USAGE = [
   "exists only in an agent-kit checkout (the `ak` on PATH is the maintenance CLI).",
   "",
   "  ak lifecycle open --ticket <file> [--binding <file>] [--project-record <file>] [--dir <dir>] [--project <dir>]",
-  "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
+  "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--attestation <absolute-path> --body-file <file>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--reviewer-ledger <file>] [--reviewer-proof <file>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle bypass grant --task <id> --by <who> --reason <why> --out <file> --project <dir> --worktree <dir> [--hours <n>]",
   "  ak lifecycle bypass check --grant <file> --task <id> [--phase <phase>] [--run <id>] [--project <dir>]",
@@ -60719,12 +60749,12 @@ var LIFECYCLE_USAGE = [
   "",
   "  Unattended policy (ADR-0014): where the operator opted in, record takes its evidence command after `--`",
   "  and the tool runs it. A supervisor declaration outside the checkout (AK_LIFECYCLE_SUPERVISOR_DECLARATION) binds the",
-  "  run at open; ship-preflight checks it, and --attestation <absolute path> --body-file <file> records final ship success.",
+  "  run at open; ship-preflight checks it, and --attestation <absolute-path> --body-file <file> records final ship success.",
   "",
   `  gates: ${GATES.join(", ")}`,
   `  check defaults to the gates before ship: ${PRE_SHIP_GATES.join(", ")}`,
   `  --verdict (review-full only): ${REVIEW_VERDICTS.join(", ")}. Leave it out for an approved full review. A full`,
-  "  review that requested changes counts once a review-delta recorded after it covers the head.",
+  "  review that requested changes counts once a review-delta recorded at or after it covers the head.",
   "  --project defaults to the working directory, --run to its branch's opened run (else the branch), and --dir to",
   "  <git common dir>/agent-kit/evidence. Under Firstmate open with --binding and pass the binding's evidence store.",
   `  bypass phases: ${BYPASS_PHASES.join(", ")}. A supervisor runs grant as \`node <bundle>/bin/ak-gate.mjs bypass grant\``,
@@ -67914,6 +67944,32 @@ function pathIdentity(before, now) {
   }
   return [...hits].toSorted();
 }
+function rangeDiff(repo, left, right) {
+  const home = mkdtempSync10(join81(tmpdir9(), "ak-review-"));
+  try {
+    const context = { ...resolveRunnerGit(repo), home };
+    return withThrowawayObjectStore(context, repo, (extraEnv) => {
+      const result2 = gitProcess(context, repo, [
+        "-c",
+        "diff.renames=false",
+        "-c",
+        "diff.algorithm=myers",
+        "range-diff",
+        "--no-patch",
+        "--no-color",
+        "--no-abbrev",
+        "--no-notes",
+        left,
+        right
+      ], 120000, undefined, extraEnv);
+      if (result2.code !== 0)
+        throw new Error(`git range-diff failed: ${result2.stderr}`);
+      return decode2(result2.stdout);
+    });
+  } finally {
+    rmSync28(home, { recursive: true, force: true });
+  }
+}
 function git8(repo, args, statuses = [0]) {
   const context = resolveRunnerGit(repo);
   const run4 = spawnSync13(context.binary, ["--no-replace-objects", "-C", repo, ...isolatedGitArgv(repo, ["-c", "core.quotePath=false", ...args])], {
@@ -68035,11 +68091,24 @@ function linesRewritten(repo, base2, reviewed, now, head) {
   if (older.every(({ patch }) => kept.has(patch.id)))
     return 0;
   const held = new Set(older.map(({ patch }) => patch.id));
+  const comparison = newer.length === 0 ? "" : rangeDiff(repo, `${reviewed.reading.merge_base}..${reviewed.reading.head}`, `${now.merge_base}..${head}`);
+  const paired = new Set;
+  for (const line of comparison.split(`
+`)) {
+    const commit = /^\s*\d+:\s+[a-f0-9]+\s+[=!]\s+\d+:\s+([a-f0-9]+)\s/.exec(line)?.[1];
+    if (commit !== undefined)
+      paired.add(commit);
+  }
   const old = reviewed.patch;
-  const work2 = newer.filter(({ patch }) => held.has(patch.id) || patch.lines > 0 && 2 * (patch.lines - linesNotIn(patch, old)) >= patch.lines);
+  const work2 = newer.filter(({ commit, patch }) => held.has(patch.id) || paired.has(commit));
   const cut2 = work2.at(-1)?.commit;
   const atCut = cut2 === undefined ? readPatch("") : headPatch(repo, base2, cut2).patch;
-  return Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  let rewritten = Math.max(linesNotIn(old, atCut), linesNotIn(atCut, old));
+  for (const { commit } of newer.slice(newer.findIndex((entry) => entry.commit === cut2) + 1)) {
+    const aggregate2 = headPatch(repo, base2, commit).patch;
+    rewritten = Math.min(rewritten, Math.max(linesNotIn(old, aggregate2), linesNotIn(aggregate2, old)));
+  }
+  return rewritten;
 }
 function blobKey(mode, sha3) {
   return `${mode} ${sha3}`;
