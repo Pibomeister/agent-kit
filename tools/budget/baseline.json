@@ -118,8 +118,8 @@
     },
     "bundle/claude-code:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11660,
-      "tokens": 2915
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/claude-code:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -1053,8 +1053,8 @@
     },
     "bundle/codex:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11660,
-      "tokens": 2915
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/codex:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -1988,8 +1988,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11684,
-      "tokens": 2921
+      "bytes": 11850,
+      "tokens": 2963
     },
     "bundle/cursor:.cursor/references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -2923,8 +2923,8 @@
     },
     "bundle/droid:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11660,
-      "tokens": 2915
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/droid:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -3858,8 +3858,8 @@
     },
     "bundle/grok:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11660,
-      "tokens": 2915
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/grok:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -4793,8 +4793,8 @@
     },
     "bundle/kimi:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11660,
-      "tokens": 2915
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/kimi:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",

@@ -62,7 +62,9 @@ was called with (ruling `entrypoint-phase-operation-split`; protocol `phase-oper
 4. **Set status in the runtime.**
    - A pattern is `active` when its count reaches the active threshold and its events include
      two distinct reviewers across at least two distinct pull requests or two distinct source
-     families, or sightings from at least two distinct sessions.
+     families, or sightings from at least two distinct sessions. A page that already records a
+     user correction (`correction`) stays trusted, and that correction still counts as a family;
+     no new correction reaches a page.
      Otherwise it is `candidate`. Bots and the runtime's own author labels do not count as
      reviewers. One account repeating a comment on several pull requests is one reviewer.
      The primary families are review threads (`github`, including replies and reports) and
