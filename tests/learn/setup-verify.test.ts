@@ -380,7 +380,7 @@ describe("setup verify", () => {
           JSON.stringify({
             hooks: {
               SessionStart: [hook("ak learn hook session-start --source codex")],
-              UserPromptSubmit: [hook("ak learn hook prompt")],
+              UserPromptSubmit: [hook("ak learn hook prompt --source codex")],
               Stop: [stop, stop],
             },
           }),
@@ -411,6 +411,35 @@ describe("setup verify", () => {
       ).toEqual([label]);
     });
   }
+
+  test("a Codex prompt hook passes with --source codex, and one wired without it is told to re-wire", () => {
+    const deps = fakeDeps(["bun", "git", "judge"], "123\t0\tdev.agent-kit.learn\n");
+    const ctx = context(deps);
+    wire(ctx, deps, { host: "codex" });
+    const codexChecks = () => verifyChecks(ctx, deps).filter((r) => r.label.startsWith("codex "));
+    expect(codexChecks().map((r) => [r.label, r.ok])).toEqual([
+      ["codex SessionStart hook", true],
+      ["codex UserPromptSubmit hook", true],
+      ["codex Stop hook", true],
+    ]);
+    writeFileSync(
+      join(deps.home, ".codex", "hooks.json"),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [hook("ak learn hook session-start --source codex")],
+          UserPromptSubmit: [hook("ak learn hook prompt")],
+          Stop: [hook("ak learn hook stop --source codex")],
+        },
+      }),
+    );
+    expect(codexChecks().find((r) => r.label === "codex UserPromptSubmit hook")).toEqual({
+      label: "codex UserPromptSubmit hook",
+      ok: false,
+      detail: "0 entries, 1 without --source codex: run `ak learn setup wire`, then re-trust it in Codex /hooks",
+    });
+    wire(ctx, deps, { host: "codex" });
+    expect(codexChecks().every((r) => r.ok)).toBe(true);
+  });
 
   test("a seeded project whose ledger is gone fails that ledger's check alone", () => {
     const deps = fakeDeps(["bun", "git", "judge"], "123\t0\tdev.agent-kit.learn\n");

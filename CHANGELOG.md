@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.176
+## 0.1.177
 
 `ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
 `AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File paths a host recorded in
@@ -15,6 +15,13 @@ Windows form are now stored relative to the project. The secret gate redacts Win
 folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
 turns already held by each project it runs, including turns from sessions whose host record is gone. A
 distilled turn keeps its distilled text.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
 
 ## 0.1.175
 
