@@ -829,9 +829,9 @@ interface ClaudeProgress {
 
 /**
  * A Claude Code transcript. One API message spans several rows that repeat its id and its usage, so
- * usage is counted once per id, from the last row that carries it. A turn ends where a message stops
- * for any reason but a tool call; work the host resumes later without a prompt, such as after a
- * background task, is a turn of its own, so the stored one does not change under a later scan.
+ * usage is counted once per id, from the last row that carries it. After a turn ends, keep later
+ * rows of the same message together. Resumed work in a new message gets its own turn so a later
+ * scan does not change the stored turn.
  * Text the host wrote in the model's place, an API error or a `<synthetic>` placeholder, is no reply
  * and opens no turn; a tool call it wrote there is kept, and the turn goes on.
  * Rows of a sub-agent (`isSidechain`), rows copied from a forked session, host rows (`isMeta`), the
