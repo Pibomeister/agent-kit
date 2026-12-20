@@ -89,6 +89,10 @@ the commands above. Later bundle changes require a new matching version in `cata
 `tools/publish/version-gate.sh` refuses changed bundles at the old version, in pull-request CI and
 again before publishing, so host caches cannot hide an update.
 
+For registered projects, `ak learn memory tick` can learn from local Claude Code sessions when the
+claude-mem database is absent. See [offline session capture](adapters/observation-source/CONTRACT.md#4-offline-worker-session-binding)
+for transcript locations and how to include both WSL and Windows sessions.
+
 Use `ak learn skills list [--repo P]` to inspect skill candidates, their status, use counts and
 evidence. If the skills ledger is absent, the command reports zero counts without creating it.
 

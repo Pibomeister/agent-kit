@@ -197,6 +197,7 @@ export function testContext(
     BOARD_PROFILE: "",
     CLAUDE_CONFIG_DIR: join(base, "config"),
     AK_LEARN_MEM_DB: join(base, "no-claude-mem.db"),
+    AK_LEARN_CLAUDE_HOMES: join(base, "no-claude"),
     AK_LEARN_CODEX_HOMES: join(base, "no-codex"),
     AK_LEARN_DROID_HOMES: join(base, "no-droid"),
     AK_LEARN_GROK_HOMES: join(base, "no-grok"),
