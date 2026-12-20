@@ -80,6 +80,7 @@ const KIND_DISCRIMINATORS = new Set([
   "human_ask",
   "owner_ask",
   "owner_answer",
+  "human_answer",
   "council_verdict",
   "merged_pr",
   "pr_merged",
@@ -159,6 +160,10 @@ type Internal =
       kind: "answer";
       decisionId: string;
       machine: string;
+      arm: string;
+      councilOutcome: string | null;
+      councilAt: string | null;
+      recommended: string;
       answeredAt: string | undefined;
       latencyS: number | undefined;
       answer: string | undefined;
@@ -192,19 +197,58 @@ const CANONICAL_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const OFFSET_INSTANT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))$/;
 const NAIVE_INSTANT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z?$/;
 
-function validUtc(value: string): boolean {
+export function validUtc(value: unknown): value is string {
+  if (typeof value !== "string" || !CANONICAL_INSTANT.test(value)) return false;
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
 type Instant = { ok: true; value: string } | { ok: false; reason: string };
 
-/**
- * Normalizes a legacy timestamp to UTC `Z` form. Canonical values keep their
- * full fractional precision. Offset and epoch values convert through `Date`
- * (millisecond precision); naive values are read as UTC, as the trial record
- * requires every ledger timestamp to be UTC.
- */
+export function canonicalInstant(value: string): string {
+  const fraction = value.slice(19, -1).replace(/^\./, "").replace(/0+$/, "") || "0";
+  return `${value.slice(0, 19)}.${fraction}Z`;
+}
+
+export function decisionRouteProblem(row: Record<string, unknown>): string | null {
+  const pending = row.answered_at === null;
+  if (
+    pending
+      ? row.answer !== null || row.picked_recommended !== null
+      : row.answer === null || row.picked_recommended === null
+  ) {
+    return "answered_at, answer and picked_recommended must be all null or all populated";
+  }
+  const outcome = row.council_outcome ?? null;
+  const councilAskedAt = row.council_asked_at;
+  if (outcome === "split" || outcome === "veto") {
+    if (councilAskedAt == null) return `${outcome} requires council_asked_at`;
+    const validTimes =
+      validUtc(councilAskedAt) && validUtc(row.asked_at) && compareTime(councilAskedAt, row.asked_at) <= 0;
+    return row.chooser === "human" && validTimes
+      ? null
+      : `${outcome} requires chooser=human and council_asked_at at or before asked_at`;
+  }
+  if (councilAskedAt !== undefined && councilAskedAt !== null) {
+    return "council_asked_at is only valid for split or veto";
+  }
+  if (outcome === "seat-unavailable") {
+    return row.chooser === "council" && row.answered_at === null
+      ? null
+      : "seat-unavailable requires an unanswered council-routed row";
+  }
+  if (outcome === "not-eligible" && row.chooser !== "human") {
+    return "not-eligible requires chooser=human";
+  }
+  return null;
+}
+
+function compareTime(a: string, b: string): number {
+  const left = canonicalInstant(a).slice(0, -1);
+  const right = canonicalInstant(b).slice(0, -1);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function toInstant(value: unknown, field: string): Instant {
   if (typeof value === "number" && Number.isFinite(value)) {
     const ms = Math.abs(value) < 1e12 ? Math.round(value * 1000) : Math.round(value);
@@ -215,11 +259,14 @@ function toInstant(value: unknown, field: string): Instant {
   }
   if (typeof value === "string") {
     const text = value.trim();
-    if (CANONICAL_INSTANT.test(text) && validUtc(text)) return { ok: true, value: text };
+    if (validUtc(text)) return { ok: true, value: text };
     const offset = OFFSET_INSTANT.exec(text);
     if (offset) {
-      const parsed = new Date(`${offset[1]}T${offset[2]}${offset[3]}:${offset[4]}`);
-      if (Number.isFinite(parsed.getTime())) return { ok: true, value: parsed.toISOString() };
+      const local = `${offset[1]}T${offset[2]}`;
+      const parsed = new Date(`${local.slice(0, 19)}${offset[3]}:${offset[4]}`);
+      if (validUtc(`${local}Z`) && Number.isFinite(parsed.getTime()) && parsed.toISOString().length === 24) {
+        return { ok: true, value: parsed.toISOString().slice(0, 20) + local.slice(20).padEnd(3, "0") + "Z" };
+      }
     }
     const naive = NAIVE_INSTANT.exec(text);
     if (naive) {
@@ -230,8 +277,21 @@ function toInstant(value: unknown, field: string): Instant {
   return { ok: false, reason: `invalid timestamp in ${field}: ${JSON.stringify(value)} (expected ISO 8601)` };
 }
 
-function addSeconds(instant: string, seconds: number): string {
-  return new Date(Date.parse(instant) + Math.round(seconds * 1000)).toISOString();
+function addSeconds(instant: string, seconds: number): Instant {
+  const invalid = { ok: false, reason: "latency_s produces an invalid timestamp" } as const;
+  if (!validUtc(instant)) return invalid;
+  const fraction = instant.slice(20, -1);
+  const [mantissa = "", exponent = "0"] = Math.abs(seconds).toString().split("e");
+  const [whole = "", decimal = ""] = mantissa.split(".");
+  const places = decimal.length - Number(exponent);
+  const width = Math.max(3, fraction.length, places);
+  const scale = 10n ** BigInt(width);
+  const delta = BigInt(whole + decimal) * 10n ** BigInt(width - places);
+  const ticks = BigInt(fraction.padEnd(width, "0")) + (seconds < 0 ? -delta : delta);
+  const remainder = ((ticks % scale) + scale) % scale;
+  const date = new Date(Date.parse(instant.slice(0, 19) + "Z") + Number((ticks - remainder) / scale) * 1000);
+  if (!(date.getUTCFullYear() >= 0 && date.getUTCFullYear() <= 9999)) return invalid;
+  return { ok: true, value: date.toISOString().slice(0, 20) + remainder.toString().padStart(width, "0") + "Z" };
 }
 
 function latencyOf(raw: Record<string, unknown>): { value: number | undefined } | { reason: string } {
@@ -394,16 +454,43 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
   const recommended = firstString(raw, ["recommended", "recommendation", "suggested", "default_option"]) ?? "";
   const freeText = firstString(raw, ["free_text", "note", "notes", "context", "detail", "reason"]) ?? "";
 
+  if (has(raw, "arm") && typeof raw.arm !== "string") {
+    return { kind: "diag", reason: `decision ${decisionId}: invalid arm` };
+  }
+  const humanAnswer =
+    (discriminator !== undefined && ANSWER_PARTS.has(discriminator)) ||
+    raw.owner_answer != null ||
+    raw.owner_answered_at != null;
+  const humanRoute = humanAnswer || discriminator === "owner_ask" || discriminator === "human_ask";
+  const verdictRoute =
+    outcome.councilOutcome === "seat-unavailable" || outcome.settledCouncilVerdict
+      ? "council"
+      : outcome.councilOutcome !== null
+        ? "human"
+        : undefined;
+  const councilRoute = discriminator === "council_verdict" || discriminator === "council_decision";
+  const route = verdictRoute ?? (councilRoute ? "council" : humanRoute ? "human" : undefined);
+  const resolvedChooser = chooser.value ?? route;
+  if ((humanRoute && resolvedChooser !== "human") || (route && resolvedChooser !== route)) {
+    return { kind: "diag", reason: `decision ${decisionId}: conflicting chooser and route` };
+  }
+
   let askedAt = asked.value ?? undefined;
   let answeredAt = answered.value ?? undefined;
-  if (askedAt === undefined && answeredAt !== undefined && latency.value !== undefined) {
-    askedAt = addSeconds(answeredAt, -latency.value);
+  const settledHint = answeredAt !== undefined || answerPresent || picked !== undefined;
+  if (askedAt === undefined && !humanAnswer && settledHint && latency.value !== undefined) {
+    answeredAt ??= ts.value ?? undefined;
+    if (answeredAt !== undefined) {
+      const derived = addSeconds(answeredAt, -latency.value);
+      if (!derived.ok) return { kind: "diag", reason: derived.reason };
+      askedAt = derived.value;
+    }
   }
   if (askedAt === undefined) {
     const reason =
       `decision ${decisionId}: missing asked_at and cannot derive it ` +
       "(need asked_at/owner_asked_at, or answered_at with latency_s)";
-    if (answeredAt !== undefined || answerPresent || (discriminator !== undefined && ANSWER_PARTS.has(discriminator))) {
+    if (settledHint || humanAnswer) {
       return {
         kind: "answer",
         decisionId,
@@ -413,7 +500,11 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
         answer: answerPresent ? answerText : undefined,
         picked,
         ts: ts.value ?? undefined,
-        chooser: chooser.value,
+        chooser: resolvedChooser,
+        arm,
+        councilOutcome: outcome.councilOutcome,
+        councilAt: councilAt.value ?? null,
+        recommended,
         freeText,
         reasonIfUnpaired: `${reason}; answer row has no matching ask row with the same decision_id`,
       };
@@ -421,13 +512,15 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
     return { kind: "diag", reason };
   }
 
-  const settledHint = answeredAt !== undefined || answerPresent || picked !== undefined;
   let answer: string | null = null;
   let pickedRecommended: boolean | null = null;
   if (settledHint) {
     if (answeredAt === undefined) {
-      if (latency.value !== undefined) answeredAt = addSeconds(askedAt, latency.value);
-      else if (ts.value !== undefined && ts.value !== null) answeredAt = ts.value;
+      if (latency.value !== undefined) {
+        const derived = addSeconds(askedAt, latency.value);
+        if (!derived.ok) return { kind: "diag", reason: derived.reason };
+        answeredAt = derived.value;
+      } else if (ts.value !== undefined && ts.value !== null) answeredAt = ts.value;
       else {
         return {
           kind: "diag",
@@ -451,35 +544,8 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
         reason: `decision ${decisionId}: settled row missing picked_recommended and no recommended value derives it`,
       };
     }
-  } else {
-    answeredAt = undefined;
   }
 
-  if (
-    (outcome.councilOutcome === "split" || outcome.councilOutcome === "veto") &&
-    (councilAt.value === undefined || councilAt.value === null)
-  ) {
-    return {
-      kind: "diag",
-      reason: `decision ${decisionId}: ${outcome.councilOutcome} requires council_asked_at (checked council_asked_at, council_at, council_ts)`,
-    };
-  }
-  const resolvedChooser =
-    chooser.value ??
-    (outcome.councilOutcome === "split" ||
-    outcome.councilOutcome === "veto" ||
-    outcome.councilOutcome === "not-eligible"
-      ? "human"
-      : outcome.councilOutcome === "seat-unavailable" || outcome.settledCouncilVerdict
-        ? "council"
-        : discriminator === "council_verdict" || discriminator === "council_decision"
-          ? "council"
-          : discriminator === "human_ask" ||
-              discriminator === "owner_ask" ||
-              discriminator === "owner_answer" ||
-              discriminator === "human_answer"
-            ? "human"
-            : undefined);
   if (resolvedChooser === undefined) {
     return {
       kind: "diag",
@@ -496,28 +562,27 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
     firstString(raw, ["question", "prompt", "text", "title", "summary"]) ??
     (ownerAskText !== undefined && !toInstant(ownerAskText, "asked_at").ok ? ownerAskText : undefined) ??
     "(not recorded)";
-  return {
-    kind: "row",
-    row: {
-      event: "decision",
-      machine,
-      arm,
-      ts: ts.value ?? answeredAt ?? askedAt,
-      decision_id: decisionId,
-      asked_at: askedAt,
-      council_asked_at: councilAt.value ?? null,
-      answered_at: answeredAt ?? null,
-      chooser: resolvedChooser,
-      kind,
-      question,
-      options: options.value,
-      recommended,
-      answer,
-      picked_recommended: pickedRecommended,
-      council_outcome: outcome.councilOutcome,
-      free_text: freeText,
-    },
+  const row = {
+    event: "decision",
+    machine,
+    arm,
+    ts: ts.value ?? answeredAt ?? askedAt,
+    decision_id: decisionId,
+    asked_at: askedAt,
+    council_asked_at: councilAt.value ?? null,
+    answered_at: answeredAt ?? null,
+    chooser: resolvedChooser,
+    kind,
+    question,
+    options: options.value,
+    recommended,
+    answer,
+    picked_recommended: pickedRecommended,
+    council_outcome: outcome.councilOutcome,
+    free_text: freeText,
   };
+  const problem = decisionRouteProblem(row);
+  return problem ? { kind: "diag", reason: `decision ${decisionId}: ${problem}` } : { kind: "row", row };
 }
 
 function prParts(raw: Record<string, unknown>): { repo: string | undefined; number: number | undefined } {
@@ -693,8 +758,26 @@ function mergePair(
   askRow: Record<string, unknown>,
   part: Extract<Internal, { kind: "answer" }>,
 ): Record<string, unknown> | string {
-  const askedAt = askRow.asked_at as string;
-  const recommended = typeof askRow.recommended === "string" ? askRow.recommended : "";
+  const askedAt = askRow.asked_at;
+  if (!validUtc(askedAt)) return "invalid asked_at";
+  if (part.arm !== askRow.arm) return `decision ${part.decisionId}: conflicting arm`;
+  if (part.chooser !== undefined && part.chooser !== askRow.chooser) {
+    return `decision ${part.decisionId}: conflicting chooser or missing human escalation asked_at`;
+  }
+  const unavailable = askRow.council_outcome === "seat-unavailable";
+  if (unavailable && part.chooser !== "council") return "seat-unavailable requires evidence of council settlement";
+  if (part.councilOutcome && askRow.council_outcome && part.councilOutcome !== askRow.council_outcome) {
+    return "conflicting council outcomes";
+  }
+  if (
+    part.councilAt &&
+    typeof askRow.council_asked_at === "string" &&
+    compareTime(part.councilAt, askRow.council_asked_at) !== 0
+  ) {
+    return "conflicting council_asked_at";
+  }
+  const recommended =
+    typeof askRow.recommended === "string" && askRow.recommended !== "" ? askRow.recommended : part.recommended;
   const answer = part.answer ?? (part.picked === true && recommended !== "" ? recommended : undefined);
   if (answer === undefined) {
     return (
@@ -706,23 +789,32 @@ function mergePair(
   if (picked === undefined) {
     return `decision ${part.decisionId}: settled row missing picked_recommended and no recommended value derives it`;
   }
-  const answeredAt =
-    part.answeredAt ??
-    (part.latencyS !== undefined ? addSeconds(askedAt, part.latencyS) : (part.ts ?? (askRow.ts as string)));
-  const askTs = typeof askRow.ts === "string" ? askRow.ts : askedAt;
-  const mergedTs = part.ts !== undefined && Date.parse(part.ts) >= Date.parse(askTs) ? part.ts : askTs;
+  let answeredAt = part.answeredAt;
+  if (answeredAt === undefined && part.latencyS !== undefined) {
+    const derived = addSeconds(askedAt, part.latencyS);
+    if (!derived.ok) return derived.reason;
+    answeredAt = derived.value;
+  }
+  answeredAt ??= part.ts;
+  if (answeredAt === undefined) return `decision ${part.decisionId}: missing answered_at, latency_s or ts`;
+  const answerTs = part.ts ?? answeredAt;
+  if (!validUtc(askRow.ts)) {
+    return "invalid ask timestamp";
+  }
+  const mergedTs = compareTime(answerTs, askRow.ts) >= 0 ? answerTs : askRow.ts;
   const askFree = typeof askRow.free_text === "string" ? askRow.free_text : "";
-  const outcome = askRow.council_outcome === "seat-unavailable" ? null : (askRow.council_outcome ?? null);
-  return {
+  const row = {
     ...askRow,
+    recommended,
+    council_asked_at: part.councilAt ?? askRow.council_asked_at ?? null,
     ts: mergedTs,
     answered_at: answeredAt,
-    chooser: part.chooser ?? askRow.chooser,
     answer,
     picked_recommended: picked,
-    council_outcome: outcome,
+    council_outcome: part.councilOutcome ?? (unavailable ? null : askRow.council_outcome ?? null),
     free_text: askFree !== "" ? askFree : part.freeText,
   };
+  return decisionRouteProblem(row) ?? row;
 }
 
 /** Adapts one ledger row. A lone answer row cannot pair here and diagnoses. */
@@ -753,7 +845,6 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
     }
   });
   const consumedAsks = new Set<number>();
-  const mergedByAsk = new Map<number, Record<string, unknown>>();
   const diagnostics: AdaptDiagnostic[] = [];
   internals.forEach((internal, index) => {
     if (internal.kind === "diag") diagnostics.push({ index, reason: internal.reason });
@@ -766,7 +857,7 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
     candidates.sort((a, b) => {
       const rowA = (internals[a] as Extract<Internal, { kind: "row" }>).row;
       const rowB = (internals[b] as Extract<Internal, { kind: "row" }>).row;
-      const byTs = Date.parse(String(rowA.ts)) - Date.parse(String(rowB.ts));
+      const byTs = compareTime(String(rowA.ts), String(rowB.ts));
       return byTs !== 0 ? byTs : a - b;
     });
     const askIndex = candidates[candidates.length - 1];
@@ -781,13 +872,13 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
       return;
     }
     consumedAsks.add(askIndex);
-    mergedByAsk.set(askIndex, merged);
+    internals[index] = { kind: "row", row: merged };
   });
   const rows: Record<string, unknown>[] = [];
   const rowIndexes: number[] = [];
   internals.forEach((internal, index) => {
-    if (internal.kind !== "row") return;
-    rows.push(mergedByAsk.get(index) ?? internal.row);
+    if (internal.kind !== "row" || consumedAsks.has(index)) return;
+    rows.push(internal.row);
     rowIndexes.push(index);
   });
   diagnostics.sort((a, b) => a.index - b.index);

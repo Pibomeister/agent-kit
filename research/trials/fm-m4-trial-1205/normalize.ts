@@ -33,7 +33,7 @@
 
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
-import { adaptRows } from "./adapt.ts";
+import { adaptRows, canonicalInstant, decisionRouteProblem, validUtc } from "./adapt.ts";
 
 const ROSTER = [
   ["M4 Max", "treatment"],
@@ -106,24 +106,19 @@ const nullable =
   (check: (value: unknown) => boolean) =>
   (value: unknown): boolean =>
     value === null || check(value);
-const instant = (value: unknown): boolean => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return false;
-  const parsed = new Date(value);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
-};
 const chooser = (value: unknown): boolean => value === "human" || value === "council" || value === "unattended-policy";
 const prNumber = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 const ENVELOPE = {
   machine: nonempty,
   arm: (value: unknown): boolean => value === "treatment" || value === "control",
-  ts: instant,
+  ts: validUtc,
 };
 const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
   decision: {
     decision_id: nonempty,
-    asked_at: instant,
-    council_asked_at: (value) => value === undefined || nullable(instant)(value),
-    answered_at: nullable(instant),
+    asked_at: validUtc,
+    council_asked_at: (value) => value === undefined || nullable(validUtc)(value),
+    answered_at: nullable(validUtc),
     chooser,
     kind: nonempty,
     question: nonempty,
@@ -140,65 +135,25 @@ const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
       value === "seat-unavailable" ||
       value === "not-eligible",
   },
-  pr_merged: { repo: nonempty, number: prNumber, merged_at: instant },
+  pr_merged: { repo: nonempty, number: prNumber, merged_at: validUtc },
   revert: {
     revert_id: nonempty,
     repo: nonempty,
     number: prNumber,
-    reverted_at: instant,
+    reverted_at: validUtc,
     reverts_pr_id: nonempty,
     free_text: text,
   },
   reopen: {
     reopen_id: nonempty,
     reopens_decision_id: nonempty,
-    asked_at: instant,
-    answered_at: nullable(instant),
+    asked_at: validUtc,
+    answered_at: nullable(validUtc),
     chooser,
     changed_outcome: boolean,
     free_text: text,
   },
 };
-
-function canonicalInstant(value: string): string {
-  const fraction = value.slice(19, -1).replace(/^\./, "").replace(/0+$/, "") || "0";
-  return `${value.slice(0, 19)}.${fraction}Z`;
-}
-
-function decisionRouteProblem(row: Record<string, unknown>): string | null {
-  const pending = row.answered_at === null;
-  if (
-    pending
-      ? row.answer !== null || row.picked_recommended !== null
-      : row.answer === null || row.picked_recommended === null
-  ) {
-    return "answered_at, answer and picked_recommended must be all null or all populated";
-  }
-  const outcome = row.council_outcome ?? null;
-  const councilAskedAt = row.council_asked_at;
-  if (outcome === "split" || outcome === "veto") {
-    const validTimes =
-      typeof councilAskedAt === "string" &&
-      typeof row.asked_at === "string" &&
-      instant(councilAskedAt) &&
-      canonicalInstant(councilAskedAt).slice(0, -1) <= canonicalInstant(row.asked_at).slice(0, -1);
-    return row.chooser === "human" && validTimes
-      ? null
-      : `${outcome} requires chooser=human and council_asked_at at or before asked_at`;
-  }
-  if (councilAskedAt !== undefined && councilAskedAt !== null) {
-    return "council_asked_at is only valid for split or veto";
-  }
-  if (outcome === "seat-unavailable") {
-    return row.chooser === "council" && row.answered_at === null
-      ? null
-      : "seat-unavailable requires an unanswered council-routed row";
-  }
-  if (outcome === "not-eligible" && row.chooser !== "human") {
-    return "not-eligible requires chooser=human";
-  }
-  return null;
-}
 
 function asString(row: Record<string, unknown>, key: string): string | null {
   const value = row[key];

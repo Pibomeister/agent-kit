@@ -236,6 +236,7 @@ describe("owner ask/answer style", () => {
     const answer = {
       event: "owner_answer",
       decision_id: "d-owner-2",
+      latency_s: 7200,
       ts: "2026-12-07T12:00:00Z",
       answered_at: "2026-12-07T12:00:00Z",
       answer: "now",
@@ -268,6 +269,102 @@ describe("owner ask/answer style", () => {
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]?.index).toBe(0);
     expect(result.diagnostics[0]?.reason).toContain("asked_at");
+  });
+});
+
+describe("trial settlement and readout ordering", () => {
+  const ask = { type: "owner_ask", id: "pair", asked_at: baseDecision.asked_at, recommended: "now" };
+  const answer = { type: "owner_answer", id: "pair", answer: "now", answered_at: baseDecision.answered_at };
+
+  test("record v2 derives the ask from a settled log timestamp only", () => {
+    const log = { decision_id: "log", ts: baseDecision.answered_at, latency_s: 7200, chooser: "human" };
+    expect(okRow({ ...log, answer: "now", recommended: "now" })).toMatchObject({
+      asked_at: "2026-12-07T10:00:00.000Z",
+      answered_at: log.ts,
+    });
+    expect(diag(log)).toContain("asked_at");
+  });
+
+  test("the answer sets rewrite time and import position even when another rewrite ties", () => {
+    for (const ts of ["2026-12-07T11:00:00Z", answer.answered_at]) {
+      const rewrite = { type: "decision", id: ask.id, ...baseDecision, ts, answered_at: ts };
+      const batch = adaptRows([ask, rewrite, answer], CTX);
+      expect(batch.rowIndexes).toEqual([1, 2]);
+      expect(batch.rows[1]?.ts).toBe(answer.answered_at);
+      expect(adaptRows([answer, rewrite, ask], CTX).rowIndexes).toEqual([0, 1]);
+    }
+  });
+
+  test("readout order distinguishes submillisecond rewrites and treats trailing zeros as ties", () => {
+    const newer = { ...ask, ts: "2026-12-07T10:00:00.0002Z" };
+    const older = { ...ask, ts: "2026-12-07T10:00:00.0001Z", recommended: "later" };
+    const batch = adaptRows([newer, older, { ...answer, ts: older.ts }], CTX);
+    expect(batch.rowIndexes).toEqual([1, 2]);
+    expect(batch.rows[1]).toMatchObject({ picked_recommended: true, ts: newer.ts });
+    const tie = { ...older, ts: "2026-12-07T10:00:00.00020Z" };
+    expect(adaptRows([tie, newer, answer], CTX).rowIndexes).toEqual([0, 2]);
+  });
+
+  test("UTC conversion and latency retain fractional seconds across a second boundary", () => {
+    const start = "2026-12-07T10:00:00.0002Z";
+    const log = { id: "log", chooser: "human", answer: "now", recommended: "now" };
+    expect(okRow({ ...log, asked_at: "2026-12-07T04:00:00.0002-06:00", latency_s: 0 })).toMatchObject({
+      asked_at: start,
+      answered_at: start,
+    });
+    const before = "2026-12-07T09:59:59.9999Z";
+    expect(okRow({ ...log, answered_at: start, latency_s: 0.0003 }).asked_at).toBe(before);
+    const part = { type: "human_answer", id: ask.id, latency_s: 0.0003, answer: "now" };
+    expect(adaptRows([{ ...ask, asked_at: before }, part], CTX).rows[0]?.answered_at).toBe(start);
+  });
+
+  test("conflicting arm or route cannot turn a human answer into a council settlement", () => {
+    const pending = { ...ask, type: "decision", verdict: "seat-unavailable" };
+    const result = adaptRows([pending, answer], CTX);
+    expect(result.diagnostics[0]?.reason).toContain("chooser");
+    expect(result.rows[0]).toMatchObject({ council_outcome: "seat-unavailable", answered_at: null });
+    expect(adaptRows([ask, { ...answer, arm: "control" }], CTX).diagnostics[0]?.reason).toContain("arm");
+    expect(adaptRows([ask, { ...answer, chooser: "council" }], CTX).diagnostics[0]?.reason).toContain("chooser");
+    const council = { ...answer, type: "council_verdict", verdict: "unanimous" };
+    expect(adaptRows([pending, council], CTX).rows[0]).toMatchObject({
+      chooser: "council",
+      council_outcome: null,
+      answered_at: answer.answered_at,
+    });
+  });
+
+  test("split and veto retain the earlier council time and require human escalation", () => {
+    const earlier = "2026-12-07T09:00:00Z";
+    for (const verdict of ["split", "veto"]) {
+      const part = { ...answer, verdict, council_at: earlier };
+      expect(adaptRows([ask, part], CTX).rows[0]).toMatchObject({
+        chooser: "human",
+        council_outcome: verdict,
+        council_asked_at: earlier,
+        asked_at: ask.asked_at,
+      });
+      expect(adaptRows([ask, { ...answer, verdict }], CTX).diagnostics[0]?.reason).toContain("council_asked_at");
+      const routed = { ...ask, verdict, council_at: earlier };
+      expect(adaptRows([routed, { ...part, council_at: ask.asked_at }], CTX).diagnostics).toHaveLength(1);
+    }
+  });
+
+  test("invalid derived instants diagnose each source line and leave later rows readable", () => {
+    const invalid = { id: "bad", chooser: "human", answer: "now", recommended: "now", latency_s: 1e20 };
+    const batch = adaptRows(
+      [
+        { ...invalid, asked_at: ask.asked_at },
+        { ...invalid, answered_at: answer.answered_at },
+        ask,
+        { ...invalid, type: "owner_answer", id: ask.id },
+        { ...ask, id: "next" },
+      ],
+      CTX,
+    );
+    expect(batch.diagnostics.map((entry) => entry.index)).toEqual([0, 1, 3]);
+    for (const entry of batch.diagnostics) expect(entry.reason).toContain("latency_s");
+    expect(batch.rowIndexes).toEqual([2, 4]);
+    expect(adaptRows([ask, { type: "owner_answer", id: ask.id, answer: "now" }], CTX).diagnostics).toHaveLength(1);
   });
 });
 
