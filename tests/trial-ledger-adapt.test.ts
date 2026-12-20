@@ -276,6 +276,36 @@ describe("trial settlement and readout ordering", () => {
   const ask = { type: "owner_ask", id: "pair", asked_at: baseDecision.asked_at, recommended: "now" };
   const answer = { type: "owner_answer", id: "pair", answer: "now", answered_at: baseDecision.answered_at };
 
+  test("only the latest correction inherits a later pending rewrite time", () => {
+    const pending = { ...ask, ts: "2026-12-07T13:00:00Z" };
+    const earlier = { ...answer, answered_at: "2026-12-07T11:00:00Z", answer: "later" };
+    const batch = adaptRows([pending, answer, earlier], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([1, 2]);
+    expect(batch.rows[0]).toMatchObject({ ts: pending.ts, answered_at: answer.answered_at, answer: "now" });
+    expect(batch.rows[1]).toMatchObject({ ts: earlier.answered_at, answer: "later" });
+    const first = { ...answer, ts: "2026-12-07T12:00:00.0002Z" };
+    const second = { ...earlier, ts: "2026-12-07T12:00:00.0001Z" };
+    expect(adaptRows([first, second, pending], CTX).rows.map((row) => row.ts)).toEqual([pending.ts, second.ts]);
+    const tie = { ...second, ts: first.ts };
+    expect(adaptRows([first, pending, tie], CTX).rows.map((row) => row.ts)).toEqual([first.ts, pending.ts]);
+  });
+
+  test("record v1 measures only the human interval after a split or veto", () => {
+    const council = "2026-12-07T09:00:00Z";
+    const human = "2026-12-07T11:00:00Z";
+    const response = { ...answer, answered_at: ask.asked_at, owner_answered_at: answer.answered_at };
+    for (const verdict of ["split", "veto"]) {
+      for (const key of ["owner_asked_at", "human_asked_at"]) {
+        const request = { ...ask, verdict, asked_at: council, council_asked_at: council, [key]: human };
+        const expected = { asked_at: human, answered_at: answer.answered_at, council_asked_at: council };
+        expect(okRow({ ...request, ...response, type: "council_verdict" })).toMatchObject(expected);
+        expect(adaptRows([response, request], CTX).rows[0]).toMatchObject(expected);
+      }
+    }
+    expect(diag({ ...ask, owner_asked_at: human, human_asked_at: council })).toContain("conflicting");
+  });
+
   test("record v1 keeps retries and corrections against the latest pending rewrite", () => {
     const retry = adaptRows([ask, answer, answer], CTX);
     expect(retry.diagnostics).toEqual([]);
@@ -692,5 +722,26 @@ describe("unknown rows, other events, determinism", () => {
     });
     expect(row.machine).toBe("host-b");
     expect(row.arm).toBe("treatment");
+  });
+
+  test("only absent envelope fields inherit the ledger roster", () => {
+    const merge = { kind: "merged_pr", pr: "org/repo#9", ts: baseDecision.answered_at };
+    const ask = { type: "owner_ask", id: "local", asked_at: baseDecision.asked_at, recommended: "now" };
+    const answer = { type: "owner_answer", id: "local", answer: "now", ts: baseDecision.answered_at };
+    expect(okRow(merge)).toMatchObject(CTX);
+    for (const key of ["machine", "host", "hostname", "device", "arm"]) {
+      for (const value of [false, 42, null, "  "]) {
+        const invalid = { [key]: value };
+        for (const row of [merge, ask, { type: "revert" }, { type: "reopen" }]) {
+          expect(diag({ ...row, ...invalid })).toContain(key);
+        }
+        const batch = adaptRows([ask, { ...answer, ...invalid }], CTX);
+        expect(batch.rowIndexes).toEqual([0]);
+        expect(batch.diagnostics[0]?.index).toBe(1);
+      }
+    }
+    expect(diag({ ...merge, machine: CTX.machine, host: CTX_B.machine })).toContain("conflicting");
+    expect(diag({ ...merge, arm: "unknown" })).toContain("arm");
+    expect(okRow({ ...merge, device: CTX_B.machine, arm: "Control" })).toMatchObject(CTX_B);
   });
 });

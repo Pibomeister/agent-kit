@@ -439,12 +439,18 @@ function optionsOf(raw: Record<string, unknown>): { value: string[] } | { reason
   return { value: out };
 }
 
-function envelope(raw: Record<string, unknown>, ctx: AdaptContext): { machine: string; arm: string } {
-  const machine = firstString(raw, ["machine", "host", "hostname", "device"]) ?? ctx.machine;
-  const armRaw = firstString(raw, ["arm"]);
-  const lowered = armRaw?.trim().toLowerCase();
-  const arm = armRaw === undefined ? ctx.arm : lowered === "treatment" || lowered === "control" ? lowered : armRaw;
-  return { machine, arm };
+function envelope(raw: Record<string, unknown>, ctx: AdaptContext): AdaptContext | { reason: string } {
+  let machine: string | undefined;
+  for (const key of ["machine", "host", "hostname", "device"]) {
+    if (!Object.hasOwn(raw, key)) continue;
+    const value = raw[key];
+    if (typeof value !== "string" || !value.trim()) return { reason: `invalid ${key}` };
+    if (machine !== undefined && machine !== value) return { reason: `conflicting machine and ${key}` };
+    machine = value;
+  }
+  const arm = Object.hasOwn(raw, "arm") ? token(raw.arm) : ctx.arm;
+  if (arm !== "control" && arm !== "treatment") return { reason: "invalid arm" };
+  return { machine: machine ?? ctx.machine, arm };
 }
 
 /** Converts the first present field; an explicit null stays null, absence stays absent. */
@@ -458,6 +464,22 @@ function instantField(
   if (value === null) return { value: null };
   const instant = toInstant(value, field);
   return instant.ok ? { value: instant.value } : { reason: instant.reason };
+}
+
+function endpoint(raw: Record<string, unknown>, field: "asked_at" | "answered_at"): ReturnType<typeof instantField> {
+  const specific = field === "asked_at" ? ["owner_asked_at", "human_asked_at"] : ["owner_answered_at"];
+  let value: string | undefined;
+  for (const key of specific) {
+    if (raw[key] == null) continue;
+    const instant = toInstant(raw[key], field);
+    if (!instant.ok) return { reason: instant.reason };
+    if (value && compareTime(value, instant.value) !== 0) return { reason: "conflicting human ask times" };
+    value = instant.value;
+  }
+  if (value) return { value };
+  return field === "asked_at"
+    ? instantField(raw, ["asked_at", "ask_at", "askedAt", "question_at"], field)
+    : instantField(raw, ["answered_at", "answer_at", "answeredAt", "responded_at", "decided_at"], field);
 }
 
 function chooserOf(raw: Record<string, unknown>): { value: string | undefined } | { reason: string } {
@@ -482,17 +504,9 @@ function adaptDecision(
       reason: "decision row missing decision_id (checked decision_id, decisionId, id); ids are never invented",
     };
   }
-  const asked = instantField(
-    raw,
-    ["asked_at", "ask_at", "askedAt", "owner_asked_at", "human_asked_at", "question_at"],
-    "asked_at",
-  );
+  const asked = endpoint(raw, "asked_at");
   if ("reason" in asked) return { kind: "diag", reason: asked.reason };
-  const answered = instantField(
-    raw,
-    ["answered_at", "answer_at", "answeredAt", "owner_answered_at", "responded_at", "decided_at"],
-    "answered_at",
-  );
+  const answered = endpoint(raw, "answered_at");
   if ("reason" in answered) return { kind: "diag", reason: answered.reason };
   const councilAt = instantField(
     raw,
@@ -511,7 +525,7 @@ function adaptDecision(
   const outcome = outcomeOf(raw);
   if ("reason" in outcome) return { kind: "diag", reason: outcome.reason };
 
-  const { machine, arm } = envelope(raw, ctx);
+  const { machine, arm } = ctx;
   const answerText = firstString(raw, ["answer", "owner_answer", "choice", "picked", "selected", "response"]);
   const answerPresent = answerText !== undefined && answerText.trim() !== "";
   const pickedRaw = firstValue(raw, ["picked_recommended", "pickedRecommended", "accepted_recommendation"]);
@@ -525,9 +539,6 @@ function adaptDecision(
   const recommended = firstString(raw, ["recommended", "recommendation", "suggested", "default_option"]) ?? "";
   const freeText = firstString(raw, ["free_text", "note", "notes", "context", "detail", "reason"]) ?? "";
 
-  if (has(raw, "arm") && typeof raw.arm !== "string") {
-    return { kind: "diag", reason: `decision ${decisionId}: invalid arm` };
-  }
   const humanAnswer =
     (discriminator !== undefined && ANSWER_PARTS.has(discriminator)) ||
     raw.owner_answer != null ||
@@ -702,7 +713,7 @@ function adaptMerge(raw: Record<string, unknown>, ctx: AdaptContext): Internal {
   if (mergedAt === undefined) {
     return { kind: "diag", reason: "pr_merged row missing merged_at and no ts to fall back on" };
   }
-  const { machine, arm } = envelope(raw, ctx);
+  const { machine, arm } = ctx;
   return {
     kind: "row",
     row: { event: "pr_merged", machine, arm, ts: ts.value ?? mergedAt, repo, number, merged_at: mergedAt },
@@ -710,7 +721,7 @@ function adaptMerge(raw: Record<string, unknown>, ctx: AdaptContext): Internal {
 }
 
 function adaptRevertReopen(raw: Record<string, unknown>, ctx: AdaptContext, event: "revert" | "reopen"): Internal {
-  const { machine, arm } = envelope(raw, ctx);
+  const { machine, arm } = ctx;
   const ts = instantField(raw, ["ts", "timestamp", "logged_at"], "ts");
   if ("reason" in ts) return { kind: "diag", reason: ts.reason };
   const freeText = firstString(raw, ["free_text", "note", "notes", "context", "detail", "reason"]) ?? "";
@@ -735,9 +746,9 @@ function adaptRevertReopen(raw: Record<string, unknown>, ctx: AdaptContext, even
       },
     };
   }
-  const asked = instantField(raw, ["asked_at", "ask_at", "owner_asked_at"], "asked_at");
+  const asked = endpoint(raw, "asked_at");
   if ("reason" in asked) return { kind: "diag", reason: asked.reason };
-  const answered = instantField(raw, ["answered_at", "answer_at", "owner_answered_at"], "answered_at");
+  const answered = endpoint(raw, "answered_at");
   if ("reason" in answered) return { kind: "diag", reason: answered.reason };
   const chooser = chooserOf(raw);
   if ("reason" in chooser) return { kind: "diag", reason: chooser.reason };
@@ -825,9 +836,11 @@ function adaptInternal(raw: Record<string, unknown>, ctx: AdaptContext, pairAnsw
       reason: `unknown-row: unrecognized event kind ${discriminatorLabel(raw)} (no adapter rule matched this row shape)`,
     };
   }
-  if (event === "decision") return adaptDecision(raw, ctx, discriminator?.token, pairAnswers);
-  if (event === "pr_merged") return adaptMerge(raw, ctx);
-  if (event === "revert" || event === "reopen") return adaptRevertReopen(raw, ctx, event);
+  const source = envelope(raw, ctx);
+  if ("reason" in source) return { kind: "diag", reason: source.reason };
+  if (event === "decision") return adaptDecision(raw, source, discriminator?.token, pairAnswers);
+  if (event === "pr_merged") return adaptMerge(raw, source);
+  if (event === "revert" || event === "reopen") return adaptRevertReopen(raw, source, event);
   return {
     kind: "diag",
     reason: `unknown-row: unrecognized event kind ${discriminatorLabel(raw)} (no adapter rule matched this row shape)`,
@@ -877,17 +890,12 @@ function mergePair(
   }
   answeredAt ??= part.ts;
   if (answeredAt === undefined) return `decision ${part.decisionId}: missing answered_at, latency_s or ts`;
-  const answerTs = part.ts ?? answeredAt;
-  if (!validUtc(askRow.ts)) {
-    return "invalid ask timestamp";
-  }
-  const mergedTs = compareTime(answerTs, askRow.ts) >= 0 ? answerTs : askRow.ts;
   const askFree = typeof askRow.free_text === "string" ? askRow.free_text : "";
   const row = {
     ...askRow,
     recommended,
     council_asked_at: part.councilAt ?? askRow.council_asked_at ?? null,
-    ts: mergedTs,
+    ts: part.ts ?? answeredAt,
     answered_at: answeredAt,
     answer,
     picked_recommended: picked,
@@ -922,7 +930,7 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
       asksByKey.set(key, { index, row });
     }
   });
-  const pairedAsks = new Set<number>();
+  const pairedAsks = new Map<number, Record<string, unknown>>();
   const diagnostics: AdaptDiagnostic[] = [];
   raws.forEach((raw, index) => {
     const internal = internals[index];
@@ -944,9 +952,14 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
       diagnostics.push({ index, reason: merged });
       return;
     }
-    pairedAsks.add(ask.index);
+    const previous = pairedAsks.get(ask.index);
+    if (!previous || compareTime(String(merged.ts), String(previous.ts)) >= 0) pairedAsks.set(ask.index, merged);
     internals[index] = { kind: "row", row: merged };
   });
+  for (const ask of asksByKey.values()) {
+    const latest = pairedAsks.get(ask.index);
+    if (latest && compareTime(String(ask.row.ts), String(latest.ts)) > 0) latest.ts = ask.row.ts;
+  }
   const rows: Record<string, unknown>[] = [];
   const rowIndexes: number[] = [];
   internals.forEach((internal, index) => {
