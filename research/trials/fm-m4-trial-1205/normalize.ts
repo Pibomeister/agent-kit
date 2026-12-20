@@ -20,10 +20,20 @@
  * comparisons omit the final Z to retain every digit. Diagnostics are JSON-serialized. Any line with
  * an invalid event schema or route, or that is not valid JSON at all, is reported and makes
  * the run exit 1 — the readout never proceeds over silently dropped rows.
+ *
+ * Host ledgers wrote heterogeneous row shapes during the trial (see
+ * `readout-2026-12-13.md`), so each parsed line first passes through the
+ * adapter in `adapt.ts`, which maps known host shapes to canonical rows and
+ * passes canonical rows through unchanged. Adaptation never invents an id,
+ * a timestamp it cannot derive, or a chooser; an unmappable row is a
+ * diagnostic like any other invalid line. Validation, insertion,
+ * deduplication (latest `ts` per event id, in `readout.sql`) and the
+ * fail-closed exit are unchanged.
  */
 
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
+import { adaptRows } from "./adapt.ts";
 
 const ROSTER = [
   ["M4 Max", "treatment"],
@@ -255,24 +265,38 @@ function main(argv: string[]): number {
     }
     let imported = 0;
     const lines = content.split("\n");
+    const parsed: { line: number; row: Record<string, unknown> }[] = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (line.length === 0) continue;
-      let row: Record<string, unknown>;
+      let raw: Record<string, unknown>;
       try {
-        row = JSON.parse(line) as Record<string, unknown>;
+        raw = JSON.parse(line) as Record<string, unknown>;
       } catch (err) {
         problems.push(`${label} line ${i + 1}: not valid JSON (${(err as Error).message})`);
         continue;
       }
-      if (row === null || typeof row !== "object" || Array.isArray(row)) {
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
         problems.push(`${label} line ${i + 1}: event must be a JSON object`);
         continue;
       }
+      parsed.push({ line: i + 1, row: raw });
+    }
+    const arm = ROSTER.find(([enrolled]) => enrolled === label)?.[1] ?? "treatment";
+    const adapted = adaptRows(
+      parsed.map((entry) => entry.row),
+      { machine: label, arm },
+    );
+    for (const diagnostic of adapted.diagnostics) {
+      problems.push(`${label} line ${parsed[diagnostic.index]?.line}: ${diagnostic.reason}`);
+    }
+    for (let r = 0; r < adapted.rows.length; r++) {
+      const row = adapted.rows[r] as Record<string, unknown>;
+      const line = parsed[adapted.rowIndexes[r] as number]?.line;
       const event = asString(row, "event");
       if (event === null || !Object.hasOwn(FIELDS, event)) {
         problems.push(
-          `${label} line ${i + 1}: missing or unknown event kind: ${event === null ? "(absent)" : JSON.stringify(event)}`,
+          `${label} line ${line}: missing or unknown event kind: ${event === null ? "(absent)" : JSON.stringify(event)}`,
         );
         continue;
       }
@@ -280,13 +304,13 @@ function main(argv: string[]): number {
         .filter(([key, check]) => !check(row[key]))
         .map(([key]) => key);
       if (invalid.length > 0) {
-        problems.push(`${label} line ${i + 1}: ${event} row invalid or missing ${invalid.join(", ")}`);
+        problems.push(`${label} line ${line}: ${event} row invalid or missing ${invalid.join(", ")}`);
         continue;
       }
       if (event === "decision") {
         const routeProblem = decisionRouteProblem(row);
         if (routeProblem !== null) {
-          problems.push(`${label} line ${i + 1}: ${routeProblem}`);
+          problems.push(`${label} line ${line}: ${routeProblem}`);
           continue;
         }
       }
