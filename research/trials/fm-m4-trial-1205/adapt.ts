@@ -55,8 +55,6 @@ export interface AdaptRowsResult {
   diagnostics: AdaptDiagnostic[];
 }
 
-const CANONICAL_EVENTS = new Set(["decision", "pr_merged", "revert", "reopen"]);
-
 /** Discriminator token (lowercase, underscores) to canonical event. */
 const DISCRIMINATORS = new Map<string, string>([
   ["decision", "decision"],
@@ -158,6 +156,7 @@ type Internal =
   | { kind: "diag"; reason: string }
   | {
       kind: "answer";
+      reason: string;
       decisionId: string;
       machine: string;
       arm: string;
@@ -171,7 +170,6 @@ type Internal =
       ts: string | undefined;
       chooser: string | undefined;
       freeText: string;
-      reasonIfUnpaired: string;
     };
 
 const has = (raw: Record<string, unknown>, key: string): boolean => Object.hasOwn(raw, key) && raw[key] !== undefined;
@@ -197,7 +195,7 @@ const CANONICAL_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const OFFSET_INSTANT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))$/;
 const NAIVE_INSTANT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z?$/;
 
-export function validUtc(value: unknown): value is string {
+function validUtc(value: unknown): value is string {
   if (typeof value !== "string" || !CANONICAL_INSTANT.test(value)) return false;
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
@@ -210,7 +208,75 @@ export function canonicalInstant(value: string): string {
   return `${value.slice(0, 19)}.${fraction}Z`;
 }
 
-export function decisionRouteProblem(row: Record<string, unknown>): string | null {
+const text = (value: unknown): boolean => typeof value === "string";
+const nonempty = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
+const boolean = (value: unknown): boolean => typeof value === "boolean";
+const nullable =
+  (check: (value: unknown) => boolean) =>
+  (value: unknown): boolean =>
+    value === null || check(value);
+const chooser = (value: unknown): boolean => value === "human" || value === "council" || value === "unattended-policy";
+const prNumber = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const ENVELOPE = {
+  machine: nonempty,
+  arm: (value: unknown): boolean => value === "treatment" || value === "control",
+  ts: validUtc,
+};
+const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
+  decision: {
+    decision_id: nonempty,
+    asked_at: validUtc,
+    council_asked_at: (value) => value === undefined || nullable(validUtc)(value),
+    answered_at: nullable(validUtc),
+    chooser,
+    kind: nonempty,
+    question: nonempty,
+    options: (value) => Array.isArray(value) && value.every((option: unknown) => typeof option === "string"),
+    recommended: text,
+    answer: nullable(text),
+    picked_recommended: nullable(boolean),
+    free_text: text,
+    council_outcome: (value) =>
+      value === undefined ||
+      value === null ||
+      value === "split" ||
+      value === "veto" ||
+      value === "seat-unavailable" ||
+      value === "not-eligible",
+  },
+  pr_merged: { repo: nonempty, number: prNumber, merged_at: validUtc },
+  revert: {
+    revert_id: nonempty,
+    repo: nonempty,
+    number: prNumber,
+    reverted_at: validUtc,
+    reverts_pr_id: nonempty,
+    free_text: text,
+  },
+  reopen: {
+    reopen_id: nonempty,
+    reopens_decision_id: nonempty,
+    asked_at: validUtc,
+    answered_at: nullable(validUtc),
+    chooser,
+    changed_outcome: boolean,
+    free_text: text,
+  },
+};
+
+export function canonicalProblem(row: Record<string, unknown>): string | null {
+  const event = row.event;
+  if (typeof event !== "string" || !Object.hasOwn(FIELDS, event)) {
+    return `missing or unknown event kind: ${discriminatorLabel(row)}`;
+  }
+  const invalid = Object.entries({ ...ENVELOPE, ...FIELDS[event] })
+    .filter(([key, check]) => !check(row[key]))
+    .map(([key]) => key);
+  if (invalid.length) return `${event} row invalid or missing ${invalid.join(", ")}`;
+  return event === "decision" ? decisionRouteProblem(row) : null;
+}
+
+function decisionRouteProblem(row: Record<string, unknown>): string | null {
   const pending = row.answered_at === null;
   if (
     pending
@@ -403,7 +469,12 @@ function chooserOf(raw: Record<string, unknown>): { value: string | undefined } 
     : { value: mapped };
 }
 
-function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discriminator: string | undefined): Internal {
+function adaptDecision(
+  raw: Record<string, unknown>,
+  ctx: AdaptContext,
+  discriminator: string | undefined,
+  pairAnswers: boolean,
+): Internal {
   const decisionId = idOf(raw, ["decision_id", "decisionId", "id"]);
   if (decisionId === undefined) {
     return {
@@ -461,7 +532,13 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
     (discriminator !== undefined && ANSWER_PARTS.has(discriminator)) ||
     raw.owner_answer != null ||
     raw.owner_answered_at != null;
-  const humanRoute = humanAnswer || discriminator === "owner_ask" || discriminator === "human_ask";
+  const humanRoute =
+    humanAnswer ||
+    discriminator === "owner_ask" ||
+    discriminator === "human_ask" ||
+    raw.owner_asked_at != null ||
+    raw.human_asked_at != null ||
+    (typeof raw.owner_ask === "string" && raw.owner_ask.trim() !== "");
   const verdictRoute =
     outcome.councilOutcome === "seat-unavailable" || outcome.settledCouncilVerdict
       ? "council"
@@ -477,8 +554,8 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
 
   let askedAt = asked.value ?? undefined;
   let answeredAt = answered.value ?? undefined;
-  const settledHint = answeredAt !== undefined || answerPresent || picked !== undefined;
-  if (askedAt === undefined && !humanAnswer && settledHint && latency.value !== undefined) {
+  const settledHint = answeredAt !== undefined || answerPresent || picked !== undefined || outcome.settledCouncilVerdict;
+  if (askedAt === undefined && !(pairAnswers && humanAnswer) && settledHint && latency.value !== undefined) {
     answeredAt ??= ts.value ?? undefined;
     if (answeredAt !== undefined) {
       const derived = addSeconds(answeredAt, -latency.value);
@@ -493,6 +570,7 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
     if (settledHint || humanAnswer) {
       return {
         kind: "answer",
+        reason,
         decisionId,
         machine,
         answeredAt,
@@ -506,7 +584,6 @@ function adaptDecision(raw: Record<string, unknown>, ctx: AdaptContext, discrimi
         councilAt: councilAt.value ?? null,
         recommended,
         freeText,
-        reasonIfUnpaired: `${reason}; answer row has no matching ask row with the same decision_id`,
       };
     }
     return { kind: "diag", reason };
@@ -722,12 +799,15 @@ function discriminatorLabel(raw: Record<string, unknown>): string {
   return "(absent)";
 }
 
-function adaptInternal(raw: Record<string, unknown>, ctx: AdaptContext): Internal {
+function adaptInternal(raw: Record<string, unknown>, ctx: AdaptContext, pairAnswers: boolean): Internal {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return { kind: "diag", reason: "event must be a JSON object" };
   }
   const eventValue = raw.event;
-  if (typeof eventValue === "string" && CANONICAL_EVENTS.has(eventValue)) return { kind: "row", row: raw };
+  if (typeof eventValue === "string" && Object.hasOwn(FIELDS, eventValue)) {
+    const problem = eventValue === "decision" ? canonicalProblem(raw) : null;
+    return problem ? { kind: "diag", reason: problem } : { kind: "row", row: raw };
+  }
   const discriminator = resolveDiscriminator(raw);
   const legacy = discriminator !== null || LEGACY_FIELDS.some((field) => has(raw, field));
   if (!legacy) {
@@ -745,7 +825,7 @@ function adaptInternal(raw: Record<string, unknown>, ctx: AdaptContext): Interna
       reason: `unknown-row: unrecognized event kind ${discriminatorLabel(raw)} (no adapter rule matched this row shape)`,
     };
   }
-  if (event === "decision") return adaptDecision(raw, ctx, discriminator?.token);
+  if (event === "decision") return adaptDecision(raw, ctx, discriminator?.token, pairAnswers);
   if (event === "pr_merged") return adaptMerge(raw, ctx);
   if (event === "revert" || event === "reopen") return adaptRevertReopen(raw, ctx, event);
   return {
@@ -817,12 +897,10 @@ function mergePair(
   return decisionRouteProblem(row) ?? row;
 }
 
-/** Adapts one ledger row. A lone answer row cannot pair here and diagnoses. */
 export function adaptRow(raw: Record<string, unknown>, ctx: AdaptContext): AdaptResult {
-  const internal = adaptInternal(raw, ctx);
+  const internal = adaptInternal(raw, ctx, false);
   if (internal.kind === "row") return { ok: true, row: internal.row };
-  if (internal.kind === "diag") return { ok: false, reason: internal.reason };
-  return { ok: false, reason: internal.reasonIfUnpaired };
+  return { ok: false, reason: internal.reason };
 }
 
 /**
@@ -832,55 +910,49 @@ export function adaptRow(raw: Record<string, unknown>, ctx: AdaptContext): Adapt
  * Every other rewrite stays a separate row for readout deduplication.
  */
 export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): AdaptRowsResult {
-  const internals = raws.map((raw) => adaptInternal(raw, ctx));
-  const asksByKey = new Map<string, number[]>();
+  const internals = raws.map((raw) => adaptInternal(raw, ctx, true));
+  const asksByKey = new Map<string, { index: number; row: Record<string, unknown> }>();
   internals.forEach((internal, index) => {
     if (internal.kind !== "row") return;
     const row = internal.row;
-    if (row.event === "decision" && (row.answered_at === null || row.answered_at === undefined)) {
-      const key = `${String(row.machine)}\0${String(row.decision_id)}`;
-      const list = asksByKey.get(key) ?? [];
-      list.push(index);
-      asksByKey.set(key, list);
+    if (row.event !== "decision" || row.answered_at !== null) return;
+    const key = JSON.stringify([row.machine, row.decision_id]);
+    const previous = asksByKey.get(key);
+    if (!previous || compareTime(String(row.ts), String(previous.row.ts)) >= 0) {
+      asksByKey.set(key, { index, row });
     }
   });
-  const consumedAsks = new Set<number>();
+  const pairedAsks = new Set<number>();
   const diagnostics: AdaptDiagnostic[] = [];
-  internals.forEach((internal, index) => {
-    if (internal.kind === "diag") diagnostics.push({ index, reason: internal.reason });
-  });
-  internals.forEach((internal, index) => {
-    if (internal.kind !== "answer") return;
-    const candidates = (asksByKey.get(`${internal.machine}\0${internal.decisionId}`) ?? []).filter(
-      (askIndex) => !consumedAsks.has(askIndex),
-    );
-    candidates.sort((a, b) => {
-      const rowA = (internals[a] as Extract<Internal, { kind: "row" }>).row;
-      const rowB = (internals[b] as Extract<Internal, { kind: "row" }>).row;
-      const byTs = compareTime(String(rowA.ts), String(rowB.ts));
-      return byTs !== 0 ? byTs : a - b;
-    });
-    const askIndex = candidates[candidates.length - 1];
-    if (askIndex === undefined) {
-      diagnostics.push({ index, reason: internal.reasonIfUnpaired });
+  raws.forEach((raw, index) => {
+    const internal = internals[index];
+    if (internal?.kind === "diag") diagnostics.push({ index, reason: internal.reason });
+    if (internal?.kind !== "answer") return;
+    const ask = asksByKey.get(JSON.stringify([internal.machine, internal.decisionId]));
+    if (!ask) {
+      if (internal.latencyS === undefined) {
+        diagnostics.push({ index, reason: internal.reason });
+        return;
+      }
+      const standalone = adaptRow(raw, ctx);
+      if (standalone.ok) internals[index] = { kind: "row", row: standalone.row };
+      else diagnostics.push({ index, reason: standalone.reason });
       return;
     }
-    const askRow = (internals[askIndex] as Extract<Internal, { kind: "row" }>).row;
-    const merged = mergePair(askRow, internal);
+    const merged = mergePair(ask.row, internal);
     if (typeof merged === "string") {
       diagnostics.push({ index, reason: merged });
       return;
     }
-    consumedAsks.add(askIndex);
+    pairedAsks.add(ask.index);
     internals[index] = { kind: "row", row: merged };
   });
   const rows: Record<string, unknown>[] = [];
   const rowIndexes: number[] = [];
   internals.forEach((internal, index) => {
-    if (internal.kind !== "row" || consumedAsks.has(index)) return;
+    if (internal.kind !== "row" || pairedAsks.has(index)) return;
     rows.push(internal.row);
     rowIndexes.push(index);
   });
-  diagnostics.sort((a, b) => a.index - b.index);
   return { rows, rowIndexes, diagnostics };
 }

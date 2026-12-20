@@ -276,6 +276,72 @@ describe("trial settlement and readout ordering", () => {
   const ask = { type: "owner_ask", id: "pair", asked_at: baseDecision.asked_at, recommended: "now" };
   const answer = { type: "owner_answer", id: "pair", answer: "now", answered_at: baseDecision.answered_at };
 
+  test("record v1 keeps retries and corrections against the latest pending rewrite", () => {
+    const retry = adaptRows([ask, answer, answer], CTX);
+    expect(retry.diagnostics).toEqual([]);
+    expect(retry.rowIndexes).toEqual([1, 2]);
+    const older = { ...ask, recommended: "later" };
+    const latest = { ...ask, ts: "2026-12-07T11:00:00Z" };
+    const correction = { ...answer, answer: "later", ts: "2026-12-07T13:00:00Z" };
+    const batch = adaptRows([answer, latest, older, correction], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([0, 2, 3]);
+    expect(batch.rows[0]).toMatchObject({ ts: answer.answered_at, picked_recommended: true });
+    expect(batch.rows[2]).toMatchObject({ ts: correction.ts, recommended: "now", picked_recommended: false });
+  });
+
+  test("a matching answer cannot repair a malformed canonical ask before schema validation", () => {
+    const pending = {
+      ...baseDecision,
+      event: "decision",
+      machine: CTX.machine,
+      arm: CTX.arm,
+      decision_id: ask.id,
+      ts: ask.asked_at,
+      answered_at: null,
+      answer: null,
+      picked_recommended: null,
+      free_text: "",
+    };
+    expect(adaptRows([pending, answer], CTX).rowIndexes).toEqual([1]);
+    for (const invalid of [
+      { answer: "now", picked_recommended: true },
+      { answered_at: undefined },
+      { recommended: 42 },
+      { free_text: false },
+      { council_asked_at: false },
+      { council_outcome: "unknown" },
+      { council_outcome: "split" },
+      { arm: "unknown" },
+    ]) {
+      const bad = { ...pending, ...invalid };
+      for (const rows of [[bad, answer], [answer, bad]]) {
+        const result = adaptRows(rows, CTX);
+        expect(result.diagnostics.map((entry) => entry.index)).toContain(rows.indexOf(bad));
+        expect(result.rows).toEqual([]);
+      }
+    }
+  });
+
+  test("record v2 derives standalone owner times but prefers the recorded human ask", () => {
+    const owner = { decision_id: ask.id, owner_answer: "now", recommended: "now", latency_s: 3600 };
+    for (const time of [{ owner_answered_at: answer.answered_at }, { ts: answer.answered_at }]) {
+      const row = { ...owner, ...time };
+      const expected = { chooser: "human", asked_at: "2026-12-07T11:00:00.000Z", picked_recommended: true };
+      expect(okRow(row)).toMatchObject(expected);
+      expect(adaptRows([row], CTX).rows[0]).toMatchObject(expected);
+      const pending = { decision_id: ask.id, owner_asked_at: ask.asked_at, owner_ask: "Which?" };
+      expect(okRow(pending)).toMatchObject({ chooser: "human", answered_at: null });
+      const paired = adaptRows([row, pending], CTX);
+      expect(paired.diagnostics).toEqual([]);
+      expect(paired.rowIndexes).toEqual([0]);
+      expect(paired.rows[0]).toMatchObject({ asked_at: ask.asked_at, question: "Which?", chooser: "human" });
+    }
+    expect(okRow({ id: ask.id, human_asked_at: ask.asked_at }).chooser).toBe("human");
+    expect(okRow({ id: ask.id, asked_at: ask.asked_at, owner_ask: "Which?" }).chooser).toBe("human");
+    expect(diag({ id: ask.id, owner_asked_at: ask.asked_at, chooser: "council" })).toContain("chooser");
+  });
+
   test("record v2 derives the ask from a settled log timestamp only", () => {
     const log = { decision_id: "log", ts: baseDecision.answered_at, latency_s: 7200, chooser: "human" };
     expect(okRow({ ...log, answer: "now", recommended: "now" })).toMatchObject({
@@ -369,6 +435,28 @@ describe("trial settlement and readout ordering", () => {
 });
 
 describe("council verdict style", () => {
+  test("a settled verdict cannot become an unanswered council ask", () => {
+    const verdict = {
+      type: "council_verdict",
+      id: "vote",
+      verdict: "unanimous",
+      asked_at: baseDecision.asked_at,
+      ts: baseDecision.answered_at,
+      recommended: "now",
+    };
+    expect(diag(verdict)).toContain("missing answer");
+    expect(diag({ ...verdict, answer: "now", recommended: "" })).toContain("picked_recommended");
+    expect(okRow({ ...verdict, picked_recommended: true })).toMatchObject({
+      answer: "now",
+      answered_at: verdict.ts,
+      chooser: "council",
+    });
+    const pending = { ...verdict, verdict: "seat-unavailable", ts: verdict.asked_at };
+    const batch = adaptRows([pending, { ...verdict, asked_at: undefined }], CTX);
+    expect(batch.diagnostics[0]?.index).toBe(1);
+    expect(batch.diagnostics[0]?.reason).toContain("missing answer");
+  });
+
   test("unanimous verdict settles as a council decision", () => {
     const row = okRow({
       event: "council_verdict",

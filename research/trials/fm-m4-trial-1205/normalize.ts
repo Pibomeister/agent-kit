@@ -33,7 +33,7 @@
 
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
-import { adaptRows, canonicalInstant, decisionRouteProblem, validUtc } from "./adapt.ts";
+import { adaptRows, canonicalInstant, canonicalProblem } from "./adapt.ts";
 
 const ROSTER = [
   ["M4 Max", "treatment"],
@@ -98,62 +98,6 @@ const DDL = [
     changed_outcome INTEGER NOT NULL, free_text TEXT
   )`,
 ];
-
-const text = (value: unknown): boolean => typeof value === "string";
-const nonempty = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
-const boolean = (value: unknown): boolean => typeof value === "boolean";
-const nullable =
-  (check: (value: unknown) => boolean) =>
-  (value: unknown): boolean =>
-    value === null || check(value);
-const chooser = (value: unknown): boolean => value === "human" || value === "council" || value === "unattended-policy";
-const prNumber = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-const ENVELOPE = {
-  machine: nonempty,
-  arm: (value: unknown): boolean => value === "treatment" || value === "control",
-  ts: validUtc,
-};
-const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
-  decision: {
-    decision_id: nonempty,
-    asked_at: validUtc,
-    council_asked_at: (value) => value === undefined || nullable(validUtc)(value),
-    answered_at: nullable(validUtc),
-    chooser,
-    kind: nonempty,
-    question: nonempty,
-    options: (value) => Array.isArray(value) && value.every((option: unknown) => typeof option === "string"),
-    recommended: text,
-    answer: nullable(text),
-    picked_recommended: nullable(boolean),
-    free_text: text,
-    council_outcome: (value) =>
-      value === undefined ||
-      value === null ||
-      value === "split" ||
-      value === "veto" ||
-      value === "seat-unavailable" ||
-      value === "not-eligible",
-  },
-  pr_merged: { repo: nonempty, number: prNumber, merged_at: validUtc },
-  revert: {
-    revert_id: nonempty,
-    repo: nonempty,
-    number: prNumber,
-    reverted_at: validUtc,
-    reverts_pr_id: nonempty,
-    free_text: text,
-  },
-  reopen: {
-    reopen_id: nonempty,
-    reopens_decision_id: nonempty,
-    asked_at: validUtc,
-    answered_at: nullable(validUtc),
-    chooser,
-    changed_outcome: boolean,
-    free_text: text,
-  },
-};
 
 function asString(row: Record<string, unknown>, key: string): string | null {
   const value = row[key];
@@ -249,25 +193,10 @@ function main(argv: string[]): number {
       const row = adapted.rows[r] as Record<string, unknown>;
       const line = parsed[adapted.rowIndexes[r] as number]?.line;
       const event = asString(row, "event");
-      if (event === null || !Object.hasOwn(FIELDS, event)) {
-        problems.push(
-          `${label} line ${line}: missing or unknown event kind: ${event === null ? "(absent)" : JSON.stringify(event)}`,
-        );
+      const problem = canonicalProblem(row);
+      if (problem !== null) {
+        problems.push(`${label} line ${line}: ${problem}`);
         continue;
-      }
-      const invalid = Object.entries({ ...ENVELOPE, ...FIELDS[event] })
-        .filter(([key, check]) => !check(row[key]))
-        .map(([key]) => key);
-      if (invalid.length > 0) {
-        problems.push(`${label} line ${line}: ${event} row invalid or missing ${invalid.join(", ")}`);
-        continue;
-      }
-      if (event === "decision") {
-        const routeProblem = decisionRouteProblem(row);
-        if (routeProblem !== null) {
-          problems.push(`${label} line ${line}: ${routeProblem}`);
-          continue;
-        }
       }
       if (event === "decision") {
         stmts.decision.run(
