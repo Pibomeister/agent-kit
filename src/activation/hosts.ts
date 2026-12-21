@@ -37,8 +37,7 @@ import {
 } from "./json.ts";
 import {
   assertPlainFileTarget,
-  canonicalPath,
-  isInsidePath,
+  directoryStat,
   lstatOrNull,
   probeWritableFile,
   writeAtomic,
@@ -76,9 +75,7 @@ interface HostRecord {
 export class HostFileError extends Error {}
 
 export function assertHomeDirectory(home: string): void {
-  const stat = lstatOrNull(home);
-  if (stat === null) throw new HostFileError(`${home} does not exist; nothing was changed`);
-  if (!stat.isDirectory()) throw new HostFileError(`${home} is not a directory; nothing was changed`);
+  if (directoryStat(home) === null) throw new HostFileError(`${home} does not exist; nothing was changed`);
 }
 
 function readText(path: string): string | null {
@@ -118,12 +115,10 @@ export function recordFiles(kind: HostKind, home: string): string[] {
  * cannot be written at all. Checked before any member is written and again
  * at each write, so a link planted between the two still goes nowhere.
  */
-function assertRecordTarget(home: string, file: string, probe: boolean): void {
+function assertRecordTarget(file: string, probe: boolean): void {
   try {
-    assertPlainFileTarget(file);
-    if (!isInsidePath(canonicalPath(home), canonicalPath(dirname(file))))
-      throw new WriteRefusedError(`${file} resolves outside ${home}; refusing to write it`);
     if (probe) probeWritableFile(file);
+    else assertPlainFileTarget(file);
   } catch (error) {
     if (error instanceof WriteRefusedError) throw new HostFileError(`${error.message}; nothing was changed`);
     throw error;
@@ -131,6 +126,7 @@ function assertRecordTarget(home: string, file: string, probe: boolean): void {
 }
 
 export function readRecord(kind: HostKind, home: string): HostRecord {
+  if (kind === "claude") directoryStat(dirname(installedPath(home)));
   if (kind === "codex") return { enabled: codexEnabled(home) };
   const settings = readJsonFile(settingsPath(home), validClaudeSettings, {});
   const index = readJsonFile(installedPath(home), validInstalledIndex, {});
@@ -143,9 +139,10 @@ export function readRecord(kind: HostKind, home: string): HostRecord {
 
 /** Write `record` into the home. Claude's install record is written only when `record` carries the key. */
 export function writeRecord(kind: HostKind, home: string, record: HostRecord): void {
+  assertHomeDirectory(home);
   if (kind === "codex") {
     const path = configPath(home);
-    assertRecordTarget(home, path, false);
+    assertRecordTarget(path, false);
     const before = readText(path) ?? "";
     const after = setCodexEnabled(before, record.enabled);
     if (after !== before) writeAtomic(path, after);
@@ -154,7 +151,7 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
     return;
   }
   const sPath = settingsPath(home);
-  assertRecordTarget(home, sPath, false);
+  assertRecordTarget(sPath, false);
   const settingsExisted = lstatOrNull(sPath) !== null;
   const settings = readJsonFile(sPath, validClaudeSettings, {});
   // An undefined member is dropped by JSON.stringify, which is how an absent key is put back.
@@ -164,7 +161,7 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
   if (settingsExisted || record.enabled !== undefined) writeAtomic(sPath, `${JSON.stringify(nextSettings, null, 2)}\n`);
   if (!("installed" in record)) return;
   const iPath = installedPath(home);
-  assertRecordTarget(home, iPath, false);
+  assertRecordTarget(iPath, false);
   if (lstatOrNull(iPath) === null && record.installed === undefined) return;
   const index = readJsonFile(iPath, validInstalledIndex, { version: 2 });
   const saved = record.installed === undefined ? undefined : parseJsonAs(record.installed, validJson);
@@ -181,9 +178,8 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
  * whole rather than left half done.
  */
 export function preflightRecord(kind: HostKind, home: string): void {
-  assertHomeDirectory(home);
   readRecord(kind, home);
-  for (const file of recordFiles(kind, home)) assertRecordTarget(home, file, true);
+  for (const file of recordFiles(kind, home)) assertRecordTarget(file, true);
   if (kind !== "codex") return;
   const text = readText(configPath(home));
   if (text === null) return;

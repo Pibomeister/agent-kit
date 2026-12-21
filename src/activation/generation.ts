@@ -7,10 +7,11 @@
  * then re-reads every one of them from disk against the digests taken when
  * the generation was saved; only a restore that reads back equal counts.
  */
-import { readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { assertHomeDirectory, cacheDir, readRecord, writeRecord } from "./hosts.ts";
+import { parseJsonAs, validJson } from "./json.ts";
+import { assertHomeDirectory, cacheDir, preflightRecord, readRecord, recordFiles, writeRecord } from "./hosts.ts";
 import {
   generationPath,
   listGenerations,
@@ -22,12 +23,15 @@ import {
   type Generation,
 } from "./state.ts";
 import {
-  canonicalPath,
+  assertPlainFileTarget,
+  directoryStat,
   compareTrees,
   copyTree,
   linkState,
   lstatOrNull,
   pointLink,
+  probeWritableFile,
+  WriteRefusedError,
   removeOwnedTree,
   replaceTree,
   sha256,
@@ -38,22 +42,57 @@ import {
 
 const KEEP = 20;
 
-export function takeGeneration(dir: string, cohort: Cohort, reason: string, now: Date): Generation {
-  for (const member of cohort.homes) assertHomeDirectory(member.home);
+function checkDestinations(cohort: Cohort): void {
+  for (const member of cohort.homes) {
+    assertHomeDirectory(member.home);
+    directoryStat(cacheDir(member.home));
+    for (const file of recordFiles(member.host, member.home)) {
+      const stat = lstatOrNull(file);
+      if (stat?.isSymbolicLink())
+        throw new StateError(`${file} is a symlink; refusing to write through it; nothing was changed`);
+      if (stat !== null && !stat.isFile())
+        throw new StateError(`${file} cannot be read as a regular file; nothing was changed`);
+    }
+  }
+  for (const file of cohort.files) {
+    directoryStat(dirname(file));
+    if (lstatOrNull(file)?.isSymbolicLink()) throw new StateError(`${file} is a symlink`);
+  }
+  if (cohort.runtime !== undefined && linkState(cohort.runtime).kind === "other")
+    throw new StateError(`${cohort.runtime} exists and is not a symlink`);
+}
+
+/**
+ * Fail before any write when a member's record files cannot be read, safely
+ * landed and written, or when the state itself cannot be written. Every
+ * target is proven first, so a switch is refused whole instead of stopping
+ * half way through a cohort.
+ */
+function preflight(cohort: Cohort, dir: string): void {
+  checkDestinations(cohort);
+  for (const member of cohort.homes) preflightRecord(member.host, member.home);
+  try {
+    probeWritableFile(join(dir, "cohorts.json"));
+  } catch (error) {
+    if (error instanceof WriteRefusedError) throw new StateError(`${error.message}; nothing was changed`);
+    throw error;
+  }
+}
+
+export function takeGeneration(dir: string, cohort: Cohort, reason: "snapshot" | "on" | "off", now: Date): Generation {
+  if (reason === "snapshot") checkDestinations(cohort);
+  else preflight(cohort, dir);
   const previous = listGenerations(dir, cohort.name);
   const id = (previous.at(-1)?.id ?? 0) + 1;
   const data = generationPath(dir, cohort.name, id);
-  const generationsRoot = join(dir, "generations");
-  removeOwnedTree(data, generationsRoot);
+  mkdirSync(dirname(data), { recursive: true });
+  mkdirSync(data);
+  const created = lstatSync(data);
   let written = false;
   try {
     const entries: Entry[] = [];
     for (const member of cohort.homes) {
       const path = cacheDir(member.home);
-      const cacheStat = lstatOrNull(path);
-      if (cacheStat?.isSymbolicLink() === true)
-        throw new StateError(`${path} is a symlink; refusing to save or restore a cache through it`);
-      if (cacheStat !== null && !cacheStat.isDirectory()) throw new StateError(`${path} is not a directory`);
       const digest = treeDigest(path);
       if (digest !== null) copyTree(path, join(data, `cache-${entries.length}`));
       entries.push({
@@ -77,10 +116,8 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
       entries.push({ kind: "link", path: cohort.runtime, target, target_present: present });
     }
     for (const file of cohort.files) {
+      assertPlainFileTarget(file);
       const stat = lstatOrNull(file);
-      if (stat?.isSymbolicLink() === true)
-        throw new StateError(`${file} is a symlink; name the file it points to, not the link`);
-      if (stat !== null && !stat.isFile()) throw new StateError(`${file} is not a regular file`);
       if (stat === null) {
         entries.push({ kind: "file", path: file, sha256: null });
         continue;
@@ -105,13 +142,37 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
   } catch (error) {
     if (!written) {
       try {
-        removeOwnedTree(data, generationsRoot);
+        const current = directoryStat(data);
+        if (current?.dev === created.dev && current.ino === created.ino) removeOwnedTree(data, dirname(data));
       } catch {
         // The half-saved generation was never listed; leaving it lists nothing.
       }
     }
     throw error;
   }
+}
+
+function checkMembership(cohort: Cohort, generation: Generation): void {
+  const expected = new Set<string>();
+  for (const { host, home } of cohort.homes) {
+    expected.add(`cache:${host}:${home}`);
+    expected.add(`record:${host}:${home}`);
+  }
+  if (cohort.runtime !== undefined) expected.add(`link:${cohort.runtime}`);
+  for (const file of cohort.files) expected.add(`file:${file}`);
+  for (const entry of generation.entries) {
+    const member = entry.kind === "record" || entry.kind === "cache";
+    const path = member ? entry.home : entry.path;
+    const key = member ? `${entry.kind}:${entry.host}:${path}` : `${entry.kind}:${path}`;
+    if (!expected.delete(key))
+      throw new StateError(
+        `generation ${generation.id} names ${path}, which cohort ${cohort.name} does not hold now or names twice; nothing was changed`,
+      );
+    if (entry.kind === "cache" && entry.path !== cacheDir(entry.home))
+      throw new StateError(`${entry.path} is not the ak cache of ${entry.home}`);
+  }
+  if (generation.cohort !== cohort.name || expected.size > 0 || generation.entries.length === 0)
+    throw new StateError(`generation ${generation.id} does not match the complete cohort ${cohort.name}`);
 }
 
 /**
@@ -122,14 +183,29 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
 function verifySavedGeneration(dir: string, generation: Generation): string[] {
   const data = generationPath(dir, generation.cohort, generation.id);
   const problems: string[] = [];
+  const copies = new Set(readdirSync(data));
+  copies.delete("generation.json");
   generation.entries.forEach((entry, index) => {
     try {
-      if (entry.kind === "cache" && entry.digest !== null) {
-        const saved = join(data, `cache-${index}`);
-        if (lstatOrNull(saved)?.isSymbolicLink() === true) {
-          problems.push(`${entry.path}: saved backup is a symlink; nothing was changed`);
+      if (entry.kind === "record") {
+        if (
+          entry.installed !== undefined &&
+          (entry.host !== "claude" || parseJsonAs(entry.installed, validJson) === null)
+        )
+          problems.push(`${entry.home}: invalid saved install record`);
+      } else if (entry.kind === "link") {
+        if (
+          entry.target_present &&
+          (entry.target === null || !targetExists(resolve(dirname(entry.path), entry.target)))
+        )
+          problems.push(`${entry.path}: saved runtime target is unavailable`);
+      } else if (entry.kind === "cache") {
+        if (entry.digest === null) {
+          if (Object.keys(entry.files).length > 0) problems.push(`${entry.path}: absent cache has an inventory`);
           return;
         }
+        copies.delete(`cache-${index}`);
+        const saved = join(data, `cache-${index}`);
         const actual = treeDigest(saved);
         const diff = actual === null ? null : compareTrees({ digest: entry.digest, files: entry.files }, actual);
         if (
@@ -141,17 +217,20 @@ function verifySavedGeneration(dir: string, generation: Generation): string[] {
           problems.push(
             `${entry.path}: saved backup reads ${actual?.digest ?? "absent"}, generation ${generation.id} recorded ${entry.digest}; nothing was changed`,
           );
-      } else if (entry.kind === "file" && entry.sha256 !== null) {
-        const saved = join(data, `file-${index}`);
-        const stat = lstatOrNull(saved);
-        if (stat?.isSymbolicLink() === true) {
-          problems.push(`${entry.path}: saved backup is a symlink; nothing was changed`);
+      } else {
+        if (entry.sha256 === null) {
+          if (entry.mode !== undefined) problems.push(`${entry.path}: absent file has a mode`);
           return;
         }
-        const actual = stat !== null && stat.isFile() ? sha256(readFileSync(saved)) : null;
+        copies.delete(`file-${index}`);
+        const saved = join(data, `file-${index}`);
+        assertPlainFileTarget(saved);
+        const stat = lstatSync(saved);
+        if ((stat.mode & 0o7777) !== entry.mode) problems.push(`${entry.path}: saved file mode differs`);
+        const actual = sha256(readFileSync(saved));
         if (actual !== entry.sha256)
           problems.push(
-            `${entry.path}: saved backup reads ${actual ?? "absent"}, generation ${generation.id} recorded ${entry.sha256}; nothing was changed`,
+            `${entry.path}: saved backup reads ${actual}, generation ${generation.id} recorded ${entry.sha256}; nothing was changed`,
           );
       }
     } catch (error) {
@@ -161,6 +240,7 @@ function verifySavedGeneration(dir: string, generation: Generation): string[] {
       );
     }
   });
+  for (const extra of copies) problems.push(`${data}: unexpected saved copy ${extra}`);
   return problems;
 }
 
@@ -170,22 +250,23 @@ function verifySavedGeneration(dir: string, generation: Generation): string[] {
  * entry whose write then fails does not stop the others; each failure is
  * returned as `<path>: could not restore: <error>`. Deletes only ever remove
  * the exact owned path as the kind it was saved as — an absent file entry
- * unlinks a file or a link, never a directory, and an absent link entry
+ * unlinks a file, never a directory, and an absent link entry
  * unlinks a link, never a regular file.
  */
 export function restoreGeneration(
   dir: string,
+  cohort: Cohort,
   generation: Generation,
 ): { backupProblems: string[] } | { failures: string[] } {
+  checkMembership(cohort, generation);
   const backupProblems = verifySavedGeneration(dir, generation);
   if (backupProblems.length > 0) return { backupProblems };
+  preflight(cohort, dir);
   const data = generationPath(dir, generation.cohort, generation.id);
   const failures: string[] = [];
   generation.entries.forEach((entry, index) => {
     try {
       if (entry.kind === "cache") {
-        if (canonicalPath(entry.path) !== canonicalPath(cacheDir(entry.home)))
-          throw new StateError(`${entry.path} is not the ak cache of ${entry.home}; refusing to restore onto it`);
         replaceTree(entry.path, entry.digest === null ? null : join(data, `cache-${index}`));
       } else if (entry.kind === "record") {
         const record =
@@ -193,16 +274,14 @@ export function restoreGeneration(
         writeRecord(entry.host, entry.home, record);
       } else if (entry.kind === "file") {
         if (entry.sha256 === null) {
-          const stat = lstatOrNull(entry.path);
-          if (stat !== null && !stat.isFile() && !stat.isSymbolicLink())
-            throw new StateError(`${entry.path} is not a file; refusing to delete it`);
-          if (stat !== null) rmSync(entry.path, { force: true });
+          assertPlainFileTarget(entry.path);
+          rmSync(entry.path, { force: true });
         } else writeAtomic(entry.path, readFileSync(join(data, `file-${index}`)), entry.mode);
       } else if (entry.target === null) {
-        const stat = lstatOrNull(entry.path);
-        if (stat !== null && !stat.isSymbolicLink())
+        const state = linkState(entry.path);
+        if (state.kind === "other")
           throw new StateError(`${entry.path} exists and is not a symlink; refusing to delete it`);
-        if (stat !== null) rmSync(entry.path, { force: true });
+        if (state.kind === "link") rmSync(entry.path, { force: true });
       } else pointLink(entry.path, entry.target);
     } catch (error) {
       const path = entry.kind === "record" ? entry.home : entry.path;
@@ -262,11 +341,7 @@ function verifyEntry(entry: Entry, problems: string[]): void {
     const holds = entry.target === null ? state.kind === "absent" : sameTarget(entry.path, entry.target, now);
     if (!holds) problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
     // A target missing when the generation was saved is put back as it was, dangling.
-    else if (
-      entry.target !== null &&
-      entry.target_present !== false &&
-      !targetExists(resolve(dirname(entry.path), entry.target))
-    )
+    else if (entry.target !== null && entry.target_present && !targetExists(resolve(dirname(entry.path), entry.target)))
       problems.push(`${entry.path}: link target ${entry.target} does not exist`);
   }
 }

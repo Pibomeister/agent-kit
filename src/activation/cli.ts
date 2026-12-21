@@ -15,19 +15,11 @@
  *   exits 0 only when all of them read back as saved.
  * - Nothing here records Codex hook trust, starts a host, or signs in.
  */
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import { codexDrift, hostSkew, type DriftFinding } from "./drift.ts";
 import { restoreGeneration, takeGeneration, verifyGeneration } from "./generation.ts";
-import {
-  cacheDir,
-  cachedVersions,
-  HostFileError,
-  preflightRecord,
-  readRecord,
-  recordFiles,
-  writeRecord,
-} from "./hosts.ts";
+import { cachedVersions, HostFileError, readRecord, recordFiles, writeRecord } from "./hosts.ts";
 import {
   COHORT_NAME,
   listGenerations,
@@ -39,9 +31,8 @@ import {
   writeGeneration,
   type Cohort,
   type CacheEntry,
-  type Generation,
 } from "./state.ts";
-import { canonicalLinkPath, canonicalPath, linkState, probeWritableFile, WriteRefusedError } from "./tree.ts";
+import { canonicalPath, linkState, WriteRefusedError } from "./tree.ts";
 
 interface ActivationIo {
   out: (line: string) => void;
@@ -83,21 +74,19 @@ function parseArgs(argv: readonly string[]): Args {
   const args: Args = { positional: [], values: new Map(), json: false, list: false, bad: null };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i] ?? "";
-    if (token === "--json") args.json = true;
-    else if (token === "--list") args.list = true;
+    if (token === "--json" && !args.json) args.json = true;
+    else if (token === "--list" && !args.list) args.list = true;
     else if (token.startsWith("--")) {
       const name = token.slice(2);
       const value = argv[i + 1];
       if (!VALUE_FLAGS.has(name)) return { ...args, bad: `unknown flag ${token}` };
-      if (value === undefined || value.startsWith("--")) return { ...args, bad: `${token} needs a value` };
+      if (!value || value.startsWith("--")) return { ...args, bad: `${token} needs a value` };
       args.values.set(name, [...(args.values.get(name) ?? []), value]);
       i += 1;
     } else args.positional.push(token);
   }
   return args;
 }
-
-const NAME = COHORT_NAME;
 
 function usage(io: ActivationIo, problem?: string): number {
   if (problem) io.err(`ak activation: ${problem}`);
@@ -112,68 +101,12 @@ function cohortNamed(cohorts: Record<string, Cohort>, name: string | undefined):
   return cohort;
 }
 
-/**
- * Fail before any write when a member's record files cannot be read, safely
- * landed and written, or when the state itself cannot be written. Every
- * target is proven first, so a switch is refused whole instead of stopping
- * half way through a cohort.
- */
-function preflight(cohort: Cohort, dir: string): void {
-  for (const member of cohort.homes) preflightRecord(member.host, member.home);
-  try {
-    probeWritableFile(join(dir, "cohorts.json"));
-  } catch (error) {
-    if (error instanceof WriteRefusedError) throw new StateError(`${error.message}; nothing was changed`);
-    throw error;
-  }
-}
-
-/**
- * The paths `generation` would write or delete that `cohort` does not own now,
- * compared by real location so a symlinked spelling cannot smuggle another
- * cohort's home in. A cache entry counts only when its path is exactly the
- * `ak` cache derived from its home; the manifest's word for where a cache
- * lives is never trusted on its own. A path named twice is refused too.
- */
-function outsideCohort(cohort: Cohort, generation: Generation): string[] {
-  const homes = new Set(cohort.homes.map((member) => `${member.host}:${canonicalPath(member.home)}`));
-  const runtime = cohort.runtime === undefined ? undefined : canonicalLinkPath(cohort.runtime);
-  const files = new Set(cohort.files.map((file) => canonicalPath(file)));
-  const seen = new Set<string>();
-  const duplicate = (key: string, path: string): string[] => {
-    if (seen.has(key)) return [path];
-    seen.add(key);
-    return [];
-  };
-  const outside: string[] = [];
-  if (generation.cohort !== cohort.name) outside.push(generation.cohort);
-  for (const entry of generation.entries) {
-    if (entry.kind === "cache") {
-      if (!homes.has(`${entry.host}:${canonicalPath(entry.home)}`)) outside.push(entry.home);
-      else if (canonicalPath(entry.path) !== canonicalPath(cacheDir(entry.home))) outside.push(entry.path);
-      outside.push(...duplicate(`cache:${canonicalPath(entry.path)}`, entry.path));
-    } else if (entry.kind === "record") {
-      if (!homes.has(`${entry.host}:${canonicalPath(entry.home)}`)) outside.push(entry.home);
-      outside.push(...duplicate(`record:${entry.host}:${canonicalPath(entry.home)}`, entry.home));
-    } else if (entry.kind === "link") {
-      if (runtime === undefined || canonicalLinkPath(entry.path) !== runtime) outside.push(entry.path);
-      outside.push(...duplicate(`link:${canonicalLinkPath(entry.path)}`, entry.path));
-    } else {
-      if (!files.has(canonicalPath(entry.path))) outside.push(entry.path);
-      outside.push(...duplicate(`file:${canonicalPath(entry.path)}`, entry.path));
-    }
-  }
-  return outside;
-}
-
 function addCohort(dir: string, args: Args, io: ActivationIo): number {
   const name = args.positional[2];
-  if (name === undefined || !NAME.test(name)) return usage(io, "cohort add needs a name of letters, digits, ., _ or -");
-  // Homes and files are stored by real location, so a symlinked alias of a
-  // home another cohort owns is that home, not a second one. The runtime is
-  // itself a symlink: only its parent is resolved, keeping the link's name.
+  if (name === undefined || !COHORT_NAME.test(name))
+    return usage(io, "cohort add needs a name of letters, digits, ., _ or -");
   const homes = (["claude", "codex"] as const).flatMap((host) =>
-    (args.values.get(host) ?? []).map((home) => ({ host, home: canonicalPath(home) })),
+    (args.values.get(host) ?? []).map((home) => ({ host, home: resolve(home) })),
   );
   if (homes.length === 0) return usage(io, "cohort add needs at least one --claude or --codex home");
   const runtimes = args.values.get("runtime") ?? [];
@@ -186,22 +119,10 @@ function addCohort(dir: string, args: Args, io: ActivationIo): number {
       throw new StateError(
         `cohort ${name} differs only by case from cohort ${twin}; cohort names are case-insensitive`,
       );
-    const owned = new Map<string, string>();
-    for (const other of Object.values(cohorts)) {
-      for (const member of other.homes) owned.set(canonicalPath(member.home), other.name);
-      if (other.runtime !== undefined) owned.set(canonicalLinkPath(other.runtime), other.name);
-      for (const file of other.files) owned.set(canonicalPath(file), other.name);
-    }
-    const files = (args.values.get("file") ?? []).map((file) => canonicalPath(file));
-    const runtime = runtimes[0] === undefined ? undefined : canonicalLinkPath(runtimes[0]);
+    const files = (args.values.get("file") ?? []).map((file) => resolve(file));
+    const runtime = runtimes[0] === undefined ? undefined : resolve(runtimes[0]);
     if (runtime !== undefined && linkState(runtime).kind === "other")
       throw new StateError(`${runtime} exists and is not a symlink; --runtime names the learning runtime symlink`);
-    const claimed = [...homes.map((member) => member.home), ...(runtime === undefined ? [] : [runtime]), ...files];
-    if (new Set(claimed).size !== claimed.length) throw new StateError("a path is named twice");
-    for (const path of claimed) {
-      const owner = owned.get(path);
-      if (owner !== undefined) throw new StateError(`${path} already belongs to cohort ${owner}`);
-    }
     const cohort: Cohort = { name, homes, files };
     if (runtime !== undefined) cohort.runtime = runtime;
     writeCohorts(dir, { ...cohorts, [name]: cohort });
@@ -216,7 +137,6 @@ function switchCohort(dir: string, name: string | undefined, value: boolean, io:
   return withLock(dir, () => {
     const cohorts = readCohorts(dir);
     const cohort = cohortNamed(cohorts, name);
-    preflight(cohort, dir);
     const generation = takeGeneration(dir, cohort, value ? "on" : "off", now);
     const attempted: { host: Cohort["homes"][number]["host"]; home: string; enabled: boolean | undefined }[] = [];
     try {
@@ -327,7 +247,7 @@ function status(dir: string, name: string | undefined, io: ActivationIo, json: b
 
 function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: Date): number {
   const args = parseArgs(argv);
-  if (args.bad !== null || args.positional.length !== 1 || args.values.size > 0)
+  if (args.bad !== null || args.positional.length !== 1 || args.values.size > 0 || args.json)
     return usage(io, args.bad ?? "usage: ak rollback <cohort> [--list]");
   return withLock(dir, () => {
     const cohorts = readCohorts(dir);
@@ -345,13 +265,7 @@ function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: D
       io.err(`ak rollback: cohort ${cohort.name} has no unrestored generation`);
       return 1;
     }
-    const outside = [...new Set(outsideCohort(cohort, target))];
-    if (outside.length > 0)
-      throw new StateError(
-        `generation ${target.id} names ${outside.join(", ")}, which cohort ${cohort.name} does not hold now; nothing was changed`,
-      );
-    preflight(cohort, dir);
-    const result = restoreGeneration(dir, target);
+    const result = restoreGeneration(dir, cohort, target);
     if ("backupProblems" in result) {
       for (const problem of result.backupProblems) io.err(`FAIL ${problem}`);
       io.err(
@@ -433,8 +347,20 @@ export function runActivation(argv: readonly string[], options: ActivationOption
   const args = parseArgs(argv);
   if (args.bad !== null) return usage(options.io, args.bad);
   const [verb, sub] = args.positional;
+  const add = verb === "cohort" && sub === "add";
+  const drift = verb === "drift";
+  const allowed = add ? ["claude", "codex", "file", "runtime"] : drift ? ["codex", "against"] : [];
+  const count = add || (verb === "cohort" && sub === "remove") ? 3 : 2;
+  if (
+    args.list ||
+    (args.json && !drift && verb !== "status") ||
+    [...args.values.keys()].some((flag) => !allowed.includes(flag)) ||
+    (args.values.get("against")?.length ?? 0) > 1 ||
+    (drift ? args.positional.length > 2 : args.positional.length !== count)
+  )
+    return usage(options.io, "unexpected options or wrong number of arguments");
   return run(argv, options, (dir, now) => {
-    if (verb === "cohort" && sub === "add") return addCohort(dir, args, options.io);
+    if (add) return addCohort(dir, args, options.io);
     if (verb === "cohort" && sub === "list") {
       for (const cohort of Object.values(readCohorts(dir)))
         options.io.out(
@@ -463,7 +389,7 @@ export function runActivation(argv: readonly string[], options: ActivationOption
       });
     if (verb === "status") return status(dir, sub, options.io, args.json);
     if (verb === "drift") return driftCommand(dir, args, options.io);
-    return usage(options.io, verb === undefined ? undefined : `unknown verb ${verb}`);
+    return usage(options.io, `unknown command ${args.positional.join(" ")}`);
   });
 }
 

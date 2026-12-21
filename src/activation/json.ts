@@ -118,7 +118,7 @@ export const validRegistry: ValidateFunction<Registry> = ajv.compile<Registry>({
         required: ["name", "homes", "files"],
         properties: {
           name: { type: "string", pattern: COHORT_NAME_PATTERN },
-          homes: { type: "array", items: HOME },
+          homes: { type: "array", minItems: 1, items: HOME },
           runtime: ABSOLUTE_PATH,
           files: { type: "array", items: ABSOLUTE_PATH },
           state: { enum: ["on", "off"] },
@@ -146,10 +146,12 @@ export const validGeneration: ValidateFunction<Generation> = ajv.compile<Generat
     cohort_state: { enum: ["on", "off", null] },
     entries: {
       type: "array",
+      minItems: 1,
       items: {
         anyOf: [
           {
             type: "object",
+            additionalProperties: false,
             required: ["kind", "host", "home", "path", "digest", "files"],
             properties: {
               kind: { const: "cache" },
@@ -162,6 +164,7 @@ export const validGeneration: ValidateFunction<Generation> = ajv.compile<Generat
           },
           {
             type: "object",
+            additionalProperties: false,
             required: ["kind", "host", "home"],
             properties: {
               kind: { const: "record" },
@@ -173,16 +176,18 @@ export const validGeneration: ValidateFunction<Generation> = ajv.compile<Generat
           },
           {
             type: "object",
-            required: ["kind", "path", "target"],
+            additionalProperties: false,
+            required: ["kind", "path", "target", "target_present"],
             properties: {
               kind: { const: "link" },
               path: ABSOLUTE_PATH,
-              target: { anyOf: [{ type: "string" }, { type: "null" }] },
+              target: { anyOf: [{ type: "string", minLength: 1, pattern: "^[^\\u0000]+$" }, { type: "null" }] },
               target_present: { type: "boolean" },
             },
           },
           {
             type: "object",
+            additionalProperties: false,
             required: ["kind", "path", "sha256"],
             properties: {
               kind: { const: "file" },

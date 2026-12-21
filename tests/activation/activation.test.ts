@@ -158,6 +158,7 @@ interface FileMap {
 
 function snapshotFiles(dir: string): FileMap {
   const files: FileMap = {};
+  Object.setPrototypeOf(files, null);
   const walk = (at: string, prefix: string) => {
     for (const name of readdirSync(at).toSorted()) {
       const full = join(at, name);
@@ -835,6 +836,212 @@ describe("ak CLI wiring", () => {
 });
 
 describe("hardening: no write or delete escapes its cohort", () => {
+  test("unused options and extra arguments cannot mutate a cohort or its backups", () => {
+    const w = world();
+    twoCohorts(w);
+    expect(w.activation("snapshot", "canary").code).toBe(0);
+    const before = snapshotFiles(w.root);
+    for (const args of [
+      ["off", "canary", "--list"],
+      ["on", "canary", "--json"],
+      ["snapshot", "canary", "extra"],
+      ["status", "canary", "--file", "x"],
+      ["cohort", "remove", "canary", "extra"],
+      ["cohort", "add", "late", "--codex", join(w.root, "late"), "--against", "x"],
+      ["cohort", "list", "--json"],
+      ["drift", "canary", "--claude", "x"],
+      ["drift", "canary", "extra"],
+    ])
+      expect(w.activation(...args).code).toBe(2);
+    expect(w.rollback("canary", "--json").code).toBe(2);
+    expect(snapshotFiles(w.root)).toEqual(before);
+  });
+
+  test("registration and registry reads reject overlapping subtrees and reserved state", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const file = join(homes.canaryCodex, "config.toml");
+    const state = join(w.root, "state");
+    const registry = join(state, "cohorts.json");
+    const add = (...args: string[]) => w.activation("cohort", "add", "late", ...args);
+    for (const path of [
+      file,
+      join(homes.canaryClaude, "plugins", "cache", "agent-kit", "ak", "version"),
+      registry,
+      join(state, "lock"),
+      join(state, "generations", "x"),
+    ])
+      expect(add("--codex", join(w.root, "fresh"), "--file", path).code).toBe(1);
+    for (const path of [join(w.root, "canary"), join(homes.canaryClaude, "nested"), w.root])
+      expect(add("--claude", path).code).toBe(1);
+    const original = readFileSync(registry, "utf8");
+    writeFileSync(registry, original.replace('"files": []', `"files": ${JSON.stringify([file])}`));
+    expect(w.activation("off", "canary").code).toBe(1);
+    expect(codexEnabled(homes.canaryCodex)).toBe(true);
+  });
+
+  posixOnly("a linked file or runtime parent cannot redirect registration or rollback", () => {
+    const w = world();
+    const home = join(w.root, "home");
+    const parent = join(w.root, "parent");
+    const target = join(w.root, "target");
+    mkdirSync(home);
+    mkdirSync(target);
+    const file = join(parent, "env");
+    const runtime = join(parent, "runtime");
+    const add = (...args: string[]) => w.activation("cohort", "add", "unit", "--codex", home, ...args);
+    symlinkSync(target, parent);
+    expect(add("--runtime", runtime).code).toBe(1);
+    expect(add("--file", file).code).toBe(1);
+    rmSync(parent);
+    mkdirSync(parent);
+    writeFileSync(join(target, "env"), "keep");
+    symlinkSync(join(target, "env"), file);
+    expect(add("--file", file).code).toBe(1);
+    rmSync(file);
+    expect(add("--file", file, "--runtime", runtime).code).toBe(0);
+    expect(w.activation("snapshot", "unit").code).toBe(0);
+    symlinkSync(join(target, "env"), file);
+    expect(w.rollback("unit").code).toBe(1);
+    expect(readlinkSync(file)).toBe(join(target, "env"));
+    renameSync(parent, join(w.root, "original"));
+    symlinkSync(target, parent);
+    symlinkSync("other", join(target, "runtime"));
+    expect(w.rollback("unit").code).toBe(1);
+    expect(readFileSync(file, "utf8")).toBe("keep");
+    expect(readlinkSync(runtime)).toBe("other");
+  });
+
+  posixOnly("redirected cache and record ancestors stop the entire cohort before mutation", () => {
+    const { w, homes } = upgraded();
+    const plugins = join(homes.canaryCodex, "plugins");
+    const cache = join(plugins, "cache");
+    const other = join(homes.otherCodex, "plugins", "cache");
+    renameSync(cache, join(w.root, "original"));
+    symlinkSync(other, cache);
+    const before = snapshotFiles(w.root);
+    expect(w.activation("snapshot", "canary").code).toBe(1);
+    expect(w.activation("off", "canary").code).toBe(1);
+    expect(w.rollback("canary").code).toBe(1);
+    expect(snapshotFiles(w.root)).toEqual(before);
+    rmSync(cache);
+    const records = join(homes.canaryClaude, "plugins");
+    renameSync(records, join(w.root, "saved"));
+    symlinkSync(join(homes.otherClaude, "plugins"), records);
+    expect(w.activation("snapshot", "canary").code).toBe(1);
+    expect(w.rollback("canary").code).toBe(1);
+    expect(cacheVersions(homes.otherClaude)).toEqual(["0.1.168"]);
+  });
+
+  posixOnly("state and generation redirects are errors even when the target exists", () => {
+    const w = world();
+    twoCohorts(w);
+    expect(w.activation("snapshot", "canary").code).toBe(0);
+    const state = join(w.root, "state");
+    const saved = join(w.root, "saved");
+    for (const path of [
+      state,
+      join(state, "cohorts.json"),
+      join(state, "generations"),
+      join(state, "generations", "canary"),
+      join(state, "generations", "canary", "000001"),
+    ]) {
+      renameSync(path, saved);
+      symlinkSync(saved, path);
+      const before = snapshotFiles(w.root);
+      expect(w.activation("snapshot", "canary").code).toBe(1);
+      expect(w.rollback("canary", "--list").err).toContain("symlink");
+      expect(snapshotFiles(w.root)).toEqual(before);
+      rmSync(path);
+      renameSync(saved, path);
+    }
+  });
+
+  test("occupied generation slots survive snapshot and switch failures", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const slot = join(w.root, "state", "generations", "canary", "000001");
+    mkdirSync(slot, { recursive: true });
+    writeFileSync(join(slot, "keep"), "untouched");
+    expect(w.activation("snapshot", "canary").code).toBe(1);
+    expect(w.activation("off", "canary").code).toBe(1);
+    expect(readFileSync(join(slot, "keep"), "utf8")).toBe("untouched");
+    expect(claudeEnabled(homes.canaryClaude)).toBe(true);
+  });
+
+  test("an absent cache never authorizes deleting a file or unmarked staging directory", () => {
+    const w = world();
+    const home = join(w.root, "host");
+    const parent = join(home, "plugins", "cache", "agent-kit");
+    mkdirSync(parent, { recursive: true });
+    expect(w.activation("cohort", "add", "unit", "--codex", home).code).toBe(0);
+    expect(w.activation("snapshot", "unit").code).toBe(0);
+    const live = join(parent, "ak");
+    const old = live + ".ak-rollback-old";
+    mkdirSync(old);
+    writeFileSync(join(old, "keep"), "keep");
+    const marker = join(parent, "other.ak-rollback-old-1-123456789abc.ak-marker");
+    writeFileSync(marker, "ak-rollback-staging\n");
+    writeFileSync(live, "keep");
+    expect(w.rollback("unit").code).toBe(1);
+    expect(readFileSync(live, "utf8")).toBe("keep");
+    rmSync(live);
+    expect(w.rollback("unit").code).toBe(0);
+    expect(readFileSync(join(old, "keep"), "utf8")).toBe("keep");
+    expect(existsSync(marker)).toBe(true);
+    expect(existsSync(live)).toBe(false);
+  });
+
+  posixOnly("incomplete or inconsistent manifests fail before restoring any entry", () => {
+    const { w, runtimeHome, share } = upgraded();
+    const dir = join(w.root, "state");
+    const manifest = join(dir, "generations", "m4", "000001", "generation.json");
+    const generation = listGenerations(dir, "m4")[0];
+    if (!generation) throw new Error("missing generation");
+    const entries = generation.entries;
+    const before = snapshotFiles(runtimeHome);
+    const files = snapshotFiles(share);
+    for (const altered of [
+      [],
+      ...entries.map((_, index) => entries.toSpliced(index, 1)),
+      [...entries, ...entries],
+      entries.map((e) => (e.kind === "cache" ? { ...e, digest: null, files: {} } : e)),
+      entries.map((e) => (e.kind === "record" ? { ...e, installed: "{" } : e)),
+      entries.map((e) => (e.kind === "file" ? { kind: e.kind, path: e.path, sha256: null } : e)),
+      entries.map((e) => (e.kind === "file" ? { ...e, mode: 0 } : e)),
+      entries.map((e) => (e.kind === "link" ? { ...e, target: null, target_present: true } : e)),
+    ]) {
+      writeFileSync(manifest, JSON.stringify({ ...generation, entries: altered }));
+      expect(w.rollback("m4").code).toBe(1);
+      expect(snapshotFiles(runtimeHome)).toEqual(before);
+      expect(snapshotFiles(share)).toEqual(files);
+    }
+  });
+
+  posixOnly("cache inventories cover empty versions, prototype keys and unsupported entries", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const live = join(homes.canaryClaude, "plugins", "cache", "agent-kit", "ak");
+    mkdirSync(join(live, "empty"));
+    writeFileSync(join(live, "__proto__"), "original");
+    expect(w.activation("snapshot", "canary").code).toBe(0);
+    const saved = join(w.root, "state", "generations", "canary", "000001", "cache-0");
+    rmSync(join(saved, "empty"), { recursive: true });
+    expect(w.rollback("canary").code).toBe(1);
+    mkdirSync(join(saved, "empty"));
+    writeFileSync(join(saved, "__proto__"), "changed");
+    expect(w.rollback("canary").code).toBe(1);
+    expect(readFileSync(join(live, "__proto__"), "utf8")).toBe("original");
+    writeFileSync(join(saved, "__proto__"), "original");
+    expect(Bun.spawnSync(["mkfifo", join(saved, "pipe")]).exitCode).toBe(0);
+    expect(w.rollback("canary").err).toContain("unsupported file type");
+    renameSync(join(saved, "pipe"), join(live, "pipe"));
+    expect(w.activation("snapshot", "canary").err).toContain("unsupported file type");
+    expect(existsSync(join(w.root, "state", "generations", "canary", "000002"))).toBe(false);
+    rmSync(join(live, "pipe"));
+    expect(w.rollback("canary").code).toBe(0);
+  });
+
   posixOnly("a record file symlinked into another cohort is refused and that cohort is untouched", () => {
     const w = world();
     const { homes } = twoCohorts(w);
@@ -859,7 +1066,7 @@ describe("hardening: no write or delete escapes its cohort", () => {
     symlinkSync(homes.canaryCodex, alias);
     const clash = w.activation("cohort", "add", "late", "--codex", alias);
     expect(clash.code).toBe(1);
-    expect(clash.err).toContain("already belongs to cohort canary");
+    expect(clash.err).toContain("is a symlink");
   });
 
   posixOnly("an unwritable member refuses the whole switch before any member or generation", () => {

@@ -29,16 +29,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 /** A write or delete refused because its path is not a safe, owned destination. */
 export class WriteRefusedError extends Error {}
 
-function missing(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-
 export function targetExists(path: string): boolean {
   try {
     statSync(path);
     return true;
   } catch (error) {
-    if (missing(error)) return false;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
     throw error;
   }
 }
@@ -48,7 +44,7 @@ export function lstatOrNull(path: string): Stats | null {
   try {
     return lstatSync(path);
   } catch (error) {
-    if (missing(error)) return null;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
   }
 }
@@ -63,27 +59,20 @@ export function canonicalPath(path: string): string {
   try {
     return realpathSync(absolute);
   } catch (error) {
-    if (!missing(error)) throw error;
-  }
-  const tail: string[] = [];
-  let current = absolute;
-  for (;;) {
-    const parent = dirname(current);
-    if (parent === current) return absolute;
-    tail.unshift(basename(current));
-    current = parent;
-    try {
-      return join(realpathSync(current), ...tail);
-    } catch (error) {
-      if (!missing(error)) throw error;
-    }
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+    const parent = dirname(absolute);
+    return parent === absolute ? absolute : join(canonicalPath(parent), basename(absolute));
   }
 }
 
-/** The real location of `path` itself: its parent resolved, its final name kept, so a symlink stays the link. */
-export function canonicalLinkPath(path: string): string {
+export function directoryStat(path: string): Stats | null {
   const absolute = resolve(path);
-  return join(canonicalPath(dirname(absolute)), basename(absolute));
+  const parent = dirname(absolute);
+  if (parent !== absolute && directoryStat(parent) === null) return null;
+  const stat = lstatOrNull(absolute);
+  if (stat?.isSymbolicLink()) throw new WriteRefusedError(`${absolute} is a symlink; refusing redirected path ${path}`);
+  if (stat !== null && !stat.isDirectory()) throw new WriteRefusedError(`${absolute} is not a directory`);
+  return stat;
 }
 
 /** Whether `path` is `root` or sits inside it, compared lexically on resolved paths. */
@@ -94,6 +83,7 @@ export function isInsidePath(root: string, path: string): boolean {
 
 /** Throw WriteRefusedError when `path` exists and is not a plain regular file a write may replace. */
 export function assertPlainFileTarget(path: string): void {
+  directoryStat(dirname(path));
   const stat = lstatOrNull(path);
   if (stat === null) return;
   if (stat.isSymbolicLink()) throw new WriteRefusedError(`${path} is a symlink; refusing to write through it`);
@@ -111,6 +101,7 @@ function uniqueSuffix(): string {
  * nothing about a read-only mount or a mode root can write past.
  */
 export function probeWritableFile(file: string): void {
+  assertPlainFileTarget(file);
   let dir = dirname(resolve(file));
   for (;;) {
     const stat = lstatOrNull(dir);
@@ -134,21 +125,15 @@ export function probeWritableFile(file: string): void {
 
 /**
  * Delete the tree at `path`, which must sit inside the owned directory `root`.
- * A symlink there is unlinked as itself; its target is never entered.
  */
 export function removeOwnedTree(path: string, root: string): void {
   const target = resolve(path);
-  const real = join(canonicalPath(dirname(target)), basename(target));
-  if (!isInsidePath(root, target) || !isInsidePath(canonicalPath(root), real) || resolve(root) === target)
+  if (!isInsidePath(root, target) || resolve(root) === target)
     throw new WriteRefusedError(`refusing to delete ${target}: it is not inside ${resolve(root)}`);
-  const stat = lstatOrNull(target);
-  if (stat === null) return;
-  if (stat.isSymbolicLink()) rmSync(target, { force: true });
-  else rmSync(target, { recursive: true, force: true });
+  if (directoryStat(target) !== null) rmSync(target, { recursive: true, force: true });
 }
 
 interface TreeDigest {
-  /** sha256 of the sorted `path\tentry` listing. */
   digest: string;
   files: Record<string, string>;
 }
@@ -159,27 +144,28 @@ export function sha256(bytes: Buffer | string): string {
 
 /** The digest of the tree at `root`, or null when nothing is there. */
 export function treeDigest(root: string): TreeDigest | null {
-  const rootStat = lstatOrNull(root);
-  if (rootStat === null) return null;
+  if (directoryStat(root) === null) return null;
   const fileEntry = (path: string, mode: number) => `sha256:${sha256(readFileSync(path))}:x${mode & 0o111}`;
   const files: Record<string, string> = {};
+  Object.setPrototypeOf(files, null);
   const walk = (dir: string, prefix: string): void => {
     for (const name of readdirSync(dir).toSorted()) {
       const full = join(dir, name);
       const rel = prefix === "" ? name : `${prefix}/${name}`;
       const stat = lstatSync(full);
       if (stat.isSymbolicLink()) files[rel] = `link:${readlinkSync(full)}`;
-      else if (stat.isDirectory()) walk(full, rel);
-      else if (stat.isFile()) files[rel] = fileEntry(full, stat.mode);
+      else if (stat.isDirectory()) {
+        files[rel] = "directory";
+        walk(full, rel);
+      } else if (stat.isFile()) files[rel] = fileEntry(full, stat.mode);
+      else throw new WriteRefusedError(`${full} has an unsupported file type`);
     }
   };
-  if (rootStat.isDirectory()) walk(root, "");
-  else files[""] = fileEntry(root, rootStat.mode);
+  walk(root, "");
   const listing = Object.keys(files)
     .toSorted()
-    .map((key) => `${key}\t${files[key]}`)
-    .join("\n");
-  return { digest: sha256(listing), files };
+    .map((key) => [key, files[key]]);
+  return { digest: sha256(JSON.stringify(listing)), files };
 }
 
 interface TreeDifference {
@@ -194,34 +180,36 @@ export function compareTrees(expected: TreeDigest, actual: TreeDigest): TreeDiff
   const removed: string[] = [];
   const changed: string[] = [];
   for (const [path, entry] of Object.entries(expected.files)) {
-    const other = actual.files[path];
-    if (other === undefined) removed.push(path);
-    else if (other !== entry) changed.push(path);
+    if (!Object.hasOwn(actual.files, path)) removed.push(path);
+    else if (actual.files[path] !== entry) changed.push(path);
   }
-  for (const path of Object.keys(actual.files)) if (expected.files[path] === undefined) added.push(path);
+  for (const path of Object.keys(actual.files)) if (!Object.hasOwn(expected.files, path)) added.push(path);
   return { added: added.toSorted(), removed: removed.toSorted(), changed: changed.toSorted() };
 }
 
 export function copyTree(from: string, to: string): void {
-  if (lstatOrNull(to)?.isSymbolicLink() === true)
-    throw new WriteRefusedError(`${to} is a symlink; refusing to copy onto it`);
+  if (directoryStat(from) === null || directoryStat(to) !== null)
+    throw new WriteRefusedError(`cannot copy ${from} to ${to}: missing source or occupied destination`);
   mkdirSync(dirname(to), { recursive: true });
   cpSync(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
 }
 
 const STAGING_MARKER = "ak-rollback-staging\n";
-const STAGING_REST = /^(old|new)-\d+-[0-9a-f]+$/;
+const STAGING_REST = /^(old|new)-\d+-[0-9a-f]{12}$/;
 
 const stagingPath = (target: string, kind: "old" | "new"): string => `${target}.ak-rollback-${kind}-${uniqueSuffix()}`;
 const markerPath = (staging: string): string => `${staging}.ak-marker`;
 
-function markStaging(staging: string): void {
+function markStaging(target: string, kind: "old" | "new"): string {
+  const staging = stagingPath(target, kind);
+  if (lstatOrNull(staging) !== null) throw new WriteRefusedError(`${staging} is occupied`);
   writeFileSync(markerPath(staging), STAGING_MARKER, { flag: "wx" });
+  return staging;
 }
 
 function unmarkStaging(staging: string): void {
   const marker = markerPath(staging);
-  if (lstatOrNull(marker)?.isFile() === true) rmSync(marker, { force: true });
+  if (isMarkedStaging(staging)) rmSync(marker, { force: true });
 }
 
 function isMarkedStaging(staging: string): boolean {
@@ -230,6 +218,7 @@ function isMarkedStaging(staging: string): boolean {
 }
 
 function removeStaging(staging: string, parent: string): void {
+  if (!isMarkedStaging(staging)) return;
   removeOwnedTree(staging, parent);
   unmarkStaging(staging);
 }
@@ -238,7 +227,7 @@ function removeStaging(staging: string, parent: string): void {
  * Settle a swap an earlier run did not finish. Only staging directories that
  * carry this tool's marker are touched: an `old` staging with no live tree is
  * the live tree, moved back; any other marked staging is a leftover copy and
- * is removed. The pre-marker fixed `-old` name is moved back the same way.
+ * is removed.
  * Everything else that merely shares the prefix is left alone.
  */
 function recoverStaging(target: string): void {
@@ -246,23 +235,19 @@ function recoverStaging(target: string): void {
   const base = basename(target);
   if (lstatOrNull(parent) === null) return;
   for (const name of readdirSync(parent)) {
-    const staging = join(parent, name);
-    if (name === `${base}.ak-rollback-old`) {
-      const stat = lstatOrNull(staging);
-      if (stat !== null && !stat.isSymbolicLink() && lstatOrNull(target) === null) renameSync(staging, target);
-      continue;
-    }
-    if (name.endsWith(".ak-marker")) {
-      const owned = staging.slice(0, -".ak-marker".length);
-      if (lstatOrNull(owned) === null && isMarkedStaging(owned)) rmSync(staging, { force: true });
-      continue;
-    }
     const prefix = `${base}.ak-rollback-`;
     if (!name.startsWith(prefix)) continue;
-    const rest = name.slice(prefix.length);
+    const marker = name.endsWith(".ak-marker");
+    const stem = marker ? name.slice(0, -".ak-marker".length) : name;
+    const rest = stem.slice(prefix.length);
     if (!STAGING_REST.test(rest)) continue;
+    const staging = join(parent, stem);
     const stat = lstatOrNull(staging);
-    if (stat === null || stat.isSymbolicLink() || !isMarkedStaging(staging)) continue;
+    if (marker) {
+      if (stat === null) unmarkStaging(staging);
+      continue;
+    }
+    if (!stat?.isDirectory() || !isMarkedStaging(staging)) continue;
     if (rest.startsWith("old-") && lstatOrNull(target) === null) {
       renameSync(staging, target);
       unmarkStaging(staging);
@@ -282,25 +267,20 @@ function recoverStaging(target: string): void {
 export function replaceTree(target: string, saved: string | null): void {
   const resolved = resolve(target);
   const parent = dirname(resolved);
+  directoryStat(resolved);
   recoverStaging(resolved);
-  const existing = lstatOrNull(resolved);
-  if (existing?.isSymbolicLink() === true)
-    throw new WriteRefusedError(`${resolved} is a symlink; refusing to replace through it`);
+  const existing = directoryStat(resolved);
   mkdirSync(parent, { recursive: true });
-  if (dirname(stagingPath(resolved, "new")) !== parent || !isInsidePath(parent, stagingPath(resolved, "new")))
-    throw new WriteRefusedError(`refusing to stage a replacement outside ${parent}`);
   let incoming: string | null = null;
   let aside: string | null = null;
   let swapped = false;
   try {
     if (saved !== null) {
-      incoming = stagingPath(resolved, "new");
-      markStaging(incoming);
+      incoming = markStaging(resolved, "new");
       copyTree(saved, incoming);
     }
     if (existing !== null) {
-      aside = stagingPath(resolved, "old");
-      markStaging(aside);
+      aside = markStaging(resolved, "old");
       renameSync(resolved, aside);
     }
     if (incoming !== null) {
@@ -352,6 +332,7 @@ export function writeAtomic(path: string, bytes: string | Buffer, mode?: number)
 export type LinkState = { kind: "absent" } | { kind: "link"; target: string } | { kind: "other" };
 
 export function linkState(path: string): LinkState {
+  directoryStat(dirname(path));
   const stat = lstatOrNull(path);
   if (stat === null) return { kind: "absent" };
   return stat.isSymbolicLink() ? { kind: "link", target: readlinkSync(path) } : { kind: "other" };
@@ -365,6 +346,7 @@ export function linkState(path: string): LinkState {
  * target is written as given, so a relative `runtime-<sha>` stays relative.
  */
 export function pointLink(path: string, target: string): void {
+  directoryStat(dirname(path));
   const existing = lstatOrNull(path);
   if (existing !== null && !existing.isSymbolicLink())
     throw new WriteRefusedError(`${path} exists and is not a symlink; refusing to replace it`);
