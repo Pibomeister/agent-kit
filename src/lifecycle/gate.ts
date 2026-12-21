@@ -684,7 +684,7 @@ export const UNATTENDED_PRE_SHIP_GATES: readonly Gate[] = [...PHASE_GATES, ...PR
  * Gates judged once per run, before any fix cycle. A later fix moves the head, and the lifecycle
  * answers it with verify again and `review-delta`, not by rebuilding or re-running the full panel. So
  * these need a record on an ancestor of the head, not on the head itself; `review-full` is also current
- * when a `review-delta` record recorded after it is. A full review that requested changes counts only
+ * when a `review-delta` record recorded at or after it is. A full review that requested changes counts only
  * that way, since after the first full every later review is a delta.
  */
 const EARLIER: ReadonlySet<Gate> = new Set<Gate>(["build-checks", "review-full", ...PHASE_GATES]);
@@ -2582,41 +2582,43 @@ function countedRecord(
 }
 
 /**
- * Under the unattended policy, why a gate's counted record is not current, passing command evidence. A full
- * review current only through a later review-delta at the head is judged with that delta's entries too.
+ * The latest `review-delta` at `head` recorded at or after the counted `review-full`. A full review that is
+ * itself current at the head — the same snapshot, and it did not request changes — does not consult a delta.
+ */
+function coveringDelta(dir: string, run: string, head: Snapshot, full: GateRecord): GateRecord | undefined {
+  if (same(full.snapshot, head) && full.verdict !== "changes-requested") return undefined;
+  return readRecords(dir, run, "review-delta")
+    .filter((r) => same(r.snapshot, head) && r.recorded_at >= full.recorded_at)
+    .toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at))
+    .at(-1);
+}
+
+/**
+ * Under the unattended policy, the covering delta supplements the full review's command evidence.
+ * Both records must pass when `coveringDelta` returns a record.
  */
 function commandRefusals(a: CheckArgs, gate: Gate, head: Snapshot, fork: { base: string } | undefined): string[] {
   const record = countedRecord(a, gate, head, fork);
   if (record === undefined) return [];
   const own = entryRefusals(a, gate, record);
-  if (gate !== "review-full" || (same(record.snapshot, head) && record.verdict !== "changes-requested")) return own;
-  const delta = readRecords(a.dir, a.run, "review-delta")
-    .filter((r) => same(r.snapshot, head) && r.recorded_at >= record.recorded_at)
-    .toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at))
-    .at(-1);
+  if (gate !== "review-full") return own;
+  const delta = coveringDelta(a.dir, a.run, head, record);
   return delta === undefined ? own : [...own, ...entryRefusals(a, "review-delta", delta)];
 }
 
 /**
  * Under the unattended policy, the first counted record that names a supervisor other than `supervisor`. It reads
- * the record each gate is current through, and a full review current only through a later review-delta is judged
- * with that delta too, so a superseded record cannot block and a covering one cannot slip by.
+ * the record each gate is current through, and judges a full review's covering delta with `coveringDelta`, so a
+ * superseded record cannot block and a covering one cannot slip by.
  */
 function supervisorMismatch(a: CheckArgs, head: Snapshot, supervisor: string): string | undefined {
   for (const gate of a.gates) {
     const first = countedRecord(a, gate, head, undefined);
     const counted = [first];
-    if (
-      gate === "review-full" &&
-      first !== undefined &&
-      !(same(first.snapshot, head) && first.verdict !== "changes-requested")
-    )
-      counted.push(
-        readRecords(a.dir, a.run, "review-delta")
-          .filter((r) => same(r.snapshot, head) && r.recorded_at >= first.recorded_at)
-          .toSorted((x, y) => x.recorded_at.localeCompare(y.recorded_at))
-          .at(-1),
-      );
+    if (gate === "review-full" && first !== undefined) {
+      const delta = coveringDelta(a.dir, a.run, head, first);
+      if (delta !== undefined) counted.push(delta);
+    }
     for (const record of counted) {
       const named = record?.policy?.supervisor;
       if (record !== undefined && named !== undefined && named !== supervisor)
@@ -2868,13 +2870,13 @@ export function checkGates(a: CheckArgs): CheckResult {
       }
       if (gate !== "review-full") continue;
       // review-full on an earlier head, or one that requested changes, stands once a delta review
-      // recorded after it covers this head.
+      // recorded at or after it covers this head.
       const deltas = readRecords(a.dir, a.run, "review-delta");
       if (deltas.some((r) => same(r.snapshot, head) && r.recorded_at >= counted.recorded_at)) continue;
       const verdict = counted.verdict === "changes-requested" ? ", which requested changes," : "";
       stale(
         gate,
-        `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} after it`,
+        `the full review is for ${short(counted.snapshot)}${verdict} and no review-delta covers ${short(head)} at or after it`,
       );
       continue;
     }
@@ -3672,7 +3674,7 @@ export const LIFECYCLE_USAGE = [
   "exists only in an agent-kit checkout (the `ak` on PATH is the maintenance CLI).",
   "",
   "  ak lifecycle open --ticket <file> [--binding <file>] [--project-record <file>] [--dir <dir>] [--project <dir>]",
-  "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
+  "  ak lifecycle record --gate <gate> [--receipt <file> ...] [--retain-only] [--verdict <verdict>] [--class <class> --author-kind <kind> --host <id> [--seat-id <id>] | --author-kind <kind> --host <id> --seat-id <id>] [--bypass <file> --task <id>] [--run <id>] [--dir <dir>] [--project <dir>] [--attestation <absolute-path> --body-file <file>] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle check [--evidence] [--reviewer-evidence <new-dir>] [--reviewer-ledger <file>] [--reviewer-proof <file>] [--gates <g,g>] [--run <id>] [--dir <dir>] [--project <dir>] [--json] [--lanes] [--pool <n>] [--timeout-minutes <n>]",
   "  ak lifecycle bypass grant --task <id> --by <who> --reason <why> --out <file> --project <dir> --worktree <dir> [--hours <n>]",
   "  ak lifecycle bypass check --grant <file> --task <id> [--phase <phase>] [--run <id>] [--project <dir>]",
@@ -3704,12 +3706,12 @@ export const LIFECYCLE_USAGE = [
   "",
   "  Unattended policy (ADR-0014): where the operator opted in, record takes its evidence command after `--`",
   "  and the tool runs it. A supervisor declaration outside the checkout (AK_LIFECYCLE_SUPERVISOR_DECLARATION) binds the",
-  "  run at open; ship-preflight checks it, and --attestation <absolute path> --body-file <file> records final ship success.",
+  "  run at open; ship-preflight checks it, and --attestation <absolute-path> --body-file <file> records final ship success.",
   "",
   `  gates: ${GATES.join(", ")}`,
   `  check defaults to the gates before ship: ${PRE_SHIP_GATES.join(", ")}`,
   `  --verdict (review-full only): ${REVIEW_VERDICTS.join(", ")}. Leave it out for an approved full review. A full`,
-  "  review that requested changes counts once a review-delta recorded after it covers the head.",
+  "  review that requested changes counts once a review-delta recorded at or after it covers the head.",
   "  --project defaults to the working directory, --run to its branch's opened run (else the branch), and --dir to",
   "  <git common dir>/agent-kit/evidence. Under Firstmate open with --binding and pass the binding's evidence store.",
   `  bypass phases: ${BYPASS_PHASES.join(", ")}. A supervisor runs grant as \`node <bundle>/bin/ak-gate.mjs bypass grant\``,

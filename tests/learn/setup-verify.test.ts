@@ -68,8 +68,23 @@ describe("setup doctor", () => {
     const ctx = context(deps, { AK_LEARN_DROID_HOMES: store });
     expect(doctor(ctx, deps)).toBe(0);
     const stores = ctx.out.filter((line) => line.includes("session stores"));
-    expect(stores.map((line) => line.trim().split(" ")[0])).toEqual(["codex", "droid", "grok", "kimi"]);
+    expect(stores.map((line) => line.trim().split(" ")[0])).toEqual(["claude", "codex", "droid", "grok", "kimi"]);
     expect(stores).toContain(`  droid session stores  1/1 present   ${store}`);
+  });
+
+  test("the Claude Code store is its projects folder, read only where claude-mem is absent", () => {
+    const deps = fakeDeps(["bun", "git", "judge", "gh"]);
+    const store = scratch("ak-claude-store-");
+    mkdirSync(join(store, "projects"), { recursive: true });
+    const ctx = context(deps, { AK_LEARN_CLAUDE_HOMES: store });
+    const line = `  claude session stores  1/1 present   ${store}`;
+    expect(doctor(ctx, deps)).toBe(0);
+    expect(ctx.out).toContain(line);
+
+    writeFileSync(ctx.config.memDb, "");
+    const observed = context(deps, { AK_LEARN_CLAUDE_HOMES: store, AK_LEARN_MEM_DB: ctx.config.memDb });
+    expect(doctor(observed, deps)).toBe(0);
+    expect(observed.out).toContain(`${line}   (not read: claude-mem observes Claude Code)`);
   });
 
   test("all hard requirements present: exit 0 and nothing changes", () => {
@@ -128,6 +143,7 @@ describe("setup doctor", () => {
     doctor(ctx, deps);
     const lines = ctx.out.filter((line) => line.includes("tool distiller"));
     expect(lines.map((line) => line.trim().replace(/\s+/g, " "))).toEqual([
+      "claude tool distiller unset (AK_LEARN_DISTILL_CLAUDE); calls keep their excerpts",
       "codex tool distiller unset (AK_LEARN_DISTILL_CODEX); calls keep their excerpts",
       "droid tool distiller unset (AK_LEARN_DISTILL_DROID); calls keep their excerpts",
       "grok tool distiller fixture-distiller --quiet",
@@ -364,7 +380,7 @@ describe("setup verify", () => {
           JSON.stringify({
             hooks: {
               SessionStart: [hook("ak learn hook session-start --source codex")],
-              UserPromptSubmit: [hook("ak learn hook prompt")],
+              UserPromptSubmit: [hook("ak learn hook prompt --source codex")],
               Stop: [stop, stop],
             },
           }),
@@ -395,6 +411,35 @@ describe("setup verify", () => {
       ).toEqual([label]);
     });
   }
+
+  test("a Codex prompt hook passes with --source codex, and one wired without it is told to re-wire", () => {
+    const deps = fakeDeps(["bun", "git", "judge"], "123\t0\tdev.agent-kit.learn\n");
+    const ctx = context(deps);
+    wire(ctx, deps, { host: "codex" });
+    const codexChecks = () => verifyChecks(ctx, deps).filter((r) => r.label.startsWith("codex "));
+    expect(codexChecks().map((r) => [r.label, r.ok])).toEqual([
+      ["codex SessionStart hook", true],
+      ["codex UserPromptSubmit hook", true],
+      ["codex Stop hook", true],
+    ]);
+    writeFileSync(
+      join(deps.home, ".codex", "hooks.json"),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [hook("ak learn hook session-start --source codex")],
+          UserPromptSubmit: [hook("ak learn hook prompt")],
+          Stop: [hook("ak learn hook stop --source codex")],
+        },
+      }),
+    );
+    expect(codexChecks().find((r) => r.label === "codex UserPromptSubmit hook")).toEqual({
+      label: "codex UserPromptSubmit hook",
+      ok: false,
+      detail: "0 entries, 1 without --source codex: run `ak learn setup wire`, then re-trust it in Codex /hooks",
+    });
+    wire(ctx, deps, { host: "codex" });
+    expect(codexChecks().every((r) => r.ok)).toBe(true);
+  });
 
   test("a seeded project whose ledger is gone fails that ledger's check alone", () => {
     const deps = fakeDeps(["bun", "git", "judge"], "123\t0\tdev.agent-kit.learn\n");

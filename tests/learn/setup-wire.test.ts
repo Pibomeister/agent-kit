@@ -53,6 +53,10 @@ function commands(doc: HookDoc, event: string): unknown[] {
   return (doc.hooks?.[event] ?? []).flatMap((entry) => (entry.hooks ?? []).map((hook) => hook.command));
 }
 
+function retrust(lines: string[]): string[] {
+  return lines.filter((line) => line.includes("re-trust it in Codex /hooks"));
+}
+
 function readDoc(path: string): HookDoc {
   return JSON.parse(readFileSync(path, "utf8")) as HookDoc;
 }
@@ -99,6 +103,27 @@ describe("hook merge", () => {
     expect(ensureHook(doc, "Stop", `${AK} stop --source codex`)).toBe(true);
     expect(countHook(doc, "Stop", "stop")).toBe(1);
     expect(countHook(doc, "Stop", "stop --source codex")).toBe(1);
+  });
+
+  test("a leftover hook of the superseded verb goes when the current command is already wired", () => {
+    const doc: HookDoc = {
+      hooks: {
+        UserPromptSubmit: [
+          { hooks: [{ type: "command", command: `${AK} prompt --source codex`, timeout: 10 }] },
+          {
+            hooks: [
+              { type: "command", command: "echo other" },
+              { type: "command", command: `${AK} prompt` },
+            ],
+          },
+          { hooks: [{ type: "command", command: `${AK} prompt` }] },
+        ],
+      },
+    };
+    const options = { supersedes: "prompt" };
+    expect(ensureHook(doc, "UserPromptSubmit", `${AK} prompt --source codex`, options)).toBe(true);
+    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`, "echo other"]);
+    expect(ensureHook(doc, "UserPromptSubmit", `${AK} prompt --source codex`, options)).toBe(false);
   });
 
   test("drop removes only ours and keeps shared entries", () => {
@@ -255,7 +280,7 @@ describe("setup wire", () => {
     wire(ctx, deps, { host: "codex" });
     const doc = readDoc(codex);
     expect(commands(doc, "SessionStart")).toEqual([`${AK} session-start --source codex`]);
-    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt`]);
+    expect(commands(doc, "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
     expect(commands(doc, "Stop")).toEqual([`${AK} stop --source codex`]);
   });
 
@@ -274,12 +299,31 @@ describe("setup wire", () => {
     expect(commands(readDoc(codex), "SessionStart")).toEqual([`${AK} session-start --source codex`]);
   });
 
+  test("a Codex prompt hook wired before it carried its source is updated in place", () => {
+    const deps = fakeDeps();
+    const ctx = context(deps);
+    const codex = join(deps.home, ".codex", "hooks.json");
+    mkdirSync(join(deps.home, ".codex"), { recursive: true });
+    writeFileSync(
+      codex,
+      JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `${AK} prompt` }] }] } }),
+    );
+    wire(ctx, deps);
+    expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
+    expect(retrust(ctx.out)).toHaveLength(1);
+    const again = context(deps);
+    wire(again, deps);
+    expect(commands(readDoc(codex), "UserPromptSubmit")).toEqual([`${AK} prompt --source codex`]);
+    expect(again.out).toContain(`${codex}: already wired`);
+    expect(retrust(again.out)).toEqual([]);
+  });
+
   test("CODEX_HOME is honoured", () => {
     const deps = fakeDeps();
     const elsewhere = scratch("ak-codex-");
     const ctx = context(deps, { CODEX_HOME: elsewhere });
     wire(ctx, deps);
-    expect(countHook(readDoc(join(elsewhere, "hooks.json")), "UserPromptSubmit", "prompt")).toBe(1);
+    expect(countHook(readDoc(join(elsewhere, "hooks.json")), "UserPromptSubmit", "prompt --source codex")).toBe(1);
   });
 
   test("claude-mem gets the mode file and a budget of 25, and nothing is restarted without the flag", () => {

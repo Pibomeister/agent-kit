@@ -5,8 +5,9 @@ Code: `src/learn/memory/holdout.ts` (`assignUnit`), `src/learn/cohort.ts`
 
 ## Unit and assignment
 
-The **unit** is the runner's task when the runner sets `AK_LEARN_TASK_ID`, otherwise the host
-session.
+The **unit** is the task when one is named (`unitTask`): the runner's `AK_LEARN_TASK_ID`, else the
+`FM_TASK_ID` Firstmate gives each worker. Otherwise it is the host session. A session already
+recorded under its own session unit keeps that arm when only `FM_TASK_ID` names the task.
 
 - Its key is salted: `sessionKey(config, "task:<id>")` for a task, or the session's own key. The raw
   task id is never written.
@@ -65,7 +66,7 @@ file.
 | Field | Value |
 |---|---|
 | Experiment | `holdout@1` |
-| Primary unit | runner task (`AK_LEARN_TASK_ID`); session units are secondary and have no outcome source |
+| Primary unit | task (`AK_LEARN_TASK_ID`, else `FM_TASK_ID`); session units are secondary and have no outcome source |
 | Arms | `control` (guardrails and roster only) and `treated` (guardrails, roster and lessons) |
 | Assignment | salted hash, persistent per unit; share set by `AK_LEARN_HOLDOUT_PERCENT` |
 | Primary outcomes | completion vs abandonment; review rounds; rework; human interventions (runner-reported) |
@@ -75,5 +76,5 @@ file.
 
 **Status: efficacy unmeasured.** No runner writes `task-outcomes.jsonl` yet (Firstmate binds no
 learning judge; `09-runner-contract.md`), and the deployed runtime predates #330. A comparison
-needs the canary's stage C (`10-canary-runbook.md`) plus a runner that sets `AK_LEARN_TASK_ID` and
-writes outcomes. Until both exist, the cohort report establishes the instrument, not an effect.
+needs the canary's stage C (`10-canary-runbook.md`) plus a runner that names the task (`AK_LEARN_TASK_ID`, or
+Firstmate's `FM_TASK_ID`) and writes outcomes under that id. Until both exist, the cohort report establishes the instrument, not an effect.

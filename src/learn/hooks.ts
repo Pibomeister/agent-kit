@@ -20,7 +20,7 @@ import { tokens } from "./core/store.ts";
 import { sessionKey, span } from "./core/trace.ts";
 import { codexBudget, type FitReport, serializedChars } from "./memory/capped-block.ts";
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
-import { type Arm, type UnitAssignment, assignUnit, fallbackKey } from "./memory/holdout.ts";
+import { type Arm, type UnitAssignment, assignUnit, fallbackKey, unitTask } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
 import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
 import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
@@ -164,11 +164,14 @@ function recordDelivery(
 
 /**
  * The session's holdout arm, drawn before the block is built: the arm its unit already holds, or a
- * new draw recorded for it (`memory/holdout.ts`). A runner names the unit with `AK_LEARN_TASK_ID`.
+ * new draw recorded for it (`memory/holdout.ts`). A runner names the unit with `AK_LEARN_TASK_ID`;
+ * without it, Firstmate's `FM_TASK_ID` does (`unitTask`), save for a session that already holds
+ * its own session unit's arm, which keeps it.
  */
 function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefined): UnitAssignment {
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
-  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, ctx.env.AK_LEARN_TASK_ID);
+  const task = unitTask(ctx.env);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "firstmate");
 }
 
 /** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
@@ -180,6 +183,7 @@ function recordArm(
 ): void {
   ctx.span?.attr("arm", assignment.arm);
   ctx.span?.attr("arm_basis", assignment.basis);
+  if (assignment.unit_basis !== null) ctx.span?.attr("unit_basis", assignment.unit_basis);
   if (built.root === null) return;
   const ledger = memoryDir(ctx.config, built.root);
   const id = ledgerId(ledger);
@@ -190,6 +194,7 @@ function recordArm(
     sid_basis: assignment.basis,
     experiment: assignment.experiment,
     unit: assignment.unit,
+    unit_basis: assignment.unit_basis,
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),
     ledger_id: id,
@@ -339,7 +344,7 @@ export const hookArea: LearnArea = {
       run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args)),
     },
     prompt: {
-      usage: "hook prompt                   capture a user correction from a submitted prompt",
+      usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
       run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args)),
     },
   },

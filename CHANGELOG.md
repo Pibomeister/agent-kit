@@ -7,12 +7,49 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.171
+## 0.1.191
 
 Bypass checks treat a folder whose name starts with `..` as inside the worktree.
 On a case-insensitive volume, a differently cased spelling of a path inside the
 worktree resolves to the path on disk.
 Supervisors reissue any grant written by 0.1.168 or earlier: the upgraded check can refuse it.
+
+## 0.1.184
+
+The `ak learn` holdout arm is drawn per task when Firstmate names one: without
+`AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
+Firstmate task shares an arm. A session already recorded under its own
+session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
+span and outcome row carry `unit_basis` (`task` or `session`).
+
+## 0.1.177
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File lists now use relative paths
+for Windows files inside the session's working directory. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
+turns already held by each project it runs, including turns from sessions whose host record is gone. A
+distilled turn keeps its distilled text.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
+
+## 0.1.175
+
+Ship-preflight's command-evidence check and supervisor-name check now select
+the review-delta that covers the head through one shared function, so the two
+checks cannot read different records. A full review that is itself current at
+the head does not consult a delta.
+
+## 0.1.173
+
+A partial amend of a terminal commit is counted by the lines that changed,
+not as a rewrite of the whole commit. Range-diff pairs the reviewed work,
+and a move still counts.
 
 ## 0.1.170
 
