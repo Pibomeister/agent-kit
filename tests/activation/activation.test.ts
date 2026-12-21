@@ -21,6 +21,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -201,6 +202,37 @@ function twoCohorts(w: World) {
 }
 
 describe("cohort-scoped activation", () => {
+  test("a temporarily missing home cannot leave a destructive snapshot for rollback", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const home = homes.canaryCodex;
+    const before = snapshotFiles(home);
+    const offline = join(w.root, "offline");
+    renameSync(home, offline);
+    const snapshot = w.activation("snapshot", "canary");
+    expect(snapshot.code).toBe(1);
+    expect(snapshot.err).toContain(home);
+    expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
+    renameSync(offline, home);
+    expect(w.rollback("canary").err).toContain("no unrestored generation");
+    expect(snapshotFiles(home)).toEqual(before);
+  });
+
+  test("a regular file cannot stand in for a registered home", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("snapshot", "canary").code).toBe(0);
+    renameSync(homes.canaryClaude, join(w.root, "offline"));
+    writeFileSync(homes.canaryClaude, "keep");
+    for (const verb of ["snapshot", "on", "off", "rollback"]) {
+      const result = verb === "rollback" ? w.rollback("canary") : w.activation(verb, "canary");
+      expect(result.code).toBe(1);
+      expect(result.err).toContain(homes.canaryClaude);
+    }
+    expect(readFileSync(homes.canaryClaude, "utf8")).toBe("keep");
+    expect(codexEnabled(homes.canaryCodex)).toBe(true);
+  });
+
   test("a blocked named-file path cannot be saved as absent", () => {
     const w = world();
     const home = join(w.root, "host");

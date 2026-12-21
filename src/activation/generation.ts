@@ -10,7 +10,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { cacheDir, readRecord, writeRecord } from "./hosts.ts";
+import { assertHomeDirectory, cacheDir, readRecord, writeRecord } from "./hosts.ts";
 import {
   generationPath,
   listGenerations,
@@ -39,6 +39,7 @@ import {
 const KEEP = 20;
 
 export function takeGeneration(dir: string, cohort: Cohort, reason: string, now: Date): Generation {
+  for (const member of cohort.homes) assertHomeDirectory(member.home);
   const previous = listGenerations(dir, cohort.name);
   const id = (previous.at(-1)?.id ?? 0) + 1;
   const data = generationPath(dir, cohort.name, id);

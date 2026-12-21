@@ -41,14 +41,7 @@ import {
   type CacheEntry,
   type Generation,
 } from "./state.ts";
-import {
-  canonicalLinkPath,
-  canonicalPath,
-  linkState,
-  probeWritableFile,
-  targetExists,
-  WriteRefusedError,
-} from "./tree.ts";
+import { canonicalLinkPath, canonicalPath, linkState, probeWritableFile, WriteRefusedError } from "./tree.ts";
 
 interface ActivationIo {
   out: (line: string) => void;
@@ -126,10 +119,7 @@ function cohortNamed(cohorts: Record<string, Cohort>, name: string | undefined):
  * half way through a cohort.
  */
 function preflight(cohort: Cohort, dir: string): void {
-  for (const member of cohort.homes) {
-    if (!targetExists(member.home)) throw new HostFileError(`${member.home} does not exist; nothing was changed`);
-    preflightRecord(member.host, member.home);
-  }
+  for (const member of cohort.homes) preflightRecord(member.host, member.home);
   try {
     probeWritableFile(join(dir, "cohorts.json"));
   } catch (error) {

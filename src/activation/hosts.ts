@@ -75,6 +75,12 @@ interface HostRecord {
 
 export class HostFileError extends Error {}
 
+export function assertHomeDirectory(home: string): void {
+  const stat = lstatOrNull(home);
+  if (stat === null) throw new HostFileError(`${home} does not exist; nothing was changed`);
+  if (!stat.isDirectory()) throw new HostFileError(`${home} is not a directory; nothing was changed`);
+}
+
 function readText(path: string): string | null {
   const stat = lstatOrNull(path);
   if (stat === null) return null;
@@ -175,6 +181,7 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
  * whole rather than left half done.
  */
 export function preflightRecord(kind: HostKind, home: string): void {
+  assertHomeDirectory(home);
   readRecord(kind, home);
   for (const file of recordFiles(kind, home)) assertRecordTarget(home, file, true);
   if (kind !== "codex") return;
