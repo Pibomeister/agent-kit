@@ -32761,7 +32761,7 @@ function turnLog() {
       if (host.writes === true || WRITE_TOOLS.test(name))
         turn.files.push(...filesFromValue(input.parsed, cwd));
     },
-    usage(tokensIn, tokensOut, basis, at, split = null) {
+    usage(tokensIn, tokensOut, basis, at, split) {
       const turn = turns.at(-1) ?? start("", at);
       turn.tokensIn += tokensIn;
       turn.tokensOut += tokensOut;
@@ -32943,7 +32943,7 @@ function claudeUsage(value) {
   if (direct === null)
     return null;
   const cached = [usage3?.cache_creation_input_tokens, usage3?.cache_read_input_tokens].map((count2) => number(count2) ?? 0).reduce((sum, count2) => sum + Math.max(0, Math.round(count2)), 0);
-  return { tokensIn: direct.tokensIn + cached, tokensOut: direct.tokensOut };
+  return { ...direct, tokensIn: direct.tokensIn + cached };
 }
 function claudeQueuedPrompt(row) {
   const queued = row.type === "attachment" ? object2(row.attachment) : null;
@@ -33047,7 +33047,7 @@ function parseClaudeSession(path, now = Date.now()) {
       const usage3 = id === "" ? claudeUsage(message.usage) : usages.get(id);
       usages.delete(id);
       if (usage3 !== undefined && usage3 !== null && usage3.tokensIn + usage3.tokensOut > 0)
-        log.usage(usage3.tokensIn, usage3.tokensOut, "incremental", at);
+        log.usage(usage3.tokensIn, usage3.tokensOut, "incremental", at, usage3.split);
       const text3 = hostWritten ? "" : messageText(parts);
       if (text3 !== "")
         log.reply(text3, at);
@@ -34088,7 +34088,7 @@ class ProjectMemorySource {
     ].toSorted();
   }
 }
-var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 4, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_REMINDER, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, validateStrings, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, NO_TOKENS, PROTECTED_FOLDER;
+var import_ajv11, CAPTURE_ID_BASE = 4000000000000000, CAPTURE_WINDOW_MS, MAX_OBSERVATIONS = 999, CAPTURE_VERSION = 5, IDLE_MS = 3600000, READ_TEXT = 8000, MAX_TEXT = 2000, FACTS_SHOWN = 600, RECORD_INPUT_CHARS = 100, RECORD_OUTPUT_CHARS = 200, NAME_CHARS2 = 80, PROMPT_CHARS = 110, REPLY_CHARS = 110, FAILED_CHARS = 50, INPUT_CHARS = 120, OUTPUT_CHARS = 300, FAILURE_WORDS = "(?:errors?|fail(?:s|ed|ures?|ing)?|warnings?|regressions?|timeouts?|blocked|findings?|violations?)", FAILURE_TEXT, ZERO_FAILURES, EXIT_HEADER, EXIT_FIELD, CODEX_INJECTED, WRITE_TOOLS, DROID_INJECTED, CLAUDE_INJECTED, CLAUDE_REMINDER, CLAUDE_NOTICE, CLAUDE_INTERRUPT, CLAUDE_COMMAND, CLAUDE_COMMAND_ARGS, CLAUDE_COMMAND_OUTPUT, DROID_EXIT, jsonValidator3, validateJsonValue, validateObject, validateString2, validateNumber3, validateStrings, COMMAND_TOOLS, USAGE_IN_KEYS, USAGE_OUT_KEYS, USAGE_TOTAL_KEYS, NO_TOKENS, PROTECTED_FOLDER;
 var init_worker_sessions = __esm(() => {
   init_identity();
   init_paths();
@@ -39897,6 +39897,7 @@ var init_cohort = __esm(() => {
       ts: { type: "string" },
       experiment: { type: "string" },
       unit: { type: ["string", "null"] },
+      unit_basis: { enum: ["task", "session", null] },
       sid_basis: { type: "string" },
       arm: { type: "string" },
       guardrails_shown: { type: "integer" },
@@ -40143,7 +40144,8 @@ function taskLedger(config, now, days) {
   }
   const starts = exposuresOf(config).flatMap((row) => {
     const at = Date.parse(row.ts ?? "");
-    return Number.isNaN(at) ? [] : [{ ...row, at }];
+    const task = row.task === undefined && row.unit_basis === "task" ? row.unit : row.task;
+    return Number.isNaN(at) ? [] : [{ ...row, task, at }];
   });
   const byTask = Map.groupBy(starts.filter((row) => row.at >= (dispatched.get(row.task ?? "")?.after ?? 0)), (row) => row.task ?? "");
   const evidence = sessionEvidence(config, starts);
