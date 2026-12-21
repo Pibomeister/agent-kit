@@ -292,7 +292,8 @@ export function taskLedger(config: LearnConfig, now: number, days: number): Task
   }
   const starts = exposuresOf(config).flatMap((row): Start[] => {
     const at = Date.parse(row.ts ?? "");
-    return Number.isNaN(at) ? [] : [{ ...row, at }];
+    const task = row.task === undefined && row.unit_basis === "task" ? row.unit : row.task;
+    return Number.isNaN(at) ? [] : [{ ...row, task, at }];
   });
   const byTask = Map.groupBy(
     starts.filter((row) => row.at >= (dispatched.get(row.task ?? "")?.after ?? 0)),

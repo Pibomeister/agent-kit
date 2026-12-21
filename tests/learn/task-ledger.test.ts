@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import { SPAN_FILE, sessionKey } from "../../src/learn/core/trace.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
@@ -289,6 +289,24 @@ describe("ak learn stats tasks", () => {
     writeFileSync(spans, kept.join("\n"));
     expect(report(at).rows[0]?.corrections).toBeNull();
     expect(report(at).rows[0]?.missing).toContain("corrections");
+  });
+
+  test("legacy task units join the dispatch while session units remain unnamed", () => {
+    const at = shop();
+    fleet(at, dispatched("legacy"));
+    const unit = sessionKey(at.ctx.config, "task:legacy");
+    const start = { ts: new Date().toISOString(), arm: "control" };
+    const starts = [
+      { ...start, sid: "s-1", unit_basis: "task", unit },
+      { ...start, sid: "s-2", unit_basis: "session", unit: "s-2" },
+    ];
+    const path = join(at.dir, OUTCOMES_FILE);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, starts.map((row) => JSON.stringify(row)).join("\n"));
+    const found = report(at);
+    expect(found.rows).toHaveLength(1);
+    expect(found.rows[0]).toMatchObject({ task: unit, sessions: 1, arm: "control" });
+    expect(found.excluded.sessions_without_task).toBe(1);
   });
 
   test("sessions of one task in different arms leave the arm mixed and the row incomplete", async () => {

@@ -1561,20 +1561,20 @@ describe("stored evidence refresh", () => {
   });
 
   test.each(["codex", "droid"] as const)(
-    "version-3 %s sessions refresh once on upgrade to persist token_split",
+    "version-4 %s sessions refresh once on upgrade to persist token_split",
     (host) => {
-      const home = scratch(`ak-ws-v3-${host}-`);
+      const home = scratch(`ak-ws-v4-${host}-`);
       const quiet = new Date(Date.now() - 2 * 3_600_000);
       if (host === "codex") {
-        writeRollout(home, "v3-codex", "/fixture/worktree", [
+        writeRollout(home, "v4-codex", "/fixture/worktree", [
           codexMessage("user", "inspect"),
           cachedTotal(1000, 750, 120),
           codexMessage("assistant", "done"),
           CODEX_TASK_COMPLETE,
         ]);
       } else {
-        const record = writeJsonl(join(home, "sessions", "fixture", "v3-droid.jsonl"), [
-          { type: "session_start", id: "v3-droid", cwd: "/fixture/worktree" },
+        const record = writeJsonl(join(home, "sessions", "fixture", "v4-droid.jsonl"), [
+          { type: "session_start", id: "v4-droid", cwd: "/fixture/worktree" },
           { type: "message", message: { role: "user", content: [{ type: "text", text: "inspect" }] } },
           {
             type: "message",
@@ -1610,7 +1610,7 @@ describe("stored evidence refresh", () => {
       const before = store.workers<StoredObservation, StoredSession>();
       const priorId = before.observations[0]?.id;
       const downgraded = before.sessions.map((row) => {
-        const copy: StoredSession = { ...row, capture_version: 3 };
+        const copy: StoredSession = { ...row, capture_version: 4 };
         Reflect.deleteProperty(copy, "token_split");
         return copy;
       });

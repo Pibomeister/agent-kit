@@ -57,6 +57,7 @@ export interface Exposure {
   ts?: string;
   experiment?: string;
   unit?: string | null;
+  unit_basis?: AssignmentRow["unit_basis"] | null;
   sid_basis?: string;
   arm?: string;
   guardrails_shown?: number;
@@ -73,6 +74,7 @@ const isExposure = new Ajv({ strict: false }).compile<Exposure>({
     ts: { type: "string" },
     experiment: { type: "string" },
     unit: { type: ["string", "null"] },
+    unit_basis: { enum: ["task", "session", null] },
     sid_basis: { type: "string" },
     arm: { type: "string" },
     guardrails_shown: { type: "integer" },

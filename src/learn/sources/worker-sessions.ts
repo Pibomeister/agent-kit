@@ -181,7 +181,7 @@ export const CAPTURE_ID_BASE = 4_000_000_000_000_000;
 /** How far back the scan reads host records, and how long the ledger keeps a session its host stopped writing. */
 export const CAPTURE_WINDOW_MS = 30 * 86_400_000;
 export const MAX_OBSERVATIONS = 999;
-const CAPTURE_VERSION = 4;
+const CAPTURE_VERSION = 5;
 /** A turn nobody ended counts as over once its record has been quiet this long. */
 const IDLE_MS = 3_600_000;
 const READ_TEXT = 8_000;
@@ -672,7 +672,7 @@ function turnLog() {
       if (host.writes === true || WRITE_TOOLS.test(name)) turn.files.push(...filesFromValue(input.parsed, cwd));
     },
     /** Record native counters the host reported, against the turn they belong to. */
-    usage(tokensIn: number, tokensOut: number, basis: UsageBasis, at: number, split: TokenSplit | null = null): void {
+    usage(tokensIn: number, tokensOut: number, basis: UsageBasis, at: number, split: TokenSplit | null): void {
       const turn = turns.at(-1) ?? start("", at);
       turn.tokensIn += tokensIn;
       turn.tokensOut += tokensOut;
@@ -883,14 +883,14 @@ function claudeParts(content: JsonValue | undefined): JsonObject[] {
 }
 
 /** A message's input with what it read from and wrote to the cache, and its output. */
-function claudeUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut: number } | null {
+function claudeUsage(value: JsonValue | undefined): NativeUsage | null {
   const usage = object(value);
   const direct = nativeUsage(usage ?? undefined);
   if (direct === null) return null;
   const cached = [usage?.cache_creation_input_tokens, usage?.cache_read_input_tokens]
     .map((count) => number(count) ?? 0)
     .reduce((sum, count) => sum + Math.max(0, Math.round(count)), 0);
-  return { tokensIn: direct.tokensIn + cached, tokensOut: direct.tokensOut };
+  return { ...direct, tokensIn: direct.tokensIn + cached };
 }
 
 /** The prompt a user sent while a turn was running, which Claude Code records as an attachment. */
@@ -938,7 +938,7 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
   const { mtimeMs: modified, size: bytes } = statSync(path);
   if (before.mtimeMs !== modified || before.size !== bytes) return null;
   const started = epoch(rows.find((row) => row.timestamp !== undefined)?.timestamp, modified);
-  const usages = new Map<string, { tokensIn: number; tokensOut: number }>();
+  const usages = new Map<string, NativeUsage>();
   for (const row of rows) {
     const message = row.type === "assistant" ? object(row.message) : null;
     const id = string(message?.id);
@@ -1006,7 +1006,7 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
       const usage = id === "" ? claudeUsage(message.usage) : usages.get(id);
       usages.delete(id);
       if (usage !== undefined && usage !== null && usage.tokensIn + usage.tokensOut > 0)
-        log.usage(usage.tokensIn, usage.tokensOut, "incremental", at);
+        log.usage(usage.tokensIn, usage.tokensOut, "incremental", at, usage.split);
       const text = hostWritten ? "" : messageText(parts);
       if (text !== "") log.reply(text, at);
       for (const part of calls)
