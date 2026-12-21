@@ -15,6 +15,15 @@ Firstmate task shares an arm. A session already recorded under its own
 session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
 span and outcome row carry `unit_basis` (`task` or `session`).
 
+## 0.1.177
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File lists now use relative paths
+for Windows files inside the session's working directory. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
+turns already held by each project it runs, including turns from sessions whose host record is gone. A
+distilled turn keeps its distilled text.
+
 ## 0.1.176
 
 `ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,

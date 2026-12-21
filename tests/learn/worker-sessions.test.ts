@@ -2,6 +2,7 @@
  * Regressions for the worker-session evidence repairs: native host token
  * counters, failure classification, tool-call pairing, and worktree placement.
  */
+import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -21,6 +22,7 @@ import {
   parseKimiSession,
   workerRootResolver,
   scanWorkerSessions,
+  type CapturedObservation,
   type CapturedSession,
   type StoredObservation,
 } from "../../src/learn/sources/worker-sessions.ts";
@@ -943,6 +945,299 @@ describe("stored evidence refresh", () => {
     },
   );
 
+  const encoded = `inspect -home-alice-${"x".repeat(89)}…`;
+  const shortCut = `${"x".repeat(103)} `;
+  const longPrefix = `${"x".repeat(94)} `;
+  test.each([
+    ["prompt", `${shortCut}C:/Us…`, `${shortCut}[reda…`],
+    ["reply", `${shortCut}C:/Us…`, `${shortCut}[reda…`],
+    ["prompt", encoded, "inspect [redacted:home-path]/memory/a.md"],
+    ["reply", encoded, "inspect [redacted:home-path]/memory/a.md"],
+    ["prompt", `${longPrefix}C:/Users/bob/x…`, `${longPrefix}[redacted:home…`],
+    ["reply", `${longPrefix}C:/Users/bob/x…`, `${longPrefix}[redacted:home…`],
+  ])("refresh matches a %s cut inside a home or its redaction only once", (field, previous, fresh) => {
+    const session = toolSessions("read_file", "contents")[0];
+    const turn = session?.observations[0];
+    if (session === undefined || turn === undefined) throw new Error("fixture turn did not parse");
+    const row: CapturedObservation = { ...turn, tokens_in: 7, tokens_out: 3, usage_basis: "incremental" };
+    const old = { ...row, text: `${field}: ${previous}` };
+    const current = { ...row, text: `${field}: ${fresh}` };
+    const ledger = ensureMemoryLedger(scratch("ak-ws-cut-home-"));
+    WorkerSessionSource.open(ledger).capture([{ ...session, observations: [old] }]);
+    const store = RawStore.of(ledger.dir);
+    const held = store.workers<StoredObservation, { memory_session_id: string; capture_version?: number }>();
+    const db = new Database(store.path);
+    db.query("UPDATE worker_observations SET body = json_set(body, '$.facts', ?1)").run(old.text);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    const source = WorkerSessionSource.open(ledger);
+    const refreshed = { ...session, observations: [current], observationsForRefresh: () => [current] };
+    expect(source.capture([refreshed]).observations).toBe(0);
+    expect(source.observationsSince("", 0)).toMatchObject([{ id: held.observations[0]?.id, facts: current.text }]);
+    expect(source.newTokensSince("", 0).tokens).toBe(10);
+    expect(source.capture([refreshed]).observations).toBe(0);
+  });
+
+  test("refresh keeps distinct turns with the same timestamp and opening words", () => {
+    const session = toolSessions("read_file", "contents")[0];
+    const turn = session?.observations[0];
+    if (session === undefined || turn === undefined) throw new Error("fixture turn did not parse");
+    const prefix = "prompt: inspect the notes under the current project and update ";
+    const first = { ...turn, text: `${prefix}the index` };
+    const next = { ...turn, text: `${prefix}the contents` };
+    const ledger = ensureMemoryLedger(scratch("ak-ws-common-lead-"));
+    WorkerSessionSource.open(ledger).capture([{ ...session, observations: [first] }]);
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    const source = WorkerSessionSource.open(ledger);
+    expect(
+      source.capture([{ ...session, observations: [next], observationsForRefresh: () => [next] }]).observations,
+    ).toBe(1);
+    expect(source.observationsSince("", 0).map((row) => row.facts)).toEqual([first.text, next.text]);
+  });
+
+  const LONG_REQUEST = "and then keep going through every remaining section of the document until all are tidy ".repeat(
+    2,
+  );
+  test.each([
+    ["a call", "tidy the notes", "C:\\Users\\alice\\notes.md"],
+    ["the prompt", "tidy C:\\Users\\alice\\notes.md", "notes.md"],
+    ["a prompt cut to its excerpt", `tidy C:\\Users\\alice\\notes.md ${LONG_REQUEST}`, "notes.md"],
+  ])("a turn stored before its Windows home path in %s was redacted is refreshed in place", (_where, prompt, file) => {
+    const home = scratch("ak-ws-rescrub-");
+    const at = Date.now() - 3_600_000;
+    const turn = (request: string, path: string, offset: number, usage: ReturnType<typeof tokenCount>) => [
+      { ...codexMessage("user", request), timestamp: at + offset },
+      {
+        type: "response_item",
+        timestamp: at + offset + 1,
+        payload: {
+          type: "function_call",
+          call_id: `read-${offset}`,
+          name: "read_file",
+          arguments: JSON.stringify({ path }),
+        },
+      },
+      {
+        type: "response_item",
+        timestamp: at + offset + 2,
+        payload: { type: "function_call_output", call_id: `read-${offset}`, output: "contents" },
+      },
+      { ...usage, timestamp: at + offset + 3 },
+      { ...codexMessage("assistant", "done"), timestamp: at + offset + 4 },
+    ];
+    const first = turn(prompt, file, 0, tokenCount(400, 100));
+    const parse = (rows: readonly object[]) =>
+      requiredSession(parseCodexSession(writeRollout(home, "rescrub", "/fixture/worktree", rows)));
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([parse([...first, CODEX_TASK_COMPLETE])]);
+
+    // What version 3 stored: the excerpt of the text with its path still in it, and digests of that text.
+    const line = prompt.length > 110 ? `${prompt.slice(0, 109)}…` : prompt;
+    const facts = [
+      `prompt: ${line}`,
+      "reply: done",
+      "tools: read_file x1",
+      `read_file ${JSON.stringify({ path: file })} -> contents`,
+    ].join("\n");
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query(
+      "UPDATE worker_observations SET body = json_set(body, '$.facts', ?1, '$.key', 'old', '$.identity_key', 'old')",
+    ).run(facts);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    const old = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    expect(JSON.stringify(old)).toContain("alice");
+
+    const second = turn("now the index", "index.md", 1000, tokenCount(600, 150));
+    const resumed = parse([...first, ...second, CODEX_TASK_COMPLETE]);
+    expect(WorkerSessionSource.open(ledger).capture([resumed])).toEqual({ observations: 1, sessions: 1 });
+    const source = WorkerSessionSource.open(ledger);
+    const rows = source.observationsSince("", 0);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.id).toBe(old[0]?.id);
+    expect(rows[0]?.facts).toContain("[redacted:home-path]");
+    expect(JSON.stringify(rows)).not.toContain("alice");
+    expect(source.newTokensSince("", 0).tokens).toBe(750);
+    expect(source.capture([resumed])).toEqual({ observations: 0, sessions: 0 });
+  });
+
+  test("a distilled turn stored before its Windows home path was redacted keeps its distilled text", () => {
+    const home = scratch("ak-ws-rescrub-distilled-");
+    const path = "C:\\Users\\alice\\notes.md";
+    const at = Date.now() - 3_600_000;
+    const parse = () =>
+      requiredSession(
+        parseCodexSession(
+          writeRollout(home, "distilled", "/fixture/worktree", [
+            { ...codexMessage("user", "tidy the notes"), timestamp: at },
+            {
+              type: "response_item",
+              timestamp: at + 1,
+              payload: { type: "function_call", call_id: "a", name: "read_file", arguments: JSON.stringify({ path }) },
+            },
+            {
+              type: "response_item",
+              timestamp: at + 2,
+              payload: { type: "function_call_output", call_id: "a", output: "contents" },
+            },
+            { ...codexMessage("assistant", "done"), timestamp: at + 3 },
+            CODEX_TASK_COMPLETE,
+          ]),
+        ),
+      );
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([parse()]);
+    const [original] = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    if (original === undefined) throw new Error("fixture turn was not captured");
+    const distilledFacts = [
+      "prompt: tidy the notes",
+      "reply: done",
+      "tools: read_file x1",
+      `read_file ${path} -> a summary of the notes`,
+    ].join("\n");
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query(
+      "UPDATE worker_observations SET body = json_set(body, '$.facts', ?1, '$.key', 'old', '$.identity_key', 'old')",
+    ).run(distilledFacts);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+
+    WorkerSessionSource.open(ledger).capture([parse()]);
+    const rows = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    expect(rows.map((row) => [row.id, row.facts])).toEqual([
+      [
+        original.id,
+        [
+          "prompt: tidy the notes",
+          "reply: done",
+          "tools: read_file x1",
+          "read_file [redacted:home-path]\\notes.md -> a summary of the notes",
+        ].join("\n"),
+      ],
+    ]);
+  });
+
+  test("a distilled turn whose excerpt alone held a Windows home path keeps its distilled text", () => {
+    const home = scratch("ak-ws-rescrub-paraphrased-");
+    const at = Date.now() - 3_600_000;
+    const parse = () =>
+      requiredSession(
+        parseCodexSession(
+          writeRollout(home, "paraphrased", "/fixture/worktree", [
+            { ...codexMessage("user", "tidy the notes"), timestamp: at },
+            {
+              type: "response_item",
+              timestamp: at + 1,
+              payload: {
+                type: "function_call",
+                call_id: "a",
+                name: "read_file",
+                arguments: JSON.stringify({ path: "C:\\Users\\alice\\notes.md" }),
+              },
+            },
+            {
+              type: "response_item",
+              timestamp: at + 2,
+              payload: { type: "function_call_output", call_id: "a", output: "contents" },
+            },
+            { ...codexMessage("assistant", "done"), timestamp: at + 3 },
+            CODEX_TASK_COMPLETE,
+          ]),
+        ),
+      );
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([parse()]);
+    const [original] = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    if (original === undefined) throw new Error("fixture turn was not captured");
+    const distilledFacts = ["prompt: tidy the notes", "reply: done", "tools: read_file x1", "read the notes file"].join(
+      "\n",
+    );
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query(
+      "UPDATE worker_observations SET body = json_set(body, '$.facts', ?1, '$.key', 'old', '$.identity_key', 'old')",
+    ).run(distilledFacts);
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+
+    WorkerSessionSource.open(ledger).capture([parse()]);
+    const rows = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    expect(rows.map((row) => [row.id, row.facts])).toEqual([[original.id, distilledFacts]]);
+  });
+
+  test("a stored turn its record no longer holds is still redacted by a refresh", () => {
+    const home = scratch("ak-ws-rescrub-gone-");
+    const parse = (request: string) =>
+      requiredSession(
+        parseCodexSession(
+          writeRollout(home, "gone", "/fixture/worktree", [
+            codexMessage("user", request),
+            codexMessage("assistant", "done"),
+            CODEX_TASK_COMPLETE,
+          ]),
+        ),
+      );
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([parse("the first request")]);
+    const db = new Database(RawStore.of(ledger.dir).path);
+    db.query("UPDATE worker_observations SET body = json_set(body, '$.facts', ?1)").run(
+      "prompt: tidy C:\\Users\\alice\\notes.md\nreply: done",
+    );
+    db.query("UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3)").run();
+    db.close();
+    WorkerSessionSource.open(ledger).capture([parse("an unrelated request")]);
+    expect(
+      WorkerSessionSource.open(ledger)
+        .observationsSince("", 0)
+        .map((row) => row.facts),
+    ).toEqual([
+      "prompt: tidy [redacted:home-path]\\notes.md\nreply: done",
+      "prompt: an unrelated request\nreply: done",
+    ]);
+  });
+
+  test("a stored turn from a session whose host record is gone is redacted on the next capture", () => {
+    const home = scratch("ak-ws-rescrub-deleted-");
+    const ledger = ensureMemoryLedger(join(home, "ledger"));
+    WorkerSessionSource.open(ledger).capture([
+      requiredSession(
+        parseCodexSession(
+          writeRollout(home, "deleted", "/fixture/worktree", [
+            codexMessage("user", "the first request"),
+            codexMessage("assistant", "done"),
+            CODEX_TASK_COMPLETE,
+          ]),
+        ),
+      ),
+    ]);
+    const db = new Database(RawStore.of(ledger.dir).path);
+    const windowsFile = "C:\\Users\\mary-jane\\notes.md";
+    db.query("UPDATE worker_observations SET body = json_set(body, '$.facts', ?1, '$.files_modified', ?2)").run(
+      'prompt: tidy "C:\\Users\\Mary Jane"\nreply: done',
+      JSON.stringify([windowsFile]),
+    );
+    db.query(
+      "UPDATE worker_sessions SET body = json_set(body, '$.capture_version', 3, '$.request', ?1, '$.files_modified', json_array(?2))",
+    ).run('tidy "C:\\Users\\Mary Jane"', windowsFile);
+    db.close();
+    expect(WorkerSessionSource.open(ledger).capture([], { dryRun: true })).toEqual({ observations: 0, sessions: 1 });
+    expect(JSON.stringify(RawStore.of(ledger.dir).workers())).toContain("mary-jane");
+    WorkerSessionSource.open(ledger).capture([]);
+    const rows = WorkerSessionSource.open(ledger).observationsSince("", 0);
+    expect(rows.map((row) => row.facts)).toEqual(['prompt: tidy "[redacted:home-path]"\nreply: done']);
+    expect(rows.map((row) => row.files_modified)).toEqual([JSON.stringify(["[redacted:home-path]\\notes.md"])]);
+    const stored = RawStore.of(ledger.dir).workers<
+      StoredObservation,
+      { memory_session_id: string; request: string; files_modified: string[] }
+    >();
+    expect(stored.sessions.map((row) => [row.request, row.files_modified])).toEqual([
+      ['tidy "[redacted:home-path]"', ["[redacted:home-path]\\notes.md"]],
+    ]);
+    expect(JSON.stringify(RawStore.of(ledger.dir).workers())).not.toContain("mary-jane");
+    expect(WorkerSessionSource.open(ledger).capture([])).toEqual({ observations: 0, sessions: 0 });
+  });
+
   test("refresh leaves ambiguous occurrences unchanged", () => {
     const parsed = toolSessions("read_file", "error prose")[0];
     if (parsed === undefined) throw new Error("fixture session did not parse");
@@ -1024,7 +1319,13 @@ describe("stored evidence refresh", () => {
       ledger.dir,
     );
     writeHistory([4, 5]);
-    const homes = { codex: [], droid: host === "droid" ? [home] : [], grok: host === "grok" ? [home] : [], kimi: [] };
+    const homes = {
+      claude: [],
+      codex: [],
+      droid: host === "droid" ? [home] : [],
+      grok: host === "grok" ? [home] : [],
+      kimi: [],
+    };
     const source = WorkerSessionSource.open(ledger);
     const scanned = scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source });
     const changed = scanned.sessions.get("/fixture/worktree") ?? [];
@@ -1109,7 +1410,7 @@ describe("stored evidence refresh", () => {
       ]),
     ).toEqual({ observations: 0, sessions: 0 });
     expect(
-      scanWorkerSessions({ codex: [home], droid: [], grok: [], kimi: [] }, () => "/fixture/worktree", {
+      scanWorkerSessions({ claude: [], codex: [home], droid: [], grok: [], kimi: [] }, () => "/fixture/worktree", {
         stored: () => WorkerSessionSource.open(ledger),
       }).sessions.size,
     ).toBe(0);
@@ -1157,7 +1458,7 @@ describe("stored evidence refresh", () => {
       (episode) => episode.sid === parsed.memory_session_id,
     );
     expect(initialEpisode?.failure_signals).toBe(1);
-    const homes = { codex: [home], droid: [], grok: [], kimi: [] };
+    const homes = { claude: [], codex: [home], droid: [], grok: [], kimi: [] };
     const scanned = scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source });
     const sessions = scanned.sessions.get("/fixture/worktree") ?? [];
     expect(sessions).toHaveLength(1);
@@ -1219,7 +1520,13 @@ describe("stored evidence refresh", () => {
       writeFileSync(counters, JSON.stringify(summary));
       utimesSync(counters, quiet, quiet);
     }
-    const homes = { codex: [], droid: host === "droid" ? [home] : [], grok: host === "grok" ? [home] : [], kimi: [] };
+    const homes = {
+      claude: [],
+      codex: [],
+      droid: host === "droid" ? [home] : [],
+      grok: host === "grok" ? [home] : [],
+      kimi: [],
+    };
     const ledger = ensureMemoryLedger(join(home, "ledger"));
     const scan = (source: WorkerSessionSource) =>
       scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source });
