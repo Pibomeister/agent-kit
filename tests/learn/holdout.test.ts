@@ -5,7 +5,7 @@ import { runLearn } from "../../src/learn/cli.ts";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { SPAN_FILE, type SpanRow } from "../../src/learn/core/trace.ts";
-import { assignArm, controlPercent } from "../../src/learn/memory/holdout.ts";
+import { assignArm, controlPercent, unitTask } from "../../src/learn/memory/holdout.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { ledgerId, OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
@@ -15,6 +15,8 @@ const HOLDOUT = { AK_LEARN_HOLDOUT_PERCENT: "20" };
 
 interface Outcome {
   sid: string | null;
+  unit: string | null;
+  unit_basis: string | null;
   host: string;
   sid_basis: string;
   ledger_id: string;
@@ -233,6 +235,7 @@ describe("session-start under the holdout", () => {
           "sid_basis",
           "experiment",
           "unit",
+          "unit_basis",
           "config_dir_id",
           "root_key",
           "ledger_id",
@@ -282,5 +285,102 @@ describe("session-start under the holdout", () => {
     const rows = outcomes(ledger);
     expect(rows).toHaveLength(20);
     expect(rows.every((row) => row.arm === "treated" && row.sid_basis === "disabled")).toBe(true);
+  });
+});
+
+/** The first synthetic task id this install puts in `arm` (`task:<id>` is the unit's draw). */
+function taskIn(ctx: TestContext, arm: "control" | "treated"): string {
+  for (let index = 0; index < 1_000; index += 1) {
+    const id = `task-${index}`;
+    if (assignArm(ctx.config, ctx.env, `task:${id}`, "unused").arm === arm) return id;
+  }
+  throw new Error(`no task drew ${arm}`);
+}
+
+/** Two synthetic session ids this install would each put in the treated arm. */
+function treatedSessions(ctx: TestContext): [string, string] {
+  const ids: string[] = [];
+  for (let index = 0; index < 1_000 && ids.length < 2; index += 1)
+    if (assignArm(ctx.config, ctx.env, `solo-${index}`, "unused").arm === "treated") ids.push(`solo-${index}`);
+  const [one, two] = ids;
+  if (one === undefined || two === undefined) throw new Error("no two sessions drew treated");
+  return [one, two];
+}
+
+/** The same install and checkout, started under `extra` env. */
+function under(ctx: TestContext, extra: Record<string, string>): TestContext {
+  return { ...ctx, env: { ...ctx.env, ...extra } };
+}
+
+describe("the task is the holdout unit", () => {
+  test("unitTask: AK_LEARN_TASK_ID, else FM_TASK_ID, trimmed; blank names none", () => {
+    expect(unitTask({ AK_LEARN_TASK_ID: " ak-1 ", FM_TASK_ID: "fm-1" })).toEqual({ id: "ak-1", source: "runner" });
+    expect(unitTask({ AK_LEARN_TASK_ID: "  ", FM_TASK_ID: " fm-1 " })).toEqual({ id: "fm-1", source: "firstmate" });
+    expect(unitTask({ FM_TASK_ID: "" })).toBeUndefined();
+    expect(unitTask({})).toBeUndefined();
+  });
+
+  test("two sessions with the same FM_TASK_ID share the task's arm, whatever each session would draw", async () => {
+    const { ctx, ledger } = seeded();
+    const task = under(ctx, { FM_TASK_ID: taskIn(ctx, "control") });
+    // Each session alone would be treated; under the task both are held out.
+    const [one, two] = treatedSessions(ctx);
+    const first = await start(task, { session_id: one });
+    const second = await start(task, { session_id: two });
+    for (const block of [first, second]) expect(block).not.toContain("the refund api moved to v2");
+    const rows = outcomes(ledger);
+    expect(rows.map((row) => [row.arm, row.sid_basis, row.unit_basis])).toEqual([
+      ["control", "task", "task"],
+      ["control", "task", "task"],
+    ]);
+    expect(rows[0]?.unit).toMatch(/^[0-9a-f]{16}$/);
+    expect(rows[1]?.unit).toBe(rows[0]?.unit ?? "");
+    expect(rows[0]?.sid).not.toBe(rows[1]?.sid ?? "");
+    expect(startSpans(ctx).map((row) => [row.attrs.arm, row.attrs.unit_basis])).toEqual([
+      ["control", "task"],
+      ["control", "task"],
+    ]);
+    // A salted key only: the raw task id is in no row and no span.
+    const id = task.env.FM_TASK_ID ?? "";
+    expect(readFileSync(join(ledger, OUTCOMES_FILE), "utf8")).not.toContain(id);
+    expect(readFileSync(join(ctx.config.runtimeDir, SPAN_FILE), "utf8")).not.toContain(id);
+  });
+
+  test("AK_LEARN_TASK_ID wins over FM_TASK_ID", async () => {
+    const { ctx, ledger } = seeded();
+    const runner = taskIn(ctx, "treated");
+    const fleet = taskIn(ctx, "control");
+    await start(under(ctx, { AK_LEARN_TASK_ID: runner }), { session_id: "s-runner" });
+    const both = await start(under(ctx, { AK_LEARN_TASK_ID: runner, FM_TASK_ID: fleet }), { session_id: "s-both" });
+    await start(under(ctx, { FM_TASK_ID: fleet }), { session_id: "s-fleet" });
+    expect(both).toContain("the refund api moved to v2");
+    const [alone, together, fleetOnly] = outcomes(ledger);
+    expect(together).toMatchObject({ arm: "treated", unit_basis: "task", unit: alone?.unit ?? "" });
+    expect(fleetOnly).toMatchObject({ arm: "control", unit_basis: "task" });
+    expect(fleetOnly?.unit).not.toBe(alone?.unit ?? "");
+  });
+
+  test("with no task named the session is the unit, and the row and span say so", async () => {
+    const { ctx, ledger } = seeded();
+    await start(ctx, { session_id: sessionIn(ctx, "treated") });
+    expect(outcomes(ledger)[0]).toMatchObject({ sid_basis: "host", unit_basis: "session" });
+    expect(startSpans(ctx)[0]?.attrs.unit_basis).toBe("session");
+  });
+
+  test("a session recorded under its own unit keeps its control arm when resumed with FM_TASK_ID", async () => {
+    const { ctx, ledger } = seeded();
+    const session = sessionIn(ctx, "control");
+    await start(ctx, { session_id: session });
+    const fleet = under(ctx, { FM_TASK_ID: taskIn(ctx, "treated") });
+    const fresh = await start(fleet, { session_id: "fresh-session" });
+    expect(fresh).toContain("the refund api moved to v2");
+    const resumed = await start(fleet, { session_id: session });
+    expect(resumed).not.toContain("the refund api moved to v2");
+    const [before, other, after] = outcomes(ledger);
+    expect(after).toMatchObject({ arm: "control", unit_basis: "session", unit: before?.unit ?? "" });
+    expect(other).toMatchObject({ arm: "treated", unit_basis: "task" });
+    const runner = await start(under(fleet, { AK_LEARN_TASK_ID: fleet.env.FM_TASK_ID ?? "" }), { session_id: session });
+    expect(runner).toContain("the refund api moved to v2");
+    expect(outcomes(ledger)[3]).toMatchObject({ arm: "treated", unit_basis: "task", unit: other?.unit ?? "" });
   });
 });

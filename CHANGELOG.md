@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.182
+## 0.1.187
 
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
 reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
@@ -18,6 +18,23 @@ corrections and never a person's prompt. Claude needs `ak learn setup wire` agai
 `ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
 a person's corrections with their text; it now records machine corrections as well. The detectors are
 scored on a synthetic labeled set; measuring them on real traffic is a follow-up.
+
+## 0.1.184
+
+The `ak learn` holdout arm is drawn per task when Firstmate names one: without
+`AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
+Firstmate task shares an arm. A session already recorded under its own
+session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
+span and outcome row carry `unit_basis` (`task` or `session`).
+
+## 0.1.177
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File lists now use relative paths
+for Windows files inside the session's working directory. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
+turns already held by each project it runs, including turns from sessions whose host record is gone. A
+distilled turn keeps its distilled text.
 
 ## 0.1.176
 

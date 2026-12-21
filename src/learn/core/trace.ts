@@ -100,6 +100,7 @@ const ATTRS: Readonly<Record<SpanName, readonly string[]>> = {
     "session",
     "arm",
     "arm_basis",
+    "unit_basis",
     "payload_chars",
     "rendered",
     "shown_rev",
