@@ -15,7 +15,6 @@
  *   exits 0 only when all of them read back as saved.
  * - Nothing here records Codex hook trust, starts a host, or signs in.
  */
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { codexDrift, hostSkew, type DriftFinding } from "./drift.ts";
@@ -42,7 +41,14 @@ import {
   type CacheEntry,
   type Generation,
 } from "./state.ts";
-import { canonicalLinkPath, canonicalPath, linkState, probeWritableFile, WriteRefusedError } from "./tree.ts";
+import {
+  canonicalLinkPath,
+  canonicalPath,
+  linkState,
+  probeWritableFile,
+  targetExists,
+  WriteRefusedError,
+} from "./tree.ts";
 
 interface ActivationIo {
   out: (line: string) => void;
@@ -121,7 +127,7 @@ function cohortNamed(cohorts: Record<string, Cohort>, name: string | undefined):
  */
 function preflight(cohort: Cohort, dir: string): void {
   for (const member of cohort.homes) {
-    if (!existsSync(member.home)) throw new HostFileError(`${member.home} does not exist; nothing was changed`);
+    if (!targetExists(member.home)) throw new HostFileError(`${member.home} does not exist; nothing was changed`);
     preflightRecord(member.host, member.home);
   }
   try {
@@ -222,7 +228,7 @@ function switchCohort(dir: string, name: string | undefined, value: boolean, io:
     const cohort = cohortNamed(cohorts, name);
     preflight(cohort, dir);
     const generation = takeGeneration(dir, cohort, value ? "on" : "off", now);
-    const written: { host: Cohort["homes"][number]["host"]; home: string; enabled: boolean | undefined }[] = [];
+    const attempted: { host: Cohort["homes"][number]["host"]; home: string; enabled: boolean | undefined }[] = [];
     try {
       for (const member of cohort.homes) {
         const before = readRecord(member.host, member.home);
@@ -230,24 +236,23 @@ function switchCohort(dir: string, name: string | undefined, value: boolean, io:
           io.err(
             `WARN ${member.home}: no ak in the plugin cache; enabled is recorded, but the host has nothing to load`,
           );
+        attempted.push({ host: member.host, home: member.home, enabled: before.enabled });
         writeRecord(member.host, member.home, { enabled: value });
-        written.push({ host: member.host, home: member.home, enabled: before.enabled });
         io.out(`${member.host} ${member.home}: ak enabled ${String(before.enabled)} -> ${String(value)}`);
       }
       writeCohorts(dir, { ...cohorts, [cohort.name]: { ...cohort, state: value ? "on" : "off" } });
     } catch (error) {
-      // All or nothing: put every member already written back before failing.
-      for (const member of written.toReversed()) {
+      const failures: string[] = [];
+      for (const member of attempted.toReversed()) {
         try {
           writeRecord(member.host, member.home, { enabled: member.enabled });
-        } catch {
-          // The saved generation still holds the pre-switch records.
+        } catch (failure) {
+          failures.push(`${member.home}: ${failure instanceof Error ? failure.message : String(failure)}`);
         }
       }
-      if (error instanceof HostFileError || error instanceof StateError) throw error;
-      throw new HostFileError(
-        `switching cohort ${cohort.name} failed and was reverted: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const reason = error instanceof Error ? error.message : String(error);
+      const result = failures.length === 0 ? "was reverted" : `failed to revert ${failures.join("; ")}`;
+      throw new HostFileError(`switching cohort ${cohort.name} failed: ${reason}; ${result}`);
     }
     io.out(
       `cohort ${cohort.name} ${value ? "on" : "off"}; generation ${generation.id} saved; ak rollback ${cohort.name} restores it`,

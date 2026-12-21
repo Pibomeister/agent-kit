@@ -11,7 +11,6 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   cpSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -30,12 +29,27 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 /** A write or delete refused because its path is not a safe, owned destination. */
 export class WriteRefusedError extends Error {}
 
+function missing(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+export function targetExists(path: string): boolean {
+  try {
+    statSync(path);
+    return true;
+  } catch (error) {
+    if (missing(error)) return false;
+    throw error;
+  }
+}
+
 /** The `lstat` of `path`, or null when nothing is there. A symlink is reported as itself. */
 export function lstatOrNull(path: string): Stats | null {
   try {
     return lstatSync(path);
-  } catch {
-    return null;
+  } catch (error) {
+    if (missing(error)) return null;
+    throw error;
   }
 }
 
@@ -48,8 +62,8 @@ export function canonicalPath(path: string): string {
   const absolute = resolve(path);
   try {
     return realpathSync(absolute);
-  } catch {
-    // Fall through to the nearest ancestor that exists.
+  } catch (error) {
+    if (!missing(error)) throw error;
   }
   const tail: string[] = [];
   let current = absolute;
@@ -60,8 +74,8 @@ export function canonicalPath(path: string): string {
     current = parent;
     try {
       return join(realpathSync(current), ...tail);
-    } catch {
-      // Keep walking up.
+    } catch (error) {
+      if (!missing(error)) throw error;
     }
   }
 }
@@ -136,7 +150,6 @@ export function removeOwnedTree(path: string, root: string): void {
 interface TreeDigest {
   /** sha256 of the sorted `path\tentry` listing. */
   digest: string;
-  /** POSIX relative path -> `sha256:<hex>` for a file, `link:<target>` for a symlink. */
   files: Record<string, string>;
 }
 
@@ -146,7 +159,9 @@ export function sha256(bytes: Buffer | string): string {
 
 /** The digest of the tree at `root`, or null when nothing is there. */
 export function treeDigest(root: string): TreeDigest | null {
-  if (!existsSync(root)) return null;
+  const rootStat = lstatOrNull(root);
+  if (rootStat === null) return null;
+  const fileEntry = (path: string, mode: number) => `sha256:${sha256(readFileSync(path))}:x${mode & 0o111}`;
   const files: Record<string, string> = {};
   const walk = (dir: string, prefix: string): void => {
     for (const name of readdirSync(dir).toSorted()) {
@@ -155,11 +170,11 @@ export function treeDigest(root: string): TreeDigest | null {
       const stat = lstatSync(full);
       if (stat.isSymbolicLink()) files[rel] = `link:${readlinkSync(full)}`;
       else if (stat.isDirectory()) walk(full, rel);
-      else if (stat.isFile()) files[rel] = `sha256:${sha256(readFileSync(full))}`;
+      else if (stat.isFile()) files[rel] = fileEntry(full, stat.mode);
     }
   };
-  if (lstatSync(root).isDirectory()) walk(root, "");
-  else files[""] = `sha256:${sha256(readFileSync(root))}`;
+  if (rootStat.isDirectory()) walk(root, "");
+  else files[""] = fileEntry(root, rootStat.mode);
   const listing = Object.keys(files)
     .toSorted()
     .map((key) => `${key}\t${files[key]}`)
@@ -211,11 +226,7 @@ function unmarkStaging(staging: string): void {
 
 function isMarkedStaging(staging: string): boolean {
   const marker = markerPath(staging);
-  try {
-    return lstatSync(marker).isFile() && readFileSync(marker, "utf8") === STAGING_MARKER;
-  } catch {
-    return false;
-  }
+  return lstatOrNull(marker)?.isFile() === true && readFileSync(marker, "utf8") === STAGING_MARKER;
 }
 
 function removeStaging(staging: string, parent: string): void {
@@ -233,7 +244,7 @@ function removeStaging(staging: string, parent: string): void {
 function recoverStaging(target: string): void {
   const parent = dirname(target);
   const base = basename(target);
-  if (!existsSync(parent)) return;
+  if (lstatOrNull(parent) === null) return;
   for (const name of readdirSync(parent)) {
     const staging = join(parent, name);
     if (name === `${base}.ak-rollback-old`) {
@@ -315,15 +326,6 @@ export function replaceTree(target: string, saved: string | null): void {
   }
 }
 
-/** The permission bits of the file at `path`, or null when nothing is there. */
-export function fileMode(path: string): number | null {
-  try {
-    return statSync(path).mode & 0o7777;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Write `bytes` to `path` through a uniquely named sibling temporary file and
  * a rename. The file keeps `mode`, or else the mode of the file it replaces.
@@ -335,23 +337,14 @@ export function writeAtomic(path: string, bytes: string | Buffer, mode?: number)
   assertPlainFileTarget(target);
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.ak-${uniqueSuffix()}.tmp`;
-  const keep = mode ?? fileMode(target);
+  const keep = mode ?? lstatOrNull(target)?.mode;
   try {
-    writeFileSync(temporary, bytes, { flag: "wx" });
-    if (keep !== null) chmodSync(temporary, keep);
+    writeFileSync(temporary, bytes, { flag: "wx", mode: 0o600 });
+    if (keep !== undefined) chmodSync(temporary, keep & 0o7777);
     renameSync(temporary, target);
   } catch (error) {
     if (lstatOrNull(temporary)?.isFile() === true) rmSync(temporary, { force: true });
     throw error;
-  }
-}
-
-/** The target a symlink records, or null when `path` is not a symlink. */
-export function linkTarget(path: string): string | null {
-  try {
-    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null;
-  } catch {
-    return null;
   }
 }
 

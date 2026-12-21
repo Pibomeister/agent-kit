@@ -22,7 +22,7 @@
  * that is a symlink, or whose directory resolves outside its home, is refused
  * rather than written through.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ValidateFunction } from "ajv/dist/2020.js";
@@ -39,6 +39,7 @@ import {
   assertPlainFileTarget,
   canonicalPath,
   isInsidePath,
+  lstatOrNull,
   probeWritableFile,
   writeAtomic,
   WriteRefusedError,
@@ -55,7 +56,7 @@ export function cacheDir(home: string): string {
 /** The version directories under the cache, sorted; empty when the cache is absent. */
 export function cachedVersions(home: string): string[] {
   const dir = cacheDir(home);
-  if (!existsSync(dir)) return [];
+  if (lstatOrNull(dir) === null) return [];
   return readdirSync(dir)
     .filter((name) => !name.includes(".ak-rollback-") && statSync(join(dir, name)).isDirectory())
     .toSorted();
@@ -75,7 +76,10 @@ interface HostRecord {
 export class HostFileError extends Error {}
 
 function readText(path: string): string | null {
-  if (!existsSync(path)) return null;
+  const stat = lstatOrNull(path);
+  if (stat === null) return null;
+  if (stat.isSymbolicLink())
+    throw new HostFileError(`${path} is a symlink; refusing to write through it; nothing was changed`);
   try {
     return readFileSync(path, "utf8");
   } catch (error) {
@@ -145,7 +149,7 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
   }
   const sPath = settingsPath(home);
   assertRecordTarget(home, sPath, false);
-  const settingsExisted = existsSync(sPath);
+  const settingsExisted = lstatOrNull(sPath) !== null;
   const settings = readJsonFile(sPath, validClaudeSettings, {});
   // An undefined member is dropped by JSON.stringify, which is how an absent key is put back.
   const plugins = { ...settings.enabledPlugins, [PLUGIN_ID]: record.enabled };
@@ -155,7 +159,7 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
   if (!("installed" in record)) return;
   const iPath = installedPath(home);
   assertRecordTarget(home, iPath, false);
-  if (!existsSync(iPath) && record.installed === undefined) return;
+  if (lstatOrNull(iPath) === null && record.installed === undefined) return;
   const index = readJsonFile(iPath, validInstalledIndex, { version: 2 });
   const saved = record.installed === undefined ? undefined : parseJsonAs(record.installed, validJson);
   if (saved === null) throw new HostFileError(`the saved install record for ${home} is not JSON`);

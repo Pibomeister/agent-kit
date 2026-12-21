@@ -6,7 +6,7 @@
  * `~/.local/share/agent-kit/activation`), so rolling back a home never rolls
  * back the record of what was rolled back.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -60,7 +60,7 @@ export class StateError extends Error {}
 
 export function readCohorts(dir: string): Record<string, Cohort> {
   const path = registryPath(dir);
-  const registry = existsSync(path) ? parseJsonAs(readFileSync(path, "utf8"), validRegistry) : undefined;
+  const registry = lstatOrNull(path) !== null ? parseJsonAs(readFileSync(path, "utf8"), validRegistry) : undefined;
   if (registry === null) throw new StateError(`${path} is not an activation registry (version 1)`);
   const cohorts = Object.fromEntries(Object.entries(registry?.cohorts ?? {}));
   Object.setPrototypeOf(cohorts, null);
@@ -136,18 +136,18 @@ export function generationPath(dir: string, cohort: string, id: number): string 
 
 export function listGenerations(dir: string, cohort: string): Generation[] {
   const root = generationsDir(dir, cohort);
-  if (!existsSync(root)) return [];
-  if (lstatOrNull(root)?.isSymbolicLink() === true)
-    throw new StateError(`${root} is a symlink; refusing to read generations through it`);
+  const rootStat = lstatOrNull(root);
+  if (rootStat === null) return [];
+  if (rootStat.isSymbolicLink()) throw new StateError(`${root} is a symlink; refusing to read generations through it`);
   const out: Generation[] = [];
   for (const name of readdirSync(root).toSorted()) {
     if (!GENERATION_DIR.test(name)) continue;
     if (lstatOrNull(join(root, name))?.isSymbolicLink() === true)
       throw new StateError(`${join(root, name)} is a symlink; refusing to read a generation through it`);
     const manifest = join(root, name, "generation.json");
-    if (!existsSync(manifest)) continue;
-    if (lstatOrNull(manifest)?.isSymbolicLink() === true)
-      throw new StateError(`${manifest} is a symlink; refusing to read it`);
+    const stat = lstatOrNull(manifest);
+    if (stat === null) continue;
+    if (stat.isSymbolicLink()) throw new StateError(`${manifest} is a symlink; refusing to read it`);
     const generation = parseJsonAs(readFileSync(manifest, "utf8"), validGeneration);
     if (generation === null) throw new StateError(`${manifest} is not an activation generation`);
     if (generation.cohort !== cohort || generation.id !== Number(name))

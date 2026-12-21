@@ -7,7 +7,7 @@
  * then re-reads every one of them from disk against the digests taken when
  * the generation was saved; only a restore that reads back equal counts.
  */
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { cacheDir, readRecord, writeRecord } from "./hosts.ts";
@@ -25,14 +25,13 @@ import {
   canonicalPath,
   compareTrees,
   copyTree,
-  fileMode,
   linkState,
-  linkTarget,
   lstatOrNull,
   pointLink,
   removeOwnedTree,
   replaceTree,
   sha256,
+  targetExists,
   treeDigest,
   writeAtomic,
 } from "./tree.ts";
@@ -73,7 +72,7 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
           `${cohort.runtime} exists and is not a symlink; refusing to record it as an absent runtime link`,
         );
       const target = state.kind === "link" ? state.target : null;
-      const present = target !== null && existsSync(resolve(dirname(cohort.runtime), target));
+      const present = target !== null && targetExists(resolve(dirname(cohort.runtime), target));
       entries.push({ kind: "link", path: cohort.runtime, target, target_present: present });
     }
     for (const file of cohort.files) {
@@ -81,15 +80,14 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
       if (stat?.isSymbolicLink() === true)
         throw new StateError(`${file} is a symlink; name the file it points to, not the link`);
       if (stat !== null && !stat.isFile()) throw new StateError(`${file} is not a regular file`);
-      const mode = fileMode(file);
-      if (stat !== null) writeAtomic(join(data, `file-${entries.length}`), readFileSync(file), mode ?? undefined);
-      const entry: Extract<Entry, { kind: "file" }> = {
-        kind: "file",
-        path: file,
-        sha256: stat === null ? null : sha256(readFileSync(file)),
-      };
-      if (mode !== null) entry.mode = mode;
-      entries.push(entry);
+      if (stat === null) {
+        entries.push({ kind: "file", path: file, sha256: null });
+        continue;
+      }
+      const mode = stat.mode & 0o7777;
+      const bytes = readFileSync(file);
+      writeAtomic(join(data, `file-${entries.length}`), bytes, mode);
+      entries.push({ kind: "file", path: file, sha256: sha256(bytes), mode });
     }
     const generation: Generation = {
       id,
@@ -243,26 +241,27 @@ function verifyEntry(entry: Entry, problems: string[]): void {
     if (entry.host === "claude" && now.installed !== entry.installed)
       problems.push(`${entry.home}: ak install record differs from the saved one`);
   } else if (entry.kind === "file") {
-    if (existsSync(entry.path) && !statSync(entry.path).isFile()) {
+    const stat = lstatOrNull(entry.path);
+    if (stat !== null && !stat.isFile()) {
       problems.push(`${entry.path}: is not a file, saved ${entry.sha256 ?? "absent"}`);
       return;
     }
-    const now = existsSync(entry.path) ? sha256(readFileSync(entry.path)) : null;
+    const now = stat !== null ? sha256(readFileSync(entry.path)) : null;
     if (now !== entry.sha256)
       problems.push(`${entry.path}: reads ${now ?? "absent"}, saved ${entry.sha256 ?? "absent"}`);
-    const mode = fileMode(entry.path);
+    const mode = stat === null ? null : stat.mode & 0o7777;
     if (entry.mode !== undefined && now !== null && mode !== entry.mode)
       problems.push(`${entry.path}: mode reads ${mode?.toString(8)}, saved ${entry.mode.toString(8)}`);
   } else {
-    const now = linkTarget(entry.path);
-    const holds =
-      entry.target === null ? now === null && !existsSync(entry.path) : sameTarget(entry.path, entry.target, now);
+    const state = linkState(entry.path);
+    const now = state.kind === "link" ? state.target : null;
+    const holds = entry.target === null ? state.kind === "absent" : sameTarget(entry.path, entry.target, now);
     if (!holds) problems.push(`${entry.path}: link reads ${now ?? "absent"}, saved ${entry.target ?? "absent"}`);
     // A target missing when the generation was saved is put back as it was, dangling.
     else if (
       entry.target !== null &&
       entry.target_present !== false &&
-      !existsSync(resolve(dirname(entry.path), entry.target))
+      !targetExists(resolve(dirname(entry.path), entry.target))
     )
       problems.push(`${entry.path}: link target ${entry.target} does not exist`);
   }

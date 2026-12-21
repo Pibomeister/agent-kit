@@ -9,13 +9,13 @@
  * cohort's Claude Code homes have left. Each is a finding here; none is
  * repaired here, because the repair is the host's own `codex plugin add`.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { cachedVersions, cacheDir, codexLocalSource, readRecord } from "./hosts.ts";
 import { parseJsonAs, validIntegrityFile, validPluginManifest } from "./json.ts";
 import type { CacheEntry } from "./state.ts";
-import { compareTrees, sha256, treeDigest } from "./tree.ts";
+import { compareTrees, sha256, targetExists, treeDigest } from "./tree.ts";
 
 type DriftKind =
   | "cache-missing"
@@ -36,7 +36,7 @@ export interface DriftFinding {
 
 function manifestVersion(dir: string, manifest: string): string | null {
   const path = join(dir, manifest);
-  if (!existsSync(path)) return null;
+  if (!targetExists(path)) return null;
   return parseJsonAs(readFileSync(path, "utf8"), validPluginManifest)?.version ?? null;
 }
 
@@ -57,13 +57,13 @@ function listPaths(paths: string[]): string {
 
 function integrityProblems(dir: string): string[] {
   const path = join(dir, "integrity.json");
-  if (!existsSync(path)) return [];
+  if (!targetExists(path)) return [];
   const value = parseJsonAs(readFileSync(path, "utf8"), validIntegrityFile);
   if (value === null) return ["integrity.json is not a valid integrity file"];
   const problems: string[] = [];
   for (const file of value.files) {
     const full = join(dir, file.path);
-    if (!existsSync(full)) problems.push(`${file.path} missing`);
+    if (!targetExists(full)) problems.push(`${file.path} missing`);
     else if (sha256(readFileSync(full)) !== file.sha256) problems.push(`${file.path} changed`);
   }
   return problems;

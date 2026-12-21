@@ -30,6 +30,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { runActivation, runRollback } from "../../src/activation/cli.ts";
+import { verifyGeneration } from "../../src/activation/generation.ts";
 import { setCodexEnabled } from "../../src/activation/hosts.ts";
 import {
   parseJsonAs,
@@ -38,7 +39,7 @@ import {
   validCodexConfig,
   validJsonObject,
 } from "../../src/activation/json.ts";
-import { sessionActive, stateDir } from "../../src/activation/state.ts";
+import { listGenerations, sessionActive, stateDir } from "../../src/activation/state.ts";
 import { runCli } from "../../src/cli.ts";
 import { runLearn } from "../../src/learn/cli.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
@@ -200,6 +201,64 @@ function twoCohorts(w: World) {
 }
 
 describe("cohort-scoped activation", () => {
+  test("a blocked named-file path cannot be saved as absent", () => {
+    const w = world();
+    const home = join(w.root, "host");
+    mkdirSync(home);
+    const parent = join(w.root, "blocked");
+    expect(w.activation("cohort", "add", "unit", "--codex", home, "--file", join(parent, "env")).code).toBe(0);
+    writeFileSync(parent, "blocked");
+    expect(w.activation("snapshot", "unit").code).toBe(1);
+    expect(existsSync(join(w.root, "state", "generations", "unit", "000001"))).toBe(false);
+  });
+
+  posixOnly("new host records start private", () => {
+    const w = world();
+    const home = join(w.root, "host");
+    mkdirSync(home);
+    expect(w.activation("cohort", "add", "unit", "--codex", home).code).toBe(0);
+    expect(w.activation("off", "unit").code).toBe(0);
+    expect(statSync(join(home, "config.toml")).mode & 0o777).toBe(0o600);
+  });
+
+  test("a failed Codex readback reports failed reversion and still restores earlier members", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    rmSync(join(homes.canaryCodex, "plugins"), { recursive: true });
+    const config = join(homes.canaryCodex, "config.toml");
+    const errors: string[] = [];
+    const code = runActivation(["on", "canary"], {
+      env: w.env,
+      io: {
+        out: capture().io.out,
+        err: (line) => {
+          if (line.startsWith("WARN")) writeFileSync(config, "marketplaces = 42\n");
+          errors.push(line);
+        },
+      },
+    });
+    expect(code).toBe(1);
+    expect(readFileSync(config, "utf8")).toContain("enabled = false");
+    expect(errors.join("\n")).toContain(`failed to revert ${homes.canaryCodex}`);
+    expect(claudeEnabled(homes.canaryClaude)).toBe(false);
+  });
+
+  posixOnly("rollback refuses a saved executable that lost execute permission", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const executable = join("0.1.168", "bin", "ak");
+    const live = join(homes.canaryClaude, "plugins", "cache", "agent-kit", "ak", executable);
+    chmodSync(live, 0o755);
+    expect(w.activation("snapshot", "canary").code).toBe(0);
+    chmodSync(join(w.root, "state", "generations", "canary", "000001", "cache-0", executable), 0o644);
+    writeFileSync(live, "upgrade");
+    const result = w.rollback("canary");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("saved backup does not verify");
+    expect(readFileSync(live, "utf8")).toBe("upgrade");
+  });
+
   test("off and on change only the cohort's homes, and only the ak record in them", () => {
     const w = world();
     const { homes } = twoCohorts(w);
@@ -469,22 +528,26 @@ describe("ak rollback", () => {
     expect(w.rollback("m4", "--list").out).toContain("not restored");
   });
 
-  posixOnly("a restored path that cannot be read back is a FAIL line, not a stack trace", () => {
+  posixOnly("unreadable files fail readback and leave rollback unrestored", () => {
     if (process.getuid?.() === 0) return; // root reads a mode-000 file
     const { w, share, wrapper } = upgraded();
-    // The wrapper is unreadable and its directory read-only: the restore write and the read-back both fail.
+    const generation = listGenerations(join(w.root, "state"), "m4").at(-1);
+    if (generation === undefined) throw new Error("missing m4 generation");
     chmodSync(wrapper, 0o000);
     chmodSync(share, 0o555);
     let done;
     try {
+      expect(
+        verifyGeneration(generation).some((problem) => problem.startsWith(`${wrapper}: could not read back:`)),
+      ).toBe(true);
       done = w.rollback("m4");
     } finally {
       chmodSync(share, 0o755);
       chmodSync(wrapper, 0o644);
     }
     expect(done.code).toBe(1);
-    expect(done.err).toContain(`FAIL ${wrapper}: could not read back:`);
-    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(done.err).toContain(wrapper);
+    expect(done.err).toContain("EACCES");
     expect(done.err).not.toContain("    at ");
     expect(w.rollback("m4", "--list").out).toContain("not restored");
   });
