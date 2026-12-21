@@ -60535,20 +60535,18 @@ var realNative = (path) => {
     if (seen.has(at))
       break;
     seen.add(at);
-    let linked;
     try {
-      linked = lstatSync11(at).isSymbolicLink() ? readlinkSync6(at) : undefined;
-    } catch {
-      linked = undefined;
-    }
-    if (linked === undefined)
-      break;
-    at = resolve21(dirname27(at), linked);
-  }
-  try {
-    if (existsSync53(at))
       return realpathSync19.native(at);
-  } catch {}
+    } catch {}
+    try {
+      if (!lstatSync11(at).isSymbolicLink())
+        break;
+      const linked = readlinkSync6(at);
+      at = isAbsolute19(linked) ? resolve21(linked) : resolve21(realpathSync19.native(dirname27(at)), linked);
+    } catch {
+      break;
+    }
+  }
   return dirname27(at) === at ? at : join63(realNative(dirname27(at)), basename25(at));
 };
 var spellingInside = (path, dir) => {

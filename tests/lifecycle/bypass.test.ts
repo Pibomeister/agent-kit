@@ -31,6 +31,8 @@ import {
   BYPASS_PHASES,
   checkBypass,
   defaultEvidenceDir,
+  grantBypass,
+  loadDeclaration,
   main,
   readRecords,
   takeSnapshot,
@@ -115,6 +117,14 @@ function setup() {
   const home = dir("ak-bypass-home-");
   const ledger = dir("ak-bypass-ledger-");
   return { project, worktree, home, ledger, grantPath: join(home, "data", "T-1", "bypass.json") };
+}
+
+function linkedTarget(s: ReturnType<typeof setup>) {
+  const subdir = join(s.worktree, "subdir");
+  mkdirSync(subdir);
+  symlinkSync(subdir, join(s.home, "alias"));
+  symlinkSync("../target", join(subdir, "link"));
+  return join(s.home, "alias", "link");
 }
 
 function akAt(now: () => Date, cwd: string, ledger: string, ...argv: string[]) {
@@ -1669,6 +1679,34 @@ describe("a worker-authored grant is rejected", () => {
       expect(checked.err).toContain("which the worker can write");
     },
   );
+
+  test("grantBypass rejects a missing target reached through a directory alias and a relative parent link", () => {
+    const s = setup();
+    const issued = grantBypass({
+      ...s,
+      cwd: s.home,
+      task: "T-1",
+      by: "supervisor",
+      reason: "start task",
+      hours: 1,
+      out: linkedTarget(s),
+    });
+    expect(issued.ok).toBe(false);
+    if (!issued.ok) expect(issued.reason).toContain("is inside");
+    expect(existsSync(join(s.worktree, "target"))).toBe(false);
+    expect(existsSync(join(s.home, "target"))).toBe(false);
+  });
+
+  test("loadDeclaration rejects an existing target reached through a directory alias and a relative parent link", () => {
+    const s = setup();
+    writeFileSync(join(s.worktree, "target"), "{}");
+    const loaded = loadDeclaration(s.project, {
+      AK_LIFECYCLE_SUPERVISOR: "firstmate",
+      AK_LIFECYCLE_SUPERVISOR_DECLARATION: linkedTarget(s),
+    });
+    expect(loaded.state).toBe("invalid");
+    if (loaded.state === "invalid") expect(loaded.reason).toContain("is inside the repository");
+  });
 
   test("a symlink used as --out is judged by the path the write would land on", () => {
     const s = setup();

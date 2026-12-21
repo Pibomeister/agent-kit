@@ -3151,8 +3151,8 @@ const LINK_HOPS = 40;
 
 /**
  * The real path in the on-disk letter case, which Node's JavaScript `realpathSync` does not return on a
- * case-insensitive volume. A symlink is followed first, including one whose target is not written yet, and a
- * missing tail keeps its real parent's path.
+ * case-insensitive volume. For a dangling link, resolve its target from the physical parent so that
+ * `..` follows the same directory as the filesystem. Preserve any missing tail.
  */
 const realNative = (path: string): string => {
   let at = resolve(path);
@@ -3160,19 +3160,18 @@ const realNative = (path: string): string => {
   for (let hop = 0; hop < LINK_HOPS; hop++) {
     if (seen.has(at)) break;
     seen.add(at);
-    let linked: string | undefined;
     try {
-      linked = lstatSync(at).isSymbolicLink() ? readlinkSync(at) : undefined;
+      return realpathSync.native(at);
     } catch {
-      linked = undefined;
+      // A dangling link can still name a future write destination.
     }
-    if (linked === undefined) break;
-    at = resolve(dirname(at), linked);
-  }
-  try {
-    if (existsSync(at)) return realpathSync.native(at);
-  } catch {
-    // Unreadable, or still a link loop: keep the spelling reached and walk from its parent.
+    try {
+      if (!lstatSync(at).isSymbolicLink()) break;
+      const linked = readlinkSync(at);
+      at = isAbsolute(linked) ? resolve(linked) : resolve(realpathSync.native(dirname(at)), linked);
+    } catch {
+      break;
+    }
   }
   return dirname(at) === at ? at : join(realNative(dirname(at)), basename(at));
 };
