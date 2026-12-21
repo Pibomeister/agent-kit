@@ -10,8 +10,12 @@
  * share; 0 treats every session.
  *
  * `assignUnit` makes the arm persistent per analysis unit and experiment (AK-EFF-07). The unit is
- * the runner's task when it names one (`AK_LEARN_TASK_ID`), so every session of one task shares an
- * arm and counts once; otherwise it is the host session. The first start of a unit records its arm in
+ * the task when one is named (`unitTask`: the runner's `AK_LEARN_TASK_ID`, else the `FM_TASK_ID`
+ * Firstmate gives every worker it launches), so every session of one task shares an arm and counts
+ * once; otherwise it is the host session. A session already recorded under its own session unit in
+ * this experiment keeps that unit and arm when `FM_TASK_ID` alone names a task, so a session that
+ * started before Firstmate's task became the unit is never moved to another arm; `AK_LEARN_TASK_ID`
+ * moves it to the task unit as before. The first start of a unit records its arm in
  * `<runtimeDir>/holdout-assignments.jsonl`. Every later start reads that arm back, so a change of
  * `AK_LEARN_HOLDOUT_PERCENT`, to 0 included, moves only units not yet assigned. The lookup and the
  * append run under one lock file, so two first starts of a unit record one arm. A start that cannot
@@ -69,6 +73,23 @@ export function assignArm(
   const draw = saltedDraw(config, "holdout", key);
   if (draw === null) return { arm: "treated", basis: "unsalted", key };
   return { arm: draw * 100 < percent ? "control" : "treated", basis: fromHost ? "host" : "fallback", key };
+}
+
+interface UnitTask {
+  id: string;
+  source: "runner" | "firstmate";
+}
+
+/**
+ * The task that names this start's analysis unit: `AK_LEARN_TASK_ID`, else `FM_TASK_ID`, trimmed;
+ * undefined when neither names one. Both feed the same `task:<id>` key, so a runner that later sets
+ * `AK_LEARN_TASK_ID` to the Firstmate task id keeps that task's arm.
+ */
+export function unitTask(env: NodeJS.ProcessEnv): UnitTask | undefined {
+  const runner = env.AK_LEARN_TASK_ID?.trim() ?? "";
+  if (runner !== "") return { id: runner, source: "runner" };
+  const firstmate = env.FM_TASK_ID?.trim() ?? "";
+  return firstmate === "" ? undefined : { id: firstmate, source: "firstmate" };
 }
 
 export const ASSIGNMENTS_FILE = "holdout-assignments.jsonl";
@@ -143,6 +164,7 @@ export function assignUnit(
   hostSessionId: string | undefined,
   fallback: string,
   taskId: string | undefined,
+  keepSession = false,
   now = new Date(),
 ): UnitAssignment {
   const experiment = experimentId(env);
@@ -158,13 +180,13 @@ export function assignUnit(
   // The unit key needs the salt; the share does not, so a recorded unit is read back at any share.
   const unit = sessionKey(config, basis === "task" ? `task:${task}` : session);
   if (unit === null) return outside;
-  const assigned = (arm: Arm): UnitAssignment => ({
+  const assigned = (arm: Arm, held = unit, heldBasis: "task" | "session" = basis): UnitAssignment => ({
     arm,
-    basis: basis === "task" ? "task" : "host",
+    basis: heldBasis === "task" ? "task" : "host",
     key: own.key,
     experiment,
-    unit,
-    unit_basis: basis,
+    unit: held,
+    unit_basis: heldBasis,
   });
   // A new assignment that cannot be written stays outside the cohort, and treated: no record exists.
   const unrecorded: UnitAssignment = { ...outside, arm: "treated" };
@@ -179,6 +201,13 @@ export function assignUnit(
   try {
     const rows = loadAssignments(config);
     if (rows === null) return withheld;
+    if (keepSession && basis === "task" && session !== "") {
+      const ownUnit = sessionKey(config, session);
+      const held = rows.find(
+        (row) => row.experiment === experiment && row.unit === ownUnit && row.unit_basis === "session",
+      );
+      if (held !== undefined) return assigned(held.arm, held.unit, "session");
+    }
     const recorded = rows.find((row) => row.experiment === experiment && row.unit === unit);
     if (recorded !== undefined) return assigned(recorded.arm);
     if (drawn.basis === "disabled" || drawn.basis === "unsalted") return outside;

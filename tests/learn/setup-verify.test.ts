@@ -68,8 +68,23 @@ describe("setup doctor", () => {
     const ctx = context(deps, { AK_LEARN_DROID_HOMES: store });
     expect(doctor(ctx, deps)).toBe(0);
     const stores = ctx.out.filter((line) => line.includes("session stores"));
-    expect(stores.map((line) => line.trim().split(" ")[0])).toEqual(["codex", "droid", "grok", "kimi"]);
+    expect(stores.map((line) => line.trim().split(" ")[0])).toEqual(["claude", "codex", "droid", "grok", "kimi"]);
     expect(stores).toContain(`  droid session stores  1/1 present   ${store}`);
+  });
+
+  test("the Claude Code store is its projects folder, read only where claude-mem is absent", () => {
+    const deps = fakeDeps(["bun", "git", "judge", "gh"]);
+    const store = scratch("ak-claude-store-");
+    mkdirSync(join(store, "projects"), { recursive: true });
+    const ctx = context(deps, { AK_LEARN_CLAUDE_HOMES: store });
+    const line = `  claude session stores  1/1 present   ${store}`;
+    expect(doctor(ctx, deps)).toBe(0);
+    expect(ctx.out).toContain(line);
+
+    writeFileSync(ctx.config.memDb, "");
+    const observed = context(deps, { AK_LEARN_CLAUDE_HOMES: store, AK_LEARN_MEM_DB: ctx.config.memDb });
+    expect(doctor(observed, deps)).toBe(0);
+    expect(observed.out).toContain(`${line}   (not read: claude-mem observes Claude Code)`);
   });
 
   test("all hard requirements present: exit 0 and nothing changes", () => {
@@ -128,6 +143,7 @@ describe("setup doctor", () => {
     doctor(ctx, deps);
     const lines = ctx.out.filter((line) => line.includes("tool distiller"));
     expect(lines.map((line) => line.trim().replace(/\s+/g, " "))).toEqual([
+      "claude tool distiller unset (AK_LEARN_DISTILL_CLAUDE); calls keep their excerpts",
       "codex tool distiller unset (AK_LEARN_DISTILL_CODEX); calls keep their excerpts",
       "droid tool distiller unset (AK_LEARN_DISTILL_DROID); calls keep their excerpts",
       "grok tool distiller fixture-distiller --quiet",

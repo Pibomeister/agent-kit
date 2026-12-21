@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.178
+## 0.1.186
 
 Four fleet lessons are now runnable checks rather than prose (issue #196). Two are enforced and two
 are opt-in. `ak lifecycle stop-verify` reports a stop as verified only when every named pid is gone
@@ -20,6 +20,23 @@ enforced; wiring them into a gate is follow-up ak-lessons-wire-opt-in-checks. `a
 all four on every run against a synthetic failure case, which it must refuse, and a normal case,
 which it must pass. `src/learn/fleet-lessons.json` records the four lessons for
 `ak learn memory triage`.
+
+## 0.1.184
+
+The `ak learn` holdout arm is drawn per task when Firstmate names one: without
+`AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
+Firstmate task shares an arm. A session already recorded under its own
+session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
+span and outcome row carry `unit_basis` (`task` or `session`).
+
+## 0.1.177
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File lists now use relative paths
+for Windows files inside the session's working directory. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
+turns already held by each project it runs, including turns from sessions whose host record is gone. A
+distilled turn keeps its distilled text.
 
 ## 0.1.176
 
