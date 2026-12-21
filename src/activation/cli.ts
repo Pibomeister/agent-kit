@@ -18,7 +18,7 @@
 import { join, resolve } from "node:path";
 
 import { codexDrift, hostSkew, type DriftFinding } from "./drift.ts";
-import { restoreGeneration, takeGeneration, verifyGeneration, verifySavedGeneration } from "./generation.ts";
+import { restoreGeneration, takeGeneration, verifyGeneration } from "./generation.ts";
 import {
   cacheDir,
   cachedVersions,
@@ -361,16 +361,15 @@ function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: D
         `generation ${target.id} names ${outside.join(", ")}, which cohort ${cohort.name} does not hold now; nothing was changed`,
       );
     preflight(cohort, dir);
-    const backup = verifySavedGeneration(dir, target);
-    if (backup.length > 0) {
-      for (const problem of backup) io.err(`FAIL ${problem}`);
+    const result = restoreGeneration(dir, target);
+    if ("backupProblems" in result) {
+      for (const problem of result.backupProblems) io.err(`FAIL ${problem}`);
       io.err(
         `ak rollback: generation ${target.id} saved backup does not verify; nothing was changed and it stays unrestored`,
       );
       return 1;
     }
-    const failures = restoreGeneration(dir, target);
-    const problems = [...failures, ...verifyGeneration(target)];
+    const problems = [...result.failures, ...verifyGeneration(target)];
     if (problems.length > 0) {
       for (const problem of problems) io.err(`FAIL ${problem}`);
       io.err(`ak rollback: generation ${target.id} did not read back; it stays unrestored`);

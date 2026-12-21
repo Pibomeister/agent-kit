@@ -118,7 +118,7 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: string, now:
  * generation was taken. Checked before a restore touches anything live, so
  * a corrupted backup refuses whole and the live caches stay as they are.
  */
-export function verifySavedGeneration(dir: string, generation: Generation): string[] {
+function verifySavedGeneration(dir: string, generation: Generation): string[] {
   const data = generationPath(dir, generation.cohort, generation.id);
   const problems: string[] = [];
   generation.entries.forEach((entry, index) => {
@@ -172,9 +172,12 @@ export function verifySavedGeneration(dir: string, generation: Generation): stri
  * unlinks a file or a link, never a directory, and an absent link entry
  * unlinks a link, never a regular file.
  */
-export function restoreGeneration(dir: string, generation: Generation): string[] {
+export function restoreGeneration(
+  dir: string,
+  generation: Generation,
+): { backupProblems: string[] } | { failures: string[] } {
   const backupProblems = verifySavedGeneration(dir, generation);
-  if (backupProblems.length > 0) return backupProblems;
+  if (backupProblems.length > 0) return { backupProblems };
   const data = generationPath(dir, generation.cohort, generation.id);
   const failures: string[] = [];
   generation.entries.forEach((entry, index) => {
@@ -205,7 +208,7 @@ export function restoreGeneration(dir: string, generation: Generation): string[]
       failures.push(`${path}: could not restore: ${error instanceof Error ? error.message : String(error)}`);
     }
   });
-  return failures;
+  return { failures };
 }
 
 function sameTarget(link: string, expected: string, actual: string | null): boolean {

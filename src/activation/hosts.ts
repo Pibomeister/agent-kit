@@ -238,10 +238,11 @@ const joinLines = (lines: Line[]): string => lines.map((line) => `${line.text}${
 export function setCodexEnabled(text: string, value: boolean | undefined): string {
   const lines = splitLines(text);
   const header = lines.findIndex((line) => AK_HEADER.test(line.text));
-  if (header === -1) {
+  const table = lines[header];
+  const eol = table?.eol || lines.findLast((line) => line.eol !== "")?.eol || "\n";
+  if (table === undefined) {
     if (value === undefined) return text;
     const last = lines.at(-1);
-    const eol = lines.findLast((line) => line.eol !== "")?.eol ?? "\n";
     const body = last !== undefined && last.eol === "" ? [...lines.slice(0, -1), { text: last.text, eol }] : lines;
     const gap = body.length === 0 ? [] : [{ text: "", eol }];
     return joinLines([
@@ -270,8 +271,10 @@ export function setCodexEnabled(text: string, value: boolean | undefined): strin
   const replacement = `enabled = ${String(value)}`;
   const nextBlock = [...block];
   const current = enabledAt === -1 ? undefined : block[enabledAt];
-  if (current === undefined) nextBlock.unshift({ text: replacement, eol: lines[header]?.eol || "\n" });
-  else nextBlock[enabledAt] = { text: replacement, eol: current.eol };
+  if (current === undefined) {
+    table.eol = eol;
+    nextBlock.unshift({ text: replacement, eol });
+  } else nextBlock[enabledAt] = { text: replacement, eol: current.eol };
   return joinLines([...lines.slice(0, header + 1), ...nextBlock, ...lines.slice(end)]);
 }
 

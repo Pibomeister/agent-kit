@@ -750,6 +750,20 @@ describe("Codex plugin cache drift", () => {
 });
 
 describe("setCodexEnabled", () => {
+  test("switches an unterminated ak table without joining the key to the header", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const config = join(homes.canaryCodex, "config.toml");
+    const header = `[plugins."ak@agent-kit"]`;
+    writeFileSync(config, header);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(readFileSync(config, "utf8")).toBe(`${header}\nenabled = false\n`);
+    const commented = `title = "kept"\r\n[plugins.'ak@agent-kit'] # kept`;
+    writeFileSync(config, commented);
+    expect(w.activation("on", "canary").code).toBe(0);
+    expect(readFileSync(config, "utf8")).toBe(`${commented}\r\nenabled = true\r\n`);
+  });
+
   test("keeps each line's own ending in a file that mixes them", () => {
     const text = `[projects."/a"]\r\ntrust_level = "trusted"\r\n\n[plugins."ak@agent-kit"]\nenabled = true\r\n[tui]\nx = 1`;
     expect(setCodexEnabled(text, false)).toBe(
