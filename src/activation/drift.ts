@@ -45,6 +45,11 @@ function dirHoldsVersion(dirName: string, version: string): boolean {
   return dirName === version || dirName.startsWith(`${version}-`);
 }
 
+/** Paths the bundle owns: the host-written `integrity.json` beside the copy is never content drift. */
+function contentPaths(paths: string[]): string[] {
+  return paths.filter((p) => p !== "integrity.json");
+}
+
 function listPaths(paths: string[]): string {
   const head = paths.slice(0, 5).join(", ");
   return paths.length > 5 ? `${head} and ${paths.length - 5} more` : head;
@@ -115,9 +120,9 @@ export function codexDrift(home: string, options: CodexDriftOptions = {}): Drift
           diff === null
             ? []
             : [
-                ...diff.changed,
-                ...diff.added.map((p) => `${p} (only in the cache)`),
-                ...diff.removed.map((p) => `${p} (missing from the cache)`),
+                ...contentPaths(diff.changed),
+                ...contentPaths(diff.added).map((p) => `${p} (only in the cache)`),
+                ...contentPaths(diff.removed).map((p) => `${p} (missing from the cache)`),
               ];
         if (changed.length > 0) add("content", `${match} differs from ${reference}: ${listPaths(changed)}`);
       }

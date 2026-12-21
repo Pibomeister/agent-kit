@@ -96,10 +96,14 @@ export const validIntegrityFile: ValidateFunction<IntegrityFile> = ajv.compile<I
   },
 });
 
+const ABSOLUTE_PATH = { type: "string", pattern: "^(/|[A-Za-z]:[\\\\/])" };
+const HEX64 = { type: "string", pattern: "^[0-9a-f]{64}$" };
+const COHORT_NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
+
 const HOME = {
   type: "object",
   required: ["host", "home"],
-  properties: { host: { enum: ["claude", "codex"] }, home: { type: "string" } },
+  properties: { host: { enum: ["claude", "codex"] }, home: ABSOLUTE_PATH },
 };
 
 export const validRegistry: ValidateFunction<Registry> = ajv.compile<Registry>({
@@ -113,10 +117,10 @@ export const validRegistry: ValidateFunction<Registry> = ajv.compile<Registry>({
         type: "object",
         required: ["name", "homes", "files"],
         properties: {
-          name: { type: "string" },
+          name: { type: "string", pattern: COHORT_NAME_PATTERN },
           homes: { type: "array", items: HOME },
-          runtime: { type: "string" },
-          files: { type: "array", items: { type: "string" } },
+          runtime: ABSOLUTE_PATH,
+          files: { type: "array", items: ABSOLUTE_PATH },
           state: { enum: ["on", "off"] },
         },
       },
@@ -124,22 +128,70 @@ export const validRegistry: ValidateFunction<Registry> = ajv.compile<Registry>({
   },
 });
 
+/**
+ * The full generation shape. Every entry kind names its required fields and
+ * pins paths absolute and digests to sha256 hex, so a manifest edited to aim
+ * a restore or a delete elsewhere fails here, before any path is used. Which
+ * cohort owns those paths is checked where the cohort is known.
+ */
 export const validGeneration: ValidateFunction<Generation> = ajv.compile<Generation>({
   type: "object",
   required: ["id", "cohort", "reason", "created_at", "cohort_state", "entries"],
   properties: {
-    id: { type: "integer", minimum: 1 },
-    cohort: { type: "string" },
-    reason: { type: "string" },
-    created_at: { type: "string" },
-    restored_at: { type: "string" },
+    id: { type: "integer", minimum: 1, maximum: 999_999 },
+    cohort: { type: "string", pattern: COHORT_NAME_PATTERN },
+    reason: { type: "string", minLength: 1 },
+    created_at: { type: "string", minLength: 1 },
+    restored_at: { type: "string", minLength: 1 },
     cohort_state: { enum: ["on", "off", null] },
     entries: {
       type: "array",
       items: {
-        type: "object",
-        required: ["kind"],
-        properties: { kind: { enum: ["cache", "record", "link", "file"] } },
+        anyOf: [
+          {
+            type: "object",
+            required: ["kind", "host", "home", "path", "digest", "files"],
+            properties: {
+              kind: { const: "cache" },
+              host: { enum: ["claude", "codex"] },
+              home: ABSOLUTE_PATH,
+              path: ABSOLUTE_PATH,
+              digest: { anyOf: [HEX64, { type: "null" }] },
+              files: { type: "object", additionalProperties: { type: "string" } },
+            },
+          },
+          {
+            type: "object",
+            required: ["kind", "host", "home"],
+            properties: {
+              kind: { const: "record" },
+              host: { enum: ["claude", "codex"] },
+              home: ABSOLUTE_PATH,
+              enabled: { type: "boolean" },
+              installed: { type: "string" },
+            },
+          },
+          {
+            type: "object",
+            required: ["kind", "path", "target"],
+            properties: {
+              kind: { const: "link" },
+              path: ABSOLUTE_PATH,
+              target: { anyOf: [{ type: "string" }, { type: "null" }] },
+              target_present: { type: "boolean" },
+            },
+          },
+          {
+            type: "object",
+            required: ["kind", "path", "sha256"],
+            properties: {
+              kind: { const: "file" },
+              path: ABSOLUTE_PATH,
+              sha256: { anyOf: [HEX64, { type: "null" }] },
+              mode: { type: "integer", minimum: 0, maximum: 0o7777 },
+            },
+          },
+        ],
       },
     },
   },

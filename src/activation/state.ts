@@ -8,11 +8,14 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import type { HostKind } from "./hosts.ts";
 import { parseJsonAs, validGeneration, validRegistry } from "./json.ts";
-import { writeAtomic } from "./tree.ts";
+import { canonicalLinkPath, canonicalPath, isInsidePath, lstatOrNull, removeOwnedTree, writeAtomic } from "./tree.ts";
+
+/** A cohort name: one path segment, so the generations directory cannot escape its root. */
+export const COHORT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 interface HomeMember {
   host: HostKind;
@@ -36,10 +39,19 @@ export interface Registry {
   cohorts: Record<string, Cohort>;
 }
 
+/**
+ * Where the state lives: `$AK_ACTIVATION_DIR` when set, else
+ * `$XDG_DATA_HOME/agent-kit/activation` when `XDG_DATA_HOME` is absolute
+ * (a relative value is ignored, as the XDG basedir rules require), else
+ * `~/.local/share/agent-kit/activation`. An empty or relative `HOME` falls
+ * back to the account's home rather than a directory under the caller's cwd.
+ */
 export function stateDir(env: NodeJS.ProcessEnv): string {
   if (env.AK_ACTIVATION_DIR) return resolve(env.AK_ACTIVATION_DIR);
-  const data = env.XDG_DATA_HOME ? resolve(env.XDG_DATA_HOME) : join(env.HOME ?? homedir(), ".local", "share");
-  return join(data, "agent-kit", "activation");
+  const xdg = env.XDG_DATA_HOME;
+  if (xdg !== undefined && xdg !== "" && isAbsolute(xdg)) return join(xdg, "agent-kit", "activation");
+  const home = env.HOME !== undefined && env.HOME !== "" && isAbsolute(env.HOME) ? env.HOME : homedir();
+  return join(home, ".local", "share", "agent-kit", "activation");
 }
 
 const registryPath = (dir: string) => join(dir, "cohorts.json");
@@ -52,6 +64,26 @@ export function readCohorts(dir: string): Record<string, Cohort> {
   if (registry === null) throw new StateError(`${path} is not an activation registry (version 1)`);
   const cohorts = Object.fromEntries(Object.entries(registry?.cohorts ?? {}));
   Object.setPrototypeOf(cohorts, null);
+  const folded = new Map<string, string>();
+  const owned = new Set<string>();
+  for (const [key, cohort] of Object.entries(cohorts)) {
+    if (key !== cohort.name || !COHORT_NAME.test(cohort.name))
+      throw new StateError(`${path} names cohort ${key} as ${cohort.name}, which is not a cohort name`);
+    const fold = cohort.name.toLowerCase();
+    const twin = folded.get(fold);
+    if (twin !== undefined)
+      throw new StateError(`${path} names cohorts ${twin} and ${cohort.name}, which differ only by case`);
+    folded.set(fold, cohort.name);
+    const claimed = [
+      ...cohort.homes.map((member) => canonicalPath(member.home)),
+      ...(cohort.runtime === undefined ? [] : [canonicalLinkPath(cohort.runtime)]),
+      ...cohort.files.map((file) => canonicalPath(file)),
+    ];
+    for (const claim of claimed) {
+      if (owned.has(claim)) throw new StateError(`${path} names ${claim} in more than one cohort`);
+      owned.add(claim);
+    }
+  }
   return cohorts;
 }
 
@@ -85,24 +117,41 @@ export interface Generation {
 const GENERATION_DIR = /^(\d{6})$/;
 
 function generationsDir(dir: string, cohort: string): string {
+  if (!COHORT_NAME.test(cohort)) throw new StateError(`${cohort} is not a cohort name`);
   return join(dir, "generations", cohort);
 }
 
-/** The data directory of one generation: `cache-<i>/` and `file-<i>` sit there. */
+/**
+ * The data directory of one generation: `cache-<i>/` and `file-<i>` sit there.
+ * Derived only from a valid cohort name and a bounded id, and checked inside
+ * the generations root, so no manifest value can point a copy or a delete
+ * outside the state this tool owns.
+ */
 export function generationPath(dir: string, cohort: string, id: number): string {
-  return join(generationsDir(dir, cohort), String(id).padStart(6, "0"));
+  if (!Number.isInteger(id) || id < 1 || id > 999_999) throw new StateError(`generation ${id} is not a generation id`);
+  const path = join(generationsDir(dir, cohort), String(id).padStart(6, "0"));
+  if (!isInsidePath(join(dir, "generations"), path)) throw new StateError(`generation ${cohort}/${id} escapes ${dir}`);
+  return path;
 }
 
 export function listGenerations(dir: string, cohort: string): Generation[] {
   const root = generationsDir(dir, cohort);
   if (!existsSync(root)) return [];
+  if (lstatOrNull(root)?.isSymbolicLink() === true)
+    throw new StateError(`${root} is a symlink; refusing to read generations through it`);
   const out: Generation[] = [];
   for (const name of readdirSync(root).toSorted()) {
     if (!GENERATION_DIR.test(name)) continue;
+    if (lstatOrNull(join(root, name))?.isSymbolicLink() === true)
+      throw new StateError(`${join(root, name)} is a symlink; refusing to read a generation through it`);
     const manifest = join(root, name, "generation.json");
     if (!existsSync(manifest)) continue;
+    if (lstatOrNull(manifest)?.isSymbolicLink() === true)
+      throw new StateError(`${manifest} is a symlink; refusing to read it`);
     const generation = parseJsonAs(readFileSync(manifest, "utf8"), validGeneration);
     if (generation === null) throw new StateError(`${manifest} is not an activation generation`);
+    if (generation.cohort !== cohort || generation.id !== Number(name))
+      throw new StateError(`${manifest} does not name generation ${cohort}/${name}`);
     out.push(generation);
   }
   return out;
@@ -115,11 +164,11 @@ export function writeGeneration(dir: string, generation: Generation): void {
   );
 }
 
-/** Keep the newest `keep` generations of a cohort. */
+/** Keep the newest `keep` generations of a cohort. Each delete stays inside the cohort's generations root. */
 export function pruneGenerations(dir: string, cohort: string, keep: number): void {
   const all = listGenerations(dir, cohort);
   for (const old of all.slice(0, Math.max(0, all.length - keep)))
-    rmSync(generationPath(dir, cohort, old.id), { recursive: true, force: true });
+    removeOwnedTree(generationPath(dir, cohort, old.id), generationsDir(dir, cohort));
 }
 
 /**
@@ -139,7 +188,11 @@ export function withLock<T>(dir: string, run: () => T): T {
   try {
     return run();
   } finally {
-    rmSync(lock, { recursive: true, force: true });
+    try {
+      removeOwnedTree(lock, dir);
+    } catch {
+      rmSync(lock, { force: true });
+    }
   }
 }
 

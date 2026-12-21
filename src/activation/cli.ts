@@ -16,12 +16,21 @@
  * - Nothing here records Codex hook trust, starts a host, or signs in.
  */
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { codexDrift, hostSkew, type DriftFinding } from "./drift.ts";
-import { restoreGeneration, takeGeneration, verifyGeneration } from "./generation.ts";
-import { cachedVersions, HostFileError, preflightRecord, readRecord, recordFiles, writeRecord } from "./hosts.ts";
+import { restoreGeneration, takeGeneration, verifyGeneration, verifySavedGeneration } from "./generation.ts";
 import {
+  cacheDir,
+  cachedVersions,
+  HostFileError,
+  preflightRecord,
+  readRecord,
+  recordFiles,
+  writeRecord,
+} from "./hosts.ts";
+import {
+  COHORT_NAME,
   listGenerations,
   readCohorts,
   stateDir,
@@ -33,6 +42,7 @@ import {
   type CacheEntry,
   type Generation,
 } from "./state.ts";
+import { canonicalLinkPath, canonicalPath, linkState, probeWritableFile, WriteRefusedError } from "./tree.ts";
 
 interface ActivationIo {
   out: (line: string) => void;
@@ -57,7 +67,7 @@ const USAGE = [
   "  ak rollback <name> [--list]               restore the newest unrestored generation and verify it; exit 1 unless it reads back",
   "",
   "Sessions: run a host with AK_COHORT=<name>; its learning hooks do nothing while that cohort is off.",
-  "State: $AK_ACTIVATION_DIR, default ~/.local/share/agent-kit/activation. Close the cohort's host sessions before on, off or rollback.",
+  "State: $AK_ACTIVATION_DIR, else $XDG_DATA_HOME/agent-kit/activation, default ~/.local/share/agent-kit/activation. Close the cohort's host sessions before on, off or rollback.",
 ];
 
 interface Args {
@@ -88,7 +98,7 @@ function parseArgs(argv: readonly string[]): Args {
   return args;
 }
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const NAME = COHORT_NAME;
 
 function usage(io: ActivationIo, problem?: string): number {
   if (problem) io.err(`ak activation: ${problem}`);
@@ -103,30 +113,71 @@ function cohortNamed(cohorts: Record<string, Cohort>, name: string | undefined):
   return cohort;
 }
 
-/** Fail before any write when a member's record files cannot be read and edited. */
-function preflight(cohort: Cohort): void {
+/**
+ * Fail before any write when a member's record files cannot be read, safely
+ * landed and written, or when the state itself cannot be written. Every
+ * target is proven first, so a switch is refused whole instead of stopping
+ * half way through a cohort.
+ */
+function preflight(cohort: Cohort, dir: string): void {
   for (const member of cohort.homes) {
     if (!existsSync(member.home)) throw new HostFileError(`${member.home} does not exist; nothing was changed`);
     preflightRecord(member.host, member.home);
   }
+  try {
+    probeWritableFile(join(dir, "cohorts.json"));
+  } catch (error) {
+    if (error instanceof WriteRefusedError) throw new StateError(`${error.message}; nothing was changed`);
+    throw error;
+  }
 }
 
-/** The paths `generation` would write that are not members of `cohort` now. */
+/**
+ * The paths `generation` would write or delete that `cohort` does not own now,
+ * compared by real location so a symlinked spelling cannot smuggle another
+ * cohort's home in. A cache entry counts only when its path is exactly the
+ * `ak` cache derived from its home; the manifest's word for where a cache
+ * lives is never trusted on its own. A path named twice is refused too.
+ */
 function outsideCohort(cohort: Cohort, generation: Generation): string[] {
-  const homes = new Set(cohort.homes.map((member) => `${member.host}:${member.home}`));
-  return generation.entries.flatMap((entry) => {
-    if (entry.kind === "cache" || entry.kind === "record")
-      return homes.has(`${entry.host}:${entry.home}`) ? [] : [entry.home];
-    if (entry.kind === "link") return entry.path === cohort.runtime ? [] : [entry.path];
-    return cohort.files.includes(entry.path) ? [] : [entry.path];
-  });
+  const homes = new Set(cohort.homes.map((member) => `${member.host}:${canonicalPath(member.home)}`));
+  const runtime = cohort.runtime === undefined ? undefined : canonicalLinkPath(cohort.runtime);
+  const files = new Set(cohort.files.map((file) => canonicalPath(file)));
+  const seen = new Set<string>();
+  const duplicate = (key: string, path: string): string[] => {
+    if (seen.has(key)) return [path];
+    seen.add(key);
+    return [];
+  };
+  const outside: string[] = [];
+  if (generation.cohort !== cohort.name) outside.push(generation.cohort);
+  for (const entry of generation.entries) {
+    if (entry.kind === "cache") {
+      if (!homes.has(`${entry.host}:${canonicalPath(entry.home)}`)) outside.push(entry.home);
+      else if (canonicalPath(entry.path) !== canonicalPath(cacheDir(entry.home))) outside.push(entry.path);
+      outside.push(...duplicate(`cache:${canonicalPath(entry.path)}`, entry.path));
+    } else if (entry.kind === "record") {
+      if (!homes.has(`${entry.host}:${canonicalPath(entry.home)}`)) outside.push(entry.home);
+      outside.push(...duplicate(`record:${entry.host}:${canonicalPath(entry.home)}`, entry.home));
+    } else if (entry.kind === "link") {
+      if (runtime === undefined || canonicalLinkPath(entry.path) !== runtime) outside.push(entry.path);
+      outside.push(...duplicate(`link:${canonicalLinkPath(entry.path)}`, entry.path));
+    } else {
+      if (!files.has(canonicalPath(entry.path))) outside.push(entry.path);
+      outside.push(...duplicate(`file:${canonicalPath(entry.path)}`, entry.path));
+    }
+  }
+  return outside;
 }
 
 function addCohort(dir: string, args: Args, io: ActivationIo): number {
   const name = args.positional[2];
   if (name === undefined || !NAME.test(name)) return usage(io, "cohort add needs a name of letters, digits, ., _ or -");
+  // Homes and files are stored by real location, so a symlinked alias of a
+  // home another cohort owns is that home, not a second one. The runtime is
+  // itself a symlink: only its parent is resolved, keeping the link's name.
   const homes = (["claude", "codex"] as const).flatMap((host) =>
-    (args.values.get(host) ?? []).map((home) => ({ host, home: resolve(home) })),
+    (args.values.get(host) ?? []).map((home) => ({ host, home: canonicalPath(home) })),
   );
   if (homes.length === 0) return usage(io, "cohort add needs at least one --claude or --codex home");
   const runtimes = args.values.get("runtime") ?? [];
@@ -134,14 +185,21 @@ function addCohort(dir: string, args: Args, io: ActivationIo): number {
   return withLock(dir, () => {
     const cohorts = readCohorts(dir);
     if (cohorts[name] !== undefined) throw new StateError(`cohort ${name} exists; remove it first`);
+    const twin = Object.keys(cohorts).find((other) => other.toLowerCase() === name.toLowerCase());
+    if (twin !== undefined)
+      throw new StateError(
+        `cohort ${name} differs only by case from cohort ${twin}; cohort names are case-insensitive`,
+      );
     const owned = new Map<string, string>();
     for (const other of Object.values(cohorts)) {
-      for (const member of other.homes) owned.set(member.home, other.name);
-      if (other.runtime !== undefined) owned.set(other.runtime, other.name);
-      for (const file of other.files) owned.set(file, other.name);
+      for (const member of other.homes) owned.set(canonicalPath(member.home), other.name);
+      if (other.runtime !== undefined) owned.set(canonicalLinkPath(other.runtime), other.name);
+      for (const file of other.files) owned.set(canonicalPath(file), other.name);
     }
-    const files = (args.values.get("file") ?? []).map((file) => resolve(file));
-    const runtime = runtimes[0] === undefined ? undefined : resolve(runtimes[0]);
+    const files = (args.values.get("file") ?? []).map((file) => canonicalPath(file));
+    const runtime = runtimes[0] === undefined ? undefined : canonicalLinkPath(runtimes[0]);
+    if (runtime !== undefined && linkState(runtime).kind === "other")
+      throw new StateError(`${runtime} exists and is not a symlink; --runtime names the learning runtime symlink`);
     const claimed = [...homes.map((member) => member.home), ...(runtime === undefined ? [] : [runtime]), ...files];
     if (new Set(claimed).size !== claimed.length) throw new StateError("a path is named twice");
     for (const path of claimed) {
@@ -162,16 +220,35 @@ function switchCohort(dir: string, name: string | undefined, value: boolean, io:
   return withLock(dir, () => {
     const cohorts = readCohorts(dir);
     const cohort = cohortNamed(cohorts, name);
-    preflight(cohort);
+    preflight(cohort, dir);
     const generation = takeGeneration(dir, cohort, value ? "on" : "off", now);
-    for (const member of cohort.homes) {
-      const before = readRecord(member.host, member.home);
-      if (value && cachedVersions(member.home).length === 0)
-        io.err(`WARN ${member.home}: no ak in the plugin cache; enabled is recorded, but the host has nothing to load`);
-      writeRecord(member.host, member.home, { enabled: value });
-      io.out(`${member.host} ${member.home}: ak enabled ${String(before.enabled)} -> ${String(value)}`);
+    const written: { host: Cohort["homes"][number]["host"]; home: string; enabled: boolean | undefined }[] = [];
+    try {
+      for (const member of cohort.homes) {
+        const before = readRecord(member.host, member.home);
+        if (value && cachedVersions(member.home).length === 0)
+          io.err(
+            `WARN ${member.home}: no ak in the plugin cache; enabled is recorded, but the host has nothing to load`,
+          );
+        writeRecord(member.host, member.home, { enabled: value });
+        written.push({ host: member.host, home: member.home, enabled: before.enabled });
+        io.out(`${member.host} ${member.home}: ak enabled ${String(before.enabled)} -> ${String(value)}`);
+      }
+      writeCohorts(dir, { ...cohorts, [cohort.name]: { ...cohort, state: value ? "on" : "off" } });
+    } catch (error) {
+      // All or nothing: put every member already written back before failing.
+      for (const member of written.toReversed()) {
+        try {
+          writeRecord(member.host, member.home, { enabled: member.enabled });
+        } catch {
+          // The saved generation still holds the pre-switch records.
+        }
+      }
+      if (error instanceof HostFileError || error instanceof StateError) throw error;
+      throw new HostFileError(
+        `switching cohort ${cohort.name} failed and was reverted: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-    writeCohorts(dir, { ...cohorts, [cohort.name]: { ...cohort, state: value ? "on" : "off" } });
     io.out(
       `cohort ${cohort.name} ${value ? "on" : "off"}; generation ${generation.id} saved; ak rollback ${cohort.name} restores it`,
     );
@@ -278,7 +355,15 @@ function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: D
       throw new StateError(
         `generation ${target.id} names ${outside.join(", ")}, which cohort ${cohort.name} does not hold now; nothing was changed`,
       );
-    preflight(cohort);
+    preflight(cohort, dir);
+    const backup = verifySavedGeneration(dir, target);
+    if (backup.length > 0) {
+      for (const problem of backup) io.err(`FAIL ${problem}`);
+      io.err(
+        `ak rollback: generation ${target.id} saved backup does not verify; nothing was changed and it stays unrestored`,
+      );
+      return 1;
+    }
     const failures = restoreGeneration(dir, target);
     const problems = [...failures, ...verifyGeneration(target)];
     if (problems.length > 0) {
@@ -286,12 +371,15 @@ function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: D
       io.err(`ak rollback: generation ${target.id} did not read back; it stays unrestored`);
       return 1;
     }
-    writeGeneration(dir, { ...target, restored_at: now.toISOString() });
+    // The cohort state persists before the generation is marked restored: a
+    // crash between the two leaves the generation unrestored and the rollback
+    // safe to run again, never a restored mark over a stale session state.
     const { state: _state, ...rest } = cohort;
     writeCohorts(dir, {
       ...cohorts,
       [cohort.name]: target.cohort_state === null ? rest : { ...rest, state: target.cohort_state },
     });
+    writeGeneration(dir, { ...target, restored_at: now.toISOString() });
     io.out(
       `rolled back cohort ${cohort.name} to generation ${target.id} (saved by ${target.reason} at ${target.created_at}); ${target.entries.length} path(s) read back as saved`,
     );
@@ -306,7 +394,11 @@ function driftCommand(dir: string, args: Args, io: ActivationIo): number {
   if (name !== undefined) {
     const cohort = cohortNamed(readCohorts(dir), name);
     const homes = cohort.homes.filter((member) => member.host === "codex").map((member) => member.home);
-    return printDrift(cohortDrift(dir, cohort, against), io, args.json, homes);
+    // An explicit --codex home is checked as well, never silently dropped
+    // because a cohort was named; a home in both is checked once.
+    const extra = explicit.filter((home) => !homes.some((member) => canonicalPath(member) === canonicalPath(home)));
+    const findings = [...cohortDrift(dir, cohort, against), ...extra.flatMap((home) => codexDrift(home, { against }))];
+    return printDrift(findings, io, args.json, [...homes, ...extra]);
   }
   if (explicit.length === 0) return usage(io, "drift needs a cohort or --codex <home>");
   return printDrift(
@@ -317,13 +409,25 @@ function driftCommand(dir: string, args: Args, io: ActivationIo): number {
   );
 }
 
+/** The filesystem error code (`EACCES`, `EROFS`, …) an error carries, or "" when it carries none. */
+function fsErrorCode(error: NodeJS.ErrnoException): string {
+  return error.code ?? "";
+}
+
 function run(argv: readonly string[], options: ActivationOptions, body: (dir: string, now: Date) => number): number {
   const env = options.env ?? process.env;
   try {
     return body(stateDir(env), (options.now ?? (() => new Date()))());
   } catch (error) {
-    if (error instanceof StateError || error instanceof HostFileError) {
-      options.io.err(`ak ${argv[0] === "rollback" ? "rollback" : "activation"}: ${error.message}`);
+    if (
+      error instanceof StateError ||
+      error instanceof HostFileError ||
+      error instanceof WriteRefusedError ||
+      (error instanceof Error && fsErrorCode(error).startsWith("E"))
+    ) {
+      options.io.err(
+        `ak ${argv[0] === "rollback" ? "rollback" : "activation"}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return 1;
     }
     throw error;

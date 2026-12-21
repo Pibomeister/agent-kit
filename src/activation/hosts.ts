@@ -12,14 +12,18 @@
  *
  * Every write changes the `ak@agent-kit` record and no other value. Codex
  * `config.toml` is edited line by line, so every other line, the hook trust
- * records included, stays byte for byte. Claude Code's two JSON files are
+ * records included, stays byte for byte. Claude Code's `settings.json` is
  * parsed and written back as two-space JSON, the layout Claude Code itself
  * writes: every other key and value is kept, but a file laid out differently
- * by hand comes back in that layout. Only member homes are written, which is
- * what keeps one cohort's switch from touching another cohort's homes.
+ * by hand comes back in that layout. `installed_plugins.json` takes the same
+ * treatment only when a restore writes the saved install record back; a
+ * switch never writes it. Only member homes are written, which is what keeps
+ * one cohort's switch from touching another cohort's homes, and a record file
+ * that is a symlink, or whose directory resolves outside its home, is refused
+ * rather than written through.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { ValidateFunction } from "ajv/dist/2020.js";
 
@@ -31,7 +35,14 @@ import {
   validInstalledIndex,
   validJson,
 } from "./json.ts";
-import { writeAtomic } from "./tree.ts";
+import {
+  assertPlainFileTarget,
+  canonicalPath,
+  isInsidePath,
+  probeWritableFile,
+  writeAtomic,
+  WriteRefusedError,
+} from "./tree.ts";
 
 const PLUGIN_ID = "ak@agent-kit";
 export type HostKind = "claude" | "codex";
@@ -90,6 +101,25 @@ export function recordFiles(kind: HostKind, home: string): string[] {
   return kind === "claude" ? [settingsPath(home), installedPath(home)] : [configPath(home)];
 }
 
+/**
+ * Throw HostFileError when writing `file` would not land as a plain file
+ * inside `home`: the file is a symlink or not a regular file, its directory
+ * resolves outside the home's real location, or (with `probe`) its directory
+ * cannot be written at all. Checked before any member is written and again
+ * at each write, so a link planted between the two still goes nowhere.
+ */
+function assertRecordTarget(home: string, file: string, probe: boolean): void {
+  try {
+    assertPlainFileTarget(file);
+    if (!isInsidePath(canonicalPath(home), canonicalPath(dirname(file))))
+      throw new WriteRefusedError(`${file} resolves outside ${home}; refusing to write it`);
+    if (probe) probeWritableFile(file);
+  } catch (error) {
+    if (error instanceof WriteRefusedError) throw new HostFileError(`${error.message}; nothing was changed`);
+    throw error;
+  }
+}
+
 export function readRecord(kind: HostKind, home: string): HostRecord {
   if (kind === "codex") return { enabled: codexEnabled(home) };
   const settings = readJsonFile(settingsPath(home), validClaudeSettings, {});
@@ -105,6 +135,7 @@ export function readRecord(kind: HostKind, home: string): HostRecord {
 export function writeRecord(kind: HostKind, home: string, record: HostRecord): void {
   if (kind === "codex") {
     const path = configPath(home);
+    assertRecordTarget(home, path, false);
     const before = readText(path) ?? "";
     const after = setCodexEnabled(before, record.enabled);
     if (after !== before) writeAtomic(path, after);
@@ -113,6 +144,7 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
     return;
   }
   const sPath = settingsPath(home);
+  assertRecordTarget(home, sPath, false);
   const settingsExisted = existsSync(sPath);
   const settings = readJsonFile(sPath, validClaudeSettings, {});
   // An undefined member is dropped by JSON.stringify, which is how an absent key is put back.
@@ -122,6 +154,7 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
   if (settingsExisted || record.enabled !== undefined) writeAtomic(sPath, `${JSON.stringify(nextSettings, null, 2)}\n`);
   if (!("installed" in record)) return;
   const iPath = installedPath(home);
+  assertRecordTarget(home, iPath, false);
   if (!existsSync(iPath) && record.installed === undefined) return;
   const index = readJsonFile(iPath, validInstalledIndex, { version: 2 });
   const saved = record.installed === undefined ? undefined : parseJsonAs(record.installed, validJson);
@@ -131,11 +164,15 @@ export function writeRecord(kind: HostKind, home: string, record: HostRecord): v
 }
 
 /**
- * Throws HostFileError when a record file exists and cannot be parsed, or, for
- * Codex, when the edit this tool would make does not read back as intended.
+ * Throws HostFileError when a record file exists and cannot be parsed, is a
+ * symlink or resolves outside the home, cannot be written, or, for Codex,
+ * when the edit this tool would make does not read back as intended. Runs
+ * for every member before any of them is written, so a switch is refused
+ * whole rather than left half done.
  */
 export function preflightRecord(kind: HostKind, home: string): void {
   readRecord(kind, home);
+  for (const file of recordFiles(kind, home)) assertRecordTarget(home, file, true);
   if (kind !== "codex") return;
   const text = readText(configPath(home));
   if (text === null) return;

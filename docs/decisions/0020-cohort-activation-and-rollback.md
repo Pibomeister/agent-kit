@@ -41,33 +41,44 @@ without a new `add` leaves Codex running the old copy. Remote Codex installs car
 1. **A cohort is a named set of host homes**, Claude Code or Codex, with optionally the learning
    runtime symlink (`~/.local/share/ak-learn/runtime`) and files restored byte for byte, such as its
    wrapper or a unit drop-in. A home, a runtime link or a file belongs to at most one cohort, so no
-   switch on one cohort can reach a path another owns. State lives under `$AK_ACTIVATION_DIR`
-   (default `~/.local/share/agent-kit/activation`), outside every home and repository.
+   switch on one cohort can reach a path another owns. State lives under `$AK_ACTIVATION_DIR` when
+   set, else `$XDG_DATA_HOME/agent-kit/activation` when `XDG_DATA_HOME` is absolute, else
+   `~/.local/share/agent-kit/activation`, outside every home and repository. Cohort names are unique
+   case-insensitively, and membership is compared by real location, so a symlinked alias of an owned
+   home cannot join a second cohort.
 2. **`ak activation on|off <cohort>`** checks every member's record files first and changes nothing if
    one cannot be read or edited. It then saves a generation and writes the `ak@agent-kit` value in each
    member home, and no other value. Codex `config.toml` is edited line by line, so other plugins, hook
    trust records and every other line stay byte for byte, each with its own line ending. Claude
-   Code's `settings.json` and `installed_plugins.json` are parsed and written back as two-space JSON,
+   Code's `settings.json` is parsed and written back as two-space JSON,
    the layout Claude Code writes: every other key and value is kept, but a file laid out differently
-   by hand comes back in that layout. A **session** joins a cohort by running with `AK_COHORT=<name>`. While that cohort is off,
-   or when the name matches no cohort, `ak learn hook …` does nothing and says so on stderr. An
+   by hand comes back in that layout. A switch never writes `installed_plugins.json`; a rollback
+   writes it back to the saved install record in the same layout. A **session** joins a cohort by running with `AK_COHORT=<name>`. While that cohort is off,
+   or when the name matches no cohort, `ak learn hook …` does nothing and says so on stderr. Only
+   `ak learn hook …` is gated, checked on each hook call; other `ak learn` commands are not. An
    untagged session is in no cohort.
 3. **A generation** saves, for each member, the whole `plugins/cache/agent-kit/ak/` tree (every
    version directory), the home's `ak` records, the runtime link's target, each named file, and the
    cohort's own on/off state. `ak activation snapshot <cohort>` saves one without a change, before an
    `ak update` or a runtime switch. The newest 20 are kept.
-4. **`ak rollback <cohort>`** restores the newest generation not yet restored. A cache is copied in
+4. **`ak rollback <cohort>`** restores the newest generation not yet restored. The saved copies are
+   verified against their recorded digests before anything live is touched, so a corrupted backup
+   changes nothing. A cache is copied in
    beside the live one and swapped in by rename. The records are written back to their saved values,
    which may mean the key is absent. The link is replaced by rename. Then every saved path is re-read
    from disk and checked against the digests taken when the generation was saved. The command exits
-   0 and marks the generation restored only when every path matches. Otherwise it names each
+   0 and marks the generation restored only when every path matches, persisting the cohort's on/off
+   state before that mark. Otherwise it names each
    mismatch, exits 1 and leaves the generation unrestored. Run it from the curl-installed `ak`,
-   which sits outside every cache it restores, not from a cached `bin/ak`.
+   which sits outside every cache it restores, not from a cached `bin/ak`. No write or delete ever
+   follows a symlink: a symlinked record file, cache or generation path is refused, and a `--runtime`
+   path holding a regular file is refused rather than recorded as an absent link.
 5. **`ak activation drift`** reports Codex plugin cache drift and exits 1 on any:
    `cache-missing` (enabled, nothing cached), `multiple-versions` (stale copies beside the current one),
    `manifest-version` (a directory whose `.codex-plugin/plugin.json` names another version),
    `integrity` (a file that no longer matches Codex's `integrity.json`), `content` (the copy differs
-   from its local marketplace source or from `--against <bundle>`, naming the files), and
+   from its local marketplace source or from `--against <bundle>`, naming the files; the
+   host-written `integrity.json` never counts as content drift), and
    `host-version-skew` (a cohort's Codex home on a version none of its Claude Code homes hold). A
    cache that changed since the newest generation is reported as a note and does not fail the check.
    Nothing here repairs drift, because the repair is the host's own `codex plugin add`.
@@ -81,7 +92,8 @@ without a new `add` leaves Codex running the old copy. Remote Codex installs car
 - The canary runbook's hand steps for the wrapper, the drop-in and the runtime link become one
   cohort with `--runtime` and `--file`, a `snapshot` before the switch and `ak rollback` to undo it.
 - Host sessions in the cohort should be closed before `on`, `off` or `rollback`. A running host may
-  hold its cache open, and only the next session start reads the new state.
+  hold its cache open, and host enablement is read at the next session start; the `ak learn hook`
+  gate is the exception, read on every hook call, so it applies at once.
 - A rollback does not move a marketplace source back. A Codex home whose local source was rebuilt at
   the newer version reads `content` drift after the rollback ("the reference bundle is 0.1.177; the
   cache holds 0.1.176"), and its next `codex plugin add` installs the newer copy again. Point the

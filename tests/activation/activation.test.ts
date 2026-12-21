@@ -26,6 +26,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { runActivation, runRollback } from "../../src/activation/cli.ts";
@@ -37,7 +38,7 @@ import {
   validCodexConfig,
   validJsonObject,
 } from "../../src/activation/json.ts";
-import { sessionActive } from "../../src/activation/state.ts";
+import { sessionActive, stateDir } from "../../src/activation/state.ts";
 import { runCli } from "../../src/cli.ts";
 import { runLearn } from "../../src/learn/cli.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
@@ -431,9 +432,11 @@ describe("ak rollback", () => {
     expect(w.rollback("canary", "--list").out).toContain("restored 2026-12-18T12:00:00.000Z");
   });
 
-  posixOnly("a restore that does not read back as saved exits 1 and stays unrestored", () => {
+  posixOnly("a corrupted saved cache leaves the live cache intact, exits 1 and stays unrestored", () => {
     const { w, homes } = upgraded();
-    // Damage the saved copy: the restore now writes bytes the snapshot never had.
+    // Damage the saved copy. The backup is verified before anything live is
+    // touched, so the upgraded (v2) cache must survive the refusal whole.
+    const liveBefore = snapshotFiles(homes.canaryCodex);
     const saved = join(w.root, "state", "generations", "canary", "000001");
     const index = readdirSync(saved)
       .filter((name) => name.startsWith("cache-"))
@@ -443,9 +446,11 @@ describe("ak rollback", () => {
     const done = w.rollback("canary");
     expect(done.code).toBe(1);
     expect(done.err).toContain(
-      `FAIL ${join(homes.canaryCodex, "plugins", "cache", "agent-kit", "ak")}: plugin cache reads`,
+      `FAIL ${join(homes.canaryCodex, "plugins", "cache", "agent-kit", "ak")}: saved backup reads`,
     );
-    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(done.err).toContain("generation 1 saved backup does not verify; nothing was changed");
+    expect(snapshotFiles(homes.canaryCodex)).toEqual(liveBefore);
+    expect(cacheVersions(homes.canaryCodex)).toEqual(["0.1.169"]);
     expect(w.rollback("canary", "--list").out).toContain("not restored");
   });
 
@@ -497,44 +502,51 @@ describe("ak rollback", () => {
     expect(statSync(join(homes.canaryClaude, "settings.json")).mode & 0o777).toBe(0o600);
   });
 
-  posixOnly("keeps a symlinked host file a symlink, and saves a 0600 --file copy at 0600", () => {
-    const w = world();
-    const { homes } = twoCohorts(w);
-    const dotfiles = join(w.root, "dotfiles");
-    mkdirSync(dotfiles, { recursive: true });
-    const real = join(dotfiles, "config.toml");
-    const config = join(homes.canaryCodex, "config.toml");
-    writeFileSync(real, readFileSync(config));
-    rmSync(config);
-    symlinkSync(real, config);
-    const dropIn = join(w.root, "unit.conf");
-    writeFileSync(dropIn, "[Service]\nEnvironment=K=v\n");
-    chmodSync(dropIn, 0o600);
-    expect(w.activation("cohort", "add", "unit", "--claude", join(w.root, "rt"), "--file", dropIn).code).toBe(0);
-    mkdirSync(join(w.root, "rt"), { recursive: true });
-    expect(w.activation("snapshot", "unit").code).toBe(0);
-    const saved = join(w.root, "state", "generations", "unit", "000001");
-    const copy = readdirSync(saved).find((name) => name.startsWith("file-"));
-    expect(statSync(join(saved, copy ?? "")).mode & 0o777).toBe(0o600);
+  posixOnly(
+    "refuses a symlinked host file rather than writing through it, and saves a 0600 --file copy at 0600",
+    () => {
+      const w = world();
+      const { homes } = twoCohorts(w);
+      const dotfiles = join(w.root, "dotfiles");
+      mkdirSync(dotfiles, { recursive: true });
+      const real = join(dotfiles, "config.toml");
+      const config = join(homes.canaryCodex, "config.toml");
+      writeFileSync(real, readFileSync(config));
+      rmSync(config);
+      symlinkSync(real, config);
+      const dropIn = join(w.root, "unit.conf");
+      writeFileSync(dropIn, "[Service]\nEnvironment=K=v\n");
+      chmodSync(dropIn, 0o600);
+      expect(w.activation("cohort", "add", "unit", "--claude", join(w.root, "rt"), "--file", dropIn).code).toBe(0);
+      mkdirSync(join(w.root, "rt"), { recursive: true });
+      expect(w.activation("snapshot", "unit").code).toBe(0);
+      const saved = join(w.root, "state", "generations", "unit", "000001");
+      const copy = readdirSync(saved).find((name) => name.startsWith("file-"));
+      expect(statSync(join(saved, copy ?? "")).mode & 0o777).toBe(0o600);
 
-    expect(w.activation("off", "canary").code).toBe(0);
-    expect(lstatSync(config).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(config)).toBe(real);
-    expect(codexEnabled(homes.canaryCodex)).toBe(false);
-  });
+      const realBefore = readFileSync(real, "utf8");
+      const off = w.activation("off", "canary");
+      expect(off.code).toBe(1);
+      expect(off.err).toContain(`${config} is a symlink; refusing to write through it`);
+      expect(lstatSync(config).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(config)).toBe(real);
+      expect(readFileSync(real, "utf8")).toBe(realBefore);
+      expect(codexEnabled(homes.canaryCodex)).toBe(true);
+    },
+  );
 
-  posixOnly("writes through a dangling symlinked host file and keeps it a link", () => {
+  posixOnly("refuses a dangling symlinked host file and creates nothing through it", () => {
     const w = world();
     const { homes } = twoCohorts(w);
     const settings = join(homes.canaryClaude, "settings.json");
     const real = join(w.root, "dotfiles", "settings.json");
     rmSync(settings);
     symlinkSync(real, settings);
-    expect(w.activation("off", "canary").code).toBe(0);
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(1);
+    expect(off.err).toContain("is a symlink; refusing to write through it");
     expect(readlinkSync(settings)).toBe(real);
-    expect(readFileSync(real, "utf8")).toBe(
-      `${JSON.stringify({ enabledPlugins: { "ak@agent-kit": false } }, null, 2)}\n`,
-    );
+    expect(existsSync(real)).toBe(false);
   });
 
   test("a generation naming a home the cohort no longer holds is refused and writes nothing", () => {
@@ -710,5 +722,198 @@ describe("ak CLI wiring", () => {
     const r = capture();
     expect(runCli(["rollback"], { cwd: process.cwd(), io: r.io })).toBe(2);
     expect(r.err.join("\n")).toContain("usage: ak rollback <cohort> [--list]");
+  });
+});
+
+describe("hardening: no write or delete escapes its cohort", () => {
+  posixOnly("a record file symlinked into another cohort is refused and that cohort is untouched", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const settings = join(homes.canaryClaude, "settings.json");
+    const otherSettings = join(homes.otherClaude, "settings.json");
+    const otherBefore = readFileSync(otherSettings, "utf8");
+    rmSync(settings);
+    symlinkSync(otherSettings, settings);
+    const off = w.activation("off", "canary");
+    expect(off.code).toBe(1);
+    expect(off.err).toContain("is a symlink; refusing to write through it");
+    expect(readFileSync(otherSettings, "utf8")).toBe(otherBefore);
+    expect(claudeEnabled(homes.otherClaude)).toBe(true);
+    expect(codexEnabled(homes.canaryCodex)).toBe(true);
+    expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
+  });
+
+  posixOnly("a symlinked alias of an owned home cannot join another cohort", () => {
+    const w = world();
+    const { homes } = twoCohorts(w);
+    const alias = join(w.root, "alias-codex");
+    symlinkSync(homes.canaryCodex, alias);
+    const clash = w.activation("cohort", "add", "late", "--codex", alias);
+    expect(clash.code).toBe(1);
+    expect(clash.err).toContain("already belongs to cohort canary");
+  });
+
+  posixOnly("an unwritable member refuses the whole switch before any member or generation", () => {
+    if (process.getuid?.() === 0) return; // root writes past the mode
+    const w = world();
+    const { homes } = twoCohorts(w);
+    chmodSync(homes.canaryCodex, 0o555);
+    let off: { code: number; out: string; err: string };
+    try {
+      off = w.activation("off", "canary");
+    } finally {
+      chmodSync(homes.canaryCodex, 0o755);
+    }
+    expect(off.code).toBe(1);
+    expect(off.err).toContain("nothing was changed");
+    expect(off.err).not.toContain("    at ");
+    expect(claudeEnabled(homes.canaryClaude)).toBe(true);
+    expect(codexEnabled(homes.canaryCodex)).toBe(true);
+    expect(existsSync(join(w.root, "state", "generations", "canary"))).toBe(false);
+  });
+
+  posixOnly("a generation whose cache path was retargeted is refused and the target is untouched", () => {
+    const { w, homes } = upgraded();
+    const victim = join(w.root, "victim");
+    mkdirSync(victim, { recursive: true });
+    writeFileSync(join(victim, "keep.txt"), "keep me\n");
+    const liveBefore = snapshotFiles(homes.canaryCodex);
+    const manifestPath = join(w.root, "state", "generations", "canary", "000001", "generation.json");
+    const cachePath = join(homes.canaryCodex, "plugins", "cache", "agent-kit", "ak");
+    writeFileSync(
+      manifestPath,
+      readFileSync(manifestPath, "utf8").replace(`"path": "${cachePath}"`, `"path": "${victim}"`),
+    );
+    const done = w.rollback("canary");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(victim);
+    expect(readFileSync(join(victim, "keep.txt"), "utf8")).toBe("keep me\n");
+    expect(snapshotFiles(homes.canaryCodex)).toEqual(liveBefore);
+    expect(w.rollback("canary", "--list").out).toContain("not restored");
+  });
+
+  posixOnly("a generation manifest with a malformed entry is refused before any path is used", () => {
+    const { w, homes } = upgraded();
+    const liveBefore = snapshotFiles(homes.canaryCodex);
+    const manifestPath = join(w.root, "state", "generations", "canary", "000001", "generation.json");
+    const cachePath = join(homes.canaryCodex, "plugins", "cache", "agent-kit", "ak");
+    writeFileSync(manifestPath, readFileSync(manifestPath, "utf8").replace(`"path": "${cachePath}"`, `"path": 7`));
+    const done = w.rollback("canary");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain("is not an activation generation");
+    expect(snapshotFiles(homes.canaryCodex)).toEqual(liveBefore);
+  });
+
+  posixOnly("a regular file at the --runtime path is refused at cohort add and preserved", () => {
+    const w = world();
+    const share = join(w.root, "share", "ak-learn");
+    mkdirSync(share, { recursive: true });
+    const runtime = join(share, "runtime");
+    writeFileSync(runtime, "not a link\n");
+    const home = join(w.root, ".claude");
+    installClaude(home, bundle(join(w.root, "dist"), "0.1.168", "scout v1\n"), "0.1.168");
+    const added = w.activation("cohort", "add", "rt", "--claude", home, "--runtime", runtime);
+    expect(added.code).toBe(1);
+    expect(added.err).toContain(`${runtime} exists and is not a symlink`);
+    expect(readFileSync(runtime, "utf8")).toBe("not a link\n");
+  });
+
+  posixOnly("a regular file appearing at a link recorded absent is never deleted on rollback", () => {
+    const w = world();
+    const share = join(w.root, "share", "ak-learn");
+    mkdirSync(join(share, "runtime-live"), { recursive: true });
+    const runtime = join(share, "runtime");
+    symlinkSync("runtime-live", runtime);
+    const home = join(w.root, ".claude");
+    installClaude(home, bundle(join(w.root, "dist"), "0.1.168", "scout v1\n"), "0.1.168");
+    expect(w.activation("cohort", "add", "rt", "--claude", home, "--runtime", runtime).code).toBe(0);
+    rmSync(runtime);
+    expect(w.activation("snapshot", "rt").code).toBe(0);
+    writeFileSync(runtime, "mine now\n");
+    const done = w.rollback("rt");
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(runtime);
+    expect(readFileSync(runtime, "utf8")).toBe("mine now\n");
+    expect(w.rollback("rt", "--list").out).toContain("not restored");
+  });
+
+  test("a cohort name differing only by case from an existing one is refused", () => {
+    const w = world();
+    twoCohorts(w);
+    const fresh = join(w.root, "fresh", ".claude");
+    mkdirSync(fresh, { recursive: true });
+    const clash = w.activation("cohort", "add", "Canary", "--claude", fresh);
+    expect(clash.code).toBe(1);
+    expect(clash.err).toContain("differs only by case from cohort canary");
+  });
+
+  posixOnly("cohort state persists before a generation is marked restored", () => {
+    if (process.getuid?.() === 0) return; // root writes past the mode
+    const w = world();
+    const { homes } = twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(sessionActive({ ...w.env, AK_COHORT: "canary" }).active).toBe(false);
+    const generationDir = join(w.root, "state", "generations", "canary", "000001");
+    chmodSync(generationDir, 0o555);
+    let done: { code: number; out: string; err: string };
+    try {
+      done = w.rollback("canary");
+    } finally {
+      chmodSync(generationDir, 0o755);
+    }
+    // The restore verified and the state write landed; only the restored
+    // mark failed, so the run fails cleanly but sessions already read the
+    // rolled-back state and the generation can be restored again.
+    expect(done.code).toBe(1);
+    expect(done.err).not.toContain("    at ");
+    expect(sessionActive({ ...w.env, AK_COHORT: "canary" })).toEqual({ active: true });
+    expect(claudeEnabled(homes.canaryClaude)).toBe(true);
+    expect(w.rollback("canary", "--list").out).toContain("not restored");
+  });
+
+  posixOnly("directories at the old fixed staging names are left alone by a rollback", () => {
+    const { w, homes } = upgraded();
+    const agentKit = join(homes.canaryCodex, "plugins", "cache", "agent-kit");
+    for (const name of ["ak.ak-rollback-old", "ak.ak-rollback-new"]) {
+      mkdirSync(join(agentKit, name), { recursive: true });
+      writeFileSync(join(agentKit, name, "keep.txt"), `keep ${name}\n`);
+    }
+    const done = w.rollback("canary");
+    expect(done.code).toBe(0);
+    expect(cacheVersions(homes.canaryCodex)).toEqual(["0.1.168"]);
+    for (const name of ["ak.ak-rollback-old", "ak.ak-rollback-new"])
+      expect(readFileSync(join(agentKit, name, "keep.txt"), "utf8")).toBe(`keep ${name}\n`);
+  });
+
+  test("a host-written integrity.json is not content drift against the bundle", () => {
+    const { w, home, cached } = codexHome();
+    writeFileSync(join(cached, "integrity.json"), JSON.stringify({ files: [] }));
+    const r = w.activation("drift", "--codex", home);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("no drift in 1 Codex home(s)");
+  });
+
+  test("an explicit --codex home is still checked when a cohort is named", () => {
+    const w = world();
+    twoCohorts(w);
+    const source = bundle(join(w.root, "dist-extra"), "0.1.168", "scout v1\n");
+    const extra = join(w.root, "extra", ".codex");
+    installCodex(extra, source, "0.1.168");
+    appendFileSync(
+      join(extra, "plugins", "cache", "agent-kit", "ak", "0.1.168", "skills", "scout", "SKILL.md"),
+      "edited\n",
+    );
+    const r = w.activation("drift", "canary", "--codex", extra);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(extra);
+    expect(r.out).toContain("DRIFT content");
+  });
+
+  test("stateDir ignores a relative XDG_DATA_HOME and an empty HOME", () => {
+    expect(stateDir({ HOME: "", XDG_DATA_HOME: "relative/data" })).toBe(
+      join(homedir(), ".local", "share", "agent-kit", "activation"),
+    );
+    expect(stateDir({ XDG_DATA_HOME: "/data/x" })).toBe(join("/data/x", "agent-kit", "activation"));
+    expect(stateDir({ AK_ACTIVATION_DIR: "/a/b", XDG_DATA_HOME: "/data/x" })).toBe("/a/b");
   });
 });
