@@ -26,7 +26,7 @@ installGitSpawnRetry();
 afterAll(removeProcessDir, 60_000);
 
 for (const key of Object.keys(process.env)) if (key.startsWith("AK_LEARN_")) Reflect.deleteProperty(process.env, key);
-// A Firstmate worker runs this suite under its own task id; a session a test starts is not that task's.
+// A Firstmate worker runs this suite under its own task id, which would be every test session's holdout unit.
 Reflect.deleteProperty(process.env, "FM_TASK_ID");
 // A runner opted into the unattended lifecycle policy runs this suite as gate evidence; its opt-in is not the tests'.
 for (const key of ["AK_LIFECYCLE_POLICY", "AK_LIFECYCLE_SUPERVISOR", "AK_LIFECYCLE_SUPERVISOR_DECLARATION"])

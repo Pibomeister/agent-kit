@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { LearnConfig } from "../core/config.ts";
 import { OUTCOMES_FILE } from "../core/ledger.ts";
 import { sessionKey } from "../core/trace.ts";
-import type { Arm, ArmAssignment } from "./holdout.ts";
+import type { Arm, ArmAssignment, UnitAssignment } from "./holdout.ts";
 
 export { OUTCOMES_FILE };
 
@@ -25,6 +25,8 @@ interface OutcomeRow {
   unit: string | null;
   /** The salted key (`taskKey`) of the runner task the session worked on; null when the runner named none. */
   task: string | null;
+  /** Which unit `unit` keys: the task (`AK_LEARN_TASK_ID`, else `FM_TASK_ID`) or the host session; null outside the cohort. */
+  unit_basis: UnitAssignment["unit_basis"];
   config_dir_id: string;
   /** The checkout the session started in; differs from the ledger's root for a second clone. */
   root_key: string;

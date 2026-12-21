@@ -82,7 +82,7 @@
   "src/learn/core/judge.ts": ["CommandJudgeOptions", "JudgeStatsRow", "JudgeTraceSummary", "subscriptionCommand"],
   "src/learn/core/pages.ts": ["PageValue"],
   "src/learn/core/roles.ts": ["PromptSection", "loadRole"],
-  "src/learn/core/secrets.ts": ["Scrubbed", "addCounts", "redactionMarker"],
+  "src/learn/core/secrets.ts": ["Scrubbed", "addCounts"],
   "src/learn/core/similar.ts": ["Resemblance", "SIMILAR_AT", "SIMILAR_MAX", "SIMILAR_MIN_SHARED", "resemblance"],
   "src/learn/core/trace.ts": ["JudgeAttempt", "JudgeTotals", "RunLink", "SpanAttrValue", "SpanRef"],
   "src/learn/doctor/collect.ts": [

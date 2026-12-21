@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.181
+## 0.1.188
 
 `ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
 corrections by class, its tokens with cache reads apart, and its outcome. It also reports the share
@@ -23,6 +23,23 @@ Corrections are measured only where the host has a prompt hook wired: Codex now,
 PR 337 lands its hook, not yet Droid, Grok or Kimi, whose tasks report corrections as missing. The
 holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
 task can read `mixed`; making the task the holdout unit is a follow-up decision.
+
+## 0.1.184
+
+The `ak learn` holdout arm is drawn per task when Firstmate names one: without
+`AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
+Firstmate task shares an arm. A session already recorded under its own
+session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
+span and outcome row carry `unit_basis` (`task` or `session`).
+
+## 0.1.177
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File lists now use relative paths
+for Windows files inside the session's working directory. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
+turns already held by each project it runs, including turns from sessions whose host record is gone. A
+distilled turn keeps its distilled text.
 
 ## 0.1.176
 
