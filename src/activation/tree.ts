@@ -10,6 +10,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
+  openSync,
   cpSync,
   lstatSync,
   mkdirSync,
@@ -28,6 +30,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 /** A write or delete refused because its path is not a safe, owned destination. */
 export class WriteRefusedError extends Error {}
+
+export function hasParentSegment(path: string): boolean {
+  return path.split(/[\\/]/).includes("..");
+}
 
 export function targetExists(path: string): boolean {
   try {
@@ -318,8 +324,13 @@ export function writeAtomic(path: string, bytes: string | Buffer, mode?: number)
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.ak-${uniqueSuffix()}.tmp`;
   const keep = mode ?? lstatOrNull(target)?.mode;
+  const fd = openSync(temporary, "wx", 0o600);
   try {
-    writeFileSync(temporary, bytes, { flag: "wx", mode: 0o600 });
+    try {
+      writeFileSync(fd, bytes);
+    } finally {
+      closeSync(fd);
+    }
     if (keep !== undefined) chmodSync(temporary, keep & 0o7777);
     renameSync(temporary, target);
   } catch (error) {
@@ -351,11 +362,11 @@ export function pointLink(path: string, target: string): void {
   if (existing !== null && !existing.isSymbolicLink())
     throw new WriteRefusedError(`${path} exists and is not a symlink; refusing to replace it`);
   const temporary = `${path}.ak-${uniqueSuffix()}.link`;
+  if (process.platform === "win32")
+    symlinkSync(isAbsolute(target) ? target : resolve(dirname(path), target), temporary, "junction");
+  else symlinkSync(target, temporary);
   try {
-    if (process.platform === "win32") {
-      symlinkSync(isAbsolute(target) ? target : resolve(dirname(path), target), temporary, "junction");
-      if (existing !== null) rmSync(path, { force: true, recursive: false });
-    } else symlinkSync(target, temporary);
+    if (process.platform === "win32" && existing !== null) rmSync(path, { force: true, recursive: false });
     renameSync(temporary, path);
   } catch (error) {
     if (lstatOrNull(temporary)?.isSymbolicLink() === true) rmSync(temporary, { force: true });

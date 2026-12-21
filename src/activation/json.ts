@@ -165,13 +165,17 @@ export const validGeneration: ValidateFunction<Generation> = ajv.compile<Generat
           {
             type: "object",
             additionalProperties: false,
-            required: ["kind", "host", "home"],
+            required: ["kind", "host", "home", "enabled"],
+            anyOf: [
+              { properties: { host: { const: "claude" } }, required: ["installed"] },
+              { properties: { host: { const: "codex" } }, not: { required: ["installed"] } },
+            ],
             properties: {
               kind: { const: "record" },
               host: { enum: ["claude", "codex"] },
               home: ABSOLUTE_PATH,
-              enabled: { type: "boolean" },
-              installed: { type: "string" },
+              enabled: { type: ["boolean", "null"] },
+              installed: { type: ["string", "null"] },
             },
           },
           {

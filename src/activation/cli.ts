@@ -32,7 +32,7 @@ import {
   type Cohort,
   type CacheEntry,
 } from "./state.ts";
-import { canonicalPath, linkState, WriteRefusedError } from "./tree.ts";
+import { canonicalPath, hasParentSegment, linkState, WriteRefusedError } from "./tree.ts";
 
 interface ActivationIo {
   out: (line: string) => void;
@@ -101,12 +101,17 @@ function cohortNamed(cohorts: Record<string, Cohort>, name: string | undefined):
   return cohort;
 }
 
+function resolveInput(path: string): string {
+  if (hasParentSegment(path)) throw new StateError(`${path} contains a parent segment`);
+  return resolve(path);
+}
+
 function addCohort(dir: string, args: Args, io: ActivationIo): number {
   const name = args.positional[2];
   if (name === undefined || !COHORT_NAME.test(name))
     return usage(io, "cohort add needs a name of letters, digits, ., _ or -");
   const homes = (["claude", "codex"] as const).flatMap((host) =>
-    (args.values.get(host) ?? []).map((home) => ({ host, home: resolve(home) })),
+    (args.values.get(host) ?? []).map((home) => ({ host, home: resolveInput(home) })),
   );
   if (homes.length === 0) return usage(io, "cohort add needs at least one --claude or --codex home");
   const runtimes = args.values.get("runtime") ?? [];
@@ -119,8 +124,8 @@ function addCohort(dir: string, args: Args, io: ActivationIo): number {
       throw new StateError(
         `cohort ${name} differs only by case from cohort ${twin}; cohort names are case-insensitive`,
       );
-    const files = (args.values.get("file") ?? []).map((file) => resolve(file));
-    const runtime = runtimes[0] === undefined ? undefined : resolve(runtimes[0]);
+    const files = (args.values.get("file") ?? []).map((file) => resolveInput(file));
+    const runtime = runtimes[0] === undefined ? undefined : resolveInput(runtimes[0]);
     if (runtime !== undefined && linkState(runtime).kind === "other")
       throw new StateError(`${runtime} exists and is not a symlink; --runtime names the learning runtime symlink`);
     const cohort: Cohort = { name, homes, files };
@@ -296,8 +301,8 @@ function rollback(dir: string, argv: readonly string[], io: ActivationIo, now: D
 }
 
 function driftCommand(dir: string, args: Args, io: ActivationIo): number {
-  const explicit = (args.values.get("codex") ?? []).map((home) => resolve(home));
-  const against = args.values.get("against")?.[0];
+  const explicit = (args.values.get("codex") ?? []).map((home) => resolveInput(home));
+  const against = args.values.get("against")?.map(resolveInput)[0];
   const name = args.positional[1];
   if (name !== undefined) {
     const cohort = cohortNamed(readCohorts(dir), name);

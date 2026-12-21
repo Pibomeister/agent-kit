@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { cachedVersions, cacheDir, codexLocalSource, readRecord } from "./hosts.ts";
 import { parseJsonAs, validIntegrityFile, validPluginManifest } from "./json.ts";
 import type { CacheEntry } from "./state.ts";
-import { compareTrees, sha256, targetExists, treeDigest } from "./tree.ts";
+import { compareTrees, hasParentSegment, sha256, targetExists, treeDigest } from "./tree.ts";
 
 type DriftKind =
   | "cache-missing"
@@ -62,6 +62,10 @@ function integrityProblems(dir: string): string[] {
   if (value === null) return ["integrity.json is not a valid integrity file"];
   const problems: string[] = [];
   for (const file of value.files) {
+    if (hasParentSegment(file.path)) {
+      problems.push(`${file.path} contains a parent segment`);
+      continue;
+    }
     const full = join(dir, file.path);
     if (!targetExists(full)) problems.push(`${file.path} missing`);
     else if (sha256(readFileSync(full)) !== file.sha256) problems.push(`${file.path} changed`);

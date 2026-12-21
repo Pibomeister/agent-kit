@@ -32403,7 +32403,7 @@ var init_redact = __esm(() => {
 
 // src/learn/sources/worker-sessions.ts
 import { createHash as createHash13 } from "crypto";
-import { closeSync as closeSync2, existsSync as existsSync26, openSync as openSync2, readdirSync as readdirSync11, readFileSync as readFileSync26, readSync, statSync as statSync17 } from "fs";
+import { closeSync as closeSync3, existsSync as existsSync26, openSync as openSync3, readdirSync as readdirSync11, readFileSync as readFileSync26, readSync, statSync as statSync17 } from "fs";
 import { homedir as homedir5 } from "os";
 import { basename as basename16, delimiter as delimiter4, dirname as dirname19, isAbsolute as isAbsolute14, join as join36, relative as relative12, resolve as resolve15, sep as sep9 } from "path";
 function object2(value) {
@@ -32440,7 +32440,7 @@ function readJsonLines(path) {
   });
 }
 function* linesOf(path) {
-  const fd = openSync2(path, "r");
+  const fd = openSync3(path, "r");
   try {
     let chunks = [];
     const buffer = Buffer.alloc(65536);
@@ -32459,7 +32459,7 @@ function* linesOf(path) {
     }
     yield Buffer.concat(chunks).toString("utf8");
   } finally {
-    closeSync2(fd);
+    closeSync3(fd);
   }
 }
 function firstLine3(path) {
@@ -41395,7 +41395,7 @@ var init_delivery = __esm(() => {
 
 // src/learn/review/hooks.ts
 import { spawn } from "child_process";
-import { closeSync as closeSync3, existsSync as existsSync45, openSync as openSync3, statSync as statSync21, utimesSync } from "fs";
+import { closeSync as closeSync4, existsSync as existsSync45, openSync as openSync4, statSync as statSync21, utimesSync } from "fs";
 import { join as join54 } from "path";
 function payloadCwd(payload, fallback) {
   return typeof payload.cwd === "string" && payload.cwd !== "" ? hostPath(payload.cwd) : fallback;
@@ -41426,7 +41426,7 @@ function pipelineCommand(root, cwd, source, logFile, ak = [process.execPath, AK_
 }
 function touch(path) {
   if (!existsSync45(path))
-    closeSync3(openSync3(path, "w"));
+    closeSync4(openSync4(path, "w"));
   const now = new Date;
   utimesSync(path, now, now);
 }
@@ -41968,7 +41968,7 @@ var init_json = __esm(() => {
 
 // src/learn/doctor/collect.ts
 import { createHash as createHash20 } from "crypto";
-import { existsSync as existsSync46, openSync as openSync4, readFileSync as readFileSync40, readSync as readSync2, closeSync as closeSync4, readdirSync as readdirSync18, statSync as statSync22 } from "fs";
+import { existsSync as existsSync46, openSync as openSync5, readFileSync as readFileSync40, readSync as readSync2, closeSync as closeSync5, readdirSync as readdirSync18, statSync as statSync22 } from "fs";
 import { basename as basename23, dirname as dirname23, join as join55, resolve as resolve21, sep as sep11 } from "path";
 function parseLine(line) {
   return object3(parseJson2(line) ?? undefined);
@@ -41990,11 +41990,11 @@ function peekRows(path) {
   const buffer = Buffer.alloc(PEEK_BYTES);
   let read2 = 0;
   try {
-    const fd = openSync4(path, "r");
+    const fd = openSync5(path, "r");
     try {
       read2 = readSync2(fd, buffer, 0, PEEK_BYTES, 0);
     } finally {
-      closeSync4(fd);
+      closeSync5(fd);
     }
   } catch {
     return [];
@@ -46129,13 +46129,17 @@ var validGeneration = ajv4.compile({
           {
             type: "object",
             additionalProperties: false,
-            required: ["kind", "host", "home"],
+            required: ["kind", "host", "home", "enabled"],
+            anyOf: [
+              { properties: { host: { const: "claude" } }, required: ["installed"] },
+              { properties: { host: { const: "codex" } }, not: { required: ["installed"] } }
+            ],
             properties: {
               kind: { const: "record" },
               host: { enum: ["claude", "codex"] },
               home: ABSOLUTE_PATH,
-              enabled: { type: "boolean" },
-              installed: { type: "string" }
+              enabled: { type: ["boolean", "null"] },
+              installed: { type: ["string", "null"] }
             }
           },
           {
@@ -46183,6 +46187,8 @@ function parseTomlAs(text, validate) {
 import { createHash as createHash4, randomBytes } from "crypto";
 import {
   chmodSync,
+  closeSync as closeSync2,
+  openSync as openSync2,
   cpSync,
   lstatSync as lstatSync5,
   mkdirSync as mkdirSync4,
@@ -46199,6 +46205,9 @@ import {
 import { basename as basename4, dirname as dirname6, isAbsolute as isAbsolute8, join as join11, relative as relative7, resolve as resolve5, sep as sep5 } from "path";
 
 class WriteRefusedError extends Error {
+}
+function hasParentSegment(path) {
+  return path.split(/[\\/]/).includes("..");
 }
 function targetExists(path) {
   try {
@@ -46444,8 +46453,13 @@ function writeAtomic(path, bytes, mode) {
   mkdirSync4(dirname6(target), { recursive: true });
   const temporary = `${target}.ak-${uniqueSuffix()}.tmp`;
   const keep = mode ?? lstatOrNull(target)?.mode;
+  const fd = openSync2(temporary, "wx", 384);
   try {
-    writeFileSync5(temporary, bytes, { flag: "wx", mode: 384 });
+    try {
+      writeFileSync5(fd, bytes);
+    } finally {
+      closeSync2(fd);
+    }
     if (keep !== undefined)
       chmodSync(temporary, keep & 4095);
     renameSync(temporary, target);
@@ -46468,13 +46482,13 @@ function pointLink(path, target) {
   if (existing !== null && !existing.isSymbolicLink())
     throw new WriteRefusedError(`${path} exists and is not a symlink; refusing to replace it`);
   const temporary = `${path}.ak-${uniqueSuffix()}.link`;
+  if (process.platform === "win32")
+    symlinkSync(isAbsolute8(target) ? target : resolve5(dirname6(path), target), temporary, "junction");
+  else
+    symlinkSync(target, temporary);
   try {
-    if (process.platform === "win32") {
-      symlinkSync(isAbsolute8(target) ? target : resolve5(dirname6(path), target), temporary, "junction");
-      if (existing !== null)
-        rmSync4(path, { force: true, recursive: false });
-    } else
-      symlinkSync(target, temporary);
+    if (process.platform === "win32" && existing !== null)
+      rmSync4(path, { force: true, recursive: false });
     renameSync(temporary, path);
   } catch (error2) {
     if (lstatOrNull(temporary)?.isSymbolicLink() === true)
@@ -46727,6 +46741,10 @@ function integrityProblems(dir) {
     return ["integrity.json is not a valid integrity file"];
   const problems = [];
   for (const file of value.files) {
+    if (hasParentSegment(file.path)) {
+      problems.push(`${file.path} contains a parent segment`);
+      continue;
+    }
     const full = join13(dir, file.path);
     if (!targetExists(full))
       problems.push(`${file.path} missing`);
@@ -46911,7 +46929,7 @@ function listGenerations(dir, cohort) {
     const manifest = join14(generationPath(dir, cohort, Number(name)), "generation.json");
     assertPlainFileTarget(manifest);
     if (lstatOrNull(manifest) === null)
-      continue;
+      throw new StateError(`${manifest} is missing; generation is incomplete`);
     const generation = parseJsonAs(readFileSync9(manifest, "utf8"), validGeneration);
     if (generation === null)
       throw new StateError(`${manifest} is not an activation generation`);
@@ -46979,11 +46997,8 @@ function checkDestinations(cohort) {
         throw new StateError(`${file} cannot be read as a regular file; nothing was changed`);
     }
   }
-  for (const file of cohort.files) {
-    directoryStat(dirname9(file));
-    if (lstatOrNull(file)?.isSymbolicLink())
-      throw new StateError(`${file} is a symlink`);
-  }
+  for (const file of cohort.files)
+    assertPlainFileTarget(file);
   if (cohort.runtime !== undefined && linkState(cohort.runtime).kind === "other")
     throw new StateError(`${cohort.runtime} exists and is not a symlink`);
 }
@@ -47026,7 +47041,11 @@ function takeGeneration(dir, cohort, reason, now) {
         digest: digest?.digest ?? null,
         files: digest?.files ?? {}
       });
-      entries.push({ kind: "record", host: member.host, home: member.home, ...readRecord(member.host, member.home) });
+      const record = readRecord(member.host, member.home);
+      const entry = { kind: "record", host: member.host, home: member.home, enabled: record.enabled ?? null };
+      if (member.host === "claude")
+        entry.installed = record.installed ?? null;
+      entries.push(entry);
     }
     if (cohort.runtime !== undefined) {
       const state = linkState(cohort.runtime);
@@ -47101,7 +47120,7 @@ function verifySavedGeneration(dir, generation) {
   generation.entries.forEach((entry, index) => {
     try {
       if (entry.kind === "record") {
-        if (entry.installed !== undefined && (entry.host !== "claude" || parseJsonAs(entry.installed, validJson) === null))
+        if (entry.installed !== undefined && entry.installed !== null && (entry.host !== "claude" || parseJsonAs(entry.installed, validJson) === null))
           problems.push(`${entry.home}: invalid saved install record`);
       } else if (entry.kind === "link") {
         if (entry.target_present && (entry.target === null || !targetExists(resolve7(dirname9(entry.path), entry.target))))
@@ -47149,6 +47168,8 @@ function restoreGeneration(dir, cohort, generation) {
   if (backupProblems.length > 0)
     return { backupProblems };
   preflight(cohort, dir);
+  for (const file of cohort.files)
+    probeWritableFile(file);
   const data = generationPath(dir, generation.cohort, generation.id);
   const failures = [];
   generation.entries.forEach((entry, index) => {
@@ -47156,7 +47177,8 @@ function restoreGeneration(dir, cohort, generation) {
       if (entry.kind === "cache") {
         replaceTree(entry.path, entry.digest === null ? null : join15(data, `cache-${index}`));
       } else if (entry.kind === "record") {
-        const record = entry.host === "claude" ? { enabled: entry.enabled, installed: entry.installed } : { enabled: entry.enabled };
+        const enabled = entry.enabled ?? undefined;
+        const record = entry.host === "claude" ? { enabled, installed: entry.installed ?? undefined } : { enabled };
         writeRecord(entry.host, entry.home, record);
       } else if (entry.kind === "file") {
         if (entry.sha256 === null) {
@@ -47206,9 +47228,9 @@ function verifyEntry(entry, problems) {
       problems.push(`${entry.path}: plugin cache reads ${now ?? "absent"}, saved ${entry.digest ?? "absent"}`);
   } else if (entry.kind === "record") {
     const now = readRecord(entry.host, entry.home);
-    if (now.enabled !== entry.enabled)
+    if ((now.enabled ?? null) !== entry.enabled)
       problems.push(`${entry.home}: ak enabled reads ${String(now.enabled)}, saved ${String(entry.enabled)}`);
-    if (entry.host === "claude" && now.installed !== entry.installed)
+    if (entry.host === "claude" && (now.installed ?? null) !== entry.installed)
       problems.push(`${entry.home}: ak install record differs from the saved one`);
   } else if (entry.kind === "file") {
     const stat = lstatOrNull(entry.path);
@@ -47286,11 +47308,16 @@ function cohortNamed(cohorts, name) {
     throw new StateError(`no cohort named ${name}; ak activation cohort list shows them`);
   return cohort;
 }
+function resolveInput(path) {
+  if (hasParentSegment(path))
+    throw new StateError(`${path} contains a parent segment`);
+  return resolve8(path);
+}
 function addCohort(dir, args, io) {
   const name = args.positional[2];
   if (name === undefined || !COHORT_NAME.test(name))
     return usage(io, "cohort add needs a name of letters, digits, ., _ or -");
-  const homes = ["claude", "codex"].flatMap((host) => (args.values.get(host) ?? []).map((home) => ({ host, home: resolve8(home) })));
+  const homes = ["claude", "codex"].flatMap((host) => (args.values.get(host) ?? []).map((home) => ({ host, home: resolveInput(home) })));
   if (homes.length === 0)
     return usage(io, "cohort add needs at least one --claude or --codex home");
   const runtimes = args.values.get("runtime") ?? [];
@@ -47303,8 +47330,8 @@ function addCohort(dir, args, io) {
     const twin = Object.keys(cohorts).find((other) => other.toLowerCase() === name.toLowerCase());
     if (twin !== undefined)
       throw new StateError(`cohort ${name} differs only by case from cohort ${twin}; cohort names are case-insensitive`);
-    const files = (args.values.get("file") ?? []).map((file) => resolve8(file));
-    const runtime = runtimes[0] === undefined ? undefined : resolve8(runtimes[0]);
+    const files = (args.values.get("file") ?? []).map((file) => resolveInput(file));
+    const runtime = runtimes[0] === undefined ? undefined : resolveInput(runtimes[0]);
     if (runtime !== undefined && linkState(runtime).kind === "other")
       throw new StateError(`${runtime} exists and is not a symlink; --runtime names the learning runtime symlink`);
     const cohort = { name, homes, files };
@@ -47442,8 +47469,8 @@ function rollback(dir, argv, io, now) {
   });
 }
 function driftCommand(dir, args, io) {
-  const explicit = (args.values.get("codex") ?? []).map((home) => resolve8(home));
-  const against = args.values.get("against")?.[0];
+  const explicit = (args.values.get("codex") ?? []).map((home) => resolveInput(home));
+  const against = args.values.get("against")?.map(resolveInput)[0];
   const name = args.positional[1];
   if (name !== undefined) {
     const cohort = cohortNamed(readCohorts(dir), name);
@@ -50996,14 +51023,14 @@ init_hash();
 import { spawnSync as spawnSync12 } from "child_process";
 import { createHash as createHash27, randomBytes as randomBytes9 } from "crypto";
 import {
-  closeSync as closeSync5,
+  closeSync as closeSync6,
   copyFileSync as copyFileSync2,
   existsSync as existsSync53,
   fstatSync,
   lstatSync as lstatSync13,
   mkdirSync as mkdirSync36,
   mkdtempSync as mkdtempSync6,
-  openSync as openSync5,
+  openSync as openSync6,
   readdirSync as readdirSync20,
   readFileSync as readFileSync51,
   realpathSync as realpathSync20,
@@ -62279,12 +62306,12 @@ function checkBypass(a) {
   let bytes;
   let opened;
   try {
-    const fd = openSync5(path, "r");
+    const fd = openSync6(path, "r");
     try {
       opened = fstatSync(fd);
       bytes = readFileSync51(fd);
     } finally {
-      closeSync5(fd);
+      closeSync6(fd);
     }
   } catch {
     return no(`bypass grant ${path} does not exist`);

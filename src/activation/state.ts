@@ -121,7 +121,7 @@ export function writeCohorts(dir: string, cohorts: Record<string, Cohort>): void
 /** One saved path in a generation. */
 export type Entry =
   | { kind: "cache"; host: HostKind; home: string; path: string; digest: string | null; files: Record<string, string> }
-  | { kind: "record"; host: HostKind; home: string; enabled: boolean | undefined; installed?: string | undefined }
+  | { kind: "record"; host: HostKind; home: string; enabled: boolean | null; installed?: string | null }
   | { kind: "link"; path: string; target: string | null; target_present: boolean }
   | { kind: "file"; path: string; sha256: string | null; mode?: number };
 
@@ -168,7 +168,7 @@ export function listGenerations(dir: string, cohort: string): Generation[] {
     if (!GENERATION_DIR.test(name)) continue;
     const manifest = join(generationPath(dir, cohort, Number(name)), "generation.json");
     assertPlainFileTarget(manifest);
-    if (lstatOrNull(manifest) === null) continue;
+    if (lstatOrNull(manifest) === null) throw new StateError(`${manifest} is missing; generation is incomplete`);
     const generation = parseJsonAs(readFileSync(manifest, "utf8"), validGeneration);
     if (generation === null) throw new StateError(`${manifest} is not an activation generation`);
     if (generation.cohort !== cohort || generation.id !== Number(name))

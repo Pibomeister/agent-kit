@@ -10,7 +10,7 @@
  * literal bytes the fixture wrote, never through the module's own readers, so
  * a restore that does nothing, or writes the wrong thing, fails here.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import {
   appendFileSync,
@@ -30,6 +30,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { pointLink, writeAtomic } from "../../src/activation/tree.ts";
 import { runActivation, runRollback } from "../../src/activation/cli.ts";
 import { verifyGeneration } from "../../src/activation/generation.ts";
 import { setCodexEnabled } from "../../src/activation/hosts.ts";
@@ -546,18 +547,17 @@ describe("ak rollback", () => {
     expect(w.rollback("canary", "--list").out).toContain("not restored");
   });
 
-  posixOnly("a restore write that fails is named, the rest still restored, and the generation stays unrestored", () => {
-    const { w, share, wrapper } = upgraded();
-    // The wrapper's path is now a directory: writing the saved bytes back fails.
+  posixOnly("a wrapper directory blocks the whole restore and leaves the generation unrestored", () => {
+    const { w, wrapper } = upgraded();
     rmSync(wrapper);
     mkdirSync(wrapper);
     writeFileSync(join(wrapper, "keep"), "x\n");
+    const before = snapshotFiles(w.root);
     const done = w.rollback("m4");
     expect(done.code).toBe(1);
-    expect(done.err).toContain(`FAIL ${wrapper}: could not restore:`);
-    expect(done.err).toContain("generation 1 did not read back; it stays unrestored");
+    expect(done.err).toContain(`${wrapper} is not a regular file`);
     expect(done.err).not.toContain("    at ");
-    expect(readlinkSync(join(share, "runtime"))).toBe("runtime-aaaa1111");
+    expect(snapshotFiles(w.root)).toEqual(before);
     expect(w.rollback("m4", "--list").out).toContain("not restored");
   });
 
@@ -1232,4 +1232,105 @@ describe("hardening: no write or delete escapes its cohort", () => {
     expect(stateDir({ XDG_DATA_HOME: "/data/x" })).toBe(join("/data/x", "agent-kit", "activation"));
     expect(stateDir({ AK_ACTIVATION_DIR: "/a/b", XDG_DATA_HOME: "/data/x" })).toBe("/a/b");
   });
+});
+describe("rollback safeguards", () => {
+  test("a missing newest manifest cannot select an older generation", () => {
+    const w = world();
+    twoCohorts(w);
+    expect(w.activation("off", "canary").code).toBe(0);
+    expect(w.activation("snapshot", "canary").code).toBe(0);
+    rmSync(join(w.root, "state", "generations", "canary", "000002", "generation.json"));
+    const before = snapshotFiles(w.root);
+    expect(w.rollback("canary").code).toBe(1);
+    expect(snapshotFiles(w.root)).toEqual(before);
+  });
+
+  for (const key of ["enabled", "installed"]) {
+    test(`an omitted Claude ${key} field cannot erase live keys`, () => {
+      const w = world();
+      twoCohorts(w);
+      expect(w.activation("snapshot", "canary").code).toBe(0);
+      const dir = join(w.root, "state");
+      const generation = listGenerations(dir, "canary")[0];
+      if (!generation) throw new Error("missing generation");
+      const entries = generation.entries.map((entry) =>
+        entry.kind === "record" && entry.host === "claude" ? { ...entry, [key]: undefined } : entry,
+      );
+      writeFileSync(
+        join(dir, "generations", "canary", "000001", "generation.json"),
+        JSON.stringify({ ...generation, entries }),
+      );
+      const before = snapshotFiles(w.root);
+      expect(w.rollback("canary").code).toBe(1);
+      expect(snapshotFiles(w.root)).toEqual(before);
+    });
+  }
+
+  test("explicitly absent Claude keys restore as absent", () => {
+    const w = world();
+    const home = join(w.root, "home");
+    mkdirSync(home);
+    expect(w.activation("cohort", "add", "unit", "--claude", home).code).toBe(0);
+    expect(w.activation("on", "unit").code).toBe(0);
+    mkdirSync(join(home, "plugins"), { recursive: true });
+    const index = join(home, "plugins", "installed_plugins.json");
+    writeFileSync(index, installedJson(home, "1"));
+    expect(w.rollback("unit").code).toBe(0);
+    expect(claudeEnabled(home)).toBeUndefined();
+    expect(readFileSync(index, "utf8")).not.toContain("ak@agent-kit");
+  });
+
+  posixOnly("relative parent segments through a symlink cannot redirect registration", () => {
+    const w = world();
+    mkdirSync(join(w.root, "other", "child"), { recursive: true });
+    mkdirSync(join(w.root, "home"));
+    symlinkSync("other/child", join(w.root, "current"));
+    const cwd = process.cwd();
+    try {
+      process.chdir(w.root);
+      expect(w.activation("cohort", "add", "unit", "--claude", "current/../home").code).toBe(1);
+      expect(existsSync(join(w.root, "state", "cohorts.json"))).toBe(false);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  test("a directory at a named file blocks restore before settings change", () => {
+    const w = world();
+    const home = join(w.root, "home");
+    const file = join(w.root, "env");
+    mkdirSync(home);
+    writeFileSync(file, "saved");
+    expect(w.activation("cohort", "add", "unit", "--claude", home, "--file", file).code).toBe(0);
+    expect(w.activation("on", "unit").code).toBe(0);
+    rmSync(file);
+    mkdirSync(file);
+    const before = snapshotFiles(w.root);
+    expect(w.rollback("unit").code).toBe(1);
+    expect(snapshotFiles(w.root)).toEqual(before);
+  });
+
+  posixOnly("exclusive creation collisions preserve unowned files and links", () => {
+    const w = world();
+    const path = join(w.root, "target");
+    const prefix = `${path}.ak-${process.pid}-000000000000`;
+    writeFileSync(`${prefix}.tmp`, "keep");
+    symlinkSync("keep", `${prefix}.link`);
+    const before = snapshotFiles(w.root);
+    // Pin the random suffix only for the two synchronous creation attempts.
+    const suffix = spyOn(Buffer.prototype, "toString").mockReturnValue("000000000000");
+    try {
+      expect(() => writeAtomic(path, "new")).toThrow(/EEXIST/);
+      expect(() => pointLink(path, "new")).toThrow(/EEXIST/);
+    } finally {
+      suffix.mockRestore();
+    }
+    expect(snapshotFiles(w.root)).toEqual(before);
+  });
+});
+
+test("integrity paths with parent segments are rejected before hashing", () => {
+  const { w, home, cached } = codexHome();
+  writeFileSync(join(cached, "integrity.json"), JSON.stringify({ files: [{ path: "../outside", sha256: "" }] }));
+  expect(w.activation("drift", "--codex", home).out).toContain("../outside contains a parent segment");
 });

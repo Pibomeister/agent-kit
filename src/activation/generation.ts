@@ -54,10 +54,7 @@ function checkDestinations(cohort: Cohort): void {
         throw new StateError(`${file} cannot be read as a regular file; nothing was changed`);
     }
   }
-  for (const file of cohort.files) {
-    directoryStat(dirname(file));
-    if (lstatOrNull(file)?.isSymbolicLink()) throw new StateError(`${file} is a symlink`);
-  }
+  for (const file of cohort.files) assertPlainFileTarget(file);
   if (cohort.runtime !== undefined && linkState(cohort.runtime).kind === "other")
     throw new StateError(`${cohort.runtime} exists and is not a symlink`);
 }
@@ -103,7 +100,11 @@ export function takeGeneration(dir: string, cohort: Cohort, reason: "snapshot" |
         digest: digest?.digest ?? null,
         files: digest?.files ?? {},
       });
-      entries.push({ kind: "record", host: member.host, home: member.home, ...readRecord(member.host, member.home) });
+      // Only an explicit null authorizes restoring an absent key. JSON drops undefined.
+      const record = readRecord(member.host, member.home);
+      const entry: Entry = { kind: "record", host: member.host, home: member.home, enabled: record.enabled ?? null };
+      if (member.host === "claude") entry.installed = record.installed ?? null;
+      entries.push(entry);
     }
     if (cohort.runtime !== undefined) {
       const state = linkState(cohort.runtime);
@@ -190,6 +191,7 @@ function verifySavedGeneration(dir: string, generation: Generation): string[] {
       if (entry.kind === "record") {
         if (
           entry.installed !== undefined &&
+          entry.installed !== null &&
           (entry.host !== "claude" || parseJsonAs(entry.installed, validJson) === null)
         )
           problems.push(`${entry.home}: invalid saved install record`);
@@ -262,6 +264,7 @@ export function restoreGeneration(
   const backupProblems = verifySavedGeneration(dir, generation);
   if (backupProblems.length > 0) return { backupProblems };
   preflight(cohort, dir);
+  for (const file of cohort.files) probeWritableFile(file);
   const data = generationPath(dir, generation.cohort, generation.id);
   const failures: string[] = [];
   generation.entries.forEach((entry, index) => {
@@ -269,8 +272,8 @@ export function restoreGeneration(
       if (entry.kind === "cache") {
         replaceTree(entry.path, entry.digest === null ? null : join(data, `cache-${index}`));
       } else if (entry.kind === "record") {
-        const record =
-          entry.host === "claude" ? { enabled: entry.enabled, installed: entry.installed } : { enabled: entry.enabled };
+        const enabled = entry.enabled ?? undefined;
+        const record = entry.host === "claude" ? { enabled, installed: entry.installed ?? undefined } : { enabled };
         writeRecord(entry.host, entry.home, record);
       } else if (entry.kind === "file") {
         if (entry.sha256 === null) {
@@ -319,9 +322,9 @@ function verifyEntry(entry: Entry, problems: string[]): void {
       problems.push(`${entry.path}: plugin cache reads ${now ?? "absent"}, saved ${entry.digest ?? "absent"}`);
   } else if (entry.kind === "record") {
     const now = readRecord(entry.host, entry.home);
-    if (now.enabled !== entry.enabled)
+    if ((now.enabled ?? null) !== entry.enabled)
       problems.push(`${entry.home}: ak enabled reads ${String(now.enabled)}, saved ${String(entry.enabled)}`);
-    if (entry.host === "claude" && now.installed !== entry.installed)
+    if (entry.host === "claude" && (now.installed ?? null) !== entry.installed)
       problems.push(`${entry.home}: ak install record differs from the saved one`);
   } else if (entry.kind === "file") {
     const stat = lstatOrNull(entry.path);
