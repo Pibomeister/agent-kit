@@ -329,7 +329,7 @@ export function writeAtomic(path: string, bytes: string | Buffer, mode?: number)
 }
 
 /** What sits at a path that names a symlink: the link, nothing, or something else entirely. */
-export type LinkState = { kind: "absent" } | { kind: "link"; target: string } | { kind: "other" };
+type LinkState = { kind: "absent" } | { kind: "link"; target: string } | { kind: "other" };
 
 export function linkState(path: string): LinkState {
   directoryStat(dirname(path));
