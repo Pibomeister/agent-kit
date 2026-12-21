@@ -117,7 +117,10 @@ A session start draws a holdout arm from the install salt and the host's session
 sessions, `AK_LEARN_HOLDOUT_PERCENT` (default 20; 0 assigns no new session to control, while a
 session already drawn keeps its arm until `AK_LEARN_HOLDOUT_VERSION` names a new experiment), is the control arm:
 it gets the guardrails and the skill roster, with no working memory and no lessons. A resume or a
-compaction keeps the session's arm. Each start appends one row of ids and counts to the memory
+compaction keeps the session's arm. When a task is named, the task is the unit instead: every
+session with the same `AK_LEARN_TASK_ID`, or without one the same Firstmate `FM_TASK_ID`, shares
+one arm. A session already recorded under its own session unit keeps that arm when only
+`FM_TASK_ID` names the task, so a session in flight across the upgrade is not moved. The row's `unit_basis` says whether a task or a session was the unit. Each start appends one row of ids and counts to the memory
 ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
 
 `ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
