@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { OUTCOMES_FILE } from "../core/ledger.ts";
-import type { Arm, ArmAssignment } from "./holdout.ts";
+import type { Arm, ArmAssignment, UnitAssignment } from "./holdout.ts";
 
 export { OUTCOMES_FILE };
 
@@ -21,6 +21,8 @@ interface OutcomeRow {
   /** The holdout experiment (`holdout@N`) and the salted unit whose persistent arm this is; null outside the cohort. */
   experiment: string;
   unit: string | null;
+  /** Which unit `unit` keys: the task (`AK_LEARN_TASK_ID`, else `FM_TASK_ID`) or the host session; null outside the cohort. */
+  unit_basis: UnitAssignment["unit_basis"];
   config_dir_id: string;
   /** The checkout the session started in; differs from the ledger's root for a second clone. */
   root_key: string;
