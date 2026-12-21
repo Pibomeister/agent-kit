@@ -44,9 +44,9 @@ without a new `add` leaves Codex running the old copy. Remote Codex installs car
    set, else `$XDG_DATA_HOME/agent-kit/activation` when `XDG_DATA_HOME` is absolute, else
    `~/.local/share/agent-kit/activation`. Keep state outside repositories. Cohort names must be
    unique even when case is ignored. The registry rejects equal or nested paths among homes,
-   named files, runtime links and activation state, even within one cohort. It checks normalized
-   absolute paths and rejects symlinked parents. Homes and named files cannot be symlinks.
-   The optional `--runtime` path must be a symlink or absent.
+   named files, runtime links and activation state, even within one cohort. It rejects a path with
+   a `..` segment, checks normalized absolute paths and rejects symlinked parents. Homes and named
+   files cannot be symlinks. The optional `--runtime` path must be a symlink or absent.
 2. **`ak activation on|off <cohort>`** checks every member's record files first and changes nothing if
    one cannot be read or edited. It then saves a generation and writes the `ak@agent-kit` value in each
    member home, and no other value. If a write fails, it tries to revert each attempted change
@@ -70,8 +70,10 @@ without a new `add` leaves Codex running the old copy. Remote Codex installs car
    cache and record per current member and one entry for each configured link and file. It checks
    the saved copies against the manifest, including cache directories, symlink targets, file
    contents and executable bits, and the full permission mode of each named file. It rejects
-   missing or unexpected copies. A runtime target that existed at snapshot time must still exist.
-   A failed backup check leaves live data unchanged.
+   missing or unexpected copies. A generation directory without its `generation.json` is refused
+   as incomplete, not skipped. A record saves an absent `ak` value as `null`, and only that `null`
+   restores absence. A runtime target that existed at snapshot time must still exist, and each
+   named file's destination must be writable. A failed check leaves live data unchanged.
 
    Rollback refuses symlinked state directories, record files and cache roots. It swaps cache
    directories by rename. Recovery handles only marked staging directories for that cache.
