@@ -49497,7 +49497,7 @@ import {
   writeFileSync as writeFileSync22
 } from "fs";
 import { hostname as hostname3, tmpdir as tmpdir6, userInfo as userInfo3 } from "os";
-import { basename as basename25, dirname as dirname27, isAbsolute as isAbsolute19, join as join63, relative as relative14, resolve as resolve21, sep as sep13 } from "path";
+import { basename as basename25, dirname as dirname27, isAbsolute as isAbsolute19, join as join63, parse as parse2, relative as relative14, resolve as resolve21, sep as sep13 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
 // src/lifecycle/protected-export.ts
@@ -60528,26 +60528,32 @@ function placeGit(dir, args) {
   return run2.code === 0 ? run2.text : undefined;
 }
 var LINK_HOPS = 40;
-var realNative = (path) => {
+var realNative = (path, hops = { left: LINK_HOPS }) => {
   let at = resolve21(path);
-  const seen = new Set;
-  for (let hop = 0;hop < LINK_HOPS; hop++) {
-    if (seen.has(at))
-      break;
-    seen.add(at);
+  for (;; ) {
     try {
       return realpathSync19.native(at);
     } catch {}
+    if (hops.left <= 0)
+      break;
+    hops.left--;
     try {
       if (!lstatSync11(at).isSymbolicLink())
         break;
       const linked = readlinkSync6(at);
-      at = isAbsolute19(linked) ? resolve21(linked) : resolve21(realpathSync19.native(dirname27(at)), linked);
+      const root = parse2(linked).root;
+      let base2 = root === "" ? realNative(dirname27(at), hops) : resolve21(root);
+      for (const seg of linked.slice(root.length).split(sep13 === "/" ? "/" : /[\\/]/)) {
+        if (seg === "" || seg === ".")
+          continue;
+        base2 = seg === ".." ? dirname27(realNative(base2, hops)) : join63(base2, seg);
+      }
+      at = base2;
     } catch {
       break;
     }
   }
-  return dirname27(at) === at ? at : join63(realNative(dirname27(at)), basename25(at));
+  return dirname27(at) === at ? at : join63(realNative(dirname27(at), hops), basename25(at));
 };
 var spellingInside = (path, dir) => {
   const rel = relative14(dir, path);
