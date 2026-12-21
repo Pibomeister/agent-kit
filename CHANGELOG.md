@@ -12,6 +12,13 @@ child. Existing evidence requires replay under the new boundary.
 Bypass checks treat a folder whose name starts with `..` as inside the worktree.
 On a case-insensitive volume, a differently cased spelling of a path inside the
 worktree resolves to the path on disk.
+Grant issuance (`--out`), grant checks and supervisor declarations resolve
+existing paths natively. They resolve a dangling symlink's target from its
+physical parent, one segment at a time, so each `..` follows the filesystem.
+They also match a directory reached through an alias by device and inode. The
+runner `serve` socket check uses the same containment test. A grant or
+declaration reached through a directory alias or symlink into the worktree is
+now refused.
 Supervisors should reissue any bypass grant issued before 0.1.191 because the upgraded check can reject it.
 
 ## 0.1.184

@@ -1697,6 +1697,26 @@ describe("a worker-authored grant is rejected", () => {
     expect(existsSync(join(s.home, "target"))).toBe(false);
   });
 
+  test("grantBypass follows a `..` after a linked segment inside a dangling link's target", () => {
+    const s = setup();
+    mkdirSync(join(s.worktree, "sub"));
+    symlinkSync(join(s.worktree, "sub"), join(s.home, "w"));
+    symlinkSync("w/../bypass.json", join(s.home, "out"));
+    const issued = grantBypass({
+      ...s,
+      cwd: s.home,
+      task: "T-1",
+      by: "supervisor",
+      reason: "start task",
+      hours: 1,
+      out: join(s.home, "out"),
+    });
+    expect(issued.ok).toBe(false);
+    if (!issued.ok) expect(issued.reason).toContain("is inside");
+    expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    expect(existsSync(join(s.home, "bypass.json"))).toBe(false);
+  });
+
   test("loadDeclaration rejects an existing target reached through a directory alias and a relative parent link", () => {
     const s = setup();
     writeFileSync(join(s.worktree, "target"), "{}");

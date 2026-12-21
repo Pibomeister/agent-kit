@@ -62,7 +62,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
 import { exportProtectedRevision } from "./protected-export.ts";
@@ -3146,34 +3146,40 @@ function placeGit(dir: string, args: readonly string[]): string | undefined {
   return run.code === 0 ? run.text : undefined;
 }
 
-/** How many symlink hops `realNative` follows before it stops and walks the path it reached. */
+/** How many symlink hops `realNative` follows, across every prefix it resolves, before it walks the path it reached. */
 const LINK_HOPS = 40;
 
 /**
  * The real path in the on-disk letter case, which Node's JavaScript `realpathSync` does not return on a
- * case-insensitive volume. For a dangling link, resolve its target from the physical parent so that
- * `..` follows the same directory as the filesystem. Preserve any missing tail.
+ * case-insensitive volume. For a dangling link, resolve its target one segment at a time from the physical
+ * parent, resolving each prefix before a `..` so that every `..` follows the same directory as the filesystem.
+ * Preserve any missing tail.
  */
-const realNative = (path: string): string => {
+const realNative = (path: string, hops = { left: LINK_HOPS }): string => {
   let at = resolve(path);
-  const seen = new Set<string>();
-  for (let hop = 0; hop < LINK_HOPS; hop++) {
-    if (seen.has(at)) break;
-    seen.add(at);
+  for (;;) {
     try {
       return realpathSync.native(at);
     } catch {
       // A dangling link can still name a future write destination.
     }
+    if (hops.left <= 0) break;
+    hops.left--;
     try {
       if (!lstatSync(at).isSymbolicLink()) break;
       const linked = readlinkSync(at);
-      at = isAbsolute(linked) ? resolve(linked) : resolve(realpathSync.native(dirname(at)), linked);
+      const root = parse(linked).root;
+      let base = root === "" ? realNative(dirname(at), hops) : resolve(root);
+      for (const seg of linked.slice(root.length).split(sep === "/" ? "/" : /[\\/]/)) {
+        if (seg === "" || seg === ".") continue;
+        base = seg === ".." ? dirname(realNative(base, hops)) : join(base, seg);
+      }
+      at = base;
     } catch {
       break;
     }
   }
-  return dirname(at) === at ? at : join(realNative(dirname(at)), basename(at));
+  return dirname(at) === at ? at : join(realNative(dirname(at), hops), basename(at));
 };
 
 /** True when `path` is `dir` or a child of it by spelling. A segment that only starts with `..` is a child. */
