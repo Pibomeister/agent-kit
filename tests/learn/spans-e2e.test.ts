@@ -86,6 +86,7 @@ function project(extraEnv: Record<string, string> = {}, seed?: (mem: MemFixture,
     CLAUDE_CONFIG_DIR: configDir,
     AK_LEARN_MEM_DB: dbPath,
     // These sessions use only the seeded database, never the operator's worker stores.
+    AK_LEARN_CLAUDE_HOMES: join(base, "no-claude"),
     AK_LEARN_CODEX_HOMES: join(base, "no-codex"),
     AK_LEARN_DROID_HOMES: join(base, "no-droid"),
     AK_LEARN_GROK_HOMES: join(base, "no-grok"),
