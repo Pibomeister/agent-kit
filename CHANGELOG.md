@@ -7,13 +7,30 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.177
+## 0.1.190
 
 `ak activation` switches `ak` on and off for one named cohort of Claude Code and Codex homes and
 changes nothing outside them. `ak rollback <cohort>` restores the plugin caches, the `ak` records, the
 runtime symlink and named files saved before the cohort's last change, and exits 0 only when every
 path reads back as saved. `ak activation drift` reports Codex plugin cache drift. A session run with
 `AK_COHORT=<name>` skips the learning hooks while that cohort is off. See ADR-0020.
+
+## 0.1.184
+
+The `ak learn` holdout arm is drawn per task when Firstmate names one: without
+`AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
+Firstmate task shares an arm. A session already recorded under its own
+session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
+span and outcome row carry `unit_basis` (`task` or `session`).
+
+## 0.1.177
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File lists now use relative paths
+for Windows files inside the session's working directory. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
+turns already held by each project it runs, including turns from sessions whose host record is gone. A
+distilled turn keeps its distilled text.
 
 ## 0.1.176
 
