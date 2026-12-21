@@ -3239,7 +3239,7 @@ function checkoutPlaces(
   return {
     common: realCommon,
     top: top === undefined || top === "" ? undefined : realNative(top),
-    writable: [realCommon, ...worktrees.map(realNative)],
+    writable: [realCommon, ...worktrees.map((tree) => realNative(tree))],
   };
 }
 

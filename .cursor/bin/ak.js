@@ -60604,7 +60604,7 @@ function checkoutPlaces(dir, gitDir) {
   return {
     common: realCommon,
     top: top === undefined || top === "" ? undefined : realNative(top),
-    writable: [realCommon, ...worktrees.map(realNative)]
+    writable: [realCommon, ...worktrees.map((tree) => realNative(tree))]
   };
 }
 var tops = (found) => found.top === undefined ? [] : [found.top];
