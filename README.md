@@ -42,16 +42,20 @@ ak doctor
 ak update
 ```
 
-To switch `ak` for some homes and not others, name them as a cohort and save a generation before any
-change. Close the cohort's host sessions first:
+To switch `ak` for selected homes, close their host sessions and use the maintenance command
+installed above. Register existing home directories with disjoint paths and no symlinked parents.
+Omit `--runtime` unless you want rollback to manage that symlink.
 
 ```bash
 ak activation cohort add canary --claude ~/.claude --codex ~/.codex --runtime ~/.local/share/ak-learn/runtime
-ak activation snapshot canary      # before ak update or a runtime switch
-ak activation off canary           # or on; saves a generation itself
+ak activation off canary           # on and off each save a generation first
 ak activation drift canary         # Codex plugin cache drift; exit 1 on drift
-ak rollback canary                 # restore the last generation; exit 1 unless every path reads back
+ak rollback canary --list          # inspect generations without restoring
+ak rollback canary                 # restore and verify the newest unrestored generation
 ```
+
+Before a separate `ak update` or runtime switch, run `ak activation snapshot canary`.
+The snapshot covers only the cohort. It does not limit which hosts `ak update` refreshes.
 
 `on` and `off` write only the `ak@agent-kit` record in each member home. A session started with
 `AK_COHORT=canary` runs no learning hook while `canary` is off. Activation records no Codex hook

@@ -9,11 +9,8 @@ child. Existing evidence requires replay under the new boundary.
 
 ## 0.1.190
 
-`ak activation` switches `ak` on and off for one named cohort of Claude Code and Codex homes and
-changes nothing outside them. `ak rollback <cohort>` restores the plugin caches, the `ak` records, the
-runtime symlink and named files saved before the cohort's last change, and exits 0 only when every
-path reads back as saved. `ak activation drift` reports Codex plugin cache drift. A session run with
-`AK_COHORT=<name>` skips the learning hooks while that cohort is off. See ADR-0020.
+Added cohort activation, verified rollback and Codex plugin cache drift reports.
+See [ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md) for scope and recovery rules.
 
 ## 0.1.184
 

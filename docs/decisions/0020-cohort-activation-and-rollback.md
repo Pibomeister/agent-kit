@@ -40,15 +40,17 @@ without a new `add` leaves Codex running the old copy. Remote Codex installs car
 
 1. **A cohort is a named set of host homes**, Claude Code or Codex, with optionally the learning
    runtime symlink (`~/.local/share/ak-learn/runtime`) and files restored byte for byte, such as its
-   wrapper or a unit drop-in. A home, a runtime link or a file belongs to at most one cohort, so no
-   switch on one cohort can reach a path another owns. State lives under `$AK_ACTIVATION_DIR` when
+   wrapper or a unit drop-in. State lives under `$AK_ACTIVATION_DIR` when
    set, else `$XDG_DATA_HOME/agent-kit/activation` when `XDG_DATA_HOME` is absolute, else
-   `~/.local/share/agent-kit/activation`, outside every home and repository. Cohort names are unique
-   case-insensitively, and membership is compared by real location, so a symlinked alias of an owned
-   home cannot join a second cohort.
+   `~/.local/share/agent-kit/activation`. Keep state outside repositories. Cohort names must be
+   unique even when case is ignored. The registry rejects equal or nested paths among homes,
+   named files, runtime links and activation state, even within one cohort. It checks normalized
+   absolute paths and rejects symlinked parents. Homes and named files cannot be symlinks.
+   The optional `--runtime` path must be a symlink or absent.
 2. **`ak activation on|off <cohort>`** checks every member's record files first and changes nothing if
    one cannot be read or edited. It then saves a generation and writes the `ak@agent-kit` value in each
-   member home, and no other value. Codex `config.toml` is edited line by line, so other plugins, hook
+   member home, and no other value. If a write fails, it tries to revert each attempted change
+   and reports any failures. Codex `config.toml` is edited line by line, so other plugins, hook
    trust records and every other line stay byte for byte, each with its own line ending. Claude
    Code's `settings.json` is parsed and written back as two-space JSON,
    the layout Claude Code writes: every other key and value is kept, but a file laid out differently
@@ -60,19 +62,26 @@ without a new `add` leaves Codex running the old copy. Remote Codex installs car
 3. **A generation** saves, for each member, the whole `plugins/cache/agent-kit/ak/` tree (every
    version directory), the home's `ak` records, the runtime link's target, each named file, and the
    cohort's own on/off state. `ak activation snapshot <cohort>` saves one without a change, before an
-   `ak update` or a runtime switch. The newest 20 are kept.
-4. **`ak rollback <cohort>`** restores the newest generation not yet restored. The saved copies are
-   verified against their recorded digests before anything live is touched, so a corrupted backup
-   changes nothing. A cache is copied in
-   beside the live one and swapped in by rename. The records are written back to their saved values,
-   which may mean the key is absent. The link is replaced by rename. Then every saved path is re-read
-   from disk and checked against the digests taken when the generation was saved. The command exits
-   0 and marks the generation restored only when every path matches, persisting the cohort's on/off
-   state before that mark. Otherwise it names each
-   mismatch, exits 1 and leaves the generation unrestored. Run it from the curl-installed `ak`,
-   which sits outside every cache it restores, not from a cached `bin/ak`. No write or delete ever
-   follows a symlink: a symlinked record file, cache or generation path is refused, and a `--runtime`
-   path holding a regular file is refused rather than recorded as an absent link.
+   `ak update` or a runtime switch. Each home must exist. A snapshot refuses an occupied generation
+   directory. Pruning keeps the newest 20 generations per cohort. Removing a cohort leaves its
+   generations on disk.
+4. **`ak rollback <cohort>`** selects the newest unrestored generation. Run it from the curl-installed
+   `ak` outside the caches it restores. Before changing live data, rollback requires exactly one
+   cache and record per current member and one entry for each configured link and file. It checks
+   the saved copies against the manifest, including cache directories, symlink targets, file
+   contents and executable bits, and the full permission mode of each named file. It rejects
+   missing or unexpected copies. A runtime target that existed at snapshot time must still exist.
+   A failed backup check leaves live data unchanged.
+
+   Rollback refuses symlinked state directories, record files and cache roots. It swaps cache
+   directories by rename. Recovery handles only marked staging directories for that cache.
+   Rollback restores the saved record values and replaces the runtime link itself. Restoring
+   absence can remove a cache directory, record key, named file or runtime link.
+
+   Once writes begin, a failure can leave a partial restore. Rollback attempts the remaining
+   entries and reads every path back. A write failure or mismatch exits 1 and leaves the
+   generation unrestored. Correct the reported problem before retrying. After successful
+   verification, rollback saves the cohort's on/off state, marks the generation restored and exits 0.
 5. **`ak activation drift`** reports Codex plugin cache drift and exits 1 on any:
    `cache-missing` (enabled, nothing cached), `multiple-versions` (stale copies beside the current one),
    `manifest-version` (a directory whose `.codex-plugin/plugin.json` names another version),
