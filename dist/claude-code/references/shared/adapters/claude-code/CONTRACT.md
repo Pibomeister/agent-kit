@@ -258,7 +258,9 @@ Under the opt-in `learning` profile, `ak learn setup wire` registers two hooks i
 host settings: `ak learn hook session-start` on `SessionStart` and `ak learn hook stop` on `Stop`.
 They inject the working memory and active guardrails at session start and queue ingestion when a
 session ends. User corrections reach the runtime on this host from claude-reflect's per-project
-queue, read-only, where that plugin is installed, rather than from a prompt hook. This bundle ships none of them: no skill in it requires
+queue, read-only, where that plugin is installed, rather than from a prompt hook. Each is stored as a
+fingerprint without its text, and a client lane's are left out, as [`adapters/codex/CONTRACT.md`](../codex/CONTRACT.md) §6
+describes. This bundle ships none of them: no skill in it requires
 a hook, every skill behaves the same with them absent, and `ak learn setup uninstall` removes what
 `wire` added.
 
