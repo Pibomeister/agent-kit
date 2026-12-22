@@ -437,6 +437,48 @@ describe("trial settlement and readout ordering", () => {
     expect(adaptRows([tie, newer, answer], CTX).rowIndexes).toEqual([0, 2]);
   });
 
+  test("a leftover pending rewrite cannot hide the paired settlement", () => {
+    const latest = { ...ask, ts: "2026-12-07T13:00:00Z" };
+    const stale = { ...ask, ts: "2026-12-07T12:30:00Z" };
+    const early = { ...ask, ts: "2026-12-07T11:00:00Z" };
+    for (const rows of [
+      [stale, latest, answer],
+      [answer, stale, latest],
+      [latest, answer, stale],
+    ]) {
+      const batch = adaptRows(rows, CTX);
+      expect(batch.diagnostics).toEqual([]);
+      expect(batch.rowIndexes).toEqual([rows.indexOf(answer)]);
+      expect(batch.rows[0]).toMatchObject({
+        asked_at: ask.asked_at,
+        answered_at: answer.answered_at,
+        ts: answer.answered_at,
+        answer: "now",
+        picked_recommended: true,
+      });
+    }
+    const kept = adaptRows([early, latest, answer], CTX);
+    expect(kept.diagnostics).toEqual([]);
+    expect(kept.rowIndexes).toEqual([0, 2]);
+    expect(kept.rows[0]).toMatchObject({ answered_at: null, ts: early.ts });
+    expect(kept.rows[1]).toMatchObject({ answered_at: answer.answered_at, ts: answer.answered_at, answer: "now" });
+    const tie = "2026-12-07T12:00:00.0001Z";
+    const tiedAnswer = { ...answer, ts: tie };
+    const hidden = adaptRows([tiedAnswer, { ...ask, ts: tie }, { ...ask, ts: tie }], CTX);
+    expect(hidden.rowIndexes).toEqual([0]);
+    expect(hidden.rows[0]).toMatchObject({ ts: tie, answered_at: answer.answered_at, answer: "now" });
+    const shown = adaptRows([{ ...ask, ts: tie }, { ...ask, ts: tie }, tiedAnswer], CTX);
+    expect(shown.rowIndexes).toEqual([0, 2]);
+    expect(shown.rows[1]).toMatchObject({ ts: tie, answered_at: answer.answered_at });
+    const other = adaptRows([stale, latest, answer, { ...ask, id: "other", ts: "2026-12-07T15:00:00Z" }], CTX);
+    expect(other.rowIndexes).toEqual([2, 3]);
+    expect(other.rows[1]).toMatchObject({ decision_id: "other", answered_at: null });
+    const otherMachine = adaptRows([{ ...stale, machine: "host-b", arm: "control" }, latest, answer], CTX);
+    expect(otherMachine.rowIndexes).toEqual([0, 2]);
+    expect(otherMachine.rows[0]).toMatchObject({ machine: "host-b", answered_at: null, ts: stale.ts });
+    expect(otherMachine.rows[1]).toMatchObject({ machine: "host-a", answered_at: answer.answered_at });
+  });
+
   test("UTC conversion and latency retain fractional seconds across a second boundary", () => {
     const start = "2026-12-07T10:00:00.0002Z";
     const log = { id: "log", chooser: "human", answer: "now", recommended: "now" };
@@ -835,6 +877,56 @@ describe("ledger evidence boundaries", () => {
     }
   });
 
+  test("paired human escalation times must agree", () => {
+    const human = "2026-12-07T11:00:00Z";
+    const answered = "2026-12-07T12:00:00Z";
+    for (const askKey of ["human_asked_at", "owner_asked_at"]) {
+      for (const answerKey of ["human_asked_at", "owner_asked_at"]) {
+        const askRow = {
+          type: "owner_ask",
+          id: "d",
+          asked_at,
+          [askKey]: human,
+          recommended: "yes",
+        };
+        for (const later of ["2026-12-07T11:30:00Z", "2026-12-07T12:30:00Z"]) {
+          const answerRow = {
+            type: "owner_answer",
+            id: "d",
+            answer: "yes",
+            recommended: "yes",
+            answered_at: answered,
+            [answerKey]: later,
+          };
+          for (const rows of [
+            [askRow, answerRow],
+            [answerRow, askRow],
+          ]) {
+            const batch = adaptRows(rows, CTX);
+            expect(batch.diagnostics.map((entry) => entry.reason).join("\n")).toContain("conflicting human asked_at");
+            expect(batch.rows).toHaveLength(1);
+            expect(batch.rows[0]).toMatchObject({ asked_at: human, answered_at: null });
+          }
+        }
+        const agreed = adaptRows(
+          [askRow, { type: "owner_answer", id: "d", answer: "yes", recommended: "yes", answered_at: answered, [answerKey]: human }],
+          CTX,
+        );
+        expect(agreed.diagnostics).toEqual([]);
+        expect(agreed.rows[0]).toMatchObject({ asked_at: human, answered_at: answered, answer: "yes" });
+      }
+    }
+    const generic = adaptRows(
+      [
+        { type: "owner_ask", id: "d", asked_at, recommended: "yes" },
+        { type: "owner_answer", id: "d", human_asked_at: human, answer: "yes", recommended: "yes", answered_at: answered },
+      ],
+      CTX,
+    );
+    expect(generic.diagnostics).toEqual([]);
+    expect(generic.rows[0]).toMatchObject({ asked_at: human, answered_at: answered });
+  });
+
   test("null cannot hide a split and two outcomes must agree", () => {
     const row = {
       type: "council_verdict",
@@ -889,9 +981,25 @@ describe("ledger evidence boundaries", () => {
         " ",
       );
     const extras = Object.fromEntries(keys.map((key) => [key, "private"]));
-    expect(okRow({ ...pending, ...extras, ts, pickedRecommended: true, accepted_recommendation: true })).toEqual(
-      okRow({ ...pending, ts }),
-    );
+    expect(okRow({ ...pending, ...extras, ts, pickedRecommended: true, accepted_recommendation: true })).toEqual({
+      event: "decision",
+      machine: "host-a",
+      arm: "treatment",
+      ts,
+      decision_id: "d",
+      asked_at,
+      council_asked_at: null,
+      answered_at: null,
+      chooser: "human",
+      kind: "decision",
+      question: "(not recorded)",
+      options: [],
+      recommended: "",
+      answer: null,
+      picked_recommended: null,
+      council_outcome: null,
+      free_text: "",
+    });
     expect(diag({ ...pending, id: undefined, decisionId: "d" })).toContain("decision_id");
     expect(diag({ ...pending, options: [{ label: "yes" }] })).toContain("options");
   });

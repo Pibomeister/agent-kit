@@ -31,9 +31,9 @@
  *
  * Every unmappable row returns an explicit diagnostic naming what is
  * missing; there are no silent drops. Ask/answer line pairs join
- * deterministically by (machine, decision_id) in `adaptRows`; decision
- * rewrites stay separate rows because `readout.sql` deduplicates them by
- * latest `ts` per (machine, decision_id), ties by import order.
+ * deterministically by (machine, decision_id) in `adaptRows`. Earlier decision
+ * rewrites stay separate rows so readout deduplication can keep a later
+ * settlement: latest `ts` per (machine, decision_id), ties by import order.
  */
 
 export interface AdaptContext {
@@ -384,9 +384,11 @@ function instantField(
   return instant.ok ? { value: instant.value } : { reason: instant.reason };
 }
 
+const HUMAN_ASKED_AT = ["owner_asked_at", "human_asked_at"];
+const HUMAN_ANSWERED_AT = ["owner_answered_at", "human_answered_at"];
+
 function endpoint(raw: Record<string, unknown>, field: "asked_at" | "answered_at"): ReturnType<typeof instantField> {
-  const specific =
-    field === "asked_at" ? ["owner_asked_at", "human_asked_at"] : ["owner_answered_at", "human_answered_at"];
+  const specific = field === "asked_at" ? HUMAN_ASKED_AT : HUMAN_ANSWERED_AT;
   let value: string | undefined;
   for (const key of specific) {
     if (raw[key] == null) continue;
@@ -397,6 +399,18 @@ function endpoint(raw: Record<string, unknown>, field: "asked_at" | "answered_at
   }
   if (value) return { value };
   return instantField(raw, [field], field);
+}
+
+function explicitHumanAskedAt(raw: Record<string, unknown>): string | undefined {
+  let value: string | undefined;
+  for (const key of HUMAN_ASKED_AT) {
+    if (raw[key] == null) continue;
+    const instant = toInstant(raw[key], "asked_at");
+    if (!instant.ok) return undefined;
+    if (value !== undefined && compareTime(value, instant.value) !== 0) return undefined;
+    value = instant.value;
+  }
+  return value;
 }
 
 function chooserOf(raw: Record<string, unknown>): { value: string | undefined } | { reason: string } {
@@ -503,7 +517,7 @@ function adaptDecision(
         reason,
         decisionId,
         machine,
-        humanAskedAt: raw.human_asked_at != null || raw.owner_asked_at != null ? askedAt : undefined,
+        humanAskedAt: explicitHumanAskedAt(raw),
         answeredAt,
         latencyS: latency.value,
         answer: answerPresent ? answerText : undefined,
@@ -681,7 +695,15 @@ function adaptInternal(raw: Record<string, unknown>, ctx: AdaptContext, pairAnsw
 function mergePair(
   askRow: Record<string, unknown>,
   part: Extract<Internal, { kind: "answer" }>,
+  askHumanAskedAt: string | undefined,
 ): Record<string, unknown> | string {
+  if (
+    part.humanAskedAt &&
+    askHumanAskedAt &&
+    compareTime(part.humanAskedAt, askHumanAskedAt) !== 0
+  ) {
+    return "conflicting human asked_at times";
+  }
   const askedAt = part.humanAskedAt ?? askRow.asked_at;
   if (!validUtc(askedAt)) return "invalid asked_at";
   if (part.arm !== askRow.arm) return `decision ${part.decisionId}: conflicting arm`;
@@ -747,7 +769,8 @@ export function adaptRow(raw: Record<string, unknown>, ctx: AdaptContext): Adapt
  * Adapts one ledger file. A human answer or an answer without `asked_at` joins the pending
  * ask row with the same (machine, decision_id) — the pending rewrite with
  * the latest `ts`, ties by later import order — regardless of line order.
- * Every other rewrite stays a separate row for readout deduplication.
+ * Earlier pending rewrites stay separate rows. A leftover pending that outranks
+ * the joined row in readout order (later `ts`, or the same `ts` imported later) does not.
  */
 export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): AdaptRowsResult {
   const internals = raws.map((raw) => adaptInternal(raw, ctx, true));
@@ -763,32 +786,47 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
     }
   });
   const pairedAsks = new Set<number>();
+  const joins: { key: string; ts: string; index: number }[] = [];
   const diagnostics: AdaptDiagnostic[] = [];
   raws.forEach((raw, index) => {
     const internal = internals[index];
     if (internal?.kind === "diag") diagnostics.push({ index, reason: internal.reason });
     if (internal?.kind !== "answer") return;
-    const ask = asksByKey.get(JSON.stringify([internal.machine, internal.decisionId]));
+    const key = JSON.stringify([internal.machine, internal.decisionId]);
+    const ask = asksByKey.get(key);
     if (!ask) {
       const standalone = adaptRow(raw, ctx);
       if (standalone.ok) internals[index] = { kind: "row", row: standalone.row };
       else diagnostics.push({ index, reason: standalone.reason });
       return;
     }
-    const merged = mergePair(ask.row, internal);
+    const merged = mergePair(ask.row, internal, explicitHumanAskedAt(raws[ask.index] ?? {}));
     if (typeof merged === "string") {
       diagnostics.push({ index, reason: merged });
       return;
     }
     pairedAsks.add(ask.index);
+    joins.push({ key, ts: String(merged.ts), index });
     internals[index] = { kind: "row", row: merged };
   });
 
   const rows: Record<string, unknown>[] = [];
   const rowIndexes: number[] = [];
+  const readoutRank = (ts: string) => (ts.endsWith("Z") ? ts.slice(0, -1) : ts);
   internals.forEach((internal, index) => {
     if (internal.kind !== "row" || pairedAsks.has(index)) return;
-    rows.push(internal.row);
+    const row = internal.row;
+    if (row.event === "decision" && row.answered_at === null) {
+      const key = JSON.stringify([row.machine, row.decision_id]);
+      const pendingRank = readoutRank(String(row.ts));
+      const hidesSettlement = joins.some((join) => {
+        if (join.key !== key) return false;
+        const joinedRank = readoutRank(join.ts);
+        return pendingRank > joinedRank || (pendingRank === joinedRank && index > join.index);
+      });
+      if (hidesSettlement) return;
+    }
+    rows.push(row);
     rowIndexes.push(index);
   });
   return { rows, rowIndexes, diagnostics };
