@@ -7,6 +7,16 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.185
+
+A user correction recorded in the review ledger keeps a fingerprint of its text and the detector's
+pattern names and confidence, never the text, whether it comes from the Codex prompt hook or
+claude-reflect's queue. A prompt in a client-lane repository records nothing: no correction and no span. Client
+lanes default to empty and are configured additively via `AK_LEARN_CLIENT_LANES` and
+`<runtime>/client-lanes`. The pattern maintainer no longer sends corrections to its judge, so a correction no
+longer creates or backs a pattern. Ledgers keep the text they already hold;
+`docs/learn-correction-bodies.md` describes how to purge it.
+
 ## 0.1.184
 
 The `ak learn` holdout arm is drawn per task when Firstmate names one: without

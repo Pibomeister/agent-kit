@@ -20,9 +20,8 @@ import { UNDONE_RUNS_FILE } from "../../src/learn/memory/episodes.ts";
 import { ALERT_FILE, readHealth, recordTick } from "../../src/learn/memory/health.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS } from "../../src/learn/memory/ledger.ts";
 import { tick } from "../../src/learn/memory/tick.ts";
-import { appendEvents } from "../../src/learn/review/events.ts";
+import { appendEvents, makeEvent } from "../../src/learn/review/events.ts";
 import { PIPELINE_LOG, type Spawner, stopHook } from "../../src/learn/review/hooks.ts";
-import { correctionEvent } from "../../src/learn/review/ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "../../src/learn/review/ledger.ts";
 import { maintain } from "../../src/learn/review/maintain.ts";
 import { skillsLedger } from "../../src/learn/skills/learn.ts";
@@ -65,10 +64,20 @@ function reviewRepo(replies: Parameters<typeof testContext>[0] = {}) {
   return { root, ctx };
 }
 
-function correction() {
-  return correctionEvent("no, use the fixture clock", "2026-10-05T10:00:00Z", "shop", "claude", {
-    patterns: "explicit",
-    confidence: 0.9,
+function finding() {
+  return makeEvent({
+    source: "github",
+    kind: "finding",
+    project: "shop",
+    pr: 7,
+    sha: null,
+    author: "alice",
+    severity: null,
+    path: null,
+    line: null,
+    text: "use the fixture clock",
+    url: "https://x.test/7#1",
+    ts: "2026-10-05T10:00:00Z",
   });
 }
 
@@ -84,7 +93,7 @@ describe("review spans", () => {
 
   test("an unusable judge reply fails the maintain stage with no-judge-output", async () => {
     const { root, ctx } = reviewRepo({ replies: [null] });
-    appendEvents(reviewLedger(ctx.config, root), [correction()]);
+    appendEvents(reviewLedger(ctx.config, root), [finding()]);
     expect(await learn(ctx, ["review", "maintain"])).toBe(0);
     expect(named(ctx, "review.maintain")[0]).toMatchObject({
       status: "failed",
@@ -109,7 +118,7 @@ describe("review spans", () => {
 
   test("a dry run records dry-run", async () => {
     const { root, ctx } = reviewRepo();
-    appendEvents(reviewLedger(ctx.config, root), [correction()]);
+    appendEvents(reviewLedger(ctx.config, root), [finding()]);
     const dry = { ...ctx, env: { ...ctx.env, AK_LEARN_DRY_RUN: "1" } };
     expect(await learn(dry, ["review", "maintain"])).toBe(0);
     expect(named(ctx, "review.maintain")[0]).toMatchObject({ status: "dry-run" });
@@ -132,7 +141,7 @@ describe("review spans", () => {
   test("maintain called directly inside a span still commits its ledger", () => {
     const { root, ctx } = reviewRepo({ replies: [null] });
     const ledger = reviewLedger(ctx.config, root);
-    appendEvents(ledger, [correction()]);
+    appendEvents(ledger, [finding()]);
     const head = ledger.head();
     span(ctx, "review.maintain", "cli", (inner) => maintain(inner, ledger, "shop"));
     expect(ledger.head()).not.toBe(head);

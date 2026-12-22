@@ -12,7 +12,7 @@ import { loadCatalog } from "../../src/catalog/load.ts";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import { packageRoot } from "../../src/learn/core/roles.ts";
 import { run } from "../../src/learn/core/proc.ts";
-import { loadEvents } from "../../src/learn/review/events.ts";
+import { appendEvents, loadEvents, makeEvent } from "../../src/learn/review/events.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
 import { planBundle } from "../../src/packaging/plan.ts";
 import { gitRepo, projectScratch, removeProjectScratch, removeStartScratch, scratch, startScratch } from "./helpers.ts";
@@ -115,9 +115,25 @@ describe("ak learn from a bundle outside any checkout", () => {
       const base = scratch();
       const seen = join(base, "prompt");
       writeFileSync(join(base, "judge.sh"), `cat > '${seen}'\nprintf '%s\\n' '{"result":"{}"}'\n`);
-      const { ak } = machine({ AK_LEARN_JUDGE: `sh ${join(base, "judge.sh")}` });
+      const { ak, env } = machine({ AK_LEARN_JUDGE: `sh ${join(base, "judge.sh")}` });
       const root = gitRepo(join(projectScratch(), "cafe"));
-      ak(["hook", "prompt"], root, JSON.stringify({ cwd: root, prompt: "no, use bun test not npm" }));
+      // A PR review finding: a correction stores no text, so it never reaches the judge.
+      appendEvents(reviewLedger(loadConfig(env), root), [
+        makeEvent({
+          source: "github",
+          kind: "finding",
+          project: "cafe",
+          pr: 1,
+          sha: null,
+          author: "carol",
+          severity: null,
+          path: null,
+          line: null,
+          text: "use bun test, not npm",
+          url: "https://x.test/1",
+          ts: "2026-09-10T00:00:00Z",
+        }),
+      ]);
       expect(ak(["review", "run", "--repo", root, "--no-github", "--no-mem"], root).code).toBe(0);
       const role = readFileSync(join(REPO, "roles", "learn", "pattern-maintainer", "ROLE.md"), "utf8");
       expect(readFileSync(seen, "utf8")).toContain(role.split("\n").slice(0, 5).join("\n").trim());
