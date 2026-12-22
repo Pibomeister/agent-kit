@@ -315,6 +315,15 @@ export function repeatRate(tally: Tally): string {
 }
 
 /**
+ * A user correction from the prompt hook or claude-reflect's queue. Its text is not stored, so the
+ * judge has nothing to classify, and it never enters a batch; a ledger written before that keeps its
+ * old correction text out of the prompt too. Memory episodes count corrections by source and time.
+ */
+function textless(event: ReviewEvent): boolean {
+  return event.source === "correction";
+}
+
+/**
  * Classify every unprocessed event in batches of `config.batch`, then write
  * pages, index, log, impact row and the processed map in one commit. The
  * caller holds the ledger lock.
@@ -325,7 +334,7 @@ const MAINTAINER_GATES = "pattern-maintainer@1";
 export function maintain(ctx: LearnContext, ledger: Ledger, project: string): string {
   const work = workOf(ctx);
   const processed = readJson<Record<string, string[]>>(ledger.path(PROCESSED_FILE), {});
-  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed));
+  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed) && !textless(event));
   if (pending.length === 0) {
     ctx.span?.status("nothing");
     return "no new events";
