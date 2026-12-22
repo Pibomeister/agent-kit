@@ -276,19 +276,52 @@ describe("trial settlement and readout ordering", () => {
   const ask = { type: "owner_ask", id: "pair", asked_at: baseDecision.asked_at, recommended: "now" };
   const answer = { type: "owner_answer", id: "pair", answer: "now", answered_at: baseDecision.answered_at };
 
-  test("only the latest correction inherits a later pending rewrite time", () => {
+  test("answers retain their position and time across later pending rewrites", () => {
     const pending = { ...ask, ts: "2026-12-07T13:00:00Z" };
     const earlier = { ...answer, answered_at: "2026-12-07T11:00:00Z", answer: "later" };
     const batch = adaptRows([pending, answer, earlier], CTX);
     expect(batch.diagnostics).toEqual([]);
     expect(batch.rowIndexes).toEqual([1, 2]);
-    expect(batch.rows[0]).toMatchObject({ ts: pending.ts, answered_at: answer.answered_at, answer: "now" });
+    expect(batch.rows[0]).toMatchObject({ ts: answer.answered_at, answered_at: answer.answered_at, answer: "now" });
     expect(batch.rows[1]).toMatchObject({ ts: earlier.answered_at, answer: "later" });
     const first = { ...answer, ts: "2026-12-07T12:00:00.0002Z" };
     const second = { ...earlier, ts: "2026-12-07T12:00:00.0001Z" };
-    expect(adaptRows([first, second, pending], CTX).rows.map((row) => row.ts)).toEqual([pending.ts, second.ts]);
+    expect(adaptRows([first, second, pending], CTX).rows.map((row) => row.ts)).toEqual([first.ts, second.ts]);
     const tie = { ...second, ts: first.ts };
-    expect(adaptRows([first, pending, tie], CTX).rows.map((row) => row.ts)).toEqual([first.ts, pending.ts]);
+    expect(adaptRows([first, pending, tie], CTX).rows.map((row) => row.ts)).toEqual([first.ts, tie.ts]);
+  });
+
+  test("a later pending ask cannot promote an old answer above a correction", () => {
+    const pending = { ...ask, ts: "2026-12-07T13:00:00Z" };
+    const old = { ...answer, answered_at: "2026-12-07T11:00:00Z", answer: "later" };
+    const corrected = { type: "decision", id: ask.id, ...baseDecision };
+    const batch = adaptRows([old, corrected, pending], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([0, 1]);
+    expect(batch.rows.map((row) => row.ts)).toEqual([old.answered_at, corrected.answered_at]);
+  });
+
+  test("human escalation endpoints and answer take priority over generic fields", () => {
+    const request = {
+      ...ask,
+      verdict: "split",
+      council_asked_at: ask.asked_at,
+      human_asked_at: "2026-12-07T11:00:00Z",
+    };
+    const response = {
+      ...answer,
+      answered_at: ask.asked_at,
+      human_answered_at: answer.answered_at,
+      owner_answer: "later",
+    };
+    const expected = {
+      asked_at: request.human_asked_at,
+      answered_at: answer.answered_at,
+      answer: "later",
+      picked_recommended: false,
+    };
+    expect(okRow({ ...request, ...response, type: "council_verdict" })).toMatchObject(expected);
+    expect(adaptRows([response, request], CTX).rows[0]).toMatchObject(expected);
   });
 
   test("record v1 measures only the human interval after a split or veto", () => {
@@ -345,7 +378,10 @@ describe("trial settlement and readout ordering", () => {
       { arm: "unknown" },
     ]) {
       const bad = { ...pending, ...invalid };
-      for (const rows of [[bad, answer], [answer, bad]]) {
+      for (const rows of [
+        [bad, answer],
+        [answer, bad],
+      ]) {
         const result = adaptRows(rows, CTX);
         expect(result.diagnostics.map((entry) => entry.index)).toContain(rows.indexOf(bad));
         expect(result.rows).toEqual([]);
@@ -396,7 +432,7 @@ describe("trial settlement and readout ordering", () => {
     const older = { ...ask, ts: "2026-12-07T10:00:00.0001Z", recommended: "later" };
     const batch = adaptRows([newer, older, { ...answer, ts: older.ts }], CTX);
     expect(batch.rowIndexes).toEqual([1, 2]);
-    expect(batch.rows[1]).toMatchObject({ picked_recommended: true, ts: newer.ts });
+    expect(batch.rows[1]).toMatchObject({ picked_recommended: true, ts: older.ts });
     const tie = { ...older, ts: "2026-12-07T10:00:00.00020Z" };
     expect(adaptRows([tie, newer, answer], CTX).rowIndexes).toEqual([0, 2]);
   });
@@ -540,24 +576,18 @@ describe("council verdict style", () => {
 });
 
 describe("field normalization", () => {
-  test("maps chooser aliases on legacy rows", () => {
-    for (const [given, want] of [
-      ["owner", "human"],
-      ["panel", "council"],
-      ["policy", "unattended-policy"],
-    ] as const) {
-      const row = okRow({
-        ts: "2026-12-07T12:00:00Z",
-        decision_id: `d-alias-${given}`,
-        latency_s: 7200,
-        ...baseDecision,
-        chooser: given,
-      });
-      expect(row.chooser).toBe(want);
+  test("generic chooser and verdict labels cannot establish a route", () => {
+    const row = { type: "decision", id: "route", ...baseDecision, chooser: undefined };
+    for (const chooser of ["auto", "automatic", "policy", "unattended", "manual", "panel", "user"]) {
+      expect(diag({ ...row, chooser })).toContain("chooser");
+    }
+    for (const verdict of ["approved", "pass", "passed", "agreed", "consensus"]) {
+      expect(diag({ ...row, outcome: verdict })).toContain("chooser");
+      expect(diag({ ...row, verdict })).toContain("outcome");
     }
   });
 
-  test("converts offset timestamps to UTC and naive timestamps as UTC", () => {
+  test("converts explicit offsets to UTC", () => {
     const offset = okRow({
       type: "decision",
       decision_id: "d-time-1",
@@ -568,15 +598,9 @@ describe("field normalization", () => {
     });
     expect(offset.asked_at).toBe("2026-12-07T10:00:00.000Z");
     expect(offset.answered_at).toBe("2026-12-07T12:00:00.000Z");
-    const naive = okRow({
-      type: "decision",
-      decision_id: "d-time-2",
-      ts: "2026-12-07 12:00:00",
-      ...baseDecision,
-      asked_at: "2026-12-07 10:00:00",
-      answered_at: "2026-12-07 12:00:00",
-    });
-    expect(naive.asked_at).toBe("2026-12-07T10:00:00Z");
+    for (const ts of ["2026-12-07 12:00:00", "2026-12-07T12:00:00", 1796644800, 1796644800000]) {
+      expect(diag({ type: "decision", id: "zone", ...baseDecision, ts })).toContain("timestamp");
+    }
   });
 
   test("diagnoses an unparseable timestamp", () => {
@@ -665,30 +689,48 @@ describe("unknown rows, other events, determinism", () => {
     expect(reason).toContain(JSON.stringify("something_else"));
   });
 
-  test("maps revert and reopen discriminator aliases", () => {
-    const revertRow = okRow({
-      type: "revert",
-      id: "r-1",
-      ts: "2026-12-07T12:00:00Z",
-      repo: "org/repo-a",
-      number: 8,
-      reverted_at: "2026-12-07T12:00:00Z",
-      reverts_pr_id: "org/repo-a#7",
+  test("legacy reopen and revert rows diagnose while canonical events pass through", () => {
+    for (const event of ["revert", "reopen"]) {
+      const row = { id: "legacy", repo: "org/repo", number: 7, ts: baseDecision.answered_at };
+      expect(diag({ ...row, type: event })).toContain("unknown");
+      expect(diag({ ...row, type: event + "ed" })).toContain("unknown");
+      expect(okRow({ ...row, event })).toEqual({ ...row, event });
+    }
+  });
+
+  test("unsupported discriminators never infer a merge or decision", () => {
+    for (const marker of [
+      { type: "pr_opened" },
+      { event: "other", type: "decision" },
+      { type: 42 },
+      { type: "merge" },
+    ]) {
+      expect(diag({ ...marker, repo: "org/repo", number: 7, ts: baseDecision.answered_at })).toContain("unknown");
+      expect(diag({ ...baseDecision, id: "other", latency_s: 7200, ...marker })).toContain("unknown");
+    }
+    expect(diag({ pr: "org/repo#7", ts: baseDecision.answered_at })).toContain("unknown");
+    expect(diag({ ...baseDecision, id: "other", note: "metadata" })).toContain("unknown");
+  });
+
+  test("all supplied PR representations must name one complete identity", () => {
+    const row = { type: "merged_pr", pr: "org/repo#7", merged_at: baseDecision.answered_at };
+    for (const conflict of [
+      { repo: "org/other" },
+      { repository: "org/other" },
+      { repo_full_name: "org/other" },
+      { pr_number: 8 },
+      { number: 8 },
+      { prNumber: 8 },
+      { pr_id: "org/repo#8" },
+      { pr_url: "https://github.com/org/other/pull/7" },
+      { pr: "org/repo#7x" },
+    ]) {
+      expect(diag({ ...row, ...conflict })).toContain("repo");
+    }
+    expect(okRow({ ...row, pr_url: "https://github.com/org/repo/pull/7", number: 7 })).toMatchObject({
+      repo: "org/repo",
+      number: 7,
     });
-    expect(revertRow.event).toBe("revert");
-    expect(revertRow.revert_id).toBe("r-1");
-    const reopenRow = okRow({
-      type: "reopen",
-      id: "o-1",
-      ts: "2026-12-07T12:00:00Z",
-      reopens_decision_id: "d-council-1",
-      asked_at: "2026-12-07T10:00:00Z",
-      answered_at: "2026-12-07T12:00:00Z",
-      chooser: "human",
-      changed_outcome: true,
-    });
-    expect(reopenRow.event).toBe("reopen");
-    expect(reopenRow.reopen_id).toBe("o-1");
   });
 
   test("adaptRows is deterministic and preserves rewrites for readout dedup", () => {
@@ -732,7 +774,7 @@ describe("unknown rows, other events, determinism", () => {
     for (const key of ["machine", "host", "hostname", "device", "arm"]) {
       for (const value of [false, 42, null, "  "]) {
         const invalid = { [key]: value };
-        for (const row of [merge, ask, { type: "revert" }, { type: "reopen" }]) {
+        for (const row of [merge, ask]) {
           expect(diag({ ...row, ...invalid })).toContain(key);
         }
         const batch = adaptRows([ask, { ...answer, ...invalid }], CTX);
@@ -742,6 +784,7 @@ describe("unknown rows, other events, determinism", () => {
     }
     expect(diag({ ...merge, machine: CTX.machine, host: CTX_B.machine })).toContain("conflicting");
     expect(diag({ ...merge, arm: "unknown" })).toContain("arm");
-    expect(okRow({ ...merge, device: CTX_B.machine, arm: "Control" })).toMatchObject(CTX_B);
+    expect(diag({ ...merge, arm: "control" })).toContain("arm");
+    expect(diag({ ...merge, machine: CTX_B.machine })).toContain("machine");
   });
 });

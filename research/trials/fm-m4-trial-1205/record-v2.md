@@ -24,15 +24,21 @@ the few decisions already in canonical shape. Decision measures stayed NOT MEASU
     seat-unavailable, not-eligible).
 - `normalize.ts` runs the adapter on each parsed line, then validates and loads as
   before. Canonical rows pass through unchanged. A non-canonical row adapts only with
-  an explicit legacy marker; a canonical-shaped row with no marker stays a diagnostic.
-- Timestamps normalize to UTC: offsets convert, naive values read as UTC, epoch values
-  convert. `latency_s` derives a missing endpoint timestamp and is otherwise not
+  a supported discriminator or a decision marker (`latency_s`, owner or human
+  endpoints, `owner_ask`, `owner_answer`, or `verdict`). Unknown `type` or `event`
+  values produce a diagnostic. Merge references must agree with each other and
+  merge envelopes must match the ledger roster.
+- Timestamps require `Z` or a numeric offset. The adapter rejects numeric epochs
+  and timestamps without a zone. `latency_s` derives a missing endpoint timestamp and is otherwise not
   stored, because the readout recomputes wait from `asked_at`/`answered_at`. `ts`
   supplies `answered_at` or `merged_at` only when the row itself proves the event
   settled or merged. Ids, timestamps that cannot be derived, and the chooser are never
   invented. Only descriptive fields the readout never measures take defaults:
   `kind` becomes `decision`, a missing question becomes `(not recorded)`, and
   `options`/`recommended`/`free_text` default empty.
+- Human escalation times take precedence over generic endpoints. Paired answers
+  retain their own rewrite times and input order. A generic outcome cannot supply
+  a chooser. Legacy revert and reopen rows produce diagnostics.
 - Every unmappable row is an explicit diagnostic by host label and line, and the run
   still exits 1 with no database committed. No row drops silently.
 
