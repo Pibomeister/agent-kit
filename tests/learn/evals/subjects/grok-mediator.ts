@@ -17,8 +17,9 @@
  * words, which is dropped, or a command `grokReadOnlyPermissionRules` admits, and at least one
  * segment is a bare assignment. Only variables a bare assignment set are substituted. A bare
  * assignment is dropped only where it always runs and never decides what runs next: after the
- * chain start or `;`, and before `;` or `&&`, and only when it names a variable the hook's own
- * environment does not carry, since assigning an exported one changes what later commands see.
+ * chain start or `;`, and before `;` or `&&`, and only when it names a variable the environment
+ * argument does not carry, since assigning an exported one changes what later commands see.
+ * That argument defaults to the process environment, which is the hook's own when this file runs.
  * Anything else prints nothing, so the original call reaches `dontAsk` and the deny rules
  * unchanged: a redirect, a command or process substitution, a backtick, a parenthesis, a
  * backslash, a background `&`, an unclosed quote, an unassigned variable, an unquoted glob, brace
@@ -131,8 +132,14 @@ export const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}
  * The literal read-only chain an assignment-carrying chain stands for, or null when the command
  * is not one this hook rewrites. Rules are matched as the host matches them: against the literal
  * words joined by single spaces, without shell quotes.
+ * `env` is the hook environment. A bare assignment to a name it already carries is not rewritten,
+ * because that assignment changes what later commands see. The default is the process environment,
+ * so the PreToolUse process keeps judging its own environment.
  */
-export function rewriteAssignmentReadChain(command: string): string | null {
+export function rewriteAssignmentReadChain(
+  command: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
   const chain = parseChain(command);
   if (chain === undefined) return null;
   const rules = grokReadOnlyPermissionRules();
@@ -157,7 +164,7 @@ export function rewriteAssignmentReadChain(command: string): string | null {
       const after = chain.operators[index];
       if (before !== ";" || (after !== ";" && after !== "&&")) return null;
       for (const [name, value] of assigned) {
-        if (process.env[name] !== undefined) return null;
+        if (env[name] !== undefined) return null;
         values.set(name, value);
       }
       afterDropped = true;

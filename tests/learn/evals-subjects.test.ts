@@ -432,7 +432,22 @@ describe("grok", () => {
       ["ROOT=/scratch; SESSION=$ROOT/s1 && git status -sb | head -5", "git 'status' '-sb' | head '-5'"],
       ["NAME='$HOME'; echo \"$NAME\"", "echo '$HOME'"],
     ] as const)
-      expect([command, rewriteAssignmentReadChain(command)]).toEqual([command, rewritten]);
+      // Pin the hook environment these examples judge, so an exported NAME does not refuse them.
+      expect([command, rewriteAssignmentReadChain(command, {})]).toEqual([command, rewritten]);
+  });
+
+  test("an ambient NAME does not decide the assignment rewrite; the hook environment does", () => {
+    const previous = process.env.NAME;
+    process.env.NAME = "wsl-probe";
+    try {
+      const command = "NAME='$HOME'; echo \"$NAME\"";
+      expect(rewriteAssignmentReadChain(command, {})).toBe("echo '$HOME'");
+      expect(rewriteAssignmentReadChain(command, { NAME: "wsl-probe" })).toBeNull();
+      expect(rewriteAssignmentReadChain(command)).toBeNull();
+    } finally {
+      if (previous === undefined) delete process.env.NAME;
+      else process.env.NAME = previous;
+    }
   });
 
   test("the mediator leaves writes and everything it cannot read as literal words to dontAsk and the denies", () => {
