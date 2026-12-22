@@ -625,7 +625,7 @@ describe("field normalization", () => {
       chooser: "human",
       kind: "deploy-window",
       question: "Ship now or later?",
-      options: [{ label: "now" }, { label: "later" }],
+      options: ["now", "later"],
       recommended: "now",
       answer: "later",
     });
@@ -786,5 +786,113 @@ describe("unknown rows, other events, determinism", () => {
     expect(diag({ ...merge, arm: "unknown" })).toContain("arm");
     expect(diag({ ...merge, arm: "control" })).toContain("arm");
     expect(diag({ ...merge, machine: CTX_B.machine })).toContain("machine");
+  });
+});
+
+describe("ledger evidence boundaries", () => {
+  const asked_at = baseDecision.asked_at;
+  const ts = baseDecision.answered_at;
+  const pending = { type: "decision", id: "d", asked_at, chooser: "human" };
+
+  test("canonical merges require consistent identities and ledger envelopes", () => {
+    const row = { ...CTX, event: "pr_merged", repo: "org/repo", number: 7, merged_at: ts, ts };
+    expect(okRow(row)).toEqual(row);
+    for (const conflict of [
+      { pr_id: "org/repo#8" },
+      { repository: "other/repo" },
+      { host: "other" },
+      { machine: "other" },
+      { arm: "control" },
+    ]) {
+      expect(diag({ ...row, ...conflict })).toMatch(/conflict/);
+    }
+  });
+
+  test("a split retains human time from either half over generic ask time", () => {
+    const human_asked_at = "2026-12-07T11:00:00Z";
+    const ask = { type: "owner_ask", id: "d", council_asked_at: asked_at, verdict: "split", asked_at };
+    const answer = {
+      type: "owner_answer",
+      id: "d",
+      asked_at,
+      owner_answered_at: ts,
+      answer: "yes",
+      recommended: "yes",
+    };
+    for (const pair of [
+      [{ ...ask, human_asked_at }, answer],
+      [ask, { ...answer, human_asked_at }],
+    ]) {
+      const batch = adaptRows(pair, CTX);
+      expect(batch.diagnostics).toEqual([]);
+      expect(batch.rowIndexes).toEqual([1]);
+      expect(batch.rows[0]).toMatchObject({
+        asked_at: human_asked_at,
+        answered_at: ts,
+        council_outcome: "split",
+        council_asked_at: asked_at,
+      });
+    }
+  });
+
+  test("null cannot hide a split and two outcomes must agree", () => {
+    const row = {
+      type: "council_verdict",
+      id: "d",
+      asked_at,
+      answered_at: ts,
+      answer: "yes",
+      recommended: "yes",
+      verdict: "split",
+    };
+    expect(diag({ ...row, council_outcome: null })).toContain("council_asked_at");
+    expect(diag({ ...row, council_outcome: "veto", council_asked_at: asked_at })).toContain("conflict");
+  });
+
+  test("empty and malformed answer events cannot replace settlements", () => {
+    for (const type of ["owner_answer", "human_answer"]) {
+      const settled = { ...pending, ...baseDecision };
+      for (const fields of [
+        {},
+        { answer: " " },
+        { answer: 42, owner_answer: "yes" },
+        { owner_answer: false, answer: "yes" },
+      ]) {
+        const batch = adaptRows([settled, { ...pending, type, ts, recommended: "yes", ...fields }], CTX);
+        expect(batch.rowIndexes).toEqual([0]);
+        expect(batch.diagnostics[0]?.reason).toContain("answer");
+      }
+    }
+  });
+
+  test("legacy reopen and revert markers never infer a decision", () => {
+    for (const kind of ["reopen", "revert"])
+      expect(diag({ id: "d", kind, asked_at, chooser: "human", latency_s: null })).toContain("unknown");
+  });
+
+  test("unrelated time fields supply no endpoints", () => {
+    for (const key of ["mergedAt", "merge_at", "closed_at", "timestamp", "logged_at"])
+      expect(diag({ type: "merged_pr", pr: "org/repo#7", [key]: ts })).toContain("merged_at");
+    for (const key of ["latencySec", "latency_seconds", "wait_s", "duration_s"])
+      expect(diag({ ...pending, answer: "yes", recommended: "yes", [key]: 60 })).toContain("answered_at");
+    for (const key of ["ask_at", "askedAt", "question_at"])
+      expect(diag({ ...pending, asked_at: undefined, [key]: ts })).toContain("asked_at");
+    for (const key of ["answer_at", "answeredAt", "responded_at", "decided_at", "timestamp", "logged_at"])
+      expect(diag({ ...pending, answer: "yes", recommended: "yes", [key]: ts })).toContain("answered_at");
+    for (const key of ["council_ts", "council_started_at"])
+      expect(diag({ ...pending, verdict: "split", [key]: asked_at })).toContain("council_asked_at");
+  });
+
+  test("unrelated metadata supplies no answer, identifier or descriptive fields", () => {
+    const keys =
+      "choice picked selected response recommendation suggested default_option note notes context detail reason category topic ask prompt text title summary".split(
+        " ",
+      );
+    const extras = Object.fromEntries(keys.map((key) => [key, "private"]));
+    expect(okRow({ ...pending, ...extras, ts, pickedRecommended: true, accepted_recommendation: true })).toEqual(
+      okRow({ ...pending, ts }),
+    );
+    expect(diag({ ...pending, id: undefined, decisionId: "d" })).toContain("decision_id");
+    expect(diag({ ...pending, options: [{ label: "yes" }] })).toContain("options");
   });
 });

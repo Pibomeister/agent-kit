@@ -44,14 +44,16 @@ const ROSTER = [
   ["Mac Studio", "control"],
 ] as const;
 
+type Ledger = { path: string; arm: (typeof ROSTER)[number][1] };
+
 interface Args {
   db: string;
-  ledgers: Map<string, string>;
+  ledgers: Map<string, Ledger>;
 }
 
 function parseArgs(argv: string[]): Args | string {
   let db = "";
-  const ledgers = new Map<string, string>();
+  const ledgers = new Map<string, Ledger>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[i + 1] ?? "";
@@ -62,9 +64,10 @@ function parseArgs(argv: string[]): Args | string {
     } else if (arg === "--ledger" && value.includes("=")) {
       const eq = value.indexOf("=");
       const machine = value.slice(0, eq);
-      if (!ROSTER.some(([enrolled]) => enrolled === machine)) return `unknown ledger host: ${machine}`;
+      const host = ROSTER.find(([enrolled]) => enrolled === machine);
+      if (!host) return `unknown ledger host: ${machine}`;
       if (ledgers.has(machine)) return `repeated ledger host: ${machine}`;
-      ledgers.set(machine, value.slice(eq + 1));
+      ledgers.set(machine, { path: value.slice(eq + 1), arm: host[1] });
       i++;
     } else {
       return `unknown or malformed argument: ${arg}`;
@@ -150,7 +153,7 @@ function main(argv: string[]): number {
     ),
   };
 
-  for (const [label, path] of args.ledgers) {
+  for (const [label, { path, arm }] of args.ledgers) {
     let content: string;
     try {
       content = readFileSync(path, "utf8");
@@ -181,7 +184,6 @@ function main(argv: string[]): number {
       }
       parsed.push({ line: i + 1, row: raw });
     }
-    const arm = ROSTER.find(([enrolled]) => enrolled === label)?.[1] ?? "treatment";
     const adapted = adaptRows(
       parsed.map((entry) => entry.row),
       { machine: label, arm },

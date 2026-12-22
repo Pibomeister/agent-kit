@@ -66,11 +66,13 @@ const reopen = (changes: Record<string, unknown> = {}) => ({
   ...changes,
 });
 
-function normalize(rows: unknown[], includeMissing = false) {
+function normalize(rows: unknown[], includeMissing = false, controlRows: unknown[] = []) {
   const prefix = join(workspace, `regression-${sequence++}`);
   const ledger = `${prefix}.jsonl`;
   const db = `${prefix}.db`;
   writeFileSync(ledger, rows.map((row) => JSON.stringify(row)).join("\n"));
+  const controlPath = `${prefix}-control.jsonl`;
+  if (controlRows.length) writeFileSync(controlPath, controlRows.map((row) => JSON.stringify(row)).join("\n"));
   const result = spawnSync(
     "bun",
     [
@@ -79,6 +81,7 @@ function normalize(rows: unknown[], includeMissing = false) {
       db,
       "--ledger",
       `M4 Max=${ledger}`,
+      ...(controlRows.length ? ["--ledger", `Beelink=${controlPath}`] : []),
       ...(includeMissing ? ["--ledger", `Mac Studio=${prefix}-missing.jsonl`] : []),
     ],
     { encoding: "utf8" },
@@ -87,8 +90,8 @@ function normalize(rows: unknown[], includeMissing = false) {
   return { ...result, db };
 }
 
-function readout(rows: unknown[]) {
-  const imported = normalize(rows);
+function readout(rows: unknown[], controlRows: unknown[] = []) {
+  const imported = normalize(rows, false, controlRows);
   assert.equal(imported.status, 0, imported.stderr);
   const result = spawnSync("sqlite3", ["-json", imported.db], {
     input: readFileSync(join(root, "readout.sql"), "utf8"),
@@ -99,21 +102,29 @@ function readout(rows: unknown[]) {
   return JSON.parse(`[${result.stdout.trim().replace(/\]\s*\[/g, "],[")}]`);
 }
 
-const identities = readout([
-  ...["M4 Max", "Beelink"].flatMap((machine) => {
-    const host = { machine, arm: machine === "Beelink" ? "control" : "treatment" };
-    return [
-      decision(host),
-      decision({ ...host, ts: "2026-12-07T13:00:00Z" }),
-      revert(host),
-      revert({ ...host, ts: "2026-12-07T13:00:00Z" }),
-      reopen(host),
-      reopen({ ...host, ts: "2026-12-07T13:00:00Z" }),
-    ];
-  }),
-  merge(),
-  merge({ machine: "Beelink", arm: "control", ts: "2026-12-07T13:00:00Z" }),
-]);
+const controlRun = normalize([], false, [{ type: "merged_pr", pr: "org/repo#7", ts: "2026-12-07T12:00:00Z" }]);
+assert.equal(controlRun.status, 0, controlRun.stderr);
+const control = new Database(controlRun.db, { readonly: true });
+assert.deepEqual(control.query("SELECT machine,arm FROM pr_merges").all(), [{ machine: "Beelink", arm: "control" }]);
+control.close();
+
+const identities = readout(
+  [
+    ...["M4 Max", "Beelink"].flatMap((machine) => {
+      const host = { machine, arm: machine === "Beelink" ? "control" : "treatment" };
+      return [
+        decision(host),
+        decision({ ...host, ts: "2026-12-07T13:00:00Z" }),
+        revert(host),
+        revert({ ...host, ts: "2026-12-07T13:00:00Z" }),
+        reopen(host),
+        reopen({ ...host, ts: "2026-12-07T13:00:00Z" }),
+      ];
+    }),
+    merge(),
+  ],
+  [merge({ machine: "Beelink", arm: "control", ts: "2026-12-07T13:00:00Z" })],
+);
 for (const machine of ["M4 Max", "Beelink"]) {
   const host = identities[0].find((row: { machine: string }) => row.machine === machine);
   assert.equal(host.human_asks, 1, `${machine}: machine-local question`);
@@ -228,7 +239,7 @@ const boundary = readout([
   ),
   decision({ decision_id: "mixed-latency", asked_at: "2026-12-07T12:00:00.500Z", answered_at: "2026-12-07T12:00:00Z" }),
   reopen({ reopen_id: "negative", asked_at: "2026-12-07T12:00:00.500Z", answered_at: "2026-12-07T12:00:00Z" }),
-  merge({ number: 99, machine: "Rogue Host" }),
+  decision({ decision_id: "unknown", machine: "Rogue Host" }),
 ]);
 const boundaryHost = boundary[0].find((row: { machine: string }) => row.machine === "M4 Max");
 assert.equal(boundaryHost.unresolved_asks_at_bound, 3);
@@ -454,6 +465,7 @@ for (const row of [
   ...["split", "veto"].map((council_outcome) =>
     decision({ council_outcome, council_asked_at: "2026-12-07T10:00:00.0002Z", asked_at: "2026-12-07T10:00:00.0001Z" }),
   ),
+  merge({ number: 99, machine: "Rogue Host" }),
   merge({ number: 1.5 }),
   merge({ number: 0 }),
   merge({ number: "1" }),

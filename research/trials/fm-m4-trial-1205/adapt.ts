@@ -69,6 +69,8 @@ const DISCRIMINATORS = new Map<string, string>([
 
 /** `kind` doubles as the decision category, so only unambiguous values discriminate. */
 const KIND_DISCRIMINATORS = new Set([
+  "reopen",
+  "revert",
   "human_ask",
   "owner_ask",
   "owner_answer",
@@ -103,6 +105,7 @@ type Internal =
       councilOutcome: string | null;
       councilAt: string | null;
       recommended: string;
+      humanAskedAt: string | undefined;
       answeredAt: string | undefined;
       latencyS: number | undefined;
       answer: string | undefined;
@@ -292,7 +295,7 @@ function addSeconds(instant: string, seconds: number): Instant {
 }
 
 function latencyOf(raw: Record<string, unknown>): { value: number | undefined } | { reason: string } {
-  const value = firstValue(raw, ["latency_s", "latencySec", "latency_seconds", "wait_s", "duration_s"]);
+  const value = raw.latency_s;
   if (value === undefined || value === null) return { value: undefined };
   const numeric =
     typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
@@ -311,7 +314,10 @@ const CHOOSERS = new Map<string, string>([
 type Outcome = { councilOutcome: string | null; settledCouncilVerdict: boolean } | { reason: string };
 
 function outcomeOf(raw: Record<string, unknown>): Outcome {
-  const value = firstValue(raw, ["council_outcome", "verdict"]);
+  if (raw.council_outcome != null && raw.verdict != null && token(raw.council_outcome) !== token(raw.verdict)) {
+    return { reason: "conflicting council_outcome and verdict" };
+  }
+  const value = raw.council_outcome ?? raw.verdict;
   if (value === undefined || value === null) return { councilOutcome: null, settledCouncilVerdict: false };
   const word = token(value);
   if (word === "split" || word === "veto") return { councilOutcome: word, settledCouncilVerdict: false };
@@ -346,11 +352,7 @@ function optionsOf(raw: Record<string, unknown>): { value: string[] } | { reason
   const out: string[] = [];
   for (const entry of value) {
     if (typeof entry === "string") out.push(entry);
-    else if (entry !== null && typeof entry === "object") {
-      const label = firstString(entry as Record<string, unknown>, ["label", "value", "id", "name"]);
-      if (label === undefined) return { reason: `invalid options entry: ${JSON.stringify(entry)} (expected a string)` };
-      out.push(label);
-    } else return { reason: `invalid options entry: ${JSON.stringify(entry)} (expected a string)` };
+    else return { reason: `invalid options entry: ${JSON.stringify(entry)} (expected a string)` };
   }
   return { value: out };
 }
@@ -394,9 +396,7 @@ function endpoint(raw: Record<string, unknown>, field: "asked_at" | "answered_at
     value = instant.value;
   }
   if (value) return { value };
-  return field === "asked_at"
-    ? instantField(raw, ["asked_at", "ask_at", "askedAt", "question_at"], field)
-    : instantField(raw, ["answered_at", "answer_at", "answeredAt", "responded_at", "decided_at"], field);
+  return instantField(raw, [field], field);
 }
 
 function chooserOf(raw: Record<string, unknown>): { value: string | undefined } | { reason: string } {
@@ -414,24 +414,20 @@ function adaptDecision(
   discriminator: string | undefined,
   pairAnswers: boolean,
 ): Internal {
-  const decisionId = idOf(raw, ["decision_id", "decisionId", "id"]);
+  const decisionId = idOf(raw, ["decision_id", "id"]);
   if (decisionId === undefined) {
     return {
       kind: "diag",
-      reason: "decision row missing decision_id (checked decision_id, decisionId, id); ids are never invented",
+      reason: "decision row missing decision_id (checked decision_id, id); ids are never invented",
     };
   }
   const asked = endpoint(raw, "asked_at");
   if ("reason" in asked) return { kind: "diag", reason: asked.reason };
   const answered = endpoint(raw, "answered_at");
   if ("reason" in answered) return { kind: "diag", reason: answered.reason };
-  const councilAt = instantField(
-    raw,
-    ["council_asked_at", "council_at", "council_ts", "council_started_at"],
-    "council_asked_at",
-  );
+  const councilAt = instantField(raw, ["council_asked_at", "council_at"], "council_asked_at");
   if ("reason" in councilAt) return { kind: "diag", reason: councilAt.reason };
-  const ts = instantField(raw, ["ts", "timestamp", "logged_at"], "ts");
+  const ts = instantField(raw, ["ts"], "ts");
   if ("reason" in ts) return { kind: "diag", reason: ts.reason };
   const latency = latencyOf(raw);
   if ("reason" in latency) return { kind: "diag", reason: latency.reason };
@@ -443,9 +439,13 @@ function adaptDecision(
   if ("reason" in outcome) return { kind: "diag", reason: outcome.reason };
 
   const { machine, arm } = ctx;
-  const answerText = firstString(raw, ["owner_answer", "answer", "choice", "picked", "selected", "response"]);
+  for (const key of ["owner_answer", "answer"]) {
+    if (raw[key] != null && typeof raw[key] !== "string")
+      return { kind: "diag", reason: `decision ${decisionId}: invalid ${key}` };
+  }
+  const answerText = firstString(raw, ["owner_answer", "answer"]);
   const answerPresent = answerText !== undefined && answerText.trim() !== "";
-  const pickedRaw = firstValue(raw, ["picked_recommended", "pickedRecommended", "accepted_recommendation"]);
+  const pickedRaw = raw.picked_recommended;
   const picked = typeof pickedRaw === "boolean" ? pickedRaw : undefined;
   if (pickedRaw !== undefined && pickedRaw !== null && picked === undefined) {
     return {
@@ -453,8 +453,8 @@ function adaptDecision(
       reason: `decision ${decisionId}: invalid picked_recommended: ${JSON.stringify(pickedRaw)} (expected a boolean)`,
     };
   }
-  const recommended = firstString(raw, ["recommended", "recommendation", "suggested", "default_option"]) ?? "";
-  const freeText = firstString(raw, ["free_text", "note", "notes", "context", "detail", "reason"]) ?? "";
+  const recommended = firstString(raw, ["recommended"]) ?? "";
+  const freeText = firstString(raw, ["free_text"]) ?? "";
 
   const humanAnswer =
     (discriminator !== undefined && ANSWER_PARTS.has(discriminator)) ||
@@ -484,7 +484,7 @@ function adaptDecision(
   let askedAt = asked.value ?? undefined;
   let answeredAt = answered.value ?? undefined;
   const settledHint =
-    answeredAt !== undefined || answerPresent || picked !== undefined || outcome.settledCouncilVerdict;
+    humanAnswer || answeredAt !== undefined || answerPresent || picked !== undefined || outcome.settledCouncilVerdict;
   if (askedAt === undefined && !(pairAnswers && humanAnswer) && settledHint && latency.value !== undefined) {
     answeredAt ??= ts.value ?? undefined;
     if (answeredAt !== undefined) {
@@ -493,7 +493,7 @@ function adaptDecision(
       askedAt = derived.value;
     }
   }
-  if (askedAt === undefined) {
+  if (askedAt === undefined || (pairAnswers && humanAnswer)) {
     const reason =
       `decision ${decisionId}: missing asked_at and cannot derive it ` +
       "(need asked_at/owner_asked_at, or answered_at with latency_s)";
@@ -503,6 +503,7 @@ function adaptDecision(
         reason,
         decisionId,
         machine,
+        humanAskedAt: raw.human_asked_at != null || raw.owner_asked_at != null ? askedAt : undefined,
         answeredAt,
         latencyS: latency.value,
         answer: answerPresent ? answerText : undefined,
@@ -541,7 +542,7 @@ function adaptDecision(
         kind: "diag",
         reason:
           `decision ${decisionId}: settled row missing answer ` +
-          "(need answer/owner_answer/choice, or picked_recommended=true with a recommended value)",
+          "(need answer/owner_answer, or picked_recommended=true with a recommended value)",
       };
     }
     pickedRecommended = picked ?? (recommended !== "" ? answer === recommended : null);
@@ -559,14 +560,14 @@ function adaptDecision(
       reason: `decision ${decisionId}: missing chooser`,
     };
   }
-  const kindText = firstString(raw, ["kind", "category", "topic"]);
+  const kindText = firstString(raw, ["kind"]);
   const kind =
     kindText !== undefined && kindText.trim() !== "" && !DISCRIMINATORS.has(token(kindText) ?? "")
       ? kindText
       : "decision";
-  const ownerAskText = firstString(raw, ["owner_ask", "ask"]);
+  const ownerAskText = firstString(raw, ["owner_ask"]);
   const question =
-    firstString(raw, ["question", "prompt", "text", "title", "summary"]) ??
+    firstString(raw, ["question"]) ??
     (ownerAskText !== undefined && !toInstant(ownerAskText, "asked_at").ok ? ownerAskText : undefined) ??
     "(not recorded)";
   const row = {
@@ -592,7 +593,9 @@ function adaptDecision(
   return problem ? { kind: "diag", reason: `decision ${decisionId}: ${problem}` } : { kind: "row", row };
 }
 
-function adaptMerge(raw: Record<string, unknown>, ctx: AdaptContext): Internal {
+function adaptMerge(raw: Record<string, unknown>, source: AdaptContext, ctx: AdaptContext): Internal {
+  if (source.machine !== ctx.machine) return { kind: "diag", reason: "merged_pr machine conflicts with ledger" };
+  if (source.arm !== ctx.arm) return { kind: "diag", reason: "merged_pr arm conflicts with ledger" };
   const invalid: Internal = { kind: "diag", reason: "pr_merged row has missing, invalid or conflicting repo/number" };
   const repos = new Set<string>();
   const numbers = new Set<number>();
@@ -622,9 +625,10 @@ function adaptMerge(raw: Record<string, unknown>, ctx: AdaptContext): Internal {
   const [repo] = repos;
   const [number] = numbers;
   if (repos.size !== 1 || numbers.size !== 1 || !repo || !prNumber(number)) return invalid;
-  const merged = instantField(raw, ["merged_at", "mergedAt", "merge_at", "closed_at"], "merged_at");
+  if (raw.event === "pr_merged") return { kind: "row", row: raw };
+  const merged = instantField(raw, ["merged_at"], "merged_at");
   if ("reason" in merged) return { kind: "diag", reason: merged.reason };
-  const ts = instantField(raw, ["ts", "timestamp", "logged_at"], "ts");
+  const ts = instantField(raw, ["ts"], "ts");
   if ("reason" in ts) return { kind: "diag", reason: ts.reason };
   const mergedAt = merged.value ?? ts.value ?? undefined;
   if (mergedAt === undefined) {
@@ -656,7 +660,10 @@ function adaptInternal(raw: Record<string, unknown>, ctx: AdaptContext, pairAnsw
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return { kind: "diag", reason: "event must be a JSON object" };
   }
+  const source = envelope(raw, ctx);
+  if ("reason" in source) return { kind: "diag", reason: source.reason };
   const eventValue = raw.event;
+  if (eventValue === "pr_merged") return adaptMerge(raw, source, ctx);
   if (typeof eventValue === "string" && Object.hasOwn(FIELDS, eventValue)) {
     const problem = eventValue === "decision" ? canonicalProblem(raw) : null;
     return problem ? { kind: "diag", reason: problem } : { kind: "row", row: raw };
@@ -667,13 +674,7 @@ function adaptInternal(raw: Record<string, unknown>, ctx: AdaptContext, pairAnsw
       kind: "diag",
       reason: `unknown-row: missing or unknown event kind: ${discriminatorLabel(raw)}`,
     };
-  const source = envelope(raw, ctx);
-  if ("reason" in source) return { kind: "diag", reason: source.reason };
-  if (DISCRIMINATORS.get(discriminator) === "pr_merged") {
-    if (source.machine !== ctx.machine) return { kind: "diag", reason: "merged_pr machine conflicts with ledger" };
-    if (source.arm !== ctx.arm) return { kind: "diag", reason: "merged_pr arm conflicts with ledger" };
-    return adaptMerge(raw, source);
-  }
+  if (DISCRIMINATORS.get(discriminator) === "pr_merged") return adaptMerge(raw, source, ctx);
   return adaptDecision(raw, source, discriminator, pairAnswers);
 }
 
@@ -681,7 +682,7 @@ function mergePair(
   askRow: Record<string, unknown>,
   part: Extract<Internal, { kind: "answer" }>,
 ): Record<string, unknown> | string {
-  const askedAt = askRow.asked_at;
+  const askedAt = part.humanAskedAt ?? askRow.asked_at;
   if (!validUtc(askedAt)) return "invalid asked_at";
   if (part.arm !== askRow.arm) return `decision ${part.decisionId}: conflicting arm`;
   if (part.chooser !== undefined && part.chooser !== askRow.chooser) {
@@ -705,7 +706,7 @@ function mergePair(
   if (answer === undefined) {
     return (
       `decision ${part.decisionId}: settled row missing answer ` +
-      "(need answer/owner_answer/choice, or picked_recommended=true with a recommended value)"
+      "(need answer/owner_answer, or picked_recommended=true with a recommended value)"
     );
   }
   const picked = part.picked ?? (recommended !== "" ? answer === recommended : undefined);
@@ -723,6 +724,7 @@ function mergePair(
   const askFree = typeof askRow.free_text === "string" ? askRow.free_text : "";
   const row = {
     ...askRow,
+    asked_at: askedAt,
     recommended,
     council_asked_at: part.councilAt ?? askRow.council_asked_at ?? null,
     ts: part.ts ?? answeredAt,
@@ -742,7 +744,7 @@ export function adaptRow(raw: Record<string, unknown>, ctx: AdaptContext): Adapt
 }
 
 /**
- * Adapts one ledger file. An answer row without `asked_at` joins the pending
+ * Adapts one ledger file. A human answer or an answer without `asked_at` joins the pending
  * ask row with the same (machine, decision_id) — the pending rewrite with
  * the latest `ts`, ties by later import order — regardless of line order.
  * Every other rewrite stays a separate row for readout deduplication.
@@ -768,10 +770,6 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
     if (internal?.kind !== "answer") return;
     const ask = asksByKey.get(JSON.stringify([internal.machine, internal.decisionId]));
     if (!ask) {
-      if (internal.latencyS === undefined) {
-        diagnostics.push({ index, reason: internal.reason });
-        return;
-      }
       const standalone = adaptRow(raw, ctx);
       if (standalone.ok) internals[index] = { kind: "row", row: standalone.row };
       else diagnostics.push({ index, reason: standalone.reason });
