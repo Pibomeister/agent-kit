@@ -437,6 +437,30 @@ describe("trial settlement and readout ordering", () => {
     expect(adaptRows([tie, newer, answer], CTX).rowIndexes).toEqual([0, 2]);
   });
 
+  test("a whole-second pending after a fractional spelling of the same instant cannot hide the answer", () => {
+    const latest = { ...ask, ts: "2026-12-07T13:00:00Z" };
+    const joined = { ...answer, ts: "2026-12-07T12:00:00.000Z" };
+    const batch = adaptRows([latest, joined, { ...ask, ts: answer.answered_at }], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([1]);
+    expect(batch.rows[0]).toMatchObject({ asked_at: ask.asked_at, answered_at: answer.answered_at, ts: joined.ts });
+  });
+
+  test("a fractional spelling before a whole-second answer keeps input order at the same instant", () => {
+    const earlier = { ...ask, ts: "2026-12-07T12:00:00.000Z" };
+    const joined = { ...answer, ts: answer.answered_at };
+    const pair = adaptRows([earlier, joined], CTX);
+    expect(pair.rowIndexes).toEqual([1]);
+    expect(pair.rows[0]).toMatchObject({ asked_at: ask.asked_at, answered_at: answer.answered_at });
+
+    // A later rewrite takes the pairing slot, leaving the earlier ask in the emit filter.
+    const batch = adaptRows([earlier, { ...ask, ts: "2026-12-07T13:00:00Z" }, joined], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([0, 2]);
+    expect(batch.rows[0]).toMatchObject({ ts: earlier.ts, answered_at: null });
+    expect(batch.rows[1]).toMatchObject({ ts: joined.ts, answered_at: answer.answered_at });
+  });
+
   test("a leftover pending rewrite cannot hide the paired settlement", () => {
     const latest = { ...ask, ts: "2026-12-07T13:00:00Z" };
     const stale = { ...ask, ts: "2026-12-07T12:30:00Z" };
@@ -909,7 +933,17 @@ describe("ledger evidence boundaries", () => {
           }
         }
         const agreed = adaptRows(
-          [askRow, { type: "owner_answer", id: "d", answer: "yes", recommended: "yes", answered_at: answered, [answerKey]: human }],
+          [
+            askRow,
+            {
+              type: "owner_answer",
+              id: "d",
+              answer: "yes",
+              recommended: "yes",
+              answered_at: answered,
+              [answerKey]: human,
+            },
+          ],
           CTX,
         );
         expect(agreed.diagnostics).toEqual([]);
@@ -919,7 +953,14 @@ describe("ledger evidence boundaries", () => {
     const generic = adaptRows(
       [
         { type: "owner_ask", id: "d", asked_at, recommended: "yes" },
-        { type: "owner_answer", id: "d", human_asked_at: human, answer: "yes", recommended: "yes", answered_at: answered },
+        {
+          type: "owner_answer",
+          id: "d",
+          human_asked_at: human,
+          answer: "yes",
+          recommended: "yes",
+          answered_at: answered,
+        },
       ],
       CTX,
     );

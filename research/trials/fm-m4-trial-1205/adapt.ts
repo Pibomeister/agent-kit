@@ -697,11 +697,7 @@ function mergePair(
   part: Extract<Internal, { kind: "answer" }>,
   askHumanAskedAt: string | undefined,
 ): Record<string, unknown> | string {
-  if (
-    part.humanAskedAt &&
-    askHumanAskedAt &&
-    compareTime(part.humanAskedAt, askHumanAskedAt) !== 0
-  ) {
+  if (part.humanAskedAt && askHumanAskedAt && compareTime(part.humanAskedAt, askHumanAskedAt) !== 0) {
     return "conflicting human asked_at times";
   }
   const askedAt = part.humanAskedAt ?? askRow.asked_at;
@@ -812,17 +808,15 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
 
   const rows: Record<string, unknown>[] = [];
   const rowIndexes: number[] = [];
-  const readoutRank = (ts: string) => (ts.endsWith("Z") ? ts.slice(0, -1) : ts);
   internals.forEach((internal, index) => {
     if (internal.kind !== "row" || pairedAsks.has(index)) return;
     const row = internal.row;
     if (row.event === "decision" && row.answered_at === null) {
       const key = JSON.stringify([row.machine, row.decision_id]);
-      const pendingRank = readoutRank(String(row.ts));
       const hidesSettlement = joins.some((join) => {
         if (join.key !== key) return false;
-        const joinedRank = readoutRank(join.ts);
-        return pendingRank > joinedRank || (pendingRank === joinedRank && index > join.index);
+        const order = compareTime(String(row.ts), join.ts);
+        return order > 0 || (order === 0 && index > join.index);
       });
       if (hidesSettlement) return;
     }
