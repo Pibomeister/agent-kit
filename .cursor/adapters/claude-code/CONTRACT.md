@@ -264,7 +264,9 @@ same with them absent, and `ak learn setup uninstall` removes what `wire` added.
 The prompt hook records only a machine's correction, such as a nag about a stalled item or a relayed
 hold, by class, task and a fingerprint, never its text, and no judge sees it. It records nothing a
 person types: a person's corrections still reach the runtime on this host from claude-reflect's
-per-project queue, read-only, where that plugin is installed. The scope below covers this hook too.
+per-project queue, read-only, where that plugin is installed. Each is stored as a fingerprint without
+its text, and a client lane's are left out, as `adapters/codex/CONTRACT.md` §6 describes. The scope
+below covers this hook too.
 
 The bundle's one hook is not a learning hook. `hooks/hooks.json` runs
 `"${CLAUDE_PLUGIN_ROOT}/bin/ak" semantic-lint hook` on `Stop` with a 30-second timeout. It is the

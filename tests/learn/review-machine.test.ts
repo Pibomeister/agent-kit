@@ -5,7 +5,8 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import commonSchema from "../../schemas/common.schema.json" with { type: "json" };
 import eventSchema from "../../schemas/review-event.schema.json" with { type: "json" };
-import { parseLearnArgs } from "../../src/learn/core/context.ts";
+import { type LearnArgs, type LearnContext, parseLearnArgs } from "../../src/learn/core/context.ts";
+import { mainRepoRoot } from "../../src/learn/core/paths.ts";
 import { sessionKey } from "../../src/learn/core/trace.ts";
 import {
   appendEvents,
@@ -15,7 +16,8 @@ import {
   makeEvent,
   type ReviewEvent,
 } from "../../src/learn/review/events.ts";
-import { promptHook } from "../../src/learn/review/hooks.ts";
+import type { HookPayload } from "../../src/learn/hooks.ts";
+import { payloadCwd, promptHook } from "../../src/learn/review/hooks.ts";
 import { githubCommentEvent, ingest } from "../../src/learn/review/ingest.ts";
 import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
 import {
@@ -133,7 +135,7 @@ describe("prompt hook", () => {
   test("a nag is recorded by class, task, sender and fingerprint, and its text reaches no file", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext();
-    promptHook(ctx, { cwd: repo, prompt: NAG, session_id: "host-session" }, parseLearnArgs([]));
+    capture(ctx, { cwd: repo, prompt: NAG, session_id: "host-session" }, parseLearnArgs([]));
     const ledger = reviewLedger(ctx.config, repo);
     const [event, ...rest] = loadEvents(ledger);
     expect(rest).toEqual([]);
@@ -160,7 +162,7 @@ describe("prompt hook", () => {
   test("the runner's task is used when the message names none, and codex is recorded as codex", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext({ env: { AK_LEARN_TASK_ID: "task-7" } });
-    promptHook(ctx, { cwd: repo, prompt: HOLD }, parseLearnArgs(["--source", "codex"]));
+    capture(ctx, { cwd: repo, prompt: HOLD }, parseLearnArgs(["--source", "codex"]));
     expect(loadEvents(reviewLedger(ctx.config, repo))).toMatchObject([
       { source: "supervisor-relay", class: "C4", patterns: "hold", task_id: "task-7", platform: "codex", text: "" },
     ]);
@@ -170,9 +172,9 @@ describe("prompt hook", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const ctx = testContext();
     const machineOnly = parseLearnArgs(["--machine-only"]);
-    promptHook(ctx, { cwd: repo, prompt: "no, leave the config file alone" }, machineOnly);
+    capture(ctx, { cwd: repo, prompt: "no, leave the config file alone" }, machineOnly);
     expect(loadEvents(reviewLedger(ctx.config, repo))).toEqual([]);
-    promptHook(ctx, { cwd: repo, prompt: NAG }, machineOnly);
+    capture(ctx, { cwd: repo, prompt: NAG }, machineOnly);
     expect(loadEvents(reviewLedger(ctx.config, repo))).toMatchObject([{ source: "orca", class: "C2", text: "" }]);
     expect(readFileSync(reviewLedger(ctx.config, repo).path(EVENTS_FILE), "utf8")).not.toContain("config file");
   });
@@ -180,7 +182,7 @@ describe("prompt hook", () => {
   test("a dry run records nothing", () => {
     const repo = gitRepo(join(scratch(), "app"));
     const dry = testContext({ env: { AK_LEARN_DRY_RUN: "1" } });
-    promptHook(dry, { cwd: repo, prompt: NAG }, parseLearnArgs([]));
+    capture(dry, { cwd: repo, prompt: NAG }, parseLearnArgs([]));
     expect(loadEvents(reviewLedger(dry.config, repo))).toEqual([]);
   });
 });
@@ -288,7 +290,12 @@ describe("repeated findings", () => {
 test("a ledger holding only machine corrections leaves the pattern maintainer nothing to do", () => {
   const repo = gitRepo(join(scratch(), "app"));
   const ctx = testContext();
-  promptHook(ctx, { cwd: repo, prompt: NAG }, parseLearnArgs([]));
+  capture(ctx, { cwd: repo, prompt: NAG }, parseLearnArgs([]));
   expect(maintain(ctx, reviewLedger(ctx.config, repo), "app")).toBe("no new events");
   expect(ctx.prompts).toEqual([]);
 });
+
+/** The prompt hook body, handed the root the hook entry would resolve. */
+function capture(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
+  promptHook(ctx, payload, args, () => mainRepoRoot(payloadCwd(payload, ctx.cwd)));
+}

@@ -32,6 +32,7 @@ import {
   type Review,
   type ReviewComment,
 } from "../sources/github.ts";
+import { clientLaneOf } from "./client-lanes.ts";
 import {
   appendEvents,
   eventHash,
@@ -40,6 +41,7 @@ import {
   parseSeverity,
   type ReviewEvent,
   stripHtml,
+  textFingerprint,
 } from "./events.ts";
 import { repeatedFindings } from "./machine.ts";
 
@@ -339,9 +341,10 @@ export function eventsFromKbFindings(kbRoot: string, project: string | null): Re
 }
 
 /**
- * A user correction as an event. Keyed on the UTC day and the first 200
- * characters, so the prompt hook and claude-reflect's queue recording the same
- * correction produce one event, not two.
+ * A user correction as an event. The text is never stored: the event carries its
+ * `textFingerprint` and the detector's metadata, and its `text` is empty. Keyed
+ * on the UTC day and the first 200 characters, so the prompt hook and
+ * claude-reflect's queue recording the same correction produce one event, not two.
  */
 export function correctionEvent(
   text: string,
@@ -364,14 +367,14 @@ export function correctionEvent(
       severity: null,
       path: null,
       line: null,
-      text: body,
+      text: "",
       url: null,
       ts,
       platform,
     },
     `${day}|${body.slice(0, 200)}`,
   );
-  return { ...event, ...extra };
+  return { ...event, fingerprint: textFingerprint(text), ...extra };
 }
 
 interface ReflectQueueItem {
@@ -514,7 +517,8 @@ export function ingest(ctx: LearnContext, ledger: Ledger, root: string, options:
     );
   }
   const logged = loadEvents(ledger);
-  if (options.source !== "codex")
+  // A client lane's corrections are left out entirely, as in the prompt hook.
+  if (options.source !== "codex" && clientLaneOf(ctx.config.clientLanes, root, project) === null)
     events.push(...eventsFromReflectQueue(ctx, root, project, new Set(logged.map((event) => event.hash))));
 
   // A repeat is read off the whole log, because the round it repeats may have been ingested weeks ago.

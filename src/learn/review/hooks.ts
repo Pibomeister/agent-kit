@@ -4,9 +4,11 @@
  * Stop: gate, debounce ten minutes per project, then detach `ak learn review
  * run` followed by `ak learn skills run` so the session never waits on a
  * judge call. Prompt: a submitted prompt that reads as a correction of the
- * agent is appended to the raw layer as a `correction` event. One that a
- * machine sent (`machine.ts`) is recorded by class and fingerprint, without
- * its text. Under `--machine-only` a person's correction is not recorded.
+ * agent is appended to the raw layer as a `correction` event, which keeps a
+ * fingerprint of the prompt and never its text. One that a machine sent
+ * (`machine.ts`) is recorded by class and fingerprint, also without its text.
+ * Under `--machine-only` a person's correction is not recorded. A prompt in a
+ * client lane (`client-lanes.ts`) records nothing.
  *
  * Correction detection is ported from claude-reflect's `detect_patterns`
  * (`scripts/lib/reflect_utils.py`), pattern tables and thresholds unchanged.
@@ -23,6 +25,7 @@ import { AK_ENTRY } from "../core/roles.ts";
 import { nowIso } from "../core/store.ts";
 import { appendCapped, carrierOf, sessionKey } from "../core/trace.ts";
 import type { HookPayload } from "../hooks.ts";
+import { clientLaneOf } from "./client-lanes.ts";
 import { appendEvents, type ReviewEvent } from "./events.ts";
 import { correctionEvent, memProject, REVIEW_SOURCES } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
@@ -331,13 +334,23 @@ function humanCorrection(ctx: LearnContext, prompt: string): Detection | null {
   return detection.type === null || detection.sentiment !== "correction" ? null : detection;
 }
 
+/** The client lane (`client-lanes.ts`) a prompt's repository root is in; null outside a lane. */
+export function promptLane(ctx: LearnContext, root: string): string | null {
+  return clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
+}
+
 /**
  * Prompt hook. Detection runs first, so a prompt that is not a correction costs no git call and no
- * write. Under a repo scope the hook entry resolves the root before this runs, one git call a prompt.
- * A machine correction is recorded without its text; only a person's correction keeps it, and only
- * without `--machine-only`.
+ * write. The hook entry leaves client lanes out before the span opens, so this does not check the
+ * lane; `rootOf` resolves the root once, and is called only for a correction. Neither a machine
+ * correction nor a person's keeps its text; a person's is skipped under `--machine-only`.
  */
-export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
+export function promptHook(
+  ctx: LearnContext,
+  payload: HookPayload,
+  args: LearnArgs,
+  rootOf: () => string | null,
+): void {
   const raw =
     typeof payload.prompt === "string"
       ? payload.prompt
@@ -354,8 +367,9 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   else if (human === null) return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
-  const root = mainRepoRoot(cwd);
+  const root = rootOf();
   if (root === null) return;
+  const project = memProject(ctx, root);
   ctx.span?.project(root);
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
@@ -365,7 +379,6 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   const ledger = reviewLedger(ctx.config, root);
   const platform = hookSource(args, ctx);
   const ts = nowIso();
-  const project = memProject(ctx, root);
   const session = machine.length > 0 ? sessionKey(ctx.config, payload.session_id ?? "") : null;
   const events: ReviewEvent[] = machine.map((found) =>
     machineCorrectionEvent(found, {
