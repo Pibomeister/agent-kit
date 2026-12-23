@@ -37,6 +37,7 @@ import { loadConfig } from "../learn/core/config.ts";
 import { loopDir } from "../learn/core/paths.ts";
 import { sessionRoot } from "../learn/memory/session-context.ts";
 import { classifyLessons, lessonsFindings, readLessons, type LessonFinding } from "../learn/lessons.ts";
+import { lessonCheckFindings } from "../learn/lesson-checks.ts";
 
 type Level = "PASS" | "WARN" | "FAIL";
 export interface Finding {
@@ -606,6 +607,7 @@ async function doctor(json = false, lessonsDir?: string): Promise<number> {
     checkLinearis(root, binding.binding?.backend ?? null),
     checkKnowledgebase(process.cwd()),
     checkSemanticLint(join(homedir(), pin.key_file), process.env.AK_JEV_ENABLED),
+    ...lessonCheckFindings(),
   ];
   items.push(...doctorLessonsFindings(lessonsDir, items));
   if (!hasClaude && !hasCodex) {

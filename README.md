@@ -68,12 +68,27 @@ from the last probed version. A missing host, missing note, or project without t
 no extra finding and does not spawn `--version`. Use `ak doctor --json` for
 machine-readable findings. `ak doctor` also reads the project's canonical
 learnings file — the memory ledger's lesson pages, or `--lessons <dir>` for
-another ledger — and reports, per live lesson, whether it is enforced or
-prose-only (superseded and conflicting lessons are history and are skipped): a lesson is enforced only when its `check` field names a check
-`ak doctor` itself runs (tracker token, tracker binding, plugin enabled and
-the rest of the registry in `src/learn/lessons.ts`), and an enforced lesson
-whose check currently FAILs fails that lesson's finding too. Prose-only
-lessons warn; they never fail the run on their own. That report is the AFK
+another ledger — and reports, per live lesson, whether it is enforced,
+available or prose-only (superseded and conflicting lessons are history and
+are skipped). A lesson is enforced only when its `check` field names a
+doctor or gate check in the registry in `src/learn/lessons.ts`. A doctor
+check is one `ak doctor` itself runs (tracker token, tracker binding, plugin
+enabled and the rest). Gate checks include the council's requirement for
+one final verdict field and the exact head match that `ak lifecycle check`
+requires for verify and review-readiness records. See [the lifecycle gate](src/lifecycle/gate.ts)
+for when ship-preflight applies the same check. Available checks run
+on demand. Use `ak lifecycle stop-verify --pid <pid> --head <branch>=<sha>`
+to check that the process has exited and the remote branch still points
+to the full commit SHA recorded at the stop. For multiple processes or
+branches, supply comma-separated lists. The remote defaults to `origin`.
+Run `git fetch origin` before `ak lifecycle lanes unpublished` for a current
+answer. The check reads local remote-tracking refs for `origin` and never fetches.
+
+On every run, `ak doctor` probes gate and available checks with synthetic
+cases. Each check must refuse a failure case and pass a normal one. A failed
+check or probe gives every lesson naming it a FAIL. Otherwise, enforced
+lessons pass and available lessons warn. Lessons with a missing or unknown
+check are prose-only and always warn. That report is the AFK
 preflight surface for lessons: captains and workers already get the
 confirmed lessons at session start through the learning runtime's
 session-start block, and running `ak doctor` before dispatch shows which of
@@ -85,7 +100,9 @@ confirms them from evidence), keeps a duplicate's check and issue link in
 its run record and printed line without touching the lesson page, and
 records failures with no issue link as
 issue candidates in the ledger's `raw/triage-issues.jsonl`. It makes no
-judge call and files no issue. `ak update` refreshes each installed host and reports old and new
+judge call and files no issue. `src/learn/fleet-lessons.json` is such a
+failures file: the four fleet lessons converted to checks, two enforced and
+two available, each with its check and issue. `ak update` refreshes each installed host and reports old and new
 versions; it is safe to rerun. If the curl-installed
 `bin/ak` differs from the published command, update warns and gives the download remedy. Add
 `$HOME/.local/bin` to `PATH` if it is not already there. The same command carries
