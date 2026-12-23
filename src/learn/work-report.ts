@@ -107,6 +107,7 @@ interface CallRow {
   timed_out: boolean;
   stderr_tail: string;
   error_reason?: string | null;
+  retry_hint?: string;
   usage?: JsonValue;
   total_cost_usd: number | null;
   [HOST_LABEL]?: string | null;
@@ -150,6 +151,7 @@ const isCallRow = ajv.compile<CallRow>({
     timed_out: { type: "boolean" },
     stderr_tail: { type: "string" },
     error_reason: { type: ["string", "null"] },
+    retry_hint: { type: "string" },
     total_cost_usd: { type: ["number", "null"] },
     [HOST_LABEL]: { type: ["string", "null"] },
     logical_request_id: { type: ["string", "null"] },
@@ -537,7 +539,7 @@ export function exportReplayInput(
       judge_index: row.judge_index,
       outcome: row.outcome,
       cause,
-      hint: retryHint(text, Date.parse(row.at)),
+      hint: retryHint(row.retry_hint ?? text, Date.parse(row.at)),
       timed_out: row.timed_out,
       usage: attemptUsage(row),
     };

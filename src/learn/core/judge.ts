@@ -21,7 +21,7 @@ import type { LearnRole } from "./roles.ts";
 import { carrierOf, recordJudgeAttempt } from "./trace.ts";
 import { bindingDescriptor } from "./binding.ts";
 import { workRuntime, type WorkRuntime } from "./executor.ts";
-import { authenticationFailure, classifyAttempt, EX_TEMPFAIL, failureSummary } from "./policy.ts";
+import { authenticationFailure, classifyAttempt, EX_TEMPFAIL, failureSummary, retryHint } from "./policy.ts";
 import { normalizeUsage } from "./usage.ts";
 import type { AttemptUsage, BindingDescriptor, FailureCause } from "./work.ts";
 
@@ -73,8 +73,7 @@ export function subscriptionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(Object.entries(env).filter(([key]) => !METERED_VARS.test(key))), ...OTEL_CONTENT_OFF };
 }
 
-/** A host settings text as an object; null when it does not parse as one. */
-function settingsFrom(text: string): HostEnvelope | null {
+function jsonObject(text: string): HostEnvelope | null {
   try {
     const parsed: unknown = JSON.parse(text);
     return validateHostEnvelope(parsed) ? parsed : null;
@@ -106,7 +105,7 @@ function userSettings(path: string): HostEnvelope | null {
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "ENOENT" ? {} : null;
   }
-  return settingsFrom(text);
+  return jsonObject(text);
 }
 
 export function subscriptionCommand(command: readonly string[], configDir: string, cwd: string): string[] | null {
@@ -131,7 +130,7 @@ export function subscriptionCommand(command: readonly string[], configDir: strin
     else rest.push(arg);
   }
   const base =
-    settingsFrom(
+    jsonObject(
       given === undefined || given.trimStart().startsWith("{") ? (given ?? "{}") : readText(resolve(cwd, given)),
     ) ?? {};
   const baseEnv = validateHostEnvelope(base.env) ? base.env : {};
@@ -206,6 +205,7 @@ export interface JudgeTraceRow {
   /** The envelope's `result` text, else filtered diagnostics, first `ERROR_TEXT_CHARS` characters. */
   error_reason: string | null;
   error_subtype: string | null;
+  retry_hint?: string;
   /**
    * Work-contract fields (ADR-0019), additive: older readers ignore them. `cause` is the policy's
    * classification of a failed attempt (`policy.ts`); null for a usable or declared-unavailable reply.
@@ -304,12 +304,7 @@ function stderrTail(stderr: string): string {
 }
 
 function hostEnvelope(stdout: string): HostEnvelope {
-  try {
-    const parsed: unknown = JSON.parse(stdout.trim());
-    return validateHostEnvelope(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  return jsonObject(stdout.trim()) ?? {};
 }
 
 function stringField(value: JsonValue | undefined): string | null {
@@ -434,7 +429,7 @@ function traceAttempt(
   binding: { index: number; command: readonly string[]; descriptor: BindingDescriptor },
   link: AttemptLink | undefined,
   cause: FailureCause | null,
-  error: ReturnType<typeof judgeError>,
+  error: Pick<JudgeTraceRow, "error_class" | "error_reason" | "error_subtype" | "retry_hint">,
 ): string {
   const callId = randomUUID();
   try {
@@ -575,10 +570,7 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
 
-function diagnostic(output: string): string {
-  if (!output.trimStart().startsWith("{")) return output;
-  const envelope = hostEnvelope(output);
-  if (Object.keys(envelope).length === 0) return output;
+function diagnosticFields(envelope: HostEnvelope): string {
   const fields = [envelope];
   const values: JsonValue[] = [];
   for (const field of fields) {
@@ -600,6 +592,23 @@ function diagnostic(output: string): string {
     }
   }
   return values.filter((value) => typeof value === "string" || typeof value === "number").join("\n");
+}
+
+function diagnostic(output: string): string {
+  const whole = output.trimStart().startsWith("{") ? jsonObject(output) : null;
+  if (whole !== null) return diagnosticFields(whole);
+  const records: string[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    const start = line.indexOf("{");
+    if (start === -1) {
+      records.push(line);
+      continue;
+    }
+    const record = jsonObject(line.slice(start));
+    if (record === null) break;
+    records.push(line.slice(0, start) + diagnosticFields(record));
+  }
+  return records.join("\n");
 }
 
 /**
@@ -635,7 +644,7 @@ function judgeError(
   scrub: (text: string) => string,
 ): Pick<JudgeTraceRow, "error_class" | "error_reason" | "error_subtype"> {
   if (outcome !== "error") return { error_class: null, error_reason: null, error_subtype: null };
-  const envelope = hostEnvelope(result.stdout);
+  const envelope: HostEnvelope = result.timedOut ? {} : hostEnvelope(result.stdout);
   const subtype = clipped(stringField(envelope.subtype), scrub);
   const reason = clipped(stringField(envelope.result), scrub) ?? clipped(text, scrub);
   const error_class: JudgeErrorClass = result.timedOut
@@ -759,7 +768,9 @@ function sendJudge(
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
       const scrub = (value: string) => gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), value);
-      const text = outcome === "error" ? scrub([result.stderr, result.stdout].map(diagnostic).join("\n").trim()) : "";
+      const stderr = diagnostic(result.stderr);
+      const stdout = outcome === "error" && !result.timedOut ? diagnostic(result.stdout) : "";
+      const text = outcome === "error" ? scrub(`${stderr}\n${stdout}`.trim()) : "";
       const cause =
         outcome === "ok" || outcome === "unavailable"
           ? null
@@ -782,12 +793,12 @@ function sendJudge(
         carrier,
         attempt,
         startedAt,
-        result,
+        { ...result, stderr },
         outcome,
         { index, command: configured, descriptor },
         sendOptions.link,
         cause,
-        error,
+        { ...error, retry_hint: cause === "quota" ? retryHint(text, startedAt) : "" },
       );
       attempts.push({
         call_id: callId,

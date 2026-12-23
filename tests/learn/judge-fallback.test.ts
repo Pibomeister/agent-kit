@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import { commandJudge, commandRuntime, type JudgeTraceRow } from "../../src/learn/core/judge.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
+import { exportReplayInput, replayReport } from "../../src/learn/work-report.ts";
 import { scratch } from "./helpers.ts";
 
 const CONTEXT = { loop: "memory", role: "reflector", project: "shop", runId: null } as const;
@@ -188,6 +189,52 @@ describe("judge continuity", () => {
     expect(f.rows().map((row) => row.cause)).toEqual(["unknown", "unknown"]);
     expect(judge("next prompt", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0, 0, 0]);
+  });
+
+  test.each(["", ">&2"])("mixed diagnostic records exclude usage and retain real failures: %s", (redirect) => {
+    const bad = fixture(`{ echo warning; echo '{"error":"bad request","usage":{"input_tokens":429}}'; } ${redirect}; exit 1`);
+    const judge = commandJudge({ ...bad.config, judgePolicy: { ...bad.config.judgePolicy, mode: "enforce" } });
+    expect(judge("first", CONTEXT)).toBeNull();
+    expect(judge("second", CONTEXT)).toBeNull();
+    expect(bad.rows().map((row) => row.judge_index)).toEqual([0, 0, 0, 0]);
+    expect(bad.rows()[0]).toMatchObject({ cause: "unknown", error_class: "reported" });
+    const capped = fixture(`{ echo '{"error":{"status":429},"usage":{"input_tokens":401}}'; echo warning; } ${redirect}; exit 1`);
+    expect(capped.judge("first", CONTEXT)).toEqual({ memory: "kept" });
+    expect(capped.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+    expect(capped.rows()[0]?.cause).toBe("quota");
+  });
+
+  test("partial stdout stays out of metadata, breaker records and binding holds", () => {
+    const body = `printf '%s' '{"memory":"private reflection'`;
+    const failed = fixture(`${body}; exit 1`, []);
+    expect(failed.judge("first", CONTEXT)).toBeNull();
+    expect(failed.rows()[0]?.error_reason).toBeNull();
+    expect(readFileSync(join(failed.config.runtimeDir, "judge-breaker.jsonl"), "utf8")).not.toContain("private reflection");
+    const slow = fixture(`${body}; exec sleep 10`, []);
+    const runtime = commandRuntime({
+      ...slow.config,
+      judgeTimeoutMs: 500,
+      judgePolicy: { ...slow.config.judgePolicy, mode: "enforce" },
+    });
+    expect(runtime.judgeFn("first", CONTEXT)).toBeNull();
+    expect(slow.rows()[0]).toMatchObject({ error_class: "timeout", error_reason: null });
+    expect(JSON.stringify(slow.rows())).not.toContain("private reflection");
+    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    expect(hold?.original_failure).toBe("timeout: no diagnostics");
+  });
+
+  test.each(["", "x".repeat(350)])("replay keeps a unitless reset before clipping at offset %#", (prefix) => {
+    const f = fixture(`echo '{"error":{"code":"rate_limit_error","message":"${prefix} Retry-After: 120"}}'; exit 1`);
+    expect(f.judge("first", CONTEXT)).toEqual({ memory: "kept" });
+    writeFileSync(join(f.dir, "judge-0.sh"), `echo '{"memory":"primary"}'`);
+    expect(f.judge("second", CONTEXT)).toEqual({ memory: "primary" });
+    const exported = exportReplayInput(f.config, () => "shop", 0, Date.now());
+    expect(exported.attempts[0]?.hint).toBe("retry after 120 s");
+    const attempts = exported.attempts.map((attempt, index) =>
+      index === 2 ? { ...attempt, at: new Date(Date.parse(attempt.at) + 180_000).toISOString() } : attempt,
+    );
+    const input = { ...exported, attempts };
+    expect(replayReport(input, JSON.stringify(input)).policies.enforce.replies).toBe(2);
   });
 
   test("numbers inside a JSON reply do not read as an availability failure", () => {
