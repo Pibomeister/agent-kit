@@ -270,7 +270,12 @@ with a message when it does not: `ak learn hook session-start --source codex` on
 whose roster names human-only commands as `$ak:<id>` (ADR-0011),
 `ak learn hook prompt --source codex` on `UserPromptSubmit`, which captures user corrections under the
 Codex platform label, and
-`ak learn hook stop --source codex` on `Stop`. As on claude-code
+`ak learn hook stop --source codex` on `Stop`. A captured correction keeps a fingerprint of the
+prompt and the detector's metadata, never its text, and a prompt in a client lane records nothing.
+Client lanes default to empty and are configured via `<runtime>/client-lanes` and
+`AK_LEARN_CLIENT_LANES` (which combine additively). They are matched against the repository's
+directory, project and remote names.
+`docs/learn-correction-bodies.md` says how to purge text an older version stored. As on claude-code
 (`adapters/claude-code/CONTRACT.md` §7), no skill requires a hook, the bundle ships none of them, and the
 runtime's ledgers never live inside a project repository (ruling
 `learning-runtime-is-host-adapter`).

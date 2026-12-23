@@ -40,11 +40,23 @@ export interface ReviewEvent {
   /** For a correction: the detector's matched pattern names and confidence. */
   patterns?: string;
   confidence?: number;
+  /** For a correction: `textFingerprint` of its text, which is never stored. */
+  fingerprint?: string;
 }
 
 /** sha1 over `source NUL key`, first 16 hex digits. Stable across runs, so re-ingesting is a no-op. */
 export function eventHash(source: string, key: string): string {
   return createHash("sha1").update(`${source}\u0000${key}`, "utf8").digest("hex").slice(0, 16);
+}
+
+/**
+ * A stable fingerprint of a text that is not stored: sha256 over it with case and whitespace runs
+ * folded, first 16 hex digits, unsalted. The same correction typed again matches. It is one-way, but a
+ * short, guessable text can be confirmed by hashing a candidate.
+ */
+export function textFingerprint(text: string): string {
+  const folded = text.trim().replace(/\s+/g, " ").toLowerCase();
+  return createHash("sha256").update(folded, "utf8").digest("hex").slice(0, 16);
 }
 
 export type EventFields = Omit<ReviewEvent, "hash" | "platform"> & { platform?: string };

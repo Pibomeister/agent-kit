@@ -24676,6 +24676,25 @@ var init_policy = __esm(() => {
 import { lstatSync as lstatSync6, readFileSync as readFileSync8, statSync as statSync6 } from "fs";
 import { homedir as homedir2 } from "os";
 import { isAbsolute as isAbsolute11, join as join13, resolve as resolve6 } from "path";
+function clientLanesFile(runtimeDir) {
+  return join13(runtimeDir, "client-lanes");
+}
+function parseClientLanes(text) {
+  if (text === undefined)
+    return [];
+  return text.replace(/#[^\n]*/g, "").split(/[\s,:]+/).map((name) => name.trim().toLowerCase()).filter((name) => name !== "");
+}
+function clientLanes(env, runtimeDir) {
+  let stored;
+  try {
+    stored = readFileSync8(clientLanesFile(runtimeDir), "utf8");
+  } catch {
+    stored = undefined;
+  }
+  return [
+    ...new Set([...DEFAULT_CLIENT_LANES, ...parseClientLanes(stored), ...parseClientLanes(env.AK_LEARN_CLIENT_LANES)])
+  ];
+}
 function int(env, name, fallback) {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "")
@@ -24831,14 +24850,16 @@ function loadConfig(env = process.env) {
     batch: int(env, "AK_LEARN_BATCH", 24),
     dryRun: env.AK_LEARN_DRY_RUN === "1",
     repos: scope === null ? null : parseRepos(scope.text),
-    reposSource: scope?.source ?? "none"
+    reposSource: scope?.source ?? "none",
+    clientLanes: clientLanes(env, runtimeDir)
   };
 }
-var import_ajv2, DEFAULT_JUDGE, validateJudgeFallbacks, DISTILL_BINDING;
+var import_ajv2, DEFAULT_CLIENT_LANES, DEFAULT_JUDGE, validateJudgeFallbacks, DISTILL_BINDING;
 var init_config = __esm(() => {
   init_binding2();
   init_policy();
   import_ajv2 = __toESM(require_ajv(), 1);
+  DEFAULT_CLIENT_LANES = [];
   DEFAULT_JUDGE = [
     "claude",
     "-p",
@@ -28744,6 +28765,59 @@ var init_github = __esm(() => {
   init_proc();
 });
 
+// src/learn/review/client-lanes.ts
+import { basename as basename11 } from "path";
+function words(name) {
+  return name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");
+}
+function splitWords(name) {
+  return words(name.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/([a-zA-Z])(\d)/g, "$1 $2").replace(/(\d)([a-zA-Z])/g, "$1 $2"));
+}
+function laneMatches(lane, name) {
+  const want = words(lane).join("");
+  if (want === "")
+    return false;
+  const have = splitWords(name);
+  for (let start = 0;start < have.length; start += 1) {
+    let joined = "";
+    for (let end = start;end < have.length && joined.length < want.length; end += 1) {
+      joined += have[end];
+      if (joined === want)
+        return true;
+    }
+  }
+  return false;
+}
+function remoteNames(url) {
+  const trimmed = url.trim().replace(/\.git\/?$/, "");
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:]*)(?::\d*)?(\/.*)?$/i.exec(trimmed);
+  const scp = scheme === null ? /^(?:[^/@:]+@)?([^/:]+):(.*)$/.exec(trimmed) : null;
+  const match = scheme ?? scp;
+  const host = match?.[1] ?? "";
+  const path = match !== null ? match[2] ?? "" : trimmed;
+  return [host, ...path.split(/[\\/]/)].filter((segment) => segment !== "");
+}
+function remoteUrls(root) {
+  const result = run(["git", "-C", root, "config", "--get-regexp", "^remote\\..*\\.url$"], { timeoutMs: 1e4 });
+  if (result.code !== 0)
+    return [];
+  return result.stdout.split(`
+`).map((line) => line.trim()).filter((line) => line.includes(" ")).map((line) => line.slice(line.indexOf(" ") + 1).trim());
+}
+function clientLaneOf(lanes, root, project) {
+  if (lanes.length === 0)
+    return null;
+  const local = [basename11(root), ...project === null ? [] : [project]];
+  const named = lanes.find((lane) => local.some((name) => laneMatches(lane, name)));
+  if (named !== undefined)
+    return named;
+  const remote = remoteUrls(root).flatMap(remoteNames);
+  return lanes.find((lane) => remote.some((name) => laneMatches(lane, name))) ?? null;
+}
+var init_client_lanes = __esm(() => {
+  init_proc();
+});
+
 // src/learn/review/ledger.ts
 function reviewLedgerDir(config, root) {
   return loopDir(config, root, "review");
@@ -28795,6 +28869,10 @@ import { existsSync as existsSync19, readFileSync as readFileSync16 } from "fs";
 function eventHash(source, key) {
   return createHash10("sha1").update(`${source}\x00${key}`, "utf8").digest("hex").slice(0, 16);
 }
+function textFingerprint(text) {
+  const folded = text.trim().replace(/\s+/g, " ").toLowerCase();
+  return createHash10("sha256").update(folded, "utf8").digest("hex").slice(0, 16);
+}
 function makeEvent(fields, key) {
   const { platform, ...rest } = fields;
   return { ...rest, platform: platform ?? "claude", hash: eventHash(fields.source, key ?? fields.url ?? fields.text) };
@@ -28833,7 +28911,7 @@ var init_events = __esm(() => {
 });
 
 // src/learn/review/ingest.ts
-import { basename as basename11, join as join25 } from "path";
+import { basename as basename12, join as join25 } from "path";
 import { homedir as homedir3 } from "os";
 function githubCommentEvent(comment, byId, pr, sha, prAuthor, project) {
   const login = comment.user?.login ?? "";
@@ -29078,12 +29156,12 @@ function correctionEvent(text, ts, project, platform, extra = {}) {
     severity: null,
     path: null,
     line: null,
-    text,
+    text: "",
     url: null,
     ts,
     platform
   }, `${ts.slice(0, 10)}|${text.slice(0, 200)}`);
-  return { ...event, ...extra };
+  return { ...event, fingerprint: textFingerprint(text), ...extra };
 }
 function eventsFromReflectQueue(ctx, root, project) {
   const folder = reflectFolderName(root);
@@ -29104,7 +29182,7 @@ function eventsFromReflectQueue(ctx, root, project) {
 function memProject(ctx, root) {
   const registry = readJson(registryPath2(ctx.config), {});
   const recorded = registry[projectFolderName(root)]?.mem_project;
-  return typeof recorded === "string" && recorded !== "" ? recorded : basename11(root);
+  return typeof recorded === "string" && recorded !== "" ? recorded : basename12(root);
 }
 function deferredNote(result) {
   return result.deferred === 0 ? "" : `; ${result.deferred} claude-mem review observation(s) wait for the memory loop to screen them`;
@@ -29155,7 +29233,7 @@ function ingest(ctx, ledger, root, options = {}) {
     unavailable2.push("kb-finding");
     ctx.io.err(`ak learn review: review source kb-finding unavailable: ${kb.issues.map((issue) => issue.message).join("; ")}`);
   }
-  if (options.source !== "codex")
+  if (options.source !== "codex" && clientLaneOf(ctx.config.clientLanes, root, project) === null)
     events.push(...eventsFromReflectQueue(ctx, root, project));
   if (ctx.config.dryRun)
     return { events, fresh: 0, unavailable: unavailable2, deferred: deferred.length };
@@ -29187,6 +29265,7 @@ var init_ingest = __esm(() => {
   init_store();
   init_claude_mem();
   init_github();
+  init_client_lanes();
   init_events();
   import_ajv7 = __toESM(require_ajv(), 1);
   NOISE = /railway-pr-env-link|Mergify Payload|^@greptileai|^@Mergifyio|greptile_summary/im;
@@ -29358,7 +29437,7 @@ var ROLE_default3 = `# learn/pattern-maintainer
 Which recurring class of problem each new code-review event belongs to. A pattern is a reusable
 class, not a single bug: "escalation can overwrite settlement" is a bug, and the pattern behind it
 is "check-then-act outside the lock that guards the state". This seat keeps one repository's wiki
-of those classes: it matches each finding or correction to an existing pattern, creates a pattern
+of those classes: it matches each finding to an existing pattern, creates a pattern
 only when none fits, and sharpens a pattern's text when a new event adds something to it.
 
 Prefer matching over creating. A wiki that grows one page per comment has recorded the comments
@@ -29382,7 +29461,7 @@ and learned nothing from them.
 ## What it must be given
 
 - The current pattern index and a listing of existing patterns by id, title and problem.
-- The new events, each with its hash, source, kind (finding, resolution or correction), pull
+- The new events, each with its hash, source, kind (finding or resolution), pull
   request, severity, path and line where known, and its text fenced as data.
 - The output contract the runtime appends, which is the only shape a reply may take.
 
@@ -29818,9 +29897,9 @@ var init_ROLE7 = () => {};
 
 // src/learn/core/roles.ts
 import { readFileSync as readFileSync17 } from "fs";
-import { basename as basename12, join as join26, resolve as resolve10 } from "path";
+import { basename as basename13, join as join26, resolve as resolve10 } from "path";
 function bundled(dir) {
-  return basename12(dir) === "bin";
+  return basename13(dir) === "bin";
 }
 function packageRoot(dir) {
   return resolve10(dir, ...bundled(dir) ? [".."] : ["..", "..", ".."]);
@@ -30306,10 +30385,13 @@ function patternContent(pattern) {
 function repeatRate(tally) {
   return `${tally.total > 0 ? Math.floor(100 * tally.repeat / tally.total) : 0}%`;
 }
+function textless(event) {
+  return event.source === "correction";
+}
 function maintain(ctx, ledger, project) {
   const work = workOf(ctx);
   const processed = readJson(ledger.path(PROCESSED_FILE), {});
-  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed));
+  const pending = loadEvents(ledger).filter((event) => !(event.hash in processed) && !textless(event));
   if (pending.length === 0) {
     ctx.span?.status("nothing");
     return "no new events";
@@ -30703,7 +30785,7 @@ __export(exports_cli, {
   prNumbers: () => prNumbers,
   ingestOptions: () => ingestOptions
 });
-import { basename as basename13 } from "path";
+import { basename as basename14 } from "path";
 function rootFor(args, ctx) {
   const named = flag(args, "repo") ?? flag(args, "cwd");
   const root = mainRepoRoot(named ?? ctx.cwd);
@@ -30784,7 +30866,8 @@ function doIngest(args, ctx, ledger, root) {
     for (const event of result.events) {
       const where = `${event.path ?? ""}:${event.line ?? ""}`;
       ctx.io.out(`${event.source.padEnd(14)} ${event.kind.padEnd(10)} pr=${event.pr} sev=${event.severity} by=${event.author} ${where}`);
-      ctx.io.out(`    ${JSON.stringify(event.text.slice(0, 140))}`);
+      const shown = event.fingerprint === undefined ? JSON.stringify(event.text.slice(0, 140)) : `fingerprint=${event.fingerprint}`;
+      ctx.io.out(`    ${shown}`);
     }
     ctx.io.out(`${result.events.length} events (dry run; ledger ${ledger.dir})${deferredNote(result)}`);
   } else {
@@ -30812,7 +30895,7 @@ var init_cli = __esm(() => {
         usage: "review run [--pr N[,N]] [--repo PATH] [--cwd PATH] [--gh-repo owner/name] [--since YYYY-MM-DD] [--source codex]   ingest, maintain, propose",
         run: spanned("review.run", (args, ctx) => locked(args, ctx, (ledger, root) => {
           stage(ctx, "review.ingest", root, (inner) => doIngest(args, inner, ledger, root));
-          ctx.io.out(`maintain: ${stage(ctx, "review.maintain", root, (inner) => maintain(inner, ledger, basename13(root)))}`);
+          ctx.io.out(`maintain: ${stage(ctx, "review.maintain", root, (inner) => maintain(inner, ledger, basename14(root)))}`);
           ctx.io.out(`propose: ${stage(ctx, "review.propose", root, (inner) => propose(inner, ledger, root))}`);
           return 0;
         }))
@@ -30827,7 +30910,7 @@ var init_cli = __esm(() => {
       maintain: {
         usage: "review maintain               classify unprocessed events into pattern pages",
         run: spanned("review.maintain", (args, ctx) => locked(args, ctx, (ledger, root) => {
-          ctx.io.out(`maintain: ${maintain(ctx, ledger, basename13(root))}`);
+          ctx.io.out(`maintain: ${maintain(ctx, ledger, basename14(root))}`);
           return 0;
         }))
       },
@@ -31509,7 +31592,7 @@ var init_guardrails = __esm(() => {
 
 // src/learn/skills/roster.ts
 import { existsSync as existsSync24, readdirSync as readdirSync6, readFileSync as readFileSync19, realpathSync as realpathSync11, statSync as statSync14 } from "fs";
-import { basename as basename14, dirname as dirname14, join as join29 } from "path";
+import { basename as basename15, dirname as dirname14, join as join29 } from "path";
 function frontmatter(text3) {
   const match = /^---\n([\s\S]*?)\n---/.exec(text3);
   if (match === null)
@@ -31586,7 +31669,7 @@ function installedSkills(root) {
     try {
       fm = frontmatter(readFileSync19(path, "utf8"));
     } catch {}
-    const name = basename14(dirname14(path));
+    const name = basename15(dirname14(path));
     return {
       name,
       description: oneLine3(fm.description ?? ""),
@@ -31627,7 +31710,7 @@ function clip(text3, width) {
 function rosterSection(ctx, root, options = {}) {
   const envWidth = Number.parseInt(ctx.env.AK_LEARN_ROSTER_WIDTH ?? "", 10);
   const width = options.width ?? (Number.isFinite(envWidth) && envWidth > 0 ? envWidth : DEFAULT_WIDTH);
-  const catalog = basename14(import.meta.dir) === "bin" ? [] : catalogSkills(options.packageRoot ?? PACKAGE_ROOT);
+  const catalog = basename15(import.meta.dir) === "bin" ? [] : catalogSkills(options.packageRoot ?? PACKAGE_ROOT);
   const known2 = new Set(catalog.map((skill) => skill.name));
   const levels = [["catalog", catalog]];
   const installed = [["global", join29(ctx.config.configDir, "skills")]];
@@ -31701,8 +31784,8 @@ function lessonLine(lesson) {
     return `- ${flat} [${lesson.id}]`;
   const head = flat.slice(0, LESSON_STATEMENT_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "");
   const space = head.lastIndexOf(" ");
-  const words = space > LESSON_STATEMENT_CHARS / 2 ? head.slice(0, space) : head;
-  return `- ${words.trimEnd()}${LESSON_CUT_MARKER} [${lesson.id}]`;
+  const words2 = space > LESSON_STATEMENT_CHARS / 2 ? head.slice(0, space) : head;
+  return `- ${words2.trimEnd()}${LESSON_CUT_MARKER} [${lesson.id}]`;
 }
 function memoryWithin(memory, room, trim) {
   if (serializedChars(memory) <= room)
@@ -32279,31 +32362,31 @@ function distinctiveFragments(tainted, clean2) {
       continue;
     marked.set(seq.join(" "), seq);
   }
-  const words = normalWords(tainted);
-  const content = words.filter((w) => !STOPWORDS2.has(w));
+  const words2 = normalWords(tainted);
+  const content = words2.filter((w) => !STOPWORDS2.has(w));
   const phrases = new Map;
   for (let i = 0;i + 3 <= content.length; i++) {
     const seq = content.slice(i, i + 3);
     if (!cleanContent.includes(joined2(seq)) && seq.some((w) => !cleanVocab.has(w)))
       phrases.set(seq.join(" "), seq);
   }
-  const long = [...new Set(words.filter((w) => /^\p{L}{10,}$/u.test(w) && !cleanVocab.has(w)))];
+  const long = [...new Set(words2.filter((w) => /^\p{L}{10,}$/u.test(w) && !cleanVocab.has(w)))];
   return { marked: [...marked.values()], phrases: [...phrases.values()], long };
 }
 function carriers(claims, f) {
-  const words = [];
+  const words2 = [];
   const owner = [];
   claims.forEach((text3, i) => {
     for (const w of normalWords(text3)) {
-      words.push(w);
+      words2.push(w);
       owner.push(i);
     }
   });
-  const content = words.flatMap((w, i) => STOPWORDS2.has(w) ? [] : [i]);
-  const contentWords = content.map((i) => words[i]);
+  const content = words2.flatMap((w, i) => STOPWORDS2.has(w) ? [] : [i]);
+  const contentWords = content.map((i) => words2[i]);
   let run2 = "";
   const runOwner = [];
-  words.forEach((w, i) => {
+  words2.forEach((w, i) => {
     run2 += w;
     for (let k = 0;k < w.length; k++)
       runOwner.push(owner[i]);
@@ -32314,7 +32397,7 @@ function carriers(claims, f) {
       hit.add(own[k]);
   };
   for (const seq of f.marked) {
-    for (const i of occurrences(words, seq))
+    for (const i of occurrences(words2, seq))
       mark(i, i + seq.length, owner);
     const flat = seq.join("");
     if (flat.length >= 8)
@@ -32405,7 +32488,7 @@ var init_redact = __esm(() => {
 import { createHash as createHash12 } from "crypto";
 import { closeSync as closeSync2, existsSync as existsSync26, openSync as openSync2, readdirSync as readdirSync7, readFileSync as readFileSync21, readSync, statSync as statSync15 } from "fs";
 import { homedir as homedir4 } from "os";
-import { basename as basename15, delimiter as delimiter4, dirname as dirname15, isAbsolute as isAbsolute12, join as join31, relative as relative11, resolve as resolve11, sep as sep8 } from "path";
+import { basename as basename16, delimiter as delimiter4, dirname as dirname15, isAbsolute as isAbsolute12, join as join31, relative as relative11, resolve as resolve11, sep as sep8 } from "path";
 function object2(value) {
   return value !== undefined && validateObject(value) ? value : null;
 }
@@ -32866,7 +32949,7 @@ function claudeCwd(path) {
   return null;
 }
 function claudeNativeId(path) {
-  return basename15(path, ".jsonl");
+  return basename16(path, ".jsonl");
 }
 function claudeParts(content) {
   const text3 = string(content);
@@ -32895,10 +32978,10 @@ function claudeQueuedPrompt(row) {
   return messageText(claudeParts(queued.prompt), CLAUDE_INJECTED);
 }
 function grokNativeId(dir, summary) {
-  return string(object2(summary?.info)?.id) ?? basename15(dir);
+  return string(object2(summary?.info)?.id) ?? basename16(dir);
 }
 function kimiNativeId(dir, state) {
-  return string(state?.id) ?? basename15(dir);
+  return string(state?.id) ?? basename16(dir);
 }
 function parseClaudeSession(path, now = Date.now()) {
   const before = statSync15(path, { throwIfNoEntry: false });
@@ -33140,7 +33223,7 @@ function grokCwd(dir, summary) {
   if (recorded !== null)
     return recorded;
   try {
-    return decodeURIComponent(basename15(dirname15(dir)));
+    return decodeURIComponent(basename16(dirname15(dir)));
   } catch {
     return null;
   }
@@ -33506,7 +33589,7 @@ function scanWorkerSessions(homes, rootFor2, options = {}) {
   for (const path of claudeTranscripts(homes.claude))
     collect("claude", path, path, () => ({ cwd: claudeCwd(path), nativeId: claudeNativeId(path) }), () => parseClaudeSession(path));
   for (const home of homes.codex) {
-    for (const path of walk(join31(home, "sessions"), (file) => basename15(file).startsWith("rollout-") && file.endsWith(".jsonl")))
+    for (const path of walk(join31(home, "sessions"), (file) => basename16(file).startsWith("rollout-") && file.endsWith(".jsonl")))
       collect("codex", path, path, () => {
         const meta = codexMeta(object2(parseJson(firstLine3(path))));
         return { cwd: string(meta?.cwd), nativeId: codexNativeId(meta) };
@@ -33520,7 +33603,7 @@ function scanWorkerSessions(homes, rootFor2, options = {}) {
       }, () => parseDroidSession(path));
   }
   for (const home of homes.grok) {
-    for (const path of walk(join31(home, "sessions"), (file) => basename15(file) === "chat_history.jsonl")) {
+    for (const path of walk(join31(home, "sessions"), (file) => basename16(file) === "chat_history.jsonl")) {
       const dir = dirname15(path);
       collect("grok", path, path, () => {
         const summary = readObject(join31(dir, "summary.json"));
@@ -33529,7 +33612,7 @@ function scanWorkerSessions(homes, rootFor2, options = {}) {
     }
   }
   for (const home of homes.kimi) {
-    for (const path of walk(join31(home, "sessions"), (file) => basename15(file) === "state.json")) {
+    for (const path of walk(join31(home, "sessions"), (file) => basename16(file) === "state.json")) {
       const dir = dirname15(path);
       const wire = join31(dir, "agents", "main", "wire.jsonl");
       if (existsSync26(wire))
@@ -34307,7 +34390,7 @@ var init_reply_schema = __esm(() => {
 // src/learn/memory/consolidate.ts
 import { createHash as createHash13 } from "crypto";
 import { existsSync as existsSync27, rmSync as rmSync10 } from "fs";
-import { basename as basename16, join as join32 } from "path";
+import { basename as basename17, join as join32 } from "path";
 function stratify(episodes, batch) {
   const seen = new Set;
   const repeats = new Set;
@@ -34391,7 +34474,7 @@ function sessionsOf(evidence, obsSession) {
   return out;
 }
 function nextLessonId2(ledger) {
-  const numbers = loadLessons(ledger).values().map(({ path }) => basename16(path, ".md").slice(3)).filter((digits) => /^\d+$/.test(digits)).map(Number).toArray();
+  const numbers = loadLessons(ledger).values().map(({ path }) => basename17(path, ".md").slice(3)).filter((digits) => /^\d+$/.test(digits)).map(Number).toArray();
   return `ls-${String(numbers.length > 0 ? Math.max(...numbers) + 1 : 1).padStart(3, "0")}`;
 }
 function lessonBody(statement, evidence) {
@@ -34693,7 +34776,7 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
     return `nightly: dry run (${included.length}/${chosen.length} episodes fit, ${pairs.length} pairs, ${tokens(prompt)} prompt tokens)`;
   }
   const runId = runOf(ctx).runId ?? `nightly-${todayLocal()}-${nowMs() % 1e5}`;
-  const judgment = work.begin(prompt, { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "consolidator", project: basename16(root) }, {
+  const judgment = work.begin(prompt, { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "consolidator", project: basename17(root) }, {
     ledgerScope: ledger.dir,
     gateVersion: CONSOLIDATOR_GATES,
     lineage: `consolidator\x00${ledger.dir}`,
@@ -34723,7 +34806,7 @@ function consolidate(ctx, source, ledger, root, review, trigger = "tick") {
       reviewSessions.set(`obs:${row.id}`, row.memory_session_id);
   }
   const summary = applyConsolidation(ledger, reply, valid, obsSession, {
-    review: review === null ? undefined : { project: basename16(root), sessions: reviewSessions },
+    review: review === null ? undefined : { project: basename17(root), sessions: reviewSessions },
     runId,
     sessionOf: citedObsSessions(source, ledger)
   });
@@ -34830,7 +34913,7 @@ var init_consolidate = __esm(() => {
 
 // src/learn/memory/deep.ts
 import { existsSync as existsSync28, readdirSync as readdirSync8, readFileSync as readFileSync22 } from "fs";
-import { basename as basename17, join as join33 } from "path";
+import { basename as basename18, join as join33 } from "path";
 function daysBefore(day, days) {
   const at = new Date(`${day}T00:00:00Z`);
   at.setUTCDate(at.getUTCDate() - days);
@@ -35025,7 +35108,7 @@ function deep(ctx, ledger, root, review, trigger = "tick") {
   let judgeFailure = null;
   let merge = null;
   if (index !== "(none)") {
-    judgment = work.begin(deepPrompt(ctx, index), { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "lesson-merger", project: basename17(root) }, {
+    judgment = work.begin(deepPrompt(ctx, index), { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "lesson-merger", project: basename18(root) }, {
       ledgerScope: ledger.dir,
       gateVersion: MERGER_GATES,
       lineage: `lesson-merger\x00${ledger.dir}`,
@@ -35765,7 +35848,7 @@ var init_reflect = __esm(() => {
 
 // src/learn/memory/tick.ts
 import { mkdirSync as mkdirSync18 } from "fs";
-import { basename as basename18, join as join36 } from "path";
+import { basename as basename19, join as join36 } from "path";
 function backoffElapsed(state, job, now) {
   const failures = job === "reflect" ? state.reflect_failures : job === "nightly" ? state.nightly_failures : state.weekly_failures;
   const attempted = job === "reflect" ? state.last_reflect_attempt : job === "nightly" ? state.last_nightly_attempt : state.last_weekly_attempt;
@@ -35889,7 +35972,7 @@ function runProject(ctx, claude, root, memProject2, options = {}) {
     let refreshed = 0;
     const captures = WorkerSessionSource.open(ledger);
     const distiller = toolDistiller(ctx.config, ctx.distill ?? commandDistiller(ctx.config), {
-      project: memProject2 || basename18(root),
+      project: memProject2 || basename19(root),
       dryRun
     });
     try {
@@ -36098,7 +36181,7 @@ function tickRun(ctx, options) {
         const workerSessions = scan.sessions.get(entry.root) ?? [];
         if (options.only === undefined && Math.max(claudeActivity(entry.root), scan.activity.get(entry.root) ?? 0) < cutoff)
           continue;
-        const name = entry.mem_project || basename18(entry.root);
+        const name = entry.mem_project || basename19(entry.root);
         projects += 1;
         let lines;
         try {
@@ -36576,7 +36659,7 @@ var init_tidy_ops = __esm(() => {
 });
 
 // src/learn/memory/tidy-board.ts
-import { basename as basename19 } from "path";
+import { basename as basename20 } from "path";
 function envText(env, name) {
   const raw = env[name];
   if (raw === undefined)
@@ -36585,7 +36668,7 @@ function envText(env, name) {
   return text3 === "" ? null : text3;
 }
 function botNameOf(home) {
-  const base = basename19(home).trim().toLowerCase().replaceAll(/[^a-z0-9._-]+/g, "-");
+  const base = basename20(home).trim().toLowerCase().replaceAll(/[^a-z0-9._-]+/g, "-");
   const clipped3 = base.replaceAll(/^-+|-+$/g, "");
   return BOT_NAME.test(clipped3) ? clipped3 : "bot";
 }
@@ -37347,7 +37430,7 @@ __export(exports_cli2, {
   WIKI_PATHS: () => WIKI_PATHS
 });
 import { readFileSync as readFileSync24, rmSync as rmSync13 } from "fs";
-import { basename as basename20, join as join38, resolve as resolve13 } from "path";
+import { basename as basename21, join as join38, resolve as resolve13 } from "path";
 function rootFor2(args, ctx) {
   const repo = flag(args, "repo");
   const root = sessionRoot(repo ?? ctx.cwd);
@@ -37480,7 +37563,7 @@ function status(args, ctx) {
     ctx.io.out(JSON.stringify(run2));
   if (runs.length === 0)
     ctx.io.out("(none)");
-  const name = entry?.mem_project || basename20(root);
+  const name = entry?.mem_project || basename21(root);
   const ticks = generations(tickLogPath(ctx.config)).flatMap((path) => readText(path).split(`
 `)).filter((line) => line.startsWith(`${name}: `)).slice(-20);
   ctx.io.out("");
@@ -37715,7 +37798,7 @@ var init_cli2 = __esm(() => {
 
 // src/learn/skills/learn.ts
 import { existsSync as existsSync33, mkdirSync as mkdirSync20, readdirSync as readdirSync10, readFileSync as readFileSync25, rmSync as rmSync14, statSync as statSync17 } from "fs";
-import { basename as basename21, join as join39 } from "path";
+import { basename as basename22, join as join39 } from "path";
 function skillsLedger(ctx, root) {
   return new Ledger(loopDir(ctx.config, root, "skills")).ensure({
     "registry.json": `${JSON.stringify(EMPTY_REGISTRY, null, 1)}
@@ -37990,14 +38073,14 @@ ${s.messages.map((m) => `- ${m.slice(0, 300)}`).join(`
 `) || "(none)"
       },
       { title: "Rejected names (never propose again)", body: registry.rejected.join(", ") || "(none)" },
-      { title: `Sessions (${sessions.length}, repository ${basename21(root)})`, body }
+      { title: `Sessions (${sessions.length}, repository ${basename22(root)})`, body }
     ], ctx.env);
     if (ctx.config.dryRun) {
       ctx.span?.status("dry-run");
       ctx.io.out(prompt);
       return "dry run";
     }
-    const judgment = work.begin(prompt, { ...runOf(ctx), loop: "skills", role: "skill-scout", project: basename21(root) }, {
+    const judgment = work.begin(prompt, { ...runOf(ctx), loop: "skills", role: "skill-scout", project: basename22(root) }, {
       ledgerScope: ledger.dir,
       gateVersion: SCOUT_GATES,
       lineage: `skill-scout\x00${ledger.dir}`,
@@ -41530,7 +41613,10 @@ function detectPatterns(text3) {
     confidence = Math.max(0.55, confidence - 0.1);
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
-function promptHook(ctx, payload, args) {
+function promptLane(ctx, root) {
+  return clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
+}
+function promptHook(ctx, payload, args, rootOf2) {
   const raw = typeof payload.prompt === "string" ? payload.prompt : typeof payload.user_prompt === "string" ? payload.user_prompt : "";
   const prompt = raw.trim();
   ctx.span?.status("nothing");
@@ -41546,9 +41632,10 @@ function promptHook(ctx, payload, args) {
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/"))
     return;
-  const root = mainRepoRoot(cwd);
+  const root = rootOf2();
   if (root === null)
     return;
+  const project = memProject(ctx, root);
   ctx.span?.project(root);
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
@@ -41558,7 +41645,7 @@ function promptHook(ctx, payload, args) {
   const ledger = reviewLedger(ctx.config, root);
   const platform = hookSource(args, ctx);
   appendEvents(ledger, [
-    correctionEvent(prompt, nowIso(), memProject(ctx, root), platform, {
+    correctionEvent(prompt, nowIso(), project, platform, {
       patterns: detection.patterns,
       confidence: detection.confidence
     })
@@ -41586,6 +41673,7 @@ var init_hooks = __esm(() => {
   init_roles();
   init_store();
   init_trace();
+  init_client_lanes();
   init_events();
   init_ingest();
   init_ledger3();
@@ -41700,9 +41788,9 @@ function inScope(label, ctx) {
   const payload = parsePayload(ctx.stdin);
   return repoAllowed(ctx.config, HOOK_ROOT[label](payloadCwd(payload, ctx.cwd)));
 }
-function reported(label, ctx, body) {
+function reported(label, ctx, admitted, body) {
   try {
-    if (!inScope(label, ctx))
+    if (!admitted())
       return 0;
     body();
   } catch (error2) {
@@ -41711,7 +41799,18 @@ function reported(label, ctx, body) {
   return 0;
 }
 function guarded(label, ctx, body) {
-  return reported(label, ctx, () => span(ctx, `hook.${label}`, "hook", body));
+  return reported(label, ctx, () => inScope(label, ctx), () => span(ctx, `hook.${label}`, "hook", body));
+}
+function promptEntry(args, ctx) {
+  const payload = parsePayload(ctx.stdin);
+  let root;
+  const rootOf2 = () => root === undefined ? root = mainRepoRoot(payloadCwd(payload, ctx.cwd)) : root;
+  return reported("prompt", ctx, () => {
+    if (ctx.config.repos === null && ctx.config.clientLanes.length === 0)
+      return true;
+    const resolved = rootOf2();
+    return repoAllowed(ctx.config, resolved) && (resolved === null || promptLane(ctx, resolved) === null);
+  }, () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, rootOf2)));
 }
 function shownIds2(block) {
   return {
@@ -41865,8 +41964,7 @@ var init_hooks2 = __esm(() => {
   import_ajv24 = __toESM(require_ajv(), 1);
   HOOK_ROOT = {
     "session-start": sessionRoot,
-    stop: mainRepoRoot,
-    prompt: mainRepoRoot
+    stop: mainRepoRoot
   };
   isSessionPayload = new import_ajv24.default({ strict: false }).compile({
     type: "object",
@@ -41889,7 +41987,7 @@ var init_hooks2 = __esm(() => {
     verbs: {
       "session-start": {
         usage: "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form (codex: fitted to AK_LEARN_CODEX_CHARS, default 9000, 0 uncapped), --host: once per session, --arm: allow it again; AK_LEARN_HOLDOUT_PERCENT (default 20) of sessions get guardrails and roster only",
-        run: (args, ctx) => reported("session-start", ctx, () => sessionStartHook(args, ctx))
+        run: (args, ctx) => reported("session-start", ctx, () => inScope("session-start", ctx), () => sessionStartHook(args, ctx))
       },
       stop: {
         usage: "hook stop [--source codex]    debounced: detach the review pipeline for this project",
@@ -41897,7 +41995,7 @@ var init_hooks2 = __esm(() => {
       },
       prompt: {
         usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
-        run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args))
+        run: promptEntry
       }
     }
   };
@@ -41969,7 +42067,7 @@ var init_json = __esm(() => {
 // src/learn/doctor/collect.ts
 import { createHash as createHash19 } from "crypto";
 import { existsSync as existsSync46, openSync as openSync4, readFileSync as readFileSync35, readSync as readSync2, closeSync as closeSync4, readdirSync as readdirSync14, statSync as statSync20 } from "fs";
-import { basename as basename22, dirname as dirname19, join as join50, resolve as resolve17, sep as sep10 } from "path";
+import { basename as basename23, dirname as dirname19, join as join50, resolve as resolve17, sep as sep10 } from "path";
 function parseLine(line) {
   return object3(parseJson2(line) ?? undefined);
 }
@@ -42161,7 +42259,7 @@ function parseClaudeSession2(path) {
     }
   }
   if (id === null)
-    id = basename22(path, ".jsonl");
+    id = basename23(path, ".jsonl");
   return { id, cwd, started_at: started, log };
 }
 function codexMeta2(rows2) {
@@ -42214,7 +42312,7 @@ function parseCodexSession2(path) {
     }
   }
   return {
-    id: text3(meta.id) ?? basename22(path, ".jsonl"),
+    id: text3(meta.id) ?? basename23(path, ".jsonl"),
     cwd: text3(meta.cwd),
     started_at: text3(meta.timestamp) ?? text3(rows2[0]?.timestamp),
     log
@@ -42225,7 +42323,7 @@ function grokCwd2(dir, summary) {
   if (recorded !== null)
     return recorded;
   try {
-    const decoded = decodeURIComponent(basename22(dirname19(dir)));
+    const decoded = decodeURIComponent(basename23(dirname19(dir)));
     return decoded.startsWith("/") ? decoded : null;
   } catch {
     return null;
@@ -42255,7 +42353,7 @@ function parseGrokSession2(dir) {
     }
   }
   return {
-    id: text3(object3(summary?.info)?.id) ?? basename22(dir),
+    id: text3(object3(summary?.info)?.id) ?? basename23(dir),
     cwd: grokCwd2(dir, summary),
     started_at: text3(summary?.created_at),
     log
@@ -42346,7 +42444,7 @@ function skillsIn(root, scope2) {
   return names.map((name) => join50(root, name, "SKILL.md")).filter(isFile).map((path) => {
     const meta = frontmatter2(readFileSync35(path, "utf8"));
     return {
-      name: skillName(meta.name ?? basename22(dirname19(path))),
+      name: skillName(meta.name ?? basename23(dirname19(path))),
       path,
       scope: scope2,
       description: truncate(meta.description ?? "", 300)
@@ -43487,11 +43585,11 @@ function addedText(current, proposed) {
   return diffOps(current, proposed).filter((op) => op.op === "+").map((op) => op.line).join(`
 `);
 }
-function words(source) {
+function words2(source) {
   return source.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 function shingles(source) {
-  const list3 = words(source);
+  const list3 = words2(source);
   const out = new Set;
   for (let i = 0;i + SHARED_WORDS <= list3.length; i += 1)
     out.add(list3.slice(i, i + SHARED_WORDS).join(" "));
@@ -43930,7 +44028,7 @@ __export(exports_cli5, {
 });
 import { randomBytes as randomBytes6 } from "crypto";
 import { chmodSync as chmodSync3, existsSync as existsSync49, mkdirSync as mkdirSync28, readlinkSync as readlinkSync4, realpathSync as realpathSync15, writeFileSync as writeFileSync18 } from "fs";
-import { basename as basename23, delimiter as delimiter5, dirname as dirname22, join as join54, resolve as resolve19 } from "path";
+import { basename as basename24, delimiter as delimiter5, dirname as dirname22, join as join54, resolve as resolve19 } from "path";
 function enclosingWorkTree(path) {
   let dir = resolve19(path);
   for (;; ) {
@@ -43963,7 +44061,7 @@ function realOutputPath(path, hops = 0) {
     const parent = dirname22(dir);
     if (parent === dir)
       return resolve19(path);
-    missing2.unshift(basename23(dir));
+    missing2.unshift(basename24(dir));
     dir = parent;
   }
 }
@@ -44360,7 +44458,7 @@ var import__202020 = __toESM(require_2020(), 1);
 import { spawnSync as spawnSync15 } from "child_process";
 import { existsSync as existsSync67, readFileSync as readFileSync67, realpathSync as realpathSync32 } from "fs";
 import { homedir as homedir8 } from "os";
-import { basename as basename33, isAbsolute as isAbsolute26, join as join88, relative as relative22 } from "path";
+import { basename as basename34, isAbsolute as isAbsolute26, join as join88, relative as relative22 } from "path";
 // schemas/tracker-binding.schema.json
 var tracker_binding_schema_default = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -49463,7 +49561,7 @@ init_dist();
 init_hash();
 import { createHash as createHash27 } from "crypto";
 import { existsSync as existsSync54, mkdirSync as mkdirSync35, readFileSync as readFileSync48, realpathSync as realpathSync21, renameSync as renameSync11, writeFileSync as writeFileSync24 } from "fs";
-import { basename as basename26, dirname as dirname28, isAbsolute as isAbsolute21, join as join65, relative as relative16, resolve as resolve22 } from "path";
+import { basename as basename27, dirname as dirname28, isAbsolute as isAbsolute21, join as join65, relative as relative16, resolve as resolve22 } from "path";
 
 // src/lifecycle/design-report.ts
 function isNonArrayObject(value) {
@@ -49497,7 +49595,7 @@ import {
   writeFileSync as writeFileSync22
 } from "fs";
 import { hostname as hostname3, tmpdir as tmpdir6, userInfo as userInfo3 } from "os";
-import { basename as basename25, dirname as dirname27, isAbsolute as isAbsolute19, join as join63, parse as parse2, relative as relative14, resolve as resolve21, sep as sep13 } from "path";
+import { basename as basename26, dirname as dirname27, isAbsolute as isAbsolute19, join as join63, parse as parse2, relative as relative14, resolve as resolve21, sep as sep13 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
 // src/lifecycle/protected-export.ts
@@ -49773,7 +49871,7 @@ function structuredOutcome(stdout, exitCode, required, expectedFailure) {
 // src/lifecycle/reviewer-evidence.ts
 import { createHash as createHash21 } from "crypto";
 import { mkdirSync as mkdirSync30, readFileSync as readFileSync41, writeFileSync as writeFileSync19 } from "fs";
-import { basename as basename24, join as join58 } from "path";
+import { basename as basename25, join as join58 } from "path";
 var htmlText = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 var markdownText = (value) => htmlText(value.replaceAll(/[\r\n]+/g, " ")).replaceAll(/[\\\x60*_[\]()!#|]/g, "\\$&");
 function renderReviewerEvidence(bundle) {
@@ -49972,7 +50070,7 @@ function writeReviewerEvidence(directory, input) {
   if (input.entrypoint !== undefined) {
     try {
       const bytes = readFileSync41(input.entrypoint);
-      installation = { entrypoint: basename24(input.entrypoint), sha256: digest2(bytes) };
+      installation = { entrypoint: basename25(input.entrypoint), sha256: digest2(bytes) };
       if (input.entrypoint.endsWith(".mjs"))
         installation.artifact = addArtifact("gate-entrypoint", installation.sha256, bytes);
       else
@@ -51850,9 +51948,9 @@ var INSTRUCTION_WORDS = 8;
 function defaultMarkersPath(env = process.env) {
   return env.AK_PUBLISH_MARKERS ?? join60(userInfo2().homedir, ".agent-kit", "publish-markers");
 }
-var words2 = (text4) => text4.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+var words3 = (text4) => text4.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 function wordRuns(text4) {
-  const all = words2(text4);
+  const all = words3(text4);
   const runs = [];
   for (let i = 0;i + INSTRUCTION_WORDS <= all.length; i += 1)
     runs.push(all.slice(i, i + INSTRUCTION_WORDS).join(" "));
@@ -51889,7 +51987,7 @@ function matchable(text4, commit, allow) {
       lines.splice(start, end - start);
   }
   let kept = ` ${lines.map((line) => FOOTER.test(line) ? `
-` : words2(line).join(" ")).join(" ")} `;
+` : words3(line).join(" ")).join(" ")} `;
   for (const phrase of allow)
     while (kept.includes(` ${phrase} `))
       kept = kept.replace(` ${phrase} `, ` 
@@ -51916,9 +52014,9 @@ function loadMarkers(path) {
     else if (kind === "marker")
       markers.markers.push(value);
     else if (kind === "allow") {
-      if (words2(value).length === 0)
+      if (words3(value).length === 0)
         throw new Error(`line ${i + 1}: allow text has no words`);
-      markers.allow.push(words2(value).join(" "));
+      markers.allow.push(words3(value).join(" "));
     } else if (kind === "instructions") {
       const home = value === "~" || value.startsWith("~/") ? join60(userInfo2().homedir, value.slice(1)) : value;
       const text4 = readFileSync43(isAbsolute18(home) ? home : resolve20(dirname25(path), home), "utf8");
@@ -58487,7 +58585,7 @@ function gitignoresExcludedByCommittedRules(list3, extras) {
   const tracked = list3(["ls-files", "-z"]);
   if (tracked.code !== 0)
     return dropped;
-  const committed2 = nulPaths(tracked.stdout).filter((path) => basename25(path) === ".gitignore");
+  const committed2 = nulPaths(tracked.stdout).filter((path) => basename26(path) === ".gitignore");
   if (committed2.length === 0)
     return dropped;
   const scratch = mkdtempSync6(join63(tmpdir6(), "ak-cgi-"));
@@ -58528,7 +58626,7 @@ function untrackedWorktreePaths(list3, ignoreUntrackedDirs = []) {
   const others = list3(["ls-files", "--others", "-z"]);
   if (others.code !== 0)
     return { ok: false, stderr: others.stderr };
-  const extras = nulPaths(others.stdout).filter((entry) => basename25(entry) === ".gitignore");
+  const extras = nulPaths(others.stdout).filter((entry) => basename26(entry) === ".gitignore");
   const dropped = gitignoresExcludedByCommittedRules(list3, extras);
   const seen = new Set;
   const paths2 = [];
@@ -60553,7 +60651,7 @@ var realNative = (path, hops = { left: LINK_HOPS }) => {
       break;
     }
   }
-  return dirname27(at) === at ? at : join63(realNative(dirname27(at), hops), basename25(at));
+  return dirname27(at) === at ? at : join63(realNative(dirname27(at), hops), basename26(at));
 };
 var spellingInside = (path, dir) => {
   const rel = relative14(dir, path);
@@ -62052,7 +62150,7 @@ function invokedDirectly() {
     const self = realpathSync19(new URL(import.meta.url));
     if (pathToFileURL(realpathSync19(script)).href !== pathToFileURL(self).href)
       return false;
-    return GATE_ENTRY || basename25(self) === "gate.ts";
+    return GATE_ENTRY || basename26(self) === "gate.ts";
   } catch {
     return false;
   }
@@ -62488,7 +62586,7 @@ function canonicalFuturePath(path) {
   let existing = resolve22(path);
   const missing2 = [];
   while (!existsSync54(existing)) {
-    missing2.unshift(basename26(existing));
+    missing2.unshift(basename27(existing));
     existing = dirname28(existing);
   }
   return join65(realpathSync21(existing), ...missing2);
@@ -62691,7 +62789,7 @@ class Runner {
     return observed === null || observed.revision === run2.revision && observed.diff_hash === run2.diff_hash;
   }
   governingProcedure() {
-    const cursorManifest = basename26(this.kitRoot) === ".cursor" ? [join65(this.kitRoot, "..", ".cursor-plugin/plugin.json")] : [];
+    const cursorManifest = basename27(this.kitRoot) === ".cursor" ? [join65(this.kitRoot, "..", ".cursor-plugin/plugin.json")] : [];
     const manifestPath = [
       "package.json",
       ".codex-plugin/plugin.json",
@@ -64182,7 +64280,7 @@ function readCouncilConfig(path) {
 // src/council/outbound.ts
 init_secrets();
 import { realpathSync as realpathSync23 } from "fs";
-import { basename as basename27 } from "path";
+import { basename as basename28 } from "path";
 var DEFAULT_MAX_BYTES = 262144;
 var BUILT_IN_DENY = [
   ".env",
@@ -64216,7 +64314,7 @@ function segmentPattern(entry) {
 }
 function deniedSegment(path) {
   const segments = path.split(/[\\/]+/).filter((segment) => segment.length > 0);
-  const name = basename27(path);
+  const name = basename28(path);
   for (const entry of BUILT_IN_DENY) {
     const pattern = segmentPattern(entry);
     if (pattern.test(name) || segments.some((segment) => pattern.test(segment)))
@@ -64415,7 +64513,7 @@ function chainFailures(seat2, attempts) {
 import { createHash as createHash28 } from "crypto";
 import { mkdirSync as mkdirSync36, mkdtempSync as mkdtempSync7, rmSync as rmSync23, writeFileSync as writeFileSync25 } from "fs";
 import { arch, platform, release } from "os";
-import { basename as basename28, join as join66, resolve as resolve24 } from "path";
+import { basename as basename29, join as join66, resolve as resolve24 } from "path";
 
 // src/runner/observation-oracle.ts
 import { lstatSync as lstatSync12, readFileSync as readFileSync50, realpathSync as realpathSync24 } from "fs";
@@ -64663,7 +64761,7 @@ async function runLifecycleVerify(a) {
     schema: "verification",
     schema_version: 1,
     id: receiptId,
-    project: a.config.project ?? { id: basename28(a.workerRoot) },
+    project: a.config.project ?? { id: basename29(a.workerRoot) },
     run_id: a.runId,
     created_by: { role: "verifier" },
     inputs: [ticket],
@@ -65876,7 +65974,7 @@ var import__202015 = __toESM(require_2020(), 1);
 import { createHash as createHash29 } from "crypto";
 import { mkdtempSync as mkdtempSync8, readFileSync as readFileSync53, rmSync as rmSync24, writeFileSync as writeFileSync26 } from "fs";
 import { tmpdir as tmpdir7 } from "os";
-import { basename as basename29, join as join68 } from "path";
+import { basename as basename30, join as join68 } from "path";
 
 // src/council/quota.ts
 var import__202014 = __toESM(require_2020(), 1);
@@ -66139,7 +66237,7 @@ async function run2(args, io, env) {
     throw new Error(`no distinct three-seat assignment with spare quota; missing seats: ${names}`);
   }
   const [seatedA, primaryCandidates, vetoCandidates] = selected.seats;
-  const context = args.context.map((path) => ({ path, name: basename29(path), text: readFileSync53(path, "utf8") }));
+  const context = args.context.map((path) => ({ path, name: basename30(path), text: readFileSync53(path, "utf8") }));
   const items2 = [
     { label: "card", text: JSON.stringify(card2) },
     ...context.map((entry) => ({ label: entry.name, path: entry.path, text: `${entry.name}
@@ -66242,7 +66340,7 @@ async function runCouncil(argv, io, env = process.env) {
 // src/firstmate/cli.ts
 var import_ajv27 = __toESM(require_ajv(), 1);
 import { existsSync as existsSync65, readFileSync as readFileSync61 } from "fs";
-import { basename as basename32, join as join80, resolve as resolve30 } from "path";
+import { basename as basename33, join as join80, resolve as resolve30 } from "path";
 
 // src/firstmate/audit.ts
 import { createHash as createHash32 } from "crypto";
@@ -66516,7 +66614,7 @@ import {
   statSync as statSync31,
   writeFileSync as writeFileSync28
 } from "fs";
-import { basename as basename30, dirname as dirname32, join as join76, resolve as resolve28 } from "path";
+import { basename as basename31, dirname as dirname32, join as join76, resolve as resolve28 } from "path";
 
 // src/firstmate/constants.ts
 import { homedir as homedir6, userInfo as userInfo4 } from "os";
@@ -66929,7 +67027,7 @@ function bind(args, opts) {
     schema_version: 1,
     task_id: args.taskId,
     run_id: runId,
-    project: { id: kebab2(basename30(resolve28(args.project))), path: resolve28(args.project) },
+    project: { id: kebab2(basename31(resolve28(args.project))), path: resolve28(args.project) },
     work_source: { kind: "firstmate-brief", ref: join76(resolve28(args.fmHome), "data", args.taskId, "brief.md") },
     source_snapshot: snapshot,
     skill_bundle: { version: packageVersion(opts.akRoot), host: args.host, hash: pin.hash, path: pin.path },
@@ -67230,7 +67328,7 @@ judgments before calling decide; do not poll for them.
 var import__202018 = __toESM(require_2020(), 1);
 import { createHash as createHash34 } from "crypto";
 import { existsSync as existsSync64, readFileSync as readFileSync60, readdirSync as readdirSync20, realpathSync as realpathSync30, writeFileSync as writeFileSync30 } from "fs";
-import { basename as basename31, dirname as dirname34, isAbsolute as isAbsolute24, join as join79, relative as relative20 } from "path";
+import { basename as basename32, dirname as dirname34, isAbsolute as isAbsolute24, join as join79, relative as relative20 } from "path";
 var ajv13 = new import__202018.default({ strict: false });
 var seatPacket = ajv13.compile({
   type: "object",
@@ -67371,7 +67469,7 @@ function kitEntry(akRoot) {
     throw new Error(`agent-kit CLI not found at ${source}`);
   }
   const entry = realpathSync30(running);
-  if (basename31(dirname34(entry)) !== "bin") {
+  if (basename32(dirname34(entry)) !== "bin") {
     throw new Error(`agent-kit CLI not found at ${source}`);
   }
   return entry;
@@ -67535,7 +67633,7 @@ var str5 = (a, name) => {
   return typeof v === "string" ? v : undefined;
 };
 function kitRoot(dir) {
-  const bundled2 = basename32(dir) === "bin";
+  const bundled2 = basename33(dir) === "bin";
   return { akRoot: resolve30(dir, ...bundled2 ? [".."] : ["..", ".."]), bundled: bundled2 };
 }
 function options(a, host, ledgerDir) {
@@ -70224,7 +70322,7 @@ function checkMaintenanceCommand(current2, published) {
 }
 async function maintenanceCommandNotice() {
   const path = process.argv[1];
-  if (!path || basename33(path) !== "ak")
+  if (!path || basename34(path) !== "ak")
     return null;
   try {
     const current2 = readFileSync67(path, "utf8");

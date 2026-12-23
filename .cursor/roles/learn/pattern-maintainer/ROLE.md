@@ -5,7 +5,7 @@
 Which recurring class of problem each new code-review event belongs to. A pattern is a reusable
 class, not a single bug: "escalation can overwrite settlement" is a bug, and the pattern behind it
 is "check-then-act outside the lock that guards the state". This seat keeps one repository's wiki
-of those classes: it matches each finding or correction to an existing pattern, creates a pattern
+of those classes: it matches each finding to an existing pattern, creates a pattern
 only when none fits, and sharpens a pattern's text when a new event adds something to it.
 
 Prefer matching over creating. A wiki that grows one page per comment has recorded the comments
@@ -29,7 +29,7 @@ and learned nothing from them.
 ## What it must be given
 
 - The current pattern index and a listing of existing patterns by id, title and problem.
-- The new events, each with its hash, source, kind (finding, resolution or correction), pull
+- The new events, each with its hash, source, kind (finding or resolution), pull
   request, severity, path and line where known, and its text fenced as data.
 - The output contract the runtime appends, which is the only shape a reply may take.
 

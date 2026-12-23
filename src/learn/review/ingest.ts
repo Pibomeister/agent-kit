@@ -32,7 +32,16 @@ import {
   type Review,
   type ReviewComment,
 } from "../sources/github.ts";
-import { appendEvents, eventHash, makeEvent, parseSeverity, type ReviewEvent, stripHtml } from "./events.ts";
+import { clientLaneOf } from "./client-lanes.ts";
+import {
+  appendEvents,
+  eventHash,
+  makeEvent,
+  parseSeverity,
+  type ReviewEvent,
+  stripHtml,
+  textFingerprint,
+} from "./events.ts";
 
 /** Bot noise and slash commands that ride on issue comments. */
 const NOISE = /railway-pr-env-link|Mergify Payload|^@greptileai|^@Mergifyio|greptile_summary/im;
@@ -326,9 +335,10 @@ export function eventsFromKbFindings(kbRoot: string, project: string | null): Re
 }
 
 /**
- * A user correction as an event. Keyed on the UTC day and the first 200
- * characters, so the prompt hook and claude-reflect's queue recording the same
- * correction produce one event, not two.
+ * A user correction as an event. The text is never stored: the event carries its
+ * `textFingerprint` and the detector's metadata, and its `text` is empty. Keyed
+ * on the UTC day and the first 200 characters, so the prompt hook and
+ * claude-reflect's queue recording the same correction produce one event, not two.
  */
 export function correctionEvent(
   text: string,
@@ -348,14 +358,14 @@ export function correctionEvent(
       severity: null,
       path: null,
       line: null,
-      text,
+      text: "",
       url: null,
       ts,
       platform,
     },
     `${ts.slice(0, 10)}|${text.slice(0, 200)}`,
   );
-  return { ...event, ...extra };
+  return { ...event, fingerprint: textFingerprint(text), ...extra };
 }
 
 interface ReflectQueueItem {
@@ -487,7 +497,9 @@ export function ingest(ctx: LearnContext, ledger: Ledger, root: string, options:
       `ak learn review: review source kb-finding unavailable: ${kb.issues.map((issue) => issue.message).join("; ")}`,
     );
   }
-  if (options.source !== "codex") events.push(...eventsFromReflectQueue(ctx, root, project));
+  // A client lane's corrections are left out entirely, as in the prompt hook.
+  if (options.source !== "codex" && clientLaneOf(ctx.config.clientLanes, root, project) === null)
+    events.push(...eventsFromReflectQueue(ctx, root, project));
 
   if (ctx.config.dryRun) return { events, fresh: 0, unavailable, deferred: deferred.length };
   const fresh = appendEvents(ledger, events);
