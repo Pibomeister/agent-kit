@@ -689,7 +689,10 @@ function* exportedBlobs(root: string, prefix = ""): Generator<{ path: string; by
 }
 
 function* trackedBlobs(root: string): Generator<{ path: string; bytes: Uint8Array }> {
-  if (!existsSync(join(root, ".git"))) return yield* exportedBlobs(root);
+  if (!existsSync(join(root, ".git"))) {
+    yield* exportedBlobs(root);
+    return;
+  }
   const listed = spawnSync("git", ["ls-files", "-s", "-z"], {
     cwd: root,
     encoding: "buffer",

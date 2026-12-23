@@ -15,11 +15,11 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { withStagedRenames } from "../tools/oxlint/growth.ts";
+import { lint, readBaseline } from "../tools/oxlint/ratchet.ts";
 import { processScratch } from "./helpers/process-tmp.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const RATCHET = join(packagingRoot(), "tools", "oxlint", "ratchet.ts");
-const { lint, readBaseline }: typeof import("../tools/oxlint/ratchet.ts") = await import(RATCHET);
 const GROWTH = join(REPO, "tools", "oxlint", "growth.ts");
 const BIN = join(dependencies, ".bin");
 

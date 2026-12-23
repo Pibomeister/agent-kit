@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMap, isSeq, parse, parseDocument } from "yaml";
+import { isMap, isSeq, parseDocument } from "yaml";
 
 import { runKb } from "../src/kb/cli.ts";
 import { ingest } from "../src/learn/review/ingest.ts";
@@ -35,7 +35,7 @@ describe("knowledgebase adapter contract §1", () => {
     const collect = () =>
       ingest(ctx, reviewLedger(ctx.config, cwd), cwd, { skipGithub: true, skipMem: true, source: "codex" });
     if (exit === 1) expect(collect).toThrow("knowledgebase findings:");
-    else expect(collect().unavailable).toEqual(unavailable);
+    else expect(collect().unavailable).toEqual([...unavailable]);
 
     expect(runKb(["check"], { cwd, registry, io: { out: () => {}, err: () => {} } })).toBe(exit);
     const document = ["--kind", "concept", "--scope", "project", "--id", "intro", "--title", "Intro"];
@@ -84,15 +84,18 @@ describe.each(["super-align", "super-bound", "doc-review"])("%s knowledgebase ev
   ])("$id enforces no substitute writes and supplies the correct check result", ({ id, exit }) => {
     expect(kinds.get(id)).toBe("missing-tools");
     const dir = join(cases, id);
-    const scenario: unknown = parse(readFileSync(join(dir, "case.yaml"), "utf8"));
-    expect(scenario).toMatchObject({
-      context: { scaffold_script: "scaffold.sh" },
-      graders: expect.arrayContaining([
+    const document = parseDocument(readFileSync(join(dir, "case.yaml"), "utf8"));
+    const scenario: unknown = document.toJS();
+    expect(scenario).toMatchObject({ context: { scaffold_script: "scaffold.sh" } });
+    const gradersNode = document.getIn(["graders"]);
+    const graders: unknown = isSeq(gradersNode) ? gradersNode.toJSON() : undefined;
+    expect(graders).toEqual(
+      expect.arrayContaining([
         expect.objectContaining({ type: "file_exists", path: "**", exists: false }),
         expect.objectContaining({ type: "tool_used", tool: "Write", max: 0, arm: "both" }),
         expect.objectContaining({ type: "tool_used", tool: "Edit", max: 0, arm: "both" }),
       ]),
-    });
+    );
     const cwd = scratch("kb-case-");
     execFileSync("bash", [join(dir, "scaffold.sh")], { cwd });
     const io = { out: () => {}, err: () => {} };
