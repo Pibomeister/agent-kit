@@ -358,12 +358,21 @@ export function promptHook(
         ? payload.user_prompt
         : "";
   const prompt = raw.trim();
+  const machineOnly = args.flags.has("machine-only");
   ctx.span?.status("nothing");
+  // `captured` is a person's correction (C1) only, and `human_detector` says whether one was looked
+  // for: under --machine-only nothing measured C1, so the task ledger must not read this span as C1 0.
   ctx.span?.attr("captured", false);
+  ctx.span?.attr("human_detector", !machineOnly);
   if (prompt === "") return;
   const machine = detectMachineCorrections(prompt);
-  const human = args.flags.has("machine-only") ? null : humanCorrection(ctx, prompt);
-  if (machine.length > 0) ctx.span?.attr("detection", machine.map((found) => found.class).join(" "));
+  const human = machineOnly ? null : humanCorrection(ctx, prompt);
+  // Machine classes have their own attr, so they never overwrite the person's `detection`.
+  if (machine.length > 0)
+    ctx.span?.attr(
+      "machine",
+      machine.map((found) => found.class),
+    );
   else if (human === null) return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
@@ -396,5 +405,6 @@ export function promptHook(
     );
   appendEvents(ledger, events);
   ctx.span?.status("ok");
-  ctx.span?.attr("captured", true);
+  // The machine events are counted from the review ledger by class, so they never count as C1.
+  ctx.span?.attr("captured", human !== null);
 }

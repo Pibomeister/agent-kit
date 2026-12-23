@@ -110,7 +110,7 @@ const ATTRS: Readonly<Record<SpanName, readonly string[]>> = {
     "required_dropped",
   ],
   "hook.stop": ["spawned"],
-  "hook.prompt": ["detection", "captured", "session"],
+  "hook.prompt": ["detection", "captured", "human_detector", "machine", "session"],
 };
 
 export interface SpanRef {

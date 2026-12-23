@@ -157,8 +157,13 @@ describe("prompt hook", () => {
     expect(raw).not.toContain("nothing is running");
     expect(raw).not.toContain("host-session");
     expect(ctx.out).toEqual([]);
+  });
 
-    // One class field serves both the detectors here and the task ledger, which counts C1-C7.
+  test("one class field serves the detectors here and the task ledger, which counts C1-C7", () => {
+    const repo = gitRepo(join(scratch(), "app"));
+    const ctx = testContext();
+    capture(ctx, { cwd: repo, prompt: NAG, session_id: "host-session" }, parseLearnArgs([]));
+    const [event] = loadEvents(reviewLedger(ctx.config, repo));
     for (const kind of ["C1", "C2", "C3", "C4", "C5", "C6", "C7"])
       expect(validEvent({ ...event, class: kind })).toBe(true);
     expect(validEvent({ ...event, class: "C8" })).toBe(false);

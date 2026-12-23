@@ -17,6 +17,8 @@ export type EventKind = "finding" | "resolution" | "correction";
 /**
  * What a machine correction is: a stall nag (C2), a reminder about an unanswered question (C3), a
  * supervisor's hold or stop (C4), or a review finding raised again (C6). `machine.ts` detects them.
+ * It is the detectors' share of the schema's C1-C7 `class`, which the task ledger counts: C1 is a
+ * person's correction, and no machine detector writes C5 or C7.
  */
 export type MachineClass = "C2" | "C3" | "C4" | "C6";
 

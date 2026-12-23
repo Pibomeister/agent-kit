@@ -17,8 +17,11 @@ gives Claude a prompt hook, `ak learn hook prompt --machine-only`, which records
 corrections and never a person's prompt. Claude needs `ak learn setup wire` again, and
 `ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
 a person's corrections, as a fingerprint without their text; it now records machine corrections as
-well. The detectors are scored on a synthetic labeled set; measuring them on real traffic is a
-follow-up.
+well. The prompt hook's span names machine classes in `machine`, apart from a person's `detection`,
+and `captured` means a person's correction only, so `ak learn stats tasks` counts each machine
+correction once, under its class. A `--machine-only` span says no person's correction was looked for,
+so Claude's tasks report corrections as missing rather than as C1 0. The detectors are scored on a
+synthetic labeled set; measuring them on real traffic is a follow-up.
 
 ## 0.1.192
 

@@ -26887,7 +26887,9 @@ var init_learn_span_schema = __esm(() => {
           unit_basis: { enum: ["task", "session"] },
           spawned: { type: "boolean" },
           detection: { enum: ["explicit", "guardrail", "positive", "auto", "none"] },
-          captured: { type: "boolean" }
+          captured: { type: "boolean" },
+          human_detector: { type: "boolean" },
+          machine: { type: "array", items: { enum: ["C2", "C3", "C4", "C6"] } }
         }
       },
       commit: { anyOf: [{ type: "string", pattern: "^[0-9a-f]{40}([0-9a-f]{24})?$" }, { type: "null" }] }
@@ -27170,7 +27172,7 @@ var init_trace = __esm(() => {
       "required_dropped"
     ],
     "hook.stop": ["spawned"],
-    "hook.prompt": ["detection", "captured", "session"]
+    "hook.prompt": ["detection", "captured", "human_detector", "machine", "session"]
   };
   openSpans = new Map;
   LOOPS = ["review", "memory", "skills", "hook"];
@@ -40312,7 +40314,7 @@ function sessionEvidence(config, starts) {
     if (attrs.session === undefined)
       continue;
     const session2 = String(attrs.session);
-    if (name === "hook.prompt")
+    if (name === "hook.prompt" && attrs.human_detector !== false)
       count2(evidence.corrections, session2, "C1", attrs.captured === true ? 1 : 0);
     if (name === "hook.session-start")
       startSpans.set(session2, (startSpans.get(session2) ?? 0) + 1);
@@ -42274,14 +42276,16 @@ function promptLane(ctx, root) {
 function promptHook(ctx, payload, args, rootOf2) {
   const raw = typeof payload.prompt === "string" ? payload.prompt : typeof payload.user_prompt === "string" ? payload.user_prompt : "";
   const prompt = raw.trim();
+  const machineOnly = args.flags.has("machine-only");
   ctx.span?.status("nothing");
   ctx.span?.attr("captured", false);
+  ctx.span?.attr("human_detector", !machineOnly);
   if (prompt === "")
     return;
   const machine = detectMachineCorrections(prompt);
-  const human = args.flags.has("machine-only") ? null : humanCorrection(ctx, prompt);
+  const human = machineOnly ? null : humanCorrection(ctx, prompt);
   if (machine.length > 0)
-    ctx.span?.attr("detection", machine.map((found) => found.class).join(" "));
+    ctx.span?.attr("machine", machine.map((found) => found.class));
   else if (human === null)
     return;
   const cwd = payloadCwd(payload, ctx.cwd);
@@ -42313,7 +42317,7 @@ function promptHook(ctx, payload, args, rootOf2) {
     events.push(correctionEvent(prompt, ts, project, platform, { patterns: human.patterns, confidence: human.confidence }));
   appendEvents(ledger, events);
   ctx.span?.status("ok");
-  ctx.span?.attr("captured", true);
+  ctx.span?.attr("captured", human !== null);
 }
 var DEBOUNCE_MS2, LAST_RUN_FILE = "raw/.last_run", PIPELINE_LOG = "raw/.pipeline.log", detachSpawner = (argv, options) => {
   const [bin, ...rest] = argv;
