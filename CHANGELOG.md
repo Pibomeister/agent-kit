@@ -7,6 +7,22 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.193
+
+`ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
+reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
+raised again in a later round. Each is a review-ledger event with a class, a task when known and a
+fingerprint, never the text, and none reaches the pattern maintainer. `ak learn setup wire` now
+gives Claude a prompt hook, `ak learn hook prompt --machine-only`, which records only these machine
+corrections and never a person's prompt. Claude needs `ak learn setup wire` again, and
+`ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
+a person's corrections, as a fingerprint without their text; it now records machine corrections as
+well. The prompt hook's span names machine classes in `machine`, apart from a person's `detection`,
+and `captured` means a person's correction only, so `ak learn stats tasks` counts each machine
+correction once, under its class. A `--machine-only` span says no person's correction was looked for,
+so Claude's tasks report corrections as missing rather than as C1 0. The detectors are scored on a
+synthetic labeled set; measuring them on real traffic is a follow-up.
+
 ## 0.1.192
 
 Four fleet lessons are now runnable checks rather than prose (issue #196). Two are enforced and two
@@ -42,6 +58,7 @@ Corrections are measured only where the host has a prompt hook wired: Codex now,
 PR 337 lands its hook, not yet Droid, Grok or Kimi, whose tasks report corrections as missing. The
 holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
 task can read `mixed`; making the task the holdout unit is a follow-up decision.
+
 ## 0.1.185
 
 A user correction recorded in the review ledger keeps a fingerprint of its text and the detector's

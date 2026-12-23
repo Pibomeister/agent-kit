@@ -152,7 +152,9 @@ function sessionEvidence(config: LearnConfig, starts: readonly Start[]): Session
   for (const { name, attrs } of spanRows(config)) {
     if (attrs.session === undefined) continue;
     const session = String(attrs.session);
-    if (name === "hook.prompt") count(evidence.corrections, session, "C1", attrs.captured === true ? 1 : 0);
+    // A `--machine-only` prompt (human_detector false) looked for no C1, so it is no evidence of C1 0.
+    if (name === "hook.prompt" && attrs.human_detector !== false)
+      count(evidence.corrections, session, "C1", attrs.captured === true ? 1 : 0);
     if (name === "hook.session-start") startSpans.set(session, (startSpans.get(session) ?? 0) + 1);
   }
   // Prompts follow their start, so a session whose every recorded start still has its span has every prompt.

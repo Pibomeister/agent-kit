@@ -133,7 +133,9 @@
         "unit_basis": { "enum": ["task", "session"] },
         "spawned": { "type": "boolean" },
         "detection": { "enum": ["explicit", "guardrail", "positive", "auto", "none"] },
-        "captured": { "type": "boolean" }
+        "captured": { "type": "boolean" },
+        "human_detector": { "type": "boolean" },
+        "machine": { "type": "array", "items": { "enum": ["C2", "C3", "C4", "C6"] } }
       }
     },
     "commit": { "anyOf": [{ "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" }, { "type": "null" }] }

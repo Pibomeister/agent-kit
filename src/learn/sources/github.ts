@@ -37,6 +37,8 @@ export interface ReviewComment {
   path?: string | null;
   line?: number | null;
   original_line?: number | null;
+  /** The commit the comment was written against. It stays put when `commit_id` follows the branch. */
+  original_commit_id?: string | null;
   created_at: string;
   user: GhUser | null;
   html_url: string;

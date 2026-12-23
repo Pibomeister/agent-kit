@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
-import { SPAN_FILE, sessionKey } from "../../src/learn/core/trace.ts";
+import { SPAN_FILE, type SpanRow, sessionKey, spanRows } from "../../src/learn/core/trace.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { ledgerId, OUTCOMES_FILE, taskKey } from "../../src/learn/memory/outcomes.ts";
 import { RawStore } from "../../src/learn/memory/raw-store.ts";
@@ -42,8 +42,14 @@ function shop(env: Record<string, string> = {}): Shop {
   return { ctx, root, dir: memory.dir, id: ledgerId(memory.dir), fleetPath };
 }
 
-async function hook(at: Shop, verb: string, session: string, env: Record<string, string>, prompt?: string) {
-  const code = await runLearn(["hook", verb], {
+async function hook(
+  at: Shop,
+  verb: string | readonly string[],
+  session: string,
+  env: Record<string, string>,
+  prompt?: string,
+) {
+  const code = await runLearn(["hook", ...[verb].flat()], {
     cwd: at.root,
     io: { out: () => undefined, err: (line) => at.ctx.err.push(line) },
     env: { ...at.ctx.env, ...env },
@@ -53,11 +59,27 @@ async function hook(at: Shop, verb: string, session: string, env: Record<string,
   expect(code).toBe(0);
 }
 
-/** One worker session on `task`: its start hook, then one prompt hook per prompt. */
-async function work(at: Shop, name: string, task: string, prompts: readonly string[] = ["add the cart page"]) {
+/** One worker session on `task`: its start hook, then one prompt hook per prompt, with `flags`. */
+async function work(
+  at: Shop,
+  name: string,
+  task: string,
+  prompts: readonly string[] = ["add the cart page"],
+  flags: readonly string[] = [],
+) {
   await hook(at, "session-start", name, { FM_TASK_ID: task });
-  for (const prompt of prompts) await hook(at, "prompt", name, { FM_TASK_ID: task }, prompt);
+  for (const prompt of prompts) await hook(at, ["prompt", ...flags], name, { FM_TASK_ID: task }, prompt);
 }
+
+/** The prompt hook's span rows, read as the task ledger reads them: a row the schema refuses is gone. */
+function promptSpans(at: Shop): SpanRow[] {
+  return spanRows(at.ctx.config).filter((row) => row.name === "hook.prompt");
+}
+
+const NAG = "Item 30 is In progress but nothing is running. Resume it or set it to Waiting.";
+const NUDGE =
+  "Orca checked back: if you asked your owner a question and they have not answered, set the item to Needs you so they see it.";
+const HOLD = "──── From: fleet-supervisor (status) ────\nHold. The base branch is moving.";
 
 interface FleetLine {
   event: string;
@@ -247,6 +269,42 @@ describe("ak learn stats tasks", () => {
     ];
     appendFileSync(path, `${rows.map((row) => JSON.stringify(row)).join("\n")}\nnot json\n`);
     expect(report(at).rows[0]?.corrections).toEqual({ C1: 0, C2: 2 });
+  });
+
+  test("machine corrections through the prompt hook keep their spans and count once, by class, never as C1", async () => {
+    const at = shop();
+    await work(at, "s-1", "fix-login", [NAG, NUDGE, HOLD, "add the cart page"]);
+    captured(at, "s-1");
+    fleet(at, dispatched("fix-login"), merged("fix-login"));
+    const spans = promptSpans(at);
+    expect(spans.map((row) => row.attrs.machine)).toEqual([["C2"], ["C3"], ["C4"], undefined]);
+    expect(spans.map((row) => row.attrs.captured)).toEqual([false, false, false, false]);
+    expect(report(at).rows[0]).toMatchObject({ corrections: { C1: 0, C2: 1, C3: 1, C4: 1 }, missing: [] });
+  });
+
+  test("Claude's --machine-only hook measures no C1, so corrections stay missing rather than C1 0", async () => {
+    const at = shop();
+    const prompts = [NAG, "no, use the shared button component", "add the cart page"];
+    await work(at, "s-1", "fix-login", prompts, ["--machine-only"]);
+    captured(at, "s-1");
+    fleet(at, dispatched("fix-login"), merged("fix-login"));
+    const spans = promptSpans(at);
+    expect(spans).toHaveLength(3);
+    expect(spans.map((row) => row.attrs.human_detector)).toEqual([false, false, false]);
+    expect(spans[0]?.attrs.machine).toEqual(["C2"]);
+    expect(report(at).rows[0]).toMatchObject({ corrections: null, missing: ["corrections"] });
+  });
+
+  test("a Codex prompt carrying a relay and a person's correction keeps its C1 span beside the C4", async () => {
+    const at = shop();
+    await work(at, "s-1", "fix-login", [`${HOLD}\nremember: use the shared button component`], ["--source", "codex"]);
+    captured(at, "s-1");
+    fleet(at, dispatched("fix-login"), merged("fix-login"));
+    const [span, ...rest] = promptSpans(at);
+    expect(rest).toEqual([]);
+    expect(span?.attrs).toMatchObject({ machine: ["C4"], captured: true, human_detector: true });
+    expect(span?.attrs.detection).toBe("explicit");
+    expect(report(at).rows[0]).toMatchObject({ corrections: { C1: 1, C4: 1 }, missing: [] });
   });
 
   test("claude-mem episode sid resolves non-prompt-hook corrections without a worker session row", async () => {
