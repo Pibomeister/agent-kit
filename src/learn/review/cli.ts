@@ -123,7 +123,9 @@ function doIngest(args: LearnArgs, ctx: LearnContext, ledger: Ledger, root: stri
       ctx.io.out(
         `${event.source.padEnd(14)} ${event.kind.padEnd(10)} pr=${event.pr} sev=${event.severity} by=${event.author} ${where}`,
       );
-      ctx.io.out(`    ${JSON.stringify(event.text.slice(0, 140))}`);
+      const shown =
+        event.fingerprint === undefined ? JSON.stringify(event.text.slice(0, 140)) : `fingerprint=${event.fingerprint}`;
+      ctx.io.out(`    ${shown}`);
     }
     ctx.io.out(`${result.events.length} events (dry run; ledger ${ledger.dir})${deferredNote(result)}`);
   } else {

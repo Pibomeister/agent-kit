@@ -4,7 +4,9 @@
  * Stop: gate, debounce ten minutes per project, then detach `ak learn review
  * run` followed by `ak learn skills run` so the session never waits on a
  * judge call. Prompt: a submitted prompt that reads as a correction of the
- * agent is appended to the raw layer as a `correction` event.
+ * agent is appended to the raw layer as a `correction` event, which keeps a
+ * fingerprint of the prompt and never its text. A prompt in a client lane
+ * (`client-lanes.ts`) records nothing.
  *
  * Correction detection is ported from claude-reflect's `detect_patterns`
  * (`scripts/lib/reflect_utils.py`), pattern tables and thresholds unchanged.
@@ -21,6 +23,7 @@ import { AK_ENTRY } from "../core/roles.ts";
 import { nowIso } from "../core/store.ts";
 import { appendCapped, carrierOf } from "../core/trace.ts";
 import type { HookPayload } from "../hooks.ts";
+import { clientLaneOf } from "./client-lanes.ts";
 import { appendEvents } from "./events.ts";
 import { correctionEvent, memProject, REVIEW_SOURCES } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
@@ -319,11 +322,22 @@ export function detectPatterns(text: string): Detection {
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
 
+/** The client lane (`client-lanes.ts`) a prompt's repository root is in; null outside a lane. */
+export function promptLane(ctx: LearnContext, root: string): string | null {
+  return clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
+}
+
 /**
- * Prompt hook. Detection runs first, so a prompt that is not a correction costs no git call and no
- * write. Under a repo scope the hook entry resolves the root before this runs, one git call a prompt.
+ * Prompt hook. The hook entry leaves client lanes out before the span opens, so this does not check
+ * the lane; `rootOf` resolves the root once, and is called only for a correction, so a prompt that
+ * is not a correction writes nothing else.
  */
-export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnArgs): void {
+export function promptHook(
+  ctx: LearnContext,
+  payload: HookPayload,
+  args: LearnArgs,
+  rootOf: () => string | null,
+): void {
   const raw =
     typeof payload.prompt === "string"
       ? payload.prompt
@@ -340,8 +354,9 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   if (detection.type === null || detection.sentiment !== "correction") return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
-  const root = mainRepoRoot(cwd);
+  const root = rootOf();
   if (root === null) return;
+  const project = memProject(ctx, root);
   ctx.span?.project(root);
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
@@ -351,7 +366,7 @@ export function promptHook(ctx: LearnContext, payload: HookPayload, args: LearnA
   const ledger = reviewLedger(ctx.config, root);
   const platform = hookSource(args, ctx);
   appendEvents(ledger, [
-    correctionEvent(prompt, nowIso(), memProject(ctx, root), platform, {
+    correctionEvent(prompt, nowIso(), project, platform, {
       patterns: detection.patterns,
       confidence: detection.confidence,
     }),

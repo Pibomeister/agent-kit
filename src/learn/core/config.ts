@@ -71,6 +71,43 @@ export interface LearnConfig {
   repos: readonly string[] | null;
   /** Where the scope came from: `AK_LEARN_REPOS` overrides the file `setup scope` writes. */
   reposSource: "none" | "file" | "env";
+  /**
+   * Client lanes: repository names whose prompts the correction capture never records
+   * (`review/client-lanes.ts`). Configured via the runtime's `client-lanes` file and
+   * `AK_LEARN_CLIENT_LANES`, which combine additively with `DEFAULT_CLIENT_LANES` (empty by
+   * default).
+   */
+  clientLanes: readonly string[];
+}
+
+/** Built-in default client lanes (empty; operators configure lanes via `<runtime>/client-lanes` or `AK_LEARN_CLIENT_LANES`). */
+export const DEFAULT_CLIENT_LANES: readonly string[] = [];
+
+/** The client-lane file: names separated by whitespace, commas or colons; `#` starts a comment. */
+export function clientLanesFile(runtimeDir: string): string {
+  return join(runtimeDir, "client-lanes");
+}
+
+/** The client-lane names a variable or file adds, lowercased; none when it is absent or blank. */
+export function parseClientLanes(text: string | undefined): string[] {
+  if (text === undefined) return [];
+  return text
+    .replace(/#[^\n]*/g, "")
+    .split(/[\s,:]+/)
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => name !== "");
+}
+
+function clientLanes(env: NodeJS.ProcessEnv, runtimeDir: string): string[] {
+  let stored: string | undefined;
+  try {
+    stored = readFileSync(clientLanesFile(runtimeDir), "utf8");
+  } catch {
+    stored = undefined;
+  }
+  return [
+    ...new Set([...DEFAULT_CLIENT_LANES, ...parseClientLanes(stored), ...parseClientLanes(env.AK_LEARN_CLIENT_LANES)]),
+  ];
 }
 
 /**
@@ -298,5 +335,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     dryRun: env.AK_LEARN_DRY_RUN === "1",
     repos: scope === null ? null : parseRepos(scope.text),
     reposSource: scope?.source ?? "none",
+    clientLanes: clientLanes(env, runtimeDir),
   };
 }
