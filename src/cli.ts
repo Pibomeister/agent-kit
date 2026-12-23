@@ -26,6 +26,7 @@ import type { BuildOptions } from "./packaging/build.ts";
 import { checkBundles, writeAdaptations, writeBundles } from "./packaging/build.ts";
 import { HOST_IDS, type HostId } from "./packaging/hosts.ts";
 import { describeInstall, loadInstallConfig } from "./packaging/install.ts";
+import { runActivation, runRollback } from "./activation/cli.ts";
 import { profileIds } from "./packaging/profiles.ts";
 import { checkTrackerBinding, findProjectRoot } from "./tracker/binding.ts";
 import { ADAPTATIONS_FILE, checkAdaptationsSync } from "./validation/provenance.ts";
@@ -69,6 +70,8 @@ const USAGE = [
   "  ak cleanup [--apply --receipt <path>]      dry-run leftovers this package created; delete only on --apply from a human tty",
   "  ak doctor [--lessons <dir>]                inspect the installed hosts, current project and lesson enforcement coverage",
   "  ak update                                  refresh installed ak plugins to the published version",
+  "  ak activation cohort|on|off|snapshot|status|drift …  switch ak for one cohort of host homes; Codex cache drift",
+  "  ak rollback <cohort> [--list]              restore a cohort's last saved generation and verify it",
   "  ak learn <area> <verb> ...                 the opt-in learning runtime (`ak learn` for help)",
   "  ak guard hook <event> ...                  the opt-in guard runtime's host hook (`ak guard` for help)",
   "  ak runner serve|call ...                   runner service and charter-bound requests",
@@ -98,6 +101,8 @@ const COMMANDS = [
   "tracker",
   "kb",
   "cleanup",
+  "activation",
+  "rollback",
   "doctor",
   "update",
   "learn",
@@ -412,6 +417,8 @@ export function runCli(argv: readonly string[], options: CliOptions): number {
   // `ak kb` likewise: its flags repeat and take values this parser does not know.
   if (argv[0] === "kb") return runKb(argv.slice(1), { cwd: options.cwd, io: options.io });
   if (argv[0] === "cleanup") return runCleanup(argv.slice(1), { cwd: options.cwd, io: options.io });
+  if (argv[0] === "activation") return runActivation(argv.slice(1), { io: options.io });
+  if (argv[0] === "rollback") return runRollback(argv.slice(1), { io: options.io });
   const parsed = parse(argv);
   for (const token of parsed.unknown) options.io.err(`ak: ${token} needs a value`);
   if (parsed.unknown.length > 0) return 2;

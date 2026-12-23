@@ -157,6 +157,11 @@ describe("prompt hook", () => {
     expect(raw).not.toContain("nothing is running");
     expect(raw).not.toContain("host-session");
     expect(ctx.out).toEqual([]);
+
+    // One class field serves both the detectors here and the task ledger, which counts C1-C7.
+    for (const kind of ["C1", "C2", "C3", "C4", "C5", "C6", "C7"])
+      expect(validEvent({ ...event, class: kind })).toBe(true);
+    expect(validEvent({ ...event, class: "C8" })).toBe(false);
   });
 
   test("the runner's task is used when the message names none, and codex is recorded as codex", () => {

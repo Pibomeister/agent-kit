@@ -63,8 +63,8 @@
       "$ref": "common.schema.json#/$defs/nonempty_string"
     },
     "class": {
-      "description": "Set on a machine correction only. C2: the orchestrator says an item is in progress with nothing running. C3: it reminds the agent of a question its owner has not answered. C4: a supervisor's relayed hold, stop or do-not. C6: a review finding raised again on the same file in a later round.",
-      "enum": ["C2", "C3", "C4", "C6"]
+      "description": "Only meaningful on kind 'correction' events: the eval-plan correction class. C1 owner correction. C2 stall nag: the orchestrator says an item is in progress with nothing running. C3 unanswered-question nudge: it reminds the agent of a question its owner has not answered. C4 supervisor hold/stop: a supervisor's relayed hold, stop or do-not. C5 extra gate session. C6 repeated review finding: raised again on the same file in a later round. C7 abort/revert. The machine-correction detectors (src/learn/review/machine.ts) write C2, C3, C4 and C6. src/learn/task-ledger.ts counts non-prompt-hook corrections (C1-C7) by it.",
+      "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7"]
     },
     "task_id": {
       "description": "For a machine correction: the item the message names as 'item-<n>', else the runner's AK_LEARN_TASK_ID, when either is known.",

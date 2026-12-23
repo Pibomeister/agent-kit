@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.187
+## 0.1.193
 
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
 reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
@@ -16,8 +16,45 @@ fingerprint, never the text, and none reaches the pattern maintainer. `ak learn 
 gives Claude a prompt hook, `ak learn hook prompt --machine-only`, which records only these machine
 corrections and never a person's prompt. Claude needs `ak learn setup wire` again, and
 `ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
-a person's corrections with their text; it now records machine corrections as well. The detectors are
-scored on a synthetic labeled set; measuring them on real traffic is a follow-up.
+a person's corrections, as a fingerprint without their text; it now records machine corrections as
+well. The detectors are scored on a synthetic labeled set; measuring them on real traffic is a
+follow-up.
+
+## 0.1.192
+
+Four fleet lessons are now runnable checks rather than prose (issue #196). Two are enforced and two
+are opt-in. `ak lifecycle stop-verify` reports a stop as verified only when every named pid is gone
+and every named branch is still at the sha it had at the stop. A running pid, a moved or deleted
+branch, or an unreadable remote exits 1. A lesson's `check` may now name the gate checks
+`strict-final-verdict` and `exact-head-receipts`, which a gate calls, so those lessons are
+enforced. It may also name the available checks `verified-stop` and `unpublished-commit-age`.
+Nothing requires their commands yet, so `ak doctor` reports those lessons as available, not
+enforced; wiring them into a gate is follow-up ak-lessons-wire-opt-in-checks. `ak doctor` probes
+all four on every run against a synthetic failure case, which it must refuse, and a normal case,
+which it must pass. `src/learn/fleet-lessons.json` records the four lessons for
+`ak learn memory triage`.
+
+## 0.1.190
+
+Added cohort activation, verified rollback and Codex plugin cache drift reports.
+See [ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md) for scope and recovery rules.
+
+## 0.1.188
+
+`ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
+corrections by class, its tokens with cache reads apart, and its outcome. It also reports the share
+of a week's tasks whose row is complete. A session start records the salted key of its task, from
+`AK_LEARN_TASK_ID` or Firstmate's `FM_TASK_ID`. The prompt hook's span names its session. An
+episode row keeps its session key, which gives `Episode.shown` a reader. Captured worker sessions
+keep a `token_split` when the host reports its cache counters, and the report gives tokens as ieq
+too (null without a cache-write counter). Corrections from detectors other than the prompt hook are
+counted by the `class` (C1-C7) of a review-ledger `correction` event. Outcomes are read in place from the Firstmate fleet ledger
+that `AK_LEARN_FLEET_LEDGER` names. Without it, every outcome is reported as missing. A Claude Code
+session reports tokens as missing until a Claude transcript source lands (agent-kit PR 336).
+Corrections are measured only where the host has a prompt hook wired: Codex now, Claude Code once
+PR 337 lands its hook, not yet Droid, Grok or Kimi, whose tasks report corrections as missing. The
+holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
+task can read `mixed`; making the task the holdout unit is a follow-up decision.
 
 ## 0.1.185
 
