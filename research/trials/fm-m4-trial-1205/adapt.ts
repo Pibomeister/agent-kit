@@ -739,6 +739,9 @@ function mergePair(
   }
   answeredAt ??= part.ts;
   if (answeredAt === undefined) return `decision ${part.decisionId}: missing answered_at, latency_s or ts`;
+  if (compareTime(answeredAt, askedAt) < 0) {
+    return `decision ${part.decisionId}: answered_at ${answeredAt} is before asked_at ${askedAt}`;
+  }
   const askFree = typeof askRow.free_text === "string" ? askRow.free_text : "";
   const row = {
     ...askRow,
@@ -764,36 +767,56 @@ export function adaptRow(raw: Record<string, unknown>, ctx: AdaptContext): Adapt
 /**
  * Adapts one ledger file. A human answer or an answer without `asked_at` joins the pending
  * ask row with the same (machine, decision_id) — the pending rewrite with
- * the latest `ts`, ties by later import order — regardless of line order.
- * Earlier pending rewrites stay separate rows. A leftover pending that outranks
- * the joined row in readout order (later `ts`, or the same `ts` imported later) does not.
+ * the latest `ts`, ties by later import order, whose `asked_at` is at or before
+ * the answer's `answered_at` — regardless of line order. An answer with no
+ * such ask is a diagnostic, never a negative wait. Earlier pending rewrites
+ * stay separate rows. A leftover pending rewrite of the joined ask that
+ * outranks the joined row in readout order (later `ts`, or the same `ts`
+ * imported later) does not; a pending ask first asked after the answer is a
+ * re-ask and stays unresolved.
  */
 export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): AdaptRowsResult {
   const internals = raws.map((raw) => adaptInternal(raw, ctx, true));
-  const asksByKey = new Map<string, { index: number; row: Record<string, unknown> }>();
+  const asksByKey = new Map<string, { index: number; row: Record<string, unknown> }[]>();
   internals.forEach((internal, index) => {
     if (internal.kind !== "row") return;
     const row = internal.row;
     if (row.event !== "decision" || row.answered_at !== null) return;
     const key = JSON.stringify([row.machine, row.decision_id]);
-    const previous = asksByKey.get(key);
-    if (!previous || compareTime(String(row.ts), String(previous.row.ts)) >= 0) {
-      asksByKey.set(key, { index, row });
-    }
+    const list = asksByKey.get(key) ?? [];
+    list.push({ index, row });
+    asksByKey.set(key, list);
   });
   const pairedAsks = new Set<number>();
-  const joins: { key: string; ts: string; index: number }[] = [];
+  const joins: { key: string; ts: string; answeredAt: string; index: number }[] = [];
   const diagnostics: AdaptDiagnostic[] = [];
   raws.forEach((raw, index) => {
     const internal = internals[index];
     if (internal?.kind === "diag") diagnostics.push({ index, reason: internal.reason });
     if (internal?.kind !== "answer") return;
     const key = JSON.stringify([internal.machine, internal.decisionId]);
-    const ask = asksByKey.get(key);
-    if (!ask) {
+    const candidates = asksByKey.get(key);
+    if (!candidates) {
       const standalone = adaptRow(raw, ctx);
       if (standalone.ok) internals[index] = { kind: "row", row: standalone.row };
       else diagnostics.push({ index, reason: standalone.reason });
+      return;
+    }
+    // `latency_s` derives `answered_at` from whichever ask joins, so it is
+    // at or after any candidate; the other sources fix the answer time here.
+    const answerAt = internal.answeredAt ?? (internal.latencyS === undefined ? internal.ts : undefined);
+    let ask: { index: number; row: Record<string, unknown> } | undefined;
+    for (const candidate of candidates) {
+      if (answerAt !== undefined && compareTime(String(candidate.row.asked_at), answerAt) > 0) continue;
+      if (!ask || compareTime(String(candidate.row.ts), String(ask.row.ts)) >= 0) ask = candidate;
+    }
+    if (!ask) {
+      diagnostics.push({
+        index,
+        reason:
+          `decision ${internal.decisionId}: answered_at ${answerAt} is before every pending asked_at ` +
+          "for this decision; no earlier pending ask to pair with",
+      });
       return;
     }
     const merged = mergePair(ask.row, internal, explicitHumanAskedAt(raws[ask.index] ?? {}));
@@ -802,7 +825,7 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
       return;
     }
     pairedAsks.add(ask.index);
-    joins.push({ key, ts: String(merged.ts), index });
+    joins.push({ key, ts: String(merged.ts), answeredAt: String(merged.answered_at), index });
     internals[index] = { kind: "row", row: merged };
   });
 
@@ -815,6 +838,7 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
       const key = JSON.stringify([row.machine, row.decision_id]);
       const hidesSettlement = joins.some((join) => {
         if (join.key !== key) return false;
+        if (compareTime(String(row.asked_at), join.answeredAt) > 0) return false;
         const order = compareTime(String(row.ts), join.ts);
         return order > 0 || (order === 0 && index > join.index);
       });

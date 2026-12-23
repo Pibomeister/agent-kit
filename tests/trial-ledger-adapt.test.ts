@@ -503,6 +503,37 @@ describe("trial settlement and readout ordering", () => {
     expect(otherMachine.rows[1]).toMatchObject({ machine: "host-a", answered_at: answer.answered_at });
   });
 
+  test("an answer pairs with the ask before it, not a later re-ask", () => {
+    const reAsk = { ...ask, asked_at: "2026-12-07T14:00:00Z", ts: "2026-12-07T14:00:00Z" };
+    const batch = adaptRows([ask, answer, reAsk], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([1, 2]);
+    expect(batch.rows).toHaveLength(2);
+    const settled = batch.rows[0];
+    expect(settled).toMatchObject({
+      asked_at: "2026-12-07T10:00:00Z",
+      answered_at: "2026-12-07T12:00:00Z",
+      answer: "now",
+    });
+    const waitMs = Date.parse(String(settled?.answered_at)) - Date.parse(String(settled?.asked_at));
+    expect(waitMs).toBe(2 * 60 * 60 * 1000);
+    expect(batch.rows[1]).toMatchObject({
+      asked_at: "2026-12-07T14:00:00Z",
+      answered_at: null,
+      answer: null,
+    });
+  });
+
+  test("an answer with no earlier pending ask is a diagnostic, not a negative wait", () => {
+    const reAsk = { ...ask, asked_at: "2026-12-07T14:00:00Z", ts: "2026-12-07T14:00:00Z" };
+    const batch = adaptRows([reAsk, answer], CTX);
+    expect(batch.rowIndexes).toEqual([0]);
+    expect(batch.rows[0]).toMatchObject({ asked_at: "2026-12-07T14:00:00Z", answered_at: null });
+    expect(batch.diagnostics).toHaveLength(1);
+    expect(batch.diagnostics[0]?.index).toBe(1);
+    expect(batch.diagnostics[0]?.reason).toContain("before every pending asked_at");
+  });
+
   test("UTC conversion and latency retain fractional seconds across a second boundary", () => {
     const start = "2026-12-07T10:00:00.0002Z";
     const log = { id: "log", chooser: "human", answer: "now", recommended: "now" };
