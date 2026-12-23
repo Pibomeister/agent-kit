@@ -48,9 +48,16 @@ const isTaskOutcome = new Ajv({ strict: false }).compile<TaskOutcome>({
   },
 });
 
-interface Exposure {
+/** One session start as `memory/outcomes.ts` recorded it; older rows lack the later fields. */
+export interface Exposure {
+  sid?: string | null;
+  task?: string | null;
+  ledger_id?: string;
+  shown?: string[];
+  ts?: string;
   experiment?: string;
   unit?: string | null;
+  unit_basis?: AssignmentRow["unit_basis"] | null;
   sid_basis?: string;
   arm?: string;
   guardrails_shown?: number;
@@ -60,8 +67,14 @@ interface Exposure {
 const isExposure = new Ajv({ strict: false }).compile<Exposure>({
   type: "object",
   properties: {
+    sid: { type: ["string", "null"] },
+    task: { type: ["string", "null"] },
+    ledger_id: { type: "string" },
+    shown: { type: "array", items: { type: "string" } },
+    ts: { type: "string" },
     experiment: { type: "string" },
     unit: { type: ["string", "null"] },
+    unit_basis: { enum: ["task", "session", null] },
     sid_basis: { type: "string" },
     arm: { type: "string" },
     guardrails_shown: { type: "integer" },
@@ -75,7 +88,7 @@ interface Lines {
   malformed: number;
 }
 
-function jsonLines(path: string): Lines {
+export function jsonLines(path: string): Lines {
   const lines: Lines = { rows: [], malformed: 0 };
   if (!existsSync(path)) return lines;
   for (const line of readFileSync(path, "utf8").split("\n")) {
@@ -157,9 +170,14 @@ function emptyArm(): ArmCohort {
   };
 }
 
-function exposuresOf(config: LearnConfig): Exposure[] {
-  const roots = new Set(Object.values(readRegistry(config)).map((entry) => entry.root));
-  return [...roots].flatMap((root) =>
+/** Every registered project root, each once. */
+export function registeredRoots(config: LearnConfig): string[] {
+  return [...new Set(Object.values(readRegistry(config)).map((entry) => entry.root))];
+}
+
+/** Every recorded session start of every registered root. */
+export function exposuresOf(config: LearnConfig): Exposure[] {
+  return registeredRoots(config).flatMap((root) =>
     jsonLines(join(memoryDir(config, root), OUTCOMES_FILE)).rows.filter((row) => isExposure(row)),
   );
 }
