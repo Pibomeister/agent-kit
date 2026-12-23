@@ -31025,7 +31025,7 @@ function classifyLessons(lessons) {
       return [
         {
           lesson,
-          enforced: false,
+          state: "prose-only",
           reason: "prose-only: no check named; add a check field naming a runnable doctor check"
         }
       ];
@@ -31034,18 +31034,21 @@ function classifyLessons(lessons) {
       return [
         {
           lesson,
-          enforced: false,
+          state: "prose-only",
           reason: `prose-only: check '${lesson.check}' is not a runnable doctor check`
         }
       ];
-    return [
-      {
-        lesson,
-        enforced: true,
-        reason: `enforced by ak doctor check '${runnable.id}' (${runnable.summary})`,
-        runnable
-      }
-    ];
+    if (runnable.kind === "available")
+      return [
+        {
+          lesson,
+          state: "available",
+          reason: `available, not enforced: opt-in at ${runnable.at ?? "its command"}, which nothing requires (check '${runnable.id}': ${runnable.summary})`,
+          runnable
+        }
+      ];
+    const where = runnable.kind === "gate" ? `at ${runnable.at ?? "its gate"} (check '${runnable.id}': ` : `by ak doctor check '${runnable.id}' (`;
+    return [{ lesson, state: "enforced", reason: `enforced ${where}${runnable.summary})`, runnable }];
   });
 }
 function lessonsFindings(coverage, doctorFindings) {
@@ -31060,7 +31063,7 @@ function lessonsFindings(coverage, doctorFindings) {
     ];
   const findings = coverage.map((row) => {
     const label = `${row.lesson.id}: ${row.lesson.statement || "(no statement)"}`;
-    if (!row.enforced)
+    if (row.state === "prose-only")
       return {
         level: "WARN",
         check: "lessons coverage",
@@ -31074,7 +31077,14 @@ function lessonsFindings(coverage, doctorFindings) {
         level: "FAIL",
         check: "lessons coverage",
         detail: `${label} \u2014 ${row.reason}; that check currently FAILs`,
-        remedy: "Fix the failing doctor check above; the lesson stays enforced while it fails."
+        remedy: `Fix the failing doctor check above; the lesson stays ${row.state} while it fails.`
+      };
+    if (row.state === "available")
+      return {
+        level: "WARN",
+        check: "lessons coverage",
+        detail: `${label} \u2014 ${row.reason}${row.lesson.issue === "" ? "" : `; issue ${row.lesson.issue}`}`,
+        remedy: "Wire the check into a gate or preflight that refuses the failure, then mark its registry row a gate check."
       };
     return {
       level: "PASS",
@@ -31083,13 +31093,14 @@ function lessonsFindings(coverage, doctorFindings) {
       remedy: "No action needed."
     };
   });
-  const enforced = coverage.filter((row) => row.enforced).length;
+  const count2 = (state) => coverage.filter((row) => row.state === state).length;
+  const enforced = count2("enforced");
   const failing = findings.some((finding) => finding.level === "FAIL");
   findings.push({
     level: failing ? "FAIL" : enforced === coverage.length ? "PASS" : "WARN",
     check: "lessons coverage",
-    detail: `${coverage.length} lesson(s): ${enforced} enforced, ${coverage.length - enforced} prose-only`,
-    remedy: failing ? "Fix the failing doctor checks that guard the enforced lessons above." : enforced === coverage.length ? "No action needed." : "Convert prose-only lessons by naming a runnable doctor check, or record why they stay prose."
+    detail: `${coverage.length} lesson(s): ${enforced} enforced, ${count2("available")} available, ${count2("prose-only")} prose-only`,
+    remedy: failing ? "Fix the failing doctor checks that guard the lessons above." : enforced === coverage.length ? "No action needed." : "Wire available checks into a gate, and convert prose-only lessons by naming a runnable check or record why they stay prose."
   });
   return findings;
 }
@@ -31187,27 +31198,79 @@ var init_lessons = __esm(() => {
   RUNNABLE_LESSON_CHECKS = [
     {
       id: "marketplace-source",
+      kind: "doctor",
       doctorCheck: "marketplace source",
       summary: "the host marketplace resolves to the published bundle"
     },
-    { id: "plugin-enabled", doctorCheck: "plugin", summary: "ak is installed and enabled in the host" },
-    { id: "project-enablement", doctorCheck: "project enablement", summary: "ak is enabled for this project" },
-    { id: "tracker-binding", doctorCheck: "tracker binding", summary: "the project tracker binding parses" },
+    {
+      id: "plugin-enabled",
+      kind: "doctor",
+      doctorCheck: "plugin",
+      summary: "ak is installed and enabled in the host"
+    },
+    {
+      id: "project-enablement",
+      kind: "doctor",
+      doctorCheck: "project enablement",
+      summary: "ak is enabled for this project"
+    },
+    {
+      id: "tracker-binding",
+      kind: "doctor",
+      doctorCheck: "tracker binding",
+      summary: "the project tracker binding parses"
+    },
     {
       id: "tracker-token",
+      kind: "doctor",
       doctorCheck: "tracker token",
       summary: "the tracker token exists, is owner-only, gitignored and untracked"
     },
-    { id: "linearis-version", doctorCheck: "linearis", summary: "the project-local linearis is the pinned version" },
+    {
+      id: "linearis-version",
+      kind: "doctor",
+      doctorCheck: "linearis",
+      summary: "the project-local linearis is the pinned version"
+    },
     {
       id: "knowledgebase-binding",
+      kind: "doctor",
       doctorCheck: "knowledgebase binding",
       summary: "the project reaches its knowledgebase"
     },
     {
       id: "semantic-lint-key",
+      kind: "doctor",
       doctorCheck: "semantic lint",
       summary: "the semantic-lint key file is present and owner-only"
+    },
+    {
+      id: "strict-final-verdict",
+      kind: "gate",
+      doctorCheck: "lesson check strict-final-verdict",
+      summary: "a verdict is read only from one final VERDICT field in an exact enum; a missing, repeated or non-final field fails closed to REJECT",
+      at: "src/verdict.ts failClosedAdversarialVerdict, which ak council seats consume"
+    },
+    {
+      id: "exact-head-receipts",
+      kind: "gate",
+      doctorCheck: "lesson check exact-head-receipts",
+      summary: "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head",
+      at: "ak lifecycle check and, outside unattended policy, ak lifecycle record --gate ship-preflight for runner-owned stores without a run record or tickets declaring evidence (validated Firstmate children are exempt unless structured checks are required)"
+    },
+    {
+      id: "verified-stop",
+      kind: "available",
+      doctorCheck: "lesson check verified-stop",
+      summary: "a stop is verified only when every named pid is gone and every named branch is still at its head from the stop",
+      at: "ak lifecycle stop-verify"
+    },
+    {
+      id: "unpublished-commit-age",
+      kind: "available",
+      doctorCheck: "lesson check unpublished-commit-age",
+      summary: "the oldest commit on HEAD unreachable from local origin-tracking refs is overdue past the limit (30 minutes by default). Run git fetch origin first",
+      at: "ak lifecycle lanes unpublished"
     }
   ];
   CHECK_BY_ID = new Map(RUNNABLE_LESSON_CHECKS.map((check2) => [check2.id, check2]));
@@ -44906,10 +44969,10 @@ var init_cli5 = __esm(() => {
 init_common_schema();
 var import_ajv33 = __toESM(require_ajv(), 1);
 var import__202021 = __toESM(require_2020(), 1);
-import { spawnSync as spawnSync15 } from "child_process";
-import { existsSync as existsSync67, readFileSync as readFileSync73, realpathSync as realpathSync33 } from "fs";
+import { spawnSync as spawnSync16 } from "child_process";
+import { existsSync as existsSync68, readFileSync as readFileSync74, realpathSync as realpathSync33 } from "fs";
 import { homedir as homedir9 } from "os";
-import { basename as basename35, isAbsolute as isAbsolute28, join as join94, relative as relative23 } from "path";
+import { basename as basename35, isAbsolute as isAbsolute28, join as join95, relative as relative23 } from "path";
 // schemas/tracker-binding.schema.json
 var tracker_binding_schema_default = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -51548,7 +51611,7 @@ function resolveLink(absolute) {
 // src/runner/cli.ts
 init_hash();
 import { timingSafeEqual } from "crypto";
-import { chmodSync as chmodSync6, existsSync as existsSync55, readFileSync as readFileSync58, realpathSync as realpathSync27, unlinkSync as unlinkSync3 } from "fs";
+import { chmodSync as chmodSync6, existsSync as existsSync56, readFileSync as readFileSync59, realpathSync as realpathSync27, unlinkSync as unlinkSync3 } from "fs";
 import { createConnection, createServer } from "net";
 import { dirname as dirname34, isAbsolute as isAbsolute25, join as join73, relative as relative19, resolve as resolve29 } from "path";
 
@@ -51556,7 +51619,7 @@ import { dirname as dirname34, isAbsolute as isAbsolute25, join as join73, relat
 init_dist();
 init_hash();
 import { createHash as createHash28 } from "crypto";
-import { existsSync as existsSync54, mkdirSync as mkdirSync38, readFileSync as readFileSync54, realpathSync as realpathSync22, renameSync as renameSync12, writeFileSync as writeFileSync25 } from "fs";
+import { existsSync as existsSync55, mkdirSync as mkdirSync38, readFileSync as readFileSync55, realpathSync as realpathSync22, renameSync as renameSync12, writeFileSync as writeFileSync25 } from "fs";
 import { basename as basename28, dirname as dirname32, isAbsolute as isAbsolute23, join as join71, relative as relative17, resolve as resolve26 } from "path";
 
 // src/lifecycle/design-report.ts
@@ -51569,19 +51632,19 @@ function isDesignReport(value) {
 
 // src/lifecycle/gate.ts
 init_hash();
-import { spawnSync as spawnSync12 } from "child_process";
+import { spawnSync as spawnSync13 } from "child_process";
 import { createHash as createHash27, randomBytes as randomBytes9 } from "crypto";
 import {
   closeSync as closeSync6,
   copyFileSync as copyFileSync2,
-  existsSync as existsSync53,
+  existsSync as existsSync54,
   fstatSync,
   lstatSync as lstatSync13,
   mkdirSync as mkdirSync36,
   mkdtempSync as mkdtempSync6,
   openSync as openSync6,
   readdirSync as readdirSync20,
-  readFileSync as readFileSync52,
+  readFileSync as readFileSync53,
   realpathSync as realpathSync20,
   renameSync as renameSync11,
   rmSync as rmSync24,
@@ -60311,6 +60374,137 @@ function checkInteractiveAuthPrompt(input) {
   ];
 }
 
+// src/lifecycle/stop-verify.ts
+import { spawnSync as spawnSync12 } from "child_process";
+import { existsSync as existsSync53, readFileSync as readFileSync51 } from "fs";
+var FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+function judgeStop(observation) {
+  const problems = [];
+  const confirmed = [];
+  if (observation.processes.length === 0)
+    problems.push("no pid named: a stop is verified by its processes being gone, so name every pid the worker ran");
+  if (observation.heads.length === 0)
+    problems.push("no head named: a stop is verified by its branches not moving, so name every branch with the head it had at the stop");
+  for (const observed of observation.processes) {
+    if (observed.alive)
+      problems.push(`pid ${observed.pid} is still running`);
+    else
+      confirmed.push(`pid ${observed.pid} is gone`);
+  }
+  for (const head of observation.heads) {
+    if (head.error !== undefined)
+      problems.push(`cannot read ${head.ref} from the remote: ${head.error}`);
+    else if (head.observed === null)
+      problems.push(`${head.ref} no longer exists on the remote; it was at ${head.expected.slice(0, 12)} at the stop`);
+    else if (head.observed !== head.expected)
+      problems.push(`${head.ref} moved after the stop: it was at ${head.expected.slice(0, 12)} and is now at ${head.observed.slice(0, 12)}`);
+    else
+      confirmed.push(`${head.ref} is still at ${head.expected.slice(0, 12)}`);
+  }
+  return { verified: problems.length === 0, problems, confirmed };
+}
+function parsePids(raw) {
+  const parts = raw.split(",").map((part) => part.trim());
+  return parts.map((part) => {
+    if (!/^[1-9]\d*$/.test(part))
+      throw new TypeError(`--pid takes positive integers, not ${JSON.stringify(part)}`);
+    const pid = Number(part);
+    if (!Number.isSafeInteger(pid))
+      throw new TypeError(`--pid ${part} is out of range`);
+    return pid;
+  });
+}
+function parseHeads(raw) {
+  return raw.split(",").map((part) => {
+    const at = part.indexOf("=");
+    const name = at === -1 ? "" : part.slice(0, at).trim();
+    const sha3 = at === -1 ? "" : part.slice(at + 1).trim().toLowerCase();
+    if (name === "" || name.startsWith("-") || /\s/.test(name))
+      throw new TypeError(`--head takes <branch>=<sha>, not ${JSON.stringify(part)}`);
+    if (!FULL_SHA.test(sha3))
+      throw new TypeError(`--head ${name} needs the full commit sha recorded at the stop, not ${JSON.stringify(sha3)}`);
+    return { ref: name.startsWith("refs/") ? name : `refs/heads/${name}`, expected: sha3 };
+  });
+}
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+  } catch (cause) {
+    return !(cause instanceof Error && ("code" in cause) && cause.code === "ESRCH");
+  }
+  const stat = `/proc/${pid}/stat`;
+  if (!existsSync53(stat))
+    return true;
+  try {
+    const text4 = readFileSync51(stat, "utf8");
+    return text4.slice(text4.lastIndexOf(")") + 1).trim().split(" ")[0] !== "Z";
+  } catch {
+    return true;
+  }
+}
+function remoteHeads(project, remote, refs) {
+  const result2 = spawnSync12("git", ["-C", project, "ls-remote", remote, ...refs], {
+    encoding: "utf8",
+    timeout: 60000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+  });
+  if (result2.error !== undefined)
+    return result2.error;
+  if (result2.status !== 0)
+    return new Error((result2.stderr ?? "").trim() || `git ls-remote exited ${String(result2.status)}`);
+  const advertised = new Map;
+  for (const row of result2.stdout.split(`
+`)) {
+    const [sha3, ref] = row.split("\t");
+    if (sha3 !== undefined && ref !== undefined)
+      advertised.set(ref, sha3.toLowerCase());
+  }
+  return advertised;
+}
+function verifyStop(pids, heads, observers) {
+  const processes = pids.map((pid) => ({ pid, alive: observers.alive(pid) }));
+  const advertised = observers.heads(heads.map((head) => head.ref));
+  return judgeStop({
+    processes,
+    heads: heads.map((head) => advertised instanceof Error ? { ...head, observed: null, error: advertised.message } : { ...head, observed: advertised.get(head.ref) ?? null })
+  });
+}
+function runStopVerify(io, args, observers) {
+  if (args.pid === undefined || args.head === undefined) {
+    io.err("ak lifecycle stop-verify: --pid and --head are both required; a stop is verified by process and by head");
+    return 2;
+  }
+  let pids;
+  let heads;
+  try {
+    pids = parsePids(args.pid);
+    heads = parseHeads(args.head);
+  } catch (error2) {
+    io.err(`ak lifecycle stop-verify: ${error2 instanceof Error ? error2.message : String(error2)}`);
+    return 2;
+  }
+  const remote = args.remote ?? "origin";
+  if (remote === "" || remote.startsWith("-")) {
+    io.err(`ak lifecycle stop-verify: --remote takes a remote name or URL, not ${JSON.stringify(remote)}`);
+    return 2;
+  }
+  const verdict = verifyStop(pids, heads, observers ?? { alive: processAlive, heads: (refs) => remoteHeads(args.project, remote, refs) });
+  if (args.json) {
+    io.out(JSON.stringify({ remote, ...verdict }));
+    return verdict.verified ? 0 : 1;
+  }
+  for (const line of verdict.confirmed)
+    io.out(`verified: ${line}`);
+  if (verdict.verified) {
+    io.out(`stop verified against ${remote}: every pid is gone and every head is unchanged`);
+    return 0;
+  }
+  for (const line of verdict.problems)
+    io.err(`refused: ${line}`);
+  io.err("stop not verified: do not report it as done");
+  return 1;
+}
+
 // src/lifecycle/gate.ts
 init_behavior_policy();
 
@@ -60373,7 +60567,7 @@ function charterAllowsProtectedStart(charter, hash, extras = {}) {
 
 // src/lifecycle/persist-run.ts
 import { createHash as createHash26 } from "crypto";
-import { lstatSync as lstatSync12, mkdirSync as mkdirSync35, readFileSync as readFileSync51, renameSync as renameSync10, unlinkSync as unlinkSync2, writeFileSync as writeFileSync22 } from "fs";
+import { lstatSync as lstatSync12, mkdirSync as mkdirSync35, readFileSync as readFileSync52, renameSync as renameSync10, unlinkSync as unlinkSync2, writeFileSync as writeFileSync22 } from "fs";
 import { dirname as dirname30, join as join68 } from "path";
 var safeRunId = (id) => id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 128);
 var toBytes = (value) => new Uint8Array(value);
@@ -60416,9 +60610,9 @@ var stillOurBytes = (path, expected) => {
   }
   if (!st.isFile())
     return false;
-  return sameBytes(new Uint8Array(readFileSync51(path)), expected);
+  return sameBytes(new Uint8Array(readFileSync52(path)), expected);
 };
-function persistFrozenRun(dir, record, ticketBytes, read2 = (path) => new Uint8Array(readFileSync51(path))) {
+function persistFrozenRun(dir, record, ticketBytes, read2 = (path) => new Uint8Array(readFileSync52(path))) {
   const hash = sha2563(ticketBytes);
   const ticketPath = join68(dir, safeRunId(record.run_id), "artifacts", hash.slice("sha256:".length));
   const jsonPath = join68(dir, "runs", safeRunId(record.run_id), "run.json");
@@ -60428,7 +60622,7 @@ function persistFrozenRun(dir, record, ticketBytes, read2 = (path) => new Uint8A
   const ticketStaging = stagingFor(ticketPath);
   if (hash !== record.ticket.hash)
     throw new Error(`lifecycle persist: ticket hash mismatch: ${ticketPath}`);
-  const skipTicket = lstatSync12(ticketPath, { throwIfNoEntry: false })?.isFile() === true && sha2563(readFileSync51(ticketPath)) === hash;
+  const skipTicket = lstatSync12(ticketPath, { throwIfNoEntry: false })?.isFile() === true && sha2563(readFileSync52(ticketPath)) === hash;
   let usedJsonStaging = false;
   let usedTicketStaging = false;
   let wroteJson = false;
@@ -60448,10 +60642,10 @@ function persistFrozenRun(dir, record, ticketBytes, read2 = (path) => new Uint8A
       wroteTicket = true;
       confirmBytes(ticketPath, ticketBytes, toBytes(read2(ticketPath)));
     }
-    const observedJson = new Uint8Array(readFileSync51(jsonPath));
+    const observedJson = new Uint8Array(readFileSync52(jsonPath));
     if (!sameBytes(observedJson, jsonBytes))
       throw new Error(`lifecycle persist: read-back mismatch: ${jsonPath}`);
-    const observedTicket = new Uint8Array(readFileSync51(ticketPath));
+    const observedTicket = new Uint8Array(readFileSync52(ticketPath));
     if (!sameBytes(observedTicket, ticketBytes))
       throw new Error(`lifecycle persist: read-back mismatch: ${ticketPath}`);
   } catch (error2) {
@@ -60530,7 +60724,7 @@ function git6(cwd, args, extra, input) {
   let pinned = sessionGit;
   if (pinned === undefined) {
     try {
-      pinned = resolveTrustedGit(existsSync53(join69(cwd, ".git")) ? cwd : workTreeHoldingGit(cwd));
+      pinned = resolveTrustedGit(existsSync54(join69(cwd, ".git")) ? cwd : workTreeHoldingGit(cwd));
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       return { code: -1, stdout: new Uint8Array, text: "", stderr: `cannot run git in ${cwd}: ${message}` };
@@ -60546,7 +60740,7 @@ function git6(cwd, args, extra, input) {
   }
   const owner = statSync27(cwd, { throwIfNoEntry: false })?.uid;
   const differentOwner = process.platform === "linux" && owner !== undefined && owner !== process.getuid?.();
-  const proc = spawnSync12(pinned.binary, differentOwner ? [...isolationArgs(cwd), ...args] : [...args], {
+  const proc = spawnSync13(pinned.binary, differentOwner ? [...isolationArgs(cwd), ...args] : [...args], {
     cwd,
     env,
     input,
@@ -60666,7 +60860,7 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
   const scratch = mkdtempSync6(join69(tmpdir6(), "ak-index-"));
   const temp = join69(scratch, "index");
   try {
-    if (existsSync53(index)) {
+    if (existsSync54(index)) {
       copyFileSync2(index, temp);
       const { atime, mtime: mtime2 } = statSync27(index);
       utimesSync2(temp, atime, mtime2);
@@ -60829,7 +61023,7 @@ function adapterIds() {
   if (BUNDLED_ADAPTER_IDS.length > 0)
     return BUNDLED_ADAPTER_IDS;
   const at = join69(dirname31(fileURLToPath(import.meta.url)), "..", "..", "adapters");
-  const ids = existsSync53(at) ? readdirSync20(at, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? [entry.name] : []) : [];
+  const ids = existsSync54(at) ? readdirSync20(at, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? [entry.name] : []) : [];
   if (ids.length === 0)
     throw new Error(`cannot read the adapter list: no adapter directory at ${at}, so a record that names an implementer cannot be judged`);
   return ids.toSorted();
@@ -60871,7 +61065,7 @@ var artifactPath = (dir, run3, hash) => {
 function storeArtifact(dir, run3, bytes) {
   const hash = sha256Digest(bytes);
   const path = artifactPath(dir, run3, hash);
-  if (!existsSync53(path) || sha256Digest(readFileSync52(path)) !== hash)
+  if (!existsSync54(path) || sha256Digest(readFileSync53(path)) !== hash)
     atomicBytes(path, bytes);
   return hash;
 }
@@ -60885,9 +61079,9 @@ function canonicalJson3(value) {
 }
 function storedReceipt(dir, run3, ref) {
   const path = artifactPath(dir, run3, ref.hash);
-  if (path === undefined || !existsSync53(path))
+  if (path === undefined || !existsSync54(path))
     return;
-  const bytes = readFileSync52(path);
+  const bytes = readFileSync53(path);
   if (sha256Digest(bytes) !== ref.hash)
     return;
   try {
@@ -60907,10 +61101,10 @@ function storedFailure(dir, run3, ref, snapshot) {
 var runRecordPath = (dir, run3) => join69(dir, "runs", safeRunId2(run3), "run.json");
 var branchPointerPath = (dir, branch) => join69(dir, "branches", `${safeRunId2(branch)}-${createHash27("sha256").update(branch).digest("hex").slice(0, 12)}.json`);
 function readObject3(path) {
-  if (!existsSync53(path))
+  if (!existsSync54(path))
     return;
   try {
-    const value = JSON.parse(readFileSync52(path, "utf8"));
+    const value = JSON.parse(readFileSync53(path, "utf8"));
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
   } catch {
     return;
@@ -60946,7 +61140,7 @@ function bindingLedgerDir() {
 function realExisting(path) {
   const at = resolve25(path);
   try {
-    return existsSync53(at) ? realpathSync20(at) : at;
+    return existsSync54(at) ? realpathSync20(at) : at;
   } catch {
     return at;
   }
@@ -60981,7 +61175,7 @@ function charterContentHash(charter) {
   return artifactHash(copy);
 }
 function loadRunnerBinding(path, runId, project) {
-  if (!existsSync53(path))
+  if (!existsSync54(path))
     return;
   if (workerWritable(path, project))
     return;
@@ -61050,7 +61244,7 @@ function validatedBoundParent(run3, evidenceDir, project) {
 }
 function runnerOwnedEvidence(evidenceDir) {
   const stateDir2 = dirname31(evidenceDir);
-  if (!existsSync53(stateDir2))
+  if (!existsSync54(stateDir2))
     return false;
   for (const name of readdirSync20(stateDir2)) {
     if (!name.endsWith(".json"))
@@ -61063,7 +61257,7 @@ function runnerOwnedEvidence(evidenceDir) {
 }
 function isolatedEvidenceStore(evidenceDir) {
   const state = dirname31(evidenceDir);
-  if (!existsSync53(state))
+  if (!existsSync54(state))
     return false;
   return readdirSync20(state).some((name) => {
     if (!name.endsWith(".json"))
@@ -61085,21 +61279,21 @@ function registeredFirstmateBinding(bindingPath, ledgerDir, project) {
   if (workerWritable(resolve25(bindingPath), project))
     return { ok: false, reason: `binding ${bindingPath} is in a worker-writable location` };
   const entry = join69(ledgerDir, `${binding.run_id}.json`);
-  if (!existsSync53(entry))
+  if (!existsSync54(entry))
     return {
       ok: false,
       reason: `${bindingPath} names run ${binding.run_id}, which ak firstmate bind never registered`
     };
   let parsed2;
   try {
-    parsed2 = JSON.parse(readFileSync52(entry, "utf8"));
+    parsed2 = JSON.parse(readFileSync53(entry, "utf8"));
   } catch {
     return { ok: false, reason: `ledger record ${entry} is unreadable` };
   }
   if (!asJsonObject(parsed2))
     return { ok: false, reason: `ledger record ${entry} is unreadable` };
   const at = realpathSync20(bindingPath);
-  const sha3 = sha256Digest(readFileSync52(bindingPath));
+  const sha3 = sha256Digest(readFileSync53(bindingPath));
   const namedPath = nonempty2(parsed2.binding_path) ? parsed2.binding_path : "unknown";
   const namedSha = nonempty2(parsed2.binding_sha256) ? parsed2.binding_sha256 : "unknown";
   if (parsed2.binding_path !== at)
@@ -61127,8 +61321,8 @@ function parseTicketBytes(bytes, hash) {
 }
 function creationTicketForRun(dir, run3) {
   const namedPath = artifactPath(dir, run3.run_id, run3.ticket.hash);
-  if (namedPath !== undefined && existsSync53(namedPath))
-    return parseTicketBytes(readFileSync52(namedPath), run3.ticket.hash);
+  if (namedPath !== undefined && existsSync54(namedPath))
+    return parseTicketBytes(readFileSync53(namedPath), run3.ticket.hash);
   return;
 }
 function classifyFromParent(run3, record, parent, ticket) {
@@ -61183,7 +61377,7 @@ function hasProtectedBehaviorSource(run3, dir, project) {
 }
 function callerProject(path) {
   try {
-    const parsed2 = JSON.parse(readFileSync52(path, "utf8"));
+    const parsed2 = JSON.parse(readFileSync53(path, "utf8"));
     if (!asJsonObject(parsed2))
       return { ok: false, reason: `project record ${path} is not an object` };
     return { ok: true, doc: parsed2, hash: projectHashOf(parsed2) };
@@ -61230,7 +61424,7 @@ function resolveAuthoritativeProject(worktree, ticket, registry, bindingProjectI
 function importPhaseRecords(dir, run3, now) {
   const from = safeRunId2(run3.branch);
   const runs = join69(dir, "runs");
-  const since = (existsSync53(runs) ? readdirSync20(runs) : []).flatMap((name) => readRunRecord(dir, name) ?? []).filter((other) => other.branch === run3.branch && other.run_id !== run3.run_id).map((other) => other.opened_at).toSorted().at(-1) ?? "";
+  const since = (existsSync54(runs) ? readdirSync20(runs) : []).flatMap((name) => readRunRecord(dir, name) ?? []).filter((other) => other.branch === run3.branch && other.run_id !== run3.run_id).map((other) => other.opened_at).toSorted().at(-1) ?? "";
   for (const gate of PHASE_GATES) {
     for (const record of readRecords(dir, from, gate)) {
       if (record.snapshot.revision !== run3.base || record.imported_from !== undefined || record.recorded_at <= since)
@@ -61240,15 +61434,15 @@ function importPhaseRecords(dir, run3, now) {
         continue;
       for (const entry of commands) {
         const stored2 = artifactPath(dir, from, entry.output);
-        if (stored2 !== undefined && existsSync53(stored2))
-          storeArtifact(dir, run3.run_id, readFileSync52(stored2));
+        if (stored2 !== undefined && existsSync54(stored2))
+          storeArtifact(dir, run3.run_id, readFileSync53(stored2));
       }
       const copy = {
         ...record,
         commands,
         run_id: run3.run_id,
         recorded_at: now,
-        imported_from: { run: from, sha256: sha256Digest(readFileSync52(recordPath(dir, from, record))) }
+        imported_from: { run: from, sha256: sha256Digest(readFileSync53(recordPath(dir, from, record))) }
       };
       atomicJson(recordPath(dir, run3.run_id, copy), copy);
     }
@@ -61269,7 +61463,7 @@ function openRun(a) {
     };
   let ticket;
   try {
-    ticket = JSON.parse(readFileSync52(a.ticket, "utf8"));
+    ticket = JSON.parse(readFileSync53(a.ticket, "utf8"));
   } catch (e2) {
     return { ok: false, reason: `cannot read ticket ${a.ticket}: ${e2.message}` };
   }
@@ -61391,7 +61585,7 @@ function openRun(a) {
 }
 function boundRun(dir, bindingRunId) {
   const runs = join69(dir, "runs");
-  if (!existsSync53(runs))
+  if (!existsSync54(runs))
     return;
   return readdirSync20(runs).flatMap((name) => readRunRecord(dir, name) ?? []).filter((run3) => run3.binding_run_id === bindingRunId).toSorted((x, y) => y.opened_at.localeCompare(x.opened_at))[0]?.run_id;
 }
@@ -61403,7 +61597,7 @@ function closeRun(dir, run3, closedAt) {
 }
 function pointerRun(dir, branch) {
   const path = branchPointerPath(dir, branch);
-  if (!existsSync53(path))
+  if (!existsSync54(path))
     return {};
   const pointer = readObject3(path);
   if (pointer === undefined || typeof pointer.run_id !== "string" || pointer.run_id === "") {
@@ -61428,7 +61622,7 @@ function runProtectedPhase(dir, project, snapshot, argv) {
     const [program, ...rest] = command.argv;
     if (program === undefined)
       throw new Error("missing protected phase command");
-    return spawnSync12(program, rest, {
+    return spawnSync13(program, rest, {
       cwd: command.cwd,
       env: command.env,
       timeout: 30 * 60 * 1000,
@@ -61446,7 +61640,7 @@ function runEvidence(a, snapshot, argv, now) {
   const isolated = isolatedEvidenceStore(a.dir);
   let r;
   try {
-    r = isolated ? runProtectedPhase(a.dir, a.project, snapshot, argv) : spawnSync12(program, rest, { cwd: a.project, maxBuffer: 64 * 1024 * 1024 });
+    r = isolated ? runProtectedPhase(a.dir, a.project, snapshot, argv) : spawnSync13(program, rest, { cwd: a.project, maxBuffer: 64 * 1024 * 1024 });
   } catch (cause) {
     return { reason: cause instanceof Error ? cause.message : String(cause) };
   }
@@ -61516,7 +61710,7 @@ function recordGate(a) {
     let bytes;
     let receipt;
     try {
-      bytes = readFileSync52(receiptPath);
+      bytes = readFileSync53(receiptPath);
       const parsed2 = JSON.parse(new TextDecoder().decode(bytes));
       if (parsed2 === null || typeof parsed2 !== "object" || Array.isArray(parsed2))
         throw new Error("receipt is not an object");
@@ -61543,7 +61737,7 @@ function recordGate(a) {
       if (entry === undefined || !nonempty2(entry.path) || !nonempty2(entry.digest)) {
         return { ok: false, reason: `receipt ${receiptPath} has a malformed artifact entry` };
       }
-      const artifactBytes = [resolve25(dirname31(receiptPath), entry.path), resolve25(a.project, entry.path)].flatMap((candidate) => existsSync53(candidate) && statSync27(candidate).isFile() ? [readFileSync52(candidate)] : []).find((candidate) => sha256Digest(candidate) === entry.digest);
+      const artifactBytes = [resolve25(dirname31(receiptPath), entry.path), resolve25(a.project, entry.path)].flatMap((candidate) => existsSync54(candidate) && statSync27(candidate).isFile() ? [readFileSync53(candidate)] : []).find((candidate) => sha256Digest(candidate) === entry.digest);
       if (artifactBytes === undefined) {
         return {
           ok: false,
@@ -61636,7 +61830,7 @@ function recordGate(a) {
 }
 function readRecords(dir, run3, gate) {
   const at = join69(dir, safeRunId2(run3), gate);
-  if (!existsSync53(at))
+  if (!existsSync54(at))
     return [];
   const out = [];
   for (const name of readdirSync20(at).sort()) {
@@ -61644,7 +61838,7 @@ function readRecords(dir, run3, gate) {
       continue;
     let r;
     try {
-      r = JSON.parse(readFileSync52(join69(at, name), "utf8"));
+      r = JSON.parse(readFileSync53(join69(at, name), "utf8"));
     } catch {
       continue;
     }
@@ -61794,9 +61988,9 @@ function structuredReceiptRefusal(a, run3, binding, check2, head, receipt) {
   if (observed.check !== check2.id || observed.output_digest !== receipt.output_digest || observed.exit_status !== 0 || observed.started_at !== object4(receipt.command)?.started_at || observed.finished_at !== receipt.created_at || object4(observed.environment)?.id !== object4(receipt.environment)?.id || canonicalJson3(observed.source_revision) !== canonicalJson3(head) || canonicalJson3(observed.argv) !== canonicalJson3(definition.argv) || canonicalJson3(object4(receipt.command)?.argv) !== canonicalJson3(definition.argv) || canonicalJson3(receipt.supports) !== canonicalJson3(check2.supports) || observed.behavior_binding !== binding.binding_hash || observed.check_definition !== artifactHash(check2) || observed.baseline !== run3.base || report?.status !== "passed" || canonicalJson3(report.required) !== canonicalJson3(definition.required_results) || !nonempty2(report.digest))
     return "attestation does not match the frozen check, policy, head, or candidate receipt";
   const resultPath = artifactPath(a.dir, a.run, report.digest);
-  if (resultPath === undefined || !existsSync53(resultPath))
+  if (resultPath === undefined || !existsSync54(resultPath))
     return "candidate verdict artifact is missing";
-  const bytes = readFileSync52(resultPath);
+  const bytes = readFileSync53(resultPath);
   if (sha256Digest(bytes) !== report.digest || structuredOutcome(bytes, 0, definition.required_results).status !== "passed")
     return "candidate verdict artifact is changed or does not pass";
   const pair = definition.regression;
@@ -61817,9 +62011,9 @@ function structuredReceiptRefusal(a, run3, binding, check2, head, receipt) {
   if (!artifacts.some((item) => item?.path === "baseline-result.json" && item.digest === baseline.report_digest) || !artifacts.some((item) => item?.path === "baseline-output.log" && item.digest === baseline.output_digest))
     return "baseline artifacts do not match the receipt";
   const baselinePath = artifactPath(a.dir, a.run, baseline.report_digest);
-  if (baselinePath === undefined || !existsSync53(baselinePath))
+  if (baselinePath === undefined || !existsSync54(baselinePath))
     return "baseline verdict artifact is missing";
-  const baselineBytes = readFileSync52(baselinePath);
+  const baselineBytes = readFileSync53(baselinePath);
   return sha256Digest(baselineBytes) === baseline.report_digest && structuredOutcome(baselineBytes, 0, definition.required_results, pair.reproduction).status === "passed" ? undefined : "baseline verdict artifact is changed or does not establish the expected reproduction";
 }
 function evaluateEvidence(a, head, notes) {
@@ -61911,16 +62105,16 @@ function evaluateEvidence(a, head, notes) {
   const grantRecord = [
     join69(a.dir, safeRunId2(a.run)),
     ...run3.binding_run_id !== undefined && run3.binding_evidence_location !== undefined ? [join69(run3.binding_evidence_location, safeRunId2(run3.binding_run_id))] : []
-  ].flatMap((at) => ["bypass", "grants"].map((kind2) => join69(at, kind2))).flatMap((at) => existsSync53(at) ? readdirSync20(at).map((name) => join69(at, name)) : []).toSorted()[0];
+  ].flatMap((at) => ["bypass", "grants"].map((kind2) => join69(at, kind2))).flatMap((at) => existsSync54(at) ? readdirSync20(at).map((name) => join69(at, name)) : []).toSorted()[0];
   if (refs.length === 0)
     reasons.push({ code: "missing", detail: "the current verify marker has no verification evidence references" });
   for (const ref of refs) {
     const path = artifactPath(a.dir, a.run, ref.hash);
-    if (path === undefined || !existsSync53(path)) {
+    if (path === undefined || !existsSync54(path)) {
       reasons.push({ code: "missing", detail: `receipt ${ref.id} is absent from the run store`, evidence: ref.id });
       continue;
     }
-    const bytes = readFileSync52(path);
+    const bytes = readFileSync53(path);
     if (sha256Digest(bytes) !== ref.hash) {
       reasons.push({
         code: "digest-mismatch",
@@ -61994,7 +62188,7 @@ function evaluateEvidence(a, head, notes) {
     const output = receipt.output_digest;
     if (output !== undefined) {
       const outputPath = artifactPath(a.dir, a.run, output);
-      if (outputPath === undefined || !existsSync53(outputPath) || sha256Digest(readFileSync52(outputPath)) !== output) {
+      if (outputPath === undefined || !existsSync54(outputPath) || sha256Digest(readFileSync53(outputPath)) !== output) {
         reasons.push({
           code: "output-missing",
           detail: `receipt ${ref.id} output ${output} is absent or changed`,
@@ -62062,7 +62256,7 @@ function evaluateEvidence(a, head, notes) {
       if (artifact === undefined || !nonempty2(artifact.digest))
         continue;
       const stored2 = artifactPath(a.dir, a.run, artifact.digest);
-      if (stored2 === undefined || !existsSync53(stored2) || sha256Digest(readFileSync52(stored2)) !== artifact.digest) {
+      if (stored2 === undefined || !existsSync54(stored2) || sha256Digest(readFileSync53(stored2)) !== artifact.digest) {
         reasons.push({
           code: "artifact-missing",
           detail: `receipt ${ref.id} artifact ${artifact.digest} is absent or changed`,
@@ -62272,7 +62466,7 @@ function entryRefusals(a, gate, record) {
   const latest = new Map;
   for (const entry of entries) {
     const stored2 = artifactPath(a.dir, a.run, entry.output);
-    if (stored2 === undefined || !existsSync53(stored2) || sha256Digest(readFileSync52(stored2)) !== entry.output)
+    if (stored2 === undefined || !existsSync54(stored2) || sha256Digest(readFileSync53(stored2)) !== entry.output)
       out.push(`refused: gate ${gate} evidence output ${entry.output} is absent or changed`);
     if (!same(entry.snapshot, record.snapshot))
       out.push(`refused: gate ${gate} evidence command ${JSON.stringify(entry.argv)} ran at another snapshot`);
@@ -62297,7 +62491,7 @@ function exportReviewerEvidence(a, decision, directory, context = { criteria: []
     if (!placed.ok)
       throw new Error(placed.reason);
     const ledger = readLedger(placed.real);
-    const bytes = readFileSync52(placed.real);
+    const bytes = readFileSync53(placed.real);
     const state = fold(ledger.events, DEFAULT_POLICY);
     if (ledger.torn > 0 || ledger.unterminated || sha256Digest(bytes) !== ledger.sha256 || state.problems.length > 0)
       throw new Error("review ledger is incomplete, invalid or changed while being read");
@@ -62338,7 +62532,7 @@ function exportReviewerEvidence(a, decision, directory, context = { criteria: []
       if (path === undefined)
         return;
       try {
-        return readFileSync52(path);
+        return readFileSync53(path);
       } catch {
         return;
       }
@@ -62392,7 +62586,7 @@ function exportReviewerEvidence(a, decision, directory, context = { criteria: []
 function writeDecision(a, decision) {
   const base2 = join69(a.dir, safeRunId2(a.run), "decisions", `${decision.decided_at}-ship`);
   let path = `${base2}.json`;
-  for (let suffix = 1;existsSync53(path); suffix += 1)
+  for (let suffix = 1;existsSync54(path); suffix += 1)
     path = `${base2}-${suffix}.json`;
   atomicJson(path, decision);
   return path;
@@ -62401,9 +62595,9 @@ function ticketDeclaresEvidence(dir, run3, record) {
   if (record === undefined)
     return false;
   const path = artifactPath(dir, run3, record.ticket.hash);
-  if (path === undefined || !existsSync53(path))
+  if (path === undefined || !existsSync54(path))
     return true;
-  const bytes = readFileSync52(path);
+  const bytes = readFileSync53(path);
   if (sha256Digest(bytes) !== record.ticket.hash)
     return true;
   let ticket;
@@ -62527,7 +62721,7 @@ function structuredShipEvidenceRefusal(dir, run3, project) {
     return head;
   const childrenDir = join69(dir, "runs");
   const parent = readRunRecord(dir, run3);
-  const hasUnattendedChild = existsSync53(childrenDir) && readdirSync20(childrenDir).some((id) => {
+  const hasUnattendedChild = existsSync54(childrenDir) && readdirSync20(childrenDir).some((id) => {
     const child = readRunRecord(dir, id);
     return child?.binding_run_id === run3 && child.policy?.name === "unattended";
   });
@@ -62583,7 +62777,7 @@ function defaultBypassLedger() {
 }
 var realOr = (path) => {
   const at = resolve25(path);
-  if (existsSync53(at))
+  if (existsSync54(at))
     return realpathSync20(at);
   return dirname31(at) === at ? at : join69(realOr(dirname31(at)), basename27(at));
 };
@@ -62593,7 +62787,7 @@ var within = (path, dir) => {
 };
 function firstmateHome(path) {
   for (let dir = path;; dir = dirname31(dir)) {
-    if (["data", "state", "projects"].every((sub) => existsSync53(join69(dir, sub))))
+    if (["data", "state", "projects"].every((sub) => existsSync54(join69(dir, sub))))
       return dir;
     if (dirname31(dir) === dir)
       return;
@@ -62616,7 +62810,7 @@ function repoOf2(project) {
   return { common: real3, writable: [real3, ...worktrees] };
 }
 function workTreeHoldingGit(start) {
-  let dir = existsSync53(start) ? realpathSync20(start) : resolve25(start);
+  let dir = existsSync54(start) ? realpathSync20(start) : resolve25(start);
   for (;; ) {
     try {
       lstatSync13(join69(dir, ".git"));
@@ -62638,7 +62832,7 @@ function placeGit(dir, args) {
 }
 var realNative = (path) => {
   const at = resolve25(path);
-  if (existsSync53(at))
+  if (existsSync54(at))
     return realpathSync20.native(at);
   return dirname31(at) === at ? at : join69(realNative(dirname31(at)), basename27(at));
 };
@@ -62708,7 +62902,7 @@ function readOutsideRepo(project, path, what) {
     return placed;
   let bytes;
   try {
-    bytes = readFileSync52(placed.real);
+    bytes = readFileSync53(placed.real);
   } catch {
     return { ok: false, reason: `${what} ${path} cannot be read` };
   }
@@ -62858,7 +63052,7 @@ function checkBypass(a) {
     const fd = openSync6(path, "r");
     try {
       opened = fstatSync(fd);
-      bytes = readFileSync52(fd);
+      bytes = readFileSync53(fd);
     } finally {
       closeSync6(fd);
     }
@@ -62979,6 +63173,7 @@ var LIFECYCLE_USAGE = [
   "  ak lifecycle human-step --kind <kind> --started-at <epoch-ms> --now <epoch-ms> [--overnight] [--escalated]",
   "    [--channel page|human-needed|morning-handoff] [--target pull-request|deploy] [--blocked-on <reason>]",
   "    [--prompt-held-open]",
+  "  ak lifecycle stop-verify --pid <pid>[,<pid>...] --head <branch>=<sha>[,...] [--remote <name>] [--project <dir>] [--json]",
   "",
   "  Gate lanes (issue #194): `lanes run` wraps an arbitrary command in one lock per worktree+branch and exports",
   "  AK_GATE_LANE_HOLDER so a child `check`/`record` reuses that live hold. `check` and `record` take the same lock when",
@@ -63019,7 +63214,11 @@ var LIFECYCLE_USAGE = [
   "  handoff overnight. A page overnight does not count. Exit 1 when that escalation is missing, when the named pull",
   "  request or deploy is blocked on the step, or when an interactive auth prompt (sign-in or auth-prompt) is held open.",
   "",
-  "Exit 0 when the record was written, every gate is current or the text is clean, 1 when refused, 2 on bad usage."
+  "  stop-verify checks a stop order before anyone reports it done: every named pid is gone, and every named branch",
+  "  on --remote (default origin, read with git ls-remote) still points at the full sha it had when the stop was",
+  "  ordered. A running pid, a moved or deleted branch, or a remote that cannot be read exits 1.",
+  "",
+  "Exit 0 when the record was written, every gate is current, the text is clean or the stop is verified, 1 when refused, 2 on bad usage."
 ];
 var HUMAN_STEP_FLAGS = [
   "kind",
@@ -63077,7 +63276,8 @@ var FLAGS = {
   "lanes release": ["lane", "dir", "project"],
   "lanes unpublished": ["max-age-minutes", "project", "json"],
   "lanes publish": ["project", "dir"],
-  "human-step": HUMAN_STEP_FLAGS
+  "human-step": HUMAN_STEP_FLAGS,
+  "stop-verify": ["pid", "head", "remote", "project", "json"]
 };
 var BOOLEAN_FLAGS = new Set([
   "retain-only",
@@ -63296,7 +63496,7 @@ function shipUnattended(io, dir, run3, project, policy, cwd, flags) {
     return deny2(`head ${head} does not descend from the shipped revision ${shippedRevision}`, true);
   let bodyBytes;
   try {
-    bodyBytes = readFileSync52(resolve25(cwd, flags.body ?? ""));
+    bodyBytes = readFileSync53(resolve25(cwd, flags.body ?? ""));
   } catch {
     return deny2(`the body file ${flags.body ?? ""} cannot be read`, false);
   }
@@ -63442,6 +63642,10 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
       io.err(`ak lifecycle ${sub}: unexpected ${token}`);
       return 2;
     }
+    if (sub === "stop-verify" && flags.has(name)) {
+      io.err(`ak lifecycle ${sub}: duplicate --${name}`);
+      return 2;
+    }
     if (BOOLEAN_FLAGS.has(name)) {
       flags.set(name, true);
       continue;
@@ -63465,6 +63669,14 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
   if (sub === "human-step")
     return runHumanStep(io, flags);
   const project = resolve25(cwd, str4("project") ?? ".");
+  if (sub === "stop-verify")
+    return runStopVerify(io, {
+      pid: str4("pid"),
+      head: str4("head"),
+      remote: str4("remote"),
+      json: flags.has("json"),
+      project
+    });
   if (sub === "publish-scan") {
     const repo = str4("repo");
     if (repo === undefined || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
@@ -63604,7 +63816,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
       const [program, ...rest] = command;
       if (program === undefined)
         return 2;
-      const child = spawnSync12(program, rest, {
+      const child = spawnSync13(program, rest, {
         cwd: project,
         stdio: "inherit",
         env: { ...process.env, [LANE_HOLDER_ENV]: laneHolderToken(acquired.holder) }
@@ -64090,7 +64302,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
     held.release();
   }
 }
-var subdirectories = (at) => existsSync53(at) ? readdirSync20(at, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
+var subdirectories = (at) => existsSync54(at) ? readdirSync20(at, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
 function knownRuns(dir) {
   const reserved = new Set(["runs", "branches", "grant-runs"]);
   return [
@@ -64120,7 +64332,7 @@ init_local_git();
 init_behavior_policy();
 
 // src/runner/evidence.ts
-import { mkdirSync as mkdirSync37, readFileSync as readFileSync53, realpathSync as realpathSync21, writeFileSync as writeFileSync24 } from "fs";
+import { mkdirSync as mkdirSync37, readFileSync as readFileSync54, realpathSync as realpathSync21, writeFileSync as writeFileSync24 } from "fs";
 import { isAbsolute as isAbsolute22, join as join70, relative as relative16 } from "path";
 
 class PrivateFileEvidenceStore {
@@ -64143,7 +64355,7 @@ class PrivateFileEvidenceStore {
     const rel = relative16(this.root, resolved);
     if (rel === "" || rel.startsWith("..") || isAbsolute22(rel))
       throw new Error("evidence ref escapes runner store");
-    return readFileSync53(resolved);
+    return readFileSync54(resolved);
   }
 }
 
@@ -64540,7 +64752,7 @@ function inside3(path, root) {
 function canonicalFuturePath(path) {
   let existing = resolve26(path);
   const missing2 = [];
-  while (!existsSync54(existing)) {
+  while (!existsSync55(existing)) {
     missing2.unshift(basename28(existing));
     existing = dirname32(existing);
   }
@@ -64708,7 +64920,7 @@ class Runner {
         }
       }
     });
-    const policyValue = $parse(readFileSync54(join71(kitRoot, "policies", "invocation.yaml"), "utf8"));
+    const policyValue = $parse(readFileSync55(join71(kitRoot, "policies", "invocation.yaml"), "utf8"));
     if (!policySchema(policyValue))
       throw new Error("runner cannot parse invocation policy");
     this.covers = new Map;
@@ -64751,15 +64963,15 @@ class Runner {
       ".claude-plugin/plugin.json",
       ".kimi-plugin/plugin.json",
       ".factory-plugin/plugin.json"
-    ].map((path) => join71(this.kitRoot, path)).concat(cursorManifest).find((path) => existsSync54(path));
+    ].map((path) => join71(this.kitRoot, path)).concat(cursorManifest).find((path) => existsSync55(path));
     if (manifestPath === undefined)
       throw new Error("recorded bundle version is unavailable");
     const readPath = cursorManifest.includes(manifestPath) ? this.trustInstalledManifest(manifestPath) : manifestPath;
-    const manifest = JSON.parse(readFileSync54(readPath, "utf8"));
+    const manifest = JSON.parse(readFileSync55(readPath, "utf8"));
     if (!isVersionManifest(manifest))
       throw new Error("recorded bundle version is invalid");
     const files2 = ["skills/autopilot/SKILL.md", "skills/autopilot/references/checkpoints.md"];
-    const bytes = files2.map((file) => `${file}\x00${readFileSync54(join71(this.kitRoot, file), "utf8")}`).join("\x00");
+    const bytes = files2.map((file) => `${file}\x00${readFileSync55(join71(this.kitRoot, file), "utf8")}`).join("\x00");
     return { bundle_version: manifest.version, hash: `sha256:${sha256Hex(bytes)}` };
   }
   trustInstalledManifest(path) {
@@ -64773,7 +64985,7 @@ class Runner {
     return real3;
   }
   load(id) {
-    const runValue = JSON.parse(readFileSync54(this.path(id), "utf8"));
+    const runValue = JSON.parse(readFileSync55(this.path(id), "utf8"));
     if (!this.runSchema(runValue))
       throw new Error(`runner state is invalid: ${JSON.stringify(this.runSchema.errors)}`);
     const run3 = runValue;
@@ -64787,7 +64999,7 @@ class Runner {
     }
     if (run3.run_state === "cancelled")
       return run3;
-    const charterValue = JSON.parse(readFileSync54(run3.charter_path, "utf8"));
+    const charterValue = JSON.parse(readFileSync55(run3.charter_path, "utf8"));
     if (!this.validateCharter(charterValue))
       throw new Error("charter no longer validates");
     const charter = charterValue;
@@ -64952,7 +65164,7 @@ class Runner {
   }
   ledger(id) {
     this.save(this.load(id));
-    const value = JSON.parse(readFileSync54(join71(this.stateDir, `${id}.ledger.json`), "utf8"));
+    const value = JSON.parse(readFileSync55(join71(this.stateDir, `${id}.ledger.json`), "utf8"));
     if (!this.ledgerSchema(value))
       throw new Error("runner ledger no longer validates");
     return value;
@@ -64986,7 +65198,7 @@ class Runner {
       throw new Error("start revision differs from worker checkout");
     const source = realpathSync22(charterPath);
     this.assertPrivatePath(source);
-    const charterValue = JSON.parse(readFileSync54(source, "utf8"));
+    const charterValue = JSON.parse(readFileSync55(source, "utf8"));
     if (!this.validateCharter(charterValue))
       throw new Error(`invalid charter: ${JSON.stringify(this.validateCharter.errors)}`);
     const charter = charterValue;
@@ -65212,11 +65424,11 @@ class Runner {
     if (ticketId === undefined)
       throw new Error("approved ticket is unnamed");
     const path = join71(this.stateDir, `${ticketId}.json`);
-    if (existsSync54(path)) {
+    if (existsSync55(path)) {
       this.assertPrivatePath(path);
       let parsed2;
       try {
-        parsed2 = JSON.parse(readFileSync54(path, "utf8"));
+        parsed2 = JSON.parse(readFileSync55(path, "utf8"));
       } catch {
         throw new Error("approved ticket is malformed");
       }
@@ -65367,7 +65579,7 @@ class Runner {
     }
     if (revision !== run3.revision || !this.current(run3))
       throw new Error("evidence is stale for current revision");
-    const bytes = readFileSync54(source);
+    const bytes = readFileSync55(source);
     const ref = this.evidenceStore.put(id, evidenceId, bytes);
     const hash = digest3(bytes);
     if (digest3(this.evidenceStore.read(ref)) !== hash)
@@ -65786,7 +65998,7 @@ class Runner {
   cancel(id, by, rationale) {
     if (!ID.test(by) || !rationale.trim())
       throw new Error("cancel needs a supervisor actor and rationale");
-    const runValue = JSON.parse(readFileSync54(this.path(id), "utf8"));
+    const runValue = JSON.parse(readFileSync55(this.path(id), "utf8"));
     if (!this.runSchema(runValue))
       throw new Error("runner state is invalid and cannot be cancelled");
     const run3 = runValue;
@@ -66158,7 +66370,7 @@ class Runner {
 
 // src/council/config.ts
 var import__202014 = __toESM(require_2020(), 1);
-import { readFileSync as readFileSync55, realpathSync as realpathSync23, statSync as statSync28 } from "fs";
+import { readFileSync as readFileSync56, realpathSync as realpathSync23, statSync as statSync28 } from "fs";
 var DEFAULT_TIMEOUT_MS = 900000;
 var ajv14 = new import__202014.default({ strict: false });
 var nonEmpty = { type: "string", minLength: 1 };
@@ -66226,7 +66438,7 @@ function readCouncilConfig(path) {
   const uid = process.getuid?.();
   if (uid !== undefined && stat.uid !== uid)
     throw new Error("council configuration must be owned by the operator running the council");
-  const value = JSON.parse(readFileSync55(real3, "utf8"));
+  const value = JSON.parse(readFileSync56(real3, "utf8"));
   if (!isCouncilConfig(value))
     throw new Error(`invalid council configuration: ${JSON.stringify(isCouncilConfig.errors)}`);
   return value;
@@ -66471,7 +66683,7 @@ import { arch, platform, release } from "os";
 import { basename as basename30, join as join72, resolve as resolve28 } from "path";
 
 // src/runner/observation-oracle.ts
-import { lstatSync as lstatSync14, readFileSync as readFileSync56, realpathSync as realpathSync25 } from "fs";
+import { lstatSync as lstatSync14, readFileSync as readFileSync57, realpathSync as realpathSync25 } from "fs";
 import { isAbsolute as isAbsolute24, resolve as resolve27, sep as sep15 } from "path";
 function readbackReport(tree, oracle, reproduction) {
   const root = realpathSync25(tree);
@@ -66485,7 +66697,7 @@ function readbackReport(tree, oracle, reproduction) {
     try {
       const info = lstatSync14(file);
       if (info.isFile() && info.size <= 1048576 && realpathSync25(file) === file)
-        values.set(id, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync56(file)));
+        values.set(id, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync57(file)));
     } catch {
       continue;
     }
@@ -66796,7 +67008,7 @@ async function runLifecycleVerify(a) {
 }
 
 // src/runner/token.ts
-import { readFileSync as readFileSync57, realpathSync as realpathSync26, statSync as statSync29 } from "fs";
+import { readFileSync as readFileSync58, realpathSync as realpathSync26, statSync as statSync29 } from "fs";
 import { dirname as dirname33, relative as relative18 } from "path";
 function readAdminToken(path, forbiddenRoot) {
   const at = realpathSync26(path);
@@ -66810,7 +67022,7 @@ function readAdminToken(path, forbiddenRoot) {
     throw new Error("runner admin token file must live outside the Firstmate home, the worker root and any git checkout");
   if ((statSync29(at).mode & 63) !== 0)
     throw new Error("runner admin token file must be mode 0600");
-  const token = readFileSync57(at, "utf8").trim();
+  const token = readFileSync58(at, "utf8").trim();
   if (token.length < 32)
     throw new Error("runner admin token must be at least 32 characters");
   return token;
@@ -67181,7 +67393,7 @@ async function serve(argv, io) {
   const relativeSocket = relative19(workerRoot, socketPath);
   if (relativeSocket === "" || !relativeSocket.startsWith("..") && !isAbsolute25(relativeSocket))
     throw new Error("runner socket is inside worker root");
-  if (existsSync55(socketPath)) {
+  if (existsSync56(socketPath)) {
     const live = await new Promise((done, fail3) => {
       const probe = createConnection(socketPath);
       probe.once("connect", () => {
@@ -67197,7 +67409,7 @@ async function serve(argv, io) {
     });
     if (live)
       throw new Error("runner socket already has a live service");
-    if (existsSync55(socketPath))
+    if (existsSync56(socketPath))
       unlinkSync3(socketPath);
   }
   const socketParent = realpathSync27(dirname34(socketPath));
@@ -67241,7 +67453,7 @@ async function serve(argv, io) {
   if (seatConfigPath !== undefined) {
     const configPath2 = realpathSync27(seatConfigPath);
     runner.assertPrivatePath(configPath2);
-    const configValue = JSON.parse(readFileSync58(configPath2, "utf8"));
+    const configValue = JSON.parse(readFileSync59(configPath2, "utf8"));
     if (!isSeatConfig(configValue))
       throw new Error(`invalid seat configuration: ${JSON.stringify(isSeatConfig.errors)}`);
     launchers = configValue.launchers;
@@ -67265,7 +67477,7 @@ async function serve(argv, io) {
   if (verifyConfigPath !== undefined) {
     const configPath2 = realpathSync27(verifyConfigPath);
     runner.assertPrivatePath(configPath2);
-    const configValue = JSON.parse(readFileSync58(configPath2, "utf8"));
+    const configValue = JSON.parse(readFileSync59(configPath2, "utf8"));
     if (!isVerifyConfig(configValue))
       throw new Error(`invalid verification configuration: ${JSON.stringify(isVerifyConfig.errors)}`);
     if ("lifecycle" in configValue) {
@@ -67280,7 +67492,7 @@ async function serve(argv, io) {
   if (eventConfigPath !== undefined) {
     const configPath2 = realpathSync27(eventConfigPath);
     runner.assertPrivatePath(configPath2);
-    const configValue = JSON.parse(readFileSync58(configPath2, "utf8"));
+    const configValue = JSON.parse(readFileSync59(configPath2, "utf8"));
     if (!isEventConfig(configValue))
       throw new Error(`invalid event configuration: ${JSON.stringify(isEventConfig.errors)}`);
     eventCommand = configValue.command;
@@ -67291,7 +67503,7 @@ async function serve(argv, io) {
   if (loopConfigPath !== undefined) {
     const configPath2 = realpathSync27(loopConfigPath);
     runner.assertPrivatePath(configPath2);
-    const configValue = JSON.parse(readFileSync58(configPath2, "utf8"));
+    const configValue = JSON.parse(readFileSync59(configPath2, "utf8"));
     if (!isEventConfig(configValue))
       throw new Error(`invalid loop configuration: ${JSON.stringify(isEventConfig.errors)}`);
     loopCommand = configValue.command;
@@ -67301,7 +67513,7 @@ async function serve(argv, io) {
   if (effectConfigPath !== undefined) {
     const configPath2 = realpathSync27(effectConfigPath);
     runner.assertPrivatePath(configPath2);
-    const configValue = JSON.parse(readFileSync58(configPath2, "utf8"));
+    const configValue = JSON.parse(readFileSync59(configPath2, "utf8"));
     if (!isEffectConfig(configValue))
       throw new Error(`invalid effect configuration: ${JSON.stringify(isEffectConfig.errors)}`);
     for (const adapter of configValue.adapters) {
@@ -67321,7 +67533,7 @@ async function serve(argv, io) {
     if (clockPath === undefined)
       return null;
     try {
-      const parts = readFileSync58(clockPath, "utf8").trim().split(/\s+/);
+      const parts = readFileSync59(clockPath, "utf8").trim().split(/\s+/);
       const n = Number(parts[0]);
       if (!Number.isFinite(n))
         return null;
@@ -67851,7 +68063,7 @@ async function serve(argv, io) {
       clearTimeout(auditTimer);
     for (const pid of activeChildren)
       killGroup(pid);
-    if (existsSync55(socketPath))
+    if (existsSync56(socketPath))
       unlinkSync3(socketPath);
     process.exit(0);
   };
@@ -67929,7 +68141,7 @@ async function runRunner(argv, io) {
 // src/council/cli.ts
 var import__202016 = __toESM(require_2020(), 1);
 import { createHash as createHash30 } from "crypto";
-import { mkdtempSync as mkdtempSync8, readFileSync as readFileSync59, rmSync as rmSync26, writeFileSync as writeFileSync27 } from "fs";
+import { mkdtempSync as mkdtempSync8, readFileSync as readFileSync60, rmSync as rmSync26, writeFileSync as writeFileSync27 } from "fs";
 import { tmpdir as tmpdir7 } from "os";
 import { basename as basename31, join as join74 } from "path";
 
@@ -68174,7 +68386,7 @@ async function run3(args, io, env) {
     throw new Error("a standalone council needs a pair in its council configuration");
   const offered = [primaryA, primaryB, config.veto];
   assertStandaloneRoster(offered);
-  const cardValue = JSON.parse(readFileSync59(args.card, "utf8"));
+  const cardValue = JSON.parse(readFileSync60(args.card, "utf8"));
   if (!isCouncilCard(cardValue))
     throw new Error(`invalid card: ${JSON.stringify(isCouncilCard.errors)}`);
   const card2 = cardValue;
@@ -68194,7 +68406,7 @@ async function run3(args, io, env) {
     throw new Error(`no distinct three-seat assignment with spare quota; missing seats: ${names}`);
   }
   const [seatedA, primaryCandidates, vetoCandidates] = selected.seats;
-  const context = args.context.map((path) => ({ path, name: basename31(path), text: readFileSync59(path, "utf8") }));
+  const context = args.context.map((path) => ({ path, name: basename31(path), text: readFileSync60(path, "utf8") }));
   const items2 = [
     { label: "card", text: JSON.stringify(card2) },
     ...context.map((entry) => ({ label: entry.name, path: entry.path, text: `${entry.name}
@@ -68296,23 +68508,23 @@ async function runCouncil(argv, io, env = process.env) {
 
 // src/firstmate/cli.ts
 var import_ajv29 = __toESM(require_ajv(), 1);
-import { existsSync as existsSync65, readFileSync as readFileSync67 } from "fs";
+import { existsSync as existsSync66, readFileSync as readFileSync68 } from "fs";
 import { basename as basename34, join as join86, resolve as resolve34 } from "path";
 
 // src/firstmate/audit.ts
 import { createHash as createHash33 } from "crypto";
-import { existsSync as existsSync58, readFileSync as readFileSync62, realpathSync as realpathSync29 } from "fs";
+import { existsSync as existsSync59, readFileSync as readFileSync63, realpathSync as realpathSync29 } from "fs";
 import { join as join77 } from "path";
 
 // src/firstmate/grant.ts
 init_fs();
 import { createHash as createHash32 } from "crypto";
-import { existsSync as existsSync57, mkdirSync as mkdirSync41, readFileSync as readFileSync61, realpathSync as realpathSync28, renameSync as renameSync14, statSync as statSync31, writeFileSync as writeFileSync28 } from "fs";
+import { existsSync as existsSync58, mkdirSync as mkdirSync41, readFileSync as readFileSync62, realpathSync as realpathSync28, renameSync as renameSync14, statSync as statSync31, writeFileSync as writeFileSync28 } from "fs";
 import { dirname as dirname35, join as join76, resolve as resolve30 } from "path";
 
 // src/firstmate/pin.ts
 import { createHash as createHash31 } from "crypto";
-import { cpSync as cpSync2, existsSync as existsSync56, mkdirSync as mkdirSync40, readdirSync as readdirSync21, readFileSync as readFileSync60, renameSync as renameSync13, rmSync as rmSync27, statSync as statSync30 } from "fs";
+import { cpSync as cpSync2, existsSync as existsSync57, mkdirSync as mkdirSync40, readdirSync as readdirSync21, readFileSync as readFileSync61, renameSync as renameSync13, rmSync as rmSync27, statSync as statSync30 } from "fs";
 import { join as join75, relative as relative20 } from "path";
 function files2(dir, root = dir) {
   const out = [];
@@ -68328,7 +68540,7 @@ function files2(dir, root = dir) {
 function treeHash2(dir) {
   const outer = createHash31("sha256");
   for (const rel of files2(dir).sort()) {
-    const inner = createHash31("sha256").update(readFileSync60(join75(dir, rel))).digest("hex");
+    const inner = createHash31("sha256").update(readFileSync61(join75(dir, rel))).digest("hex");
     outer.update(`${rel}\x00${inner}
 `);
   }
@@ -68343,7 +68555,7 @@ function trusted(path, hex2) {
 function pinBundle(bundleDir, pinsDir) {
   const hex2 = treeHash2(bundleDir);
   const path = join75(pinsDir, hex2);
-  if (existsSync56(path))
+  if (existsSync57(path))
     return trusted(path, hex2);
   mkdirSync40(pinsDir, { recursive: true });
   const staging = `${path}.partial-${process.pid}`;
@@ -68352,7 +68564,7 @@ function pinBundle(bundleDir, pinsDir) {
   try {
     renameSync13(staging, path);
   } catch (e2) {
-    if (!existsSync56(path))
+    if (!existsSync57(path))
       return `could not pin ${bundleDir} at ${path}: ${e2.message}`;
   } finally {
     rmSync27(staging, { recursive: true, force: true });
@@ -68412,16 +68624,16 @@ var GRANT_OPERATIONS = {
   "ship.prepare": "ship-preflight"
 };
 var no = (reason2) => ({ ok: false, reason: reason2 });
-var real3 = (path) => existsSync57(path) ? realpathSync28(path) : resolve30(path);
+var real3 = (path) => existsSync58(path) ? realpathSync28(path) : resolve30(path);
 function grant2(args, akRoot, ledgerDir) {
   if (!Object.hasOwn(GRANT_OPERATIONS, args.operation)) {
     return no(`${args.operation} is not an operation a Firstmate binding grants; only ${Object.keys(GRANT_OPERATIONS).join(", ")} are`);
   }
   const operation = args.operation;
   const path = resolve30(args.binding);
-  if (!existsSync57(path))
+  if (!existsSync58(path))
     return no(`binding ${path} does not exist`);
-  const bytes = readFileSync61(path);
+  const bytes = readFileSync62(path);
   let parsed2;
   try {
     parsed2 = JSON.parse(bytes.toString("utf8"));
@@ -68435,11 +68647,11 @@ function grant2(args, akRoot, ledgerDir) {
   const at = realpathSync28(path);
   const sha3 = `sha256:${createHash32("sha256").update(bytes).digest("hex")}`;
   const entry = join76(ledgerDir, `${binding.run_id}.json`);
-  if (!existsSync57(entry))
+  if (!existsSync58(entry))
     return no(`binding ${path} names run ${binding.run_id}, which ak firstmate bind never registered in ${ledgerDir}`);
   let record;
   try {
-    record = JSON.parse(readFileSync61(entry, "utf8"));
+    record = JSON.parse(readFileSync62(entry, "utf8"));
   } catch {
     return no(`ledger record ${entry} is unreadable`);
   }
@@ -68463,7 +68675,7 @@ function grant2(args, akRoot, ledgerDir) {
     return no(`${operation} needs gate ${gate}, and the binding requires only ${binding.required_gates.join(", ")}`);
   }
   const pin = binding.skill_bundle.path;
-  if (!existsSync57(pin) || !statSync31(pin).isDirectory())
+  if (!existsSync58(pin) || !statSync31(pin).isDirectory())
     return no(`the pinned bundle ${pin} does not exist`);
   const found = `sha256:${treeHash2(pin)}`;
   if (found !== binding.skill_bundle.hash) {
@@ -68502,11 +68714,11 @@ function auditRun(a) {
   const entry = join77(a.ledgerDir, `${b.run_id}.json`);
   let ledger;
   try {
-    ledger = JSON.parse(readFileSync62(entry, "utf8"));
+    ledger = JSON.parse(readFileSync63(entry, "utf8"));
   } catch {
     refusals.push(`refused: no ledger record for run ${b.run_id} in ${a.ledgerDir}`);
   }
-  const bytes = readFileSync62(a.bindingPath);
+  const bytes = readFileSync63(a.bindingPath);
   const sha3 = `sha256:${createHash33("sha256").update(bytes).digest("hex")}`;
   const at = realpathSync29(a.bindingPath);
   if (ledger !== undefined) {
@@ -68533,13 +68745,13 @@ function auditRun(a) {
     if (!b.required_gates.includes(gate))
       continue;
     const path = grantRecordPath(b, operation);
-    if (!existsSync58(path)) {
+    if (!existsSync59(path)) {
       refusals.push(`refused: grant ${operation} has no record at ${path}; gate ${gate} ran without one`);
       continue;
     }
     let g;
     try {
-      g = JSON.parse(readFileSync62(path, "utf8"));
+      g = JSON.parse(readFileSync63(path, "utf8"));
     } catch {
       refusals.push(`refused: grant record ${path} is unreadable`);
       continue;
@@ -68547,7 +68759,7 @@ function auditRun(a) {
     const expected = ledger?.binding_sha256 ?? sha3;
     if (g.binding_sha256 !== expected)
       refusals.push(`refused: grant ${operation} names binding hash ${g.binding_sha256}, not the registered ${expected}`);
-    const named = typeof g.binding === "string" && existsSync58(g.binding) ? realpathSync29(g.binding) : g.binding;
+    const named = typeof g.binding === "string" && existsSync59(g.binding) ? realpathSync29(g.binding) : g.binding;
     if (named !== (ledger?.binding_path ?? at))
       refusals.push(`refused: grant ${operation} names binding ${g.binding}, not the registered ${ledger?.binding_path ?? at}`);
     if (g.run_id !== b.run_id)
@@ -68562,10 +68774,10 @@ init_fs();
 init_hash();
 import { createHash as createHash34 } from "crypto";
 import {
-  existsSync as existsSync61,
+  existsSync as existsSync62,
   mkdirSync as mkdirSync43,
   readdirSync as readdirSync22,
-  readFileSync as readFileSync64,
+  readFileSync as readFileSync65,
   realpathSync as realpathSync30,
   renameSync as renameSync15,
   statSync as statSync33,
@@ -68623,7 +68835,7 @@ function defaultLedgerDir() {
 }
 
 // src/firstmate/envfile.ts
-import { existsSync as existsSync59, readFileSync as readFileSync63 } from "fs";
+import { existsSync as existsSync60, readFileSync as readFileSync64 } from "fs";
 import { join as join79 } from "path";
 function parseEnv(text5) {
   const out = new Map;
@@ -68643,8 +68855,8 @@ function readHomeEnv(fmHome) {
   const out = new Map;
   for (const rel of [ENV_FILE, EVIDENCE_FILE]) {
     const file = join79(fmHome, rel);
-    if (existsSync59(file))
-      for (const [k, v] of parseEnv(readFileSync63(file, "utf8")))
+    if (existsSync60(file))
+      for (const [k, v] of parseEnv(readFileSync64(file, "utf8")))
         out.set(k, v);
   }
   return out;
@@ -68659,14 +68871,14 @@ function evidenceFromEnv(env) {
 
 // src/firstmate/checks.ts
 init_dist();
-import { accessSync as accessSync2, constants as constants2, existsSync as existsSync60, mkdirSync as mkdirSync42, mkdtempSync as mkdtempSync9, rmSync as rmSync28, statSync as statSync32 } from "fs";
+import { accessSync as accessSync2, constants as constants2, existsSync as existsSync61, mkdirSync as mkdirSync42, mkdtempSync as mkdtempSync9, rmSync as rmSync28, statSync as statSync32 } from "fs";
 import { tmpdir as tmpdir8 } from "os";
 import { join as join80 } from "path";
 var pass = (id, detail2) => ({ id, ok: true, detail: detail2 });
 var fail3 = (id, detail2) => ({ id, ok: false, detail: detail2 });
 function checkUpstreamCommit(fmHome, upstream) {
   const id = "upstream-commit";
-  if (!existsSync60(join80(fmHome, ".git")))
+  if (!existsSync61(join80(fmHome, ".git")))
     return fail3(id, `${fmHome} is not a Firstmate git checkout`);
   const known2 = git7(fmHome, ["cat-file", "-e", `${upstream.commit}^{commit}`]);
   if (known2.code !== 0)
@@ -68679,7 +68891,7 @@ function checkUpstreamCommit(fmHome, upstream) {
 function checkPatchApplied(fmHome, upstream) {
   const id = "patch-applied";
   const ids = upstream.stack.map((p) => p.id);
-  const missingFile = upstream.stack.find((p) => !existsSync60(p.file));
+  const missingFile = upstream.stack.find((p) => !existsSync61(p.file));
   if (missingFile !== undefined)
     return fail3(id, `patch file ${missingFile.file} is missing from agent-kit`);
   const scratch = mkdtempSync9(join80(tmpdir8(), "ak-fm-index-"));
@@ -68709,7 +68921,7 @@ function checkPatchApplied(fmHome, upstream) {
 }
 function checkNoMistakesConfig(project) {
   const id = "no-mistakes-auto-fix";
-  if (!existsSync60(project) || !statSync32(project).isDirectory())
+  if (!existsSync61(project) || !statSync32(project).isDirectory())
     return fail3(id, `${project} is not a directory`);
   const ref = ["origin/HEAD", "main", "master"].find((r) => git7(project, ["rev-parse", "--verify", "--quiet", `${r}^{commit}`]).code === 0);
   if (ref === undefined)
@@ -68749,7 +68961,7 @@ function checkEvidence(evidence) {
 function checkBundle(bundleDir) {
   const id = "skill-bundle";
   const needed = [...LIFECYCLE_SKILLS.map((s) => `skills/${s}/SKILL.md`), TRANSPORT_REFERENCE];
-  const missing2 = needed.filter((rel) => !existsSync60(join80(bundleDir, rel)));
+  const missing2 = needed.filter((rel) => !existsSync61(join80(bundleDir, rel)));
   if (missing2.length > 0)
     return fail3(id, `${bundleDir} is missing ${missing2.join(", ")}; run ak build`);
   return pass(id, `${bundleDir} carries the lifecycle and the no-mistakes transport`);
@@ -68918,12 +69130,12 @@ function kebab2(text5) {
   return k === "" ? "project" : k;
 }
 function packageVersion(akRoot) {
-  const catalog = $parse(readFileSync64(join82(akRoot, "catalog.yaml"), "utf8"));
+  const catalog = $parse(readFileSync65(join82(akRoot, "catalog.yaml"), "utf8"));
   return catalog.package?.version ?? "unversioned";
 }
 function childRoles(akRoot) {
   const family = join82(akRoot, "roles", CHILD_ROLE_FAMILY);
-  const seats = existsSync61(family) ? readdirSync22(family).filter((name) => statSync33(join82(family, name)).isDirectory()).sort().map((name) => `${CHILD_ROLE_FAMILY}/${name}`) : [];
+  const seats = existsSync62(family) ? readdirSync22(family).filter((name) => statSync33(join82(family, name)).isDirectory()).sort().map((name) => `${CHILD_ROLE_FAMILY}/${name}`) : [];
   return [...CHILD_ROLES, ...seats];
 }
 function render3(template, values) {
@@ -68952,14 +69164,14 @@ function bind(args, opts) {
   const pin = pinBundle(opts.bundleDir, opts.pinsDir);
   if (typeof pin === "string")
     return refused2([pin], checked.checks);
-  if (!existsSync61(join82(pin.path, GATE_FILE))) {
+  if (!existsSync62(join82(pin.path, GATE_FILE))) {
     return refused2([
       `the pinned bundle at ${pin.path} has no ${GATE_FILE}, so the worker could not record or check a lifecycle gate; rebuild it with ak build`
     ], checked.checks);
   }
   let charter = null;
   if (args.charter !== undefined) {
-    const bytes = readFileSync64(args.charter);
+    const bytes = readFileSync65(args.charter);
     charter = { ref: resolve32(args.charter), hash: `sha256:${createHash34("sha256").update(bytes).digest("hex")}` };
   }
   const action = store.store === "mock" || args.dryRun === true ? "dry-run" : "publish";
@@ -69004,7 +69216,7 @@ function bind(args, opts) {
   const invalid = validateBinding(opts.akRoot, binding);
   if (invalid.length > 0)
     return refused2(invalid.map((e2) => `binding does not validate: ${e2}`), checked.checks);
-  const template = readFileSync64(join82(opts.akRoot, "adapters/firstmate/WORKER.md"), "utf8");
+  const template = readFileSync65(join82(opts.akRoot, "adapters/firstmate/WORKER.md"), "utf8");
   const markdown = render3(template, {
     task_id: binding.task_id,
     run_id: binding.run_id,
@@ -69051,7 +69263,7 @@ function bind(args, opts) {
 }
 
 // src/firstmate/install.ts
-import { existsSync as existsSync62, mkdirSync as mkdirSync44, readdirSync as readdirSync23, readFileSync as readFileSync65, rmdirSync as rmdirSync3, rmSync as rmSync29, writeFileSync as writeFileSync30 } from "fs";
+import { existsSync as existsSync63, mkdirSync as mkdirSync44, readdirSync as readdirSync23, readFileSync as readFileSync66, rmdirSync as rmdirSync3, rmSync as rmSync29, writeFileSync as writeFileSync30 } from "fs";
 import { dirname as dirname37, join as join83, resolve as resolve33 } from "path";
 function envText2(home, akRoot) {
   const lines = [
@@ -69088,7 +69300,7 @@ function settingsText(akRoot) {
 `;
 }
 function ours(file, kind2) {
-  const text5 = readFileSync65(file, "utf8");
+  const text5 = readFileSync66(file, "utf8");
   if (kind2 === "env")
     return text5.startsWith(`${ENV_HEADER}
 `);
@@ -69106,7 +69318,7 @@ function install(args, opts) {
     ...args.evidence === undefined ? [] : [{ rel: EVIDENCE_FILE, kind: "env", text: evidenceText(args.evidence) }]
   ];
   const stale = args.evidence === undefined ? [{ rel: EVIDENCE_FILE, kind: "env" }] : [];
-  const foreign = [...targets, ...stale].filter((t) => existsSync62(join83(home, t.rel)) && !ours(join83(home, t.rel), t.kind));
+  const foreign = [...targets, ...stale].filter((t) => existsSync63(join83(home, t.rel)) && !ours(join83(home, t.rel), t.kind));
   if (foreign.length > 0) {
     return {
       ok: false,
@@ -69120,7 +69332,7 @@ function install(args, opts) {
     writeFileSync30(full, t.text);
   }
   for (const t of stale)
-    if (existsSync62(join83(home, t.rel)))
+    if (existsSync63(join83(home, t.rel)))
       rmSync29(join83(home, t.rel));
   return { ok: true, errors: [], written: targets.map((t) => join83(home, t.rel)) };
 }
@@ -69130,7 +69342,7 @@ function remove2(args, _opts) {
     { rel: ENV_FILE, kind: "env" },
     { rel: SETTINGS_FILE, kind: "settings" },
     { rel: EVIDENCE_FILE, kind: "env" }
-  ].filter((t) => existsSync62(join83(home, t.rel)));
+  ].filter((t) => existsSync63(join83(home, t.rel)));
   const foreign = targets.filter((t) => !ours(join83(home, t.rel), t.kind));
   if (foreign.length > 0) {
     return {
@@ -69142,7 +69354,7 @@ function remove2(args, _opts) {
   for (const t of targets)
     rmSync29(join83(home, t.rel));
   const settingsDir = join83(home, dirname37(SETTINGS_FILE));
-  if (existsSync62(settingsDir) && readdirSync23(settingsDir).length === 0)
+  if (existsSync63(settingsDir) && readdirSync23(settingsDir).length === 0)
     rmdirSync3(settingsDir);
   return { ok: true, errors: [], written: [] };
 }
@@ -69197,18 +69409,18 @@ function statusLine(binding, a) {
 }
 
 // src/firstmate/stock.ts
-import { existsSync as existsSync63, statSync as statSync34 } from "fs";
+import { existsSync as existsSync64, statSync as statSync34 } from "fs";
 import { join as join84 } from "path";
 function preflightStock(fmHome, project, host, akRoot, bundleDir, socket) {
   const scripts = ["fm-brief.sh", "fm-spawn.sh", "fm-tasks-axi.sh"].map((name) => join84(fmHome, "bin", name));
-  const home = scripts.every(existsSync63) ? {
+  const home = scripts.every(existsSync64) ? {
     id: "stock-firstmate",
     ok: true,
     detail: "normal brief and spawn commands are present; no patch or pinned commit required"
   } : {
     id: "stock-firstmate",
     ok: false,
-    detail: `missing stock Firstmate commands: ${scripts.filter((file) => !existsSync63(file)).join(", ")}`
+    detail: `missing stock Firstmate commands: ${scripts.filter((file) => !existsSync64(file)).join(", ")}`
   };
   const checkout = git7(project, ["rev-parse", "--show-toplevel"]);
   const repository = checkout.code === 0 && checkout.text.trim() !== "" ? { id: "project", ok: true, detail: `${checkout.text.trim()} is a git checkout` } : { id: "project", ok: false, detail: `${project} is not a git checkout` };
@@ -69216,7 +69428,7 @@ function preflightStock(fmHome, project, host, akRoot, bundleDir, socket) {
     id: "runner",
     ok: true,
     detail: "no runner socket supplied; guided checkpoints only. Preflight reads no run state, grant, seat or receipt and does not report whether any exists. The strengthened autonomous-ship evidence decision runs when evidence is checked explicitly or a task-bound run record exists: if the run holds a bypass or delegated grant record or its build gate records an implementer seat, it refuses a verifier receipt whose seat is not runner-attested, covering every such receipt when an implementer seat is recorded and, with only a grant record, the receipts of checks that declare required evidence or a recipe; a grant recorded later applies to receipts already recorded when next evaluated; with neither, only such a receipt of a check that declares required evidence or a recipe is noted as worker-attested and counts for guided ship only."
-  } : existsSync63(socket) && statSync34(socket).isSocket() ? {
+  } : existsSync64(socket) && statSync34(socket).isSocket() ? {
     id: "runner",
     ok: true,
     detail: "socket-type file exists at the path; only the file type was checked, nothing connected, no grant was read and no producer was identified. File type is not liveness, identity or qualification, and a socket alone does not establish a configured qualified producer or a passed gate."
@@ -69232,7 +69444,7 @@ function preflightStock(fmHome, project, host, akRoot, bundleDir, socket) {
     detail: "use the task's normal no-mistakes or direct-PR mode; an auto-fix invalidates old runner evidence and requires new verification"
   };
   const bundle = checkBundle(bundleDir);
-  const readyBundle = socket !== undefined && bundle.ok && !existsSync63(join84(bundleDir, "skills", "autopilot", "SKILL.md")) ? { id: "skill-bundle", ok: false, detail: `${bundleDir} lacks autopilot; run ak build --profile all` } : bundle;
+  const readyBundle = socket !== undefined && bundle.ok && !existsSync64(join84(bundleDir, "skills", "autopilot", "SKILL.md")) ? { id: "skill-bundle", ok: false, detail: `${bundleDir} lacks autopilot; run ak build --profile all` } : bundle;
   const checks = [home, repository, checkHost(akRoot, host), readyBundle, runner, token, delivery];
   return { ok: checks.every((check2) => check2.ok), mode: socket === undefined ? "guided" : "runner-candidate", checks };
 }
@@ -69284,7 +69496,7 @@ judgments before calling decide; do not poll for them.
 // src/firstmate/seat.ts
 var import__202019 = __toESM(require_2020(), 1);
 import { createHash as createHash35 } from "crypto";
-import { existsSync as existsSync64, readFileSync as readFileSync66, readdirSync as readdirSync24, realpathSync as realpathSync31, writeFileSync as writeFileSync31 } from "fs";
+import { existsSync as existsSync65, readFileSync as readFileSync67, readdirSync as readdirSync24, realpathSync as realpathSync31, writeFileSync as writeFileSync31 } from "fs";
 import { basename as basename33, dirname as dirname38, isAbsolute as isAbsolute26, join as join85, relative as relative21 } from "path";
 var ajv15 = new import__202019.default({ strict: false });
 var seatPacket = ajv15.compile({
@@ -69333,7 +69545,7 @@ function privateFile(home, path) {
   return at;
 }
 function packetFrom(home, path) {
-  const value = JSON.parse(readFileSync66(privateFile(home, path), "utf8"));
+  const value = JSON.parse(readFileSync67(privateFile(home, path), "utf8"));
   if (!seatPacket(value))
     throw new Error(`invalid frozen seat packet: ${JSON.stringify(seatPacket.errors)}`);
   if (!ID2.test(value.run) || !ID2.test(value.card.id) || !value.card.options.includes(value.card.approve) || value.card.evidence.some((item) => item.hash === null))
@@ -69341,7 +69553,7 @@ function packetFrom(home, path) {
   return value;
 }
 function scoutWorktree(home, taskId) {
-  const meta = readFileSync66(privateFile(home, join85(home, "state", `${taskId}.meta`)), "utf8");
+  const meta = readFileSync67(privateFile(home, join85(home, "state", `${taskId}.meta`)), "utf8");
   const field4 = (key) => meta.split(`
 `).find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1);
   if (field4("endpoint_task_id") !== taskId || field4("kind") !== "scout" || !field4("worktree"))
@@ -69365,7 +69577,7 @@ function evidenceText2(home, directory, packet) {
     if (matches2.length !== 1)
       throw new Error(`evidence ${evidence.id} needs exactly one private file`);
     const file = privateFile(home, join85(at, matches2[0] ?? ""));
-    const bytes = readFileSync66(file);
+    const bytes = readFileSync67(file);
     const hash = `sha256:${createHash35("sha256").update(bytes).digest("hex")}`;
     if (hash !== evidence.hash)
       throw new Error(`evidence ${evidence.id} does not match its runner hash`);
@@ -69380,17 +69592,17 @@ function launchSeat2(args) {
     throw new Error("seat task id must be lowercase kebab case");
   const home = realpathSync31(args.fmHome);
   const packet = packetFrom(home, args.packetPath);
-  const intent = readFileSync66(privateFile(home, args.captainIntentFile), "utf8").trim();
+  const intent = readFileSync67(privateFile(home, args.captainIntentFile), "utf8").trim();
   if (!intent)
     throw new Error("seat task needs the captain's intent");
   const evidence = evidenceText2(home, args.evidenceDir, packet);
   const brief = join85(home, "data", args.taskId, "brief.md");
-  if (existsSync64(brief) || existsSync64(join85(home, "state", `${args.taskId}.meta`)))
+  if (existsSync65(brief) || existsSync65(join85(home, "state", `${args.taskId}.meta`)))
     throw new Error(`seat task ${args.taskId} already exists`);
   const title = `runner seat judging ${packet.card.id} in ${packet.run}`;
   runCommand3(home, [join85(home, "bin", "fm-tasks-axi.sh"), "add", args.taskId, "--title", title]);
   runCommand3(home, [join85(home, "bin", "fm-brief.sh"), args.taskId, args.projectName, "--scout"]);
-  const scaffold = readFileSync66(brief, "utf8");
+  const scaffold = readFileSync67(brief, "utf8");
   if (scaffold.split("{TASK}").length !== 2 || scaffold.split("{FIRSTMATE_SPEC}").length !== 2)
     throw new Error("Firstmate scout brief has an unexpected shape");
   const spec = `Judge this frozen runner checkpoint independently. You are a separate Firstmate
@@ -69419,10 +69631,10 @@ Choose only an id from the frozen options. Report failure rather than guessing w
 }
 function kitEntry(akRoot) {
   const source = join85(akRoot, "src", "cli.ts");
-  if (existsSync64(source))
+  if (existsSync65(source))
     return source;
   const running = process.argv[1];
-  if (running === undefined || !existsSync64(running)) {
+  if (running === undefined || !existsSync65(running)) {
     throw new Error(`agent-kit CLI not found at ${source}`);
   }
   const entry = realpathSync31(running);
@@ -69438,7 +69650,7 @@ function judgeSeat(args) {
   const packet = packetFrom(home, args.packetPath);
   scoutWorktree(home, args.taskId);
   const report = privateFile(home, join85(home, "data", args.taskId, "report.md"));
-  const last = readFileSync66(report, "utf8").trim().split(`
+  const last = readFileSync67(report, "utf8").trim().split(`
 `).at(-1) ?? "";
   const value = JSON.parse(last);
   if (!seatAnswer(value) || !packet.card.options.includes(value.choice))
@@ -69456,9 +69668,9 @@ function judgeSeat(args) {
     input_dispatches: [],
     lineage: [args.actor]
   };
-  if (existsSync64(request) && readFileSync66(request, "utf8") !== JSON.stringify(body))
+  if (existsSync65(request) && readFileSync67(request, "utf8") !== JSON.stringify(body))
     throw new Error("seat judgment changed after its first submission");
-  if (!existsSync64(request))
+  if (!existsSync65(request))
     writeFileSync31(request, JSON.stringify(body), { flag: "wx", mode: 384 });
   const env = { ...process.env, AK_RUNNER_TOKEN: token };
   delete env["AK_RUNNER_ADMIN_TOKEN"];
@@ -69613,7 +69825,7 @@ function recordedHost(bundleDir) {
   for (const path of new Set(HOSTS2.map((h) => BUILD_RECORD[h]))) {
     let record;
     try {
-      record = JSON.parse(readFileSync67(join86(bundleDir, path), "utf8"));
+      record = JSON.parse(readFileSync68(join86(bundleDir, path), "utf8"));
     } catch {
       continue;
     }
@@ -69843,13 +70055,13 @@ function runFirstmateInternal(argv, io, ledgerDir) {
         io.err(`ak firstmate status: needs <binding.json> and one of ${OUTCOMES2.join(", ")}, or <binding.json> --verify`);
         return 2;
       }
-      if (!existsSync65(file)) {
+      if (!existsSync66(file)) {
         io.err(`ak firstmate status: ${file} does not exist`);
         return 1;
       }
       let binding;
       try {
-        binding = JSON.parse(readFileSync67(file, "utf8"));
+        binding = JSON.parse(readFileSync68(file, "utf8"));
       } catch (e2) {
         io.err(`ak firstmate status: ${file} is not JSON: ${e2.message}`);
         return 1;
@@ -69924,10 +70136,10 @@ function runFirstmateInternal(argv, io, ledgerDir) {
 
 // src/review/cli.ts
 var import__202020 = __toESM(require_2020(), 1);
-import { existsSync as existsSync66, readFileSync as readFileSync68, writeFileSync as writeFileSync32 } from "fs";
+import { existsSync as existsSync67, readFileSync as readFileSync69, writeFileSync as writeFileSync32 } from "fs";
 
 // src/review/delta.ts
-import { spawnSync as spawnSync13 } from "child_process";
+import { spawnSync as spawnSync14 } from "child_process";
 import { mkdtempSync as mkdtempSync10, rmSync as rmSync30 } from "fs";
 import { tmpdir as tmpdir9 } from "os";
 import { join as join87 } from "path";
@@ -70219,7 +70431,7 @@ function rangeDiff(repo, left, right) {
 }
 function git8(repo, args, statuses = [0]) {
   const context = resolveRunnerGit(repo);
-  const run5 = spawnSync13(context.binary, ["--no-replace-objects", "-C", repo, ...isolatedGitArgv(repo, ["-c", "core.quotePath=false", ...args])], {
+  const run5 = spawnSync14(context.binary, ["--no-replace-objects", "-C", repo, ...isolatedGitArgv(repo, ["-c", "core.quotePath=false", ...args])], {
     cwd: repo,
     env: isolatedGitEnv(context.path, context.home),
     encoding: "utf8",
@@ -70950,7 +71162,7 @@ function add(flags, io) {
   const cap = maxRounds(flags, DEFAULT_POLICY);
   const snapshot = flags.one.get("--snapshot");
   const repo = flags.one.get("--repo") ?? process.cwd();
-  const text5 = source === "-" ? (io.stdin ?? (() => readFileSync68(0, "utf8")))() : readFileSync68(source, "utf8");
+  const text5 = source === "-" ? (io.stdin ?? (() => readFileSync69(0, "utf8")))() : readFileSync69(source, "utf8");
   const before = readLedger(path);
   const options2 = { policy: DEFAULT_POLICY };
   if (snapshot !== undefined)
@@ -71080,11 +71292,11 @@ function validateBaseline() {
   return baselineValidator;
 }
 function readBaseline(path, reviewed) {
-  if (!existsSync66(path))
+  if (!existsSync67(path))
     throw new UsageError(`--previous ${path} does not exist`);
   let value;
   try {
-    value = JSON.parse(readFileSync68(path, "utf8"));
+    value = JSON.parse(readFileSync69(path, "utf8"));
   } catch {
     throw new Error(`--previous ${path} is not JSON`);
   }
@@ -71107,9 +71319,9 @@ function fileDigest(flags, name) {
   const path = flags.one.get(name);
   if (path === undefined)
     return null;
-  if (!existsSync66(path))
+  if (!existsSync67(path))
     throw new UsageError(`${name} ${path} does not exist`);
-  return sha2562(readFileSync68(path));
+  return sha2562(readFileSync69(path));
 }
 function requireAgain(flags, name, held) {
   if (held !== null && flags.one.get(name) === undefined)
@@ -71230,14 +71442,14 @@ function runReview(argv, io) {
 }
 
 // src/semantic-lint/key.ts
-import { lstatSync as lstatSync15, readFileSync as readFileSync69 } from "fs";
+import { lstatSync as lstatSync15, readFileSync as readFileSync70 } from "fs";
 function readKeyFile(path) {
   const stat = lstatSync15(path, { throwIfNoEntry: false });
   if (stat === undefined)
     return null;
   if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 511) !== 384 || process.getuid !== undefined && stat.uid !== process.getuid())
     throw new Error("auth");
-  const lines = readFileSync69(path, "utf8").split(`
+  const lines = readFileSync70(path, "utf8").split(`
 `);
   for (const line of lines) {
     const match = /^(?:TYPESAFE_API_KEY|TYPESAFEAI_API_KEY)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#'"`$]+))\s*$/.exec(line.trim());
@@ -71442,7 +71654,7 @@ async function askBatch(input, options2) {
 init_trace();
 var import_ajv31 = __toESM(require_ajv(), 1);
 import { createHash as createHash37, randomBytes as randomBytes10 } from "crypto";
-import { mkdirSync as mkdirSync46, readdirSync as readdirSync25, readFileSync as readFileSync70, renameSync as renameSync16, statSync as statSync35, writeFileSync as writeFileSync34 } from "fs";
+import { mkdirSync as mkdirSync46, readdirSync as readdirSync25, readFileSync as readFileSync71, renameSync as renameSync16, statSync as statSync35, writeFileSync as writeFileSync34 } from "fs";
 import { join as join89 } from "path";
 var CLAIM_VERSION = 1;
 var STALE_MS2 = 120000;
@@ -71469,7 +71681,7 @@ function taken(cause) {
   return cause instanceof Error && "code" in cause && cause.code === "EEXIST";
 }
 function current(path) {
-  const text5 = readFileSync70(path, "utf8");
+  const text5 = readFileSync71(path, "utf8");
   try {
     const raw = JSON.parse(text5);
     if (isRecord2(raw))
@@ -71527,7 +71739,7 @@ function settleClaim(claim4, state, trace2, now = Date.now) {
 
 // src/semantic-lint/input.ts
 init_proc();
-import { lstatSync as lstatSync16, readFileSync as readFileSync71, realpathSync as realpathSync32 } from "fs";
+import { lstatSync as lstatSync16, readFileSync as readFileSync72, realpathSync as realpathSync32 } from "fs";
 import { isAbsolute as isAbsolute27, join as join90, relative as relative22, resolve as resolve35 } from "path";
 var EXCLUDED_PATH = /(?:^|\/)(?:\.[^/]+|node_modules|dist|provenance|research|fixtures?|vendor|coverage|logs?|private|secrets?)(?:\/|$)|(?:^|[/. _-])(?:credentials?|secrets?|tokens?|id_rsa|id_ed25519)(?:[/. _-]|$)|\.(?:env|pem|key|p12|pfx|lock)$/i;
 var SECRET_CONTENT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:^|[^A-Za-z0-9_$])["']?[A-Za-z0-9_$-]*(?:api[_-]?key|access[_-]?(?:token|key)|client[_-]?secret|secret|private[_-]?key|token|password|authorization)[A-Za-z0-9_$-]*["']?\s*[=:]\s*["']?[^\s"']{4,}|\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{35}|AKIA[A-Z0-9]{16})|:\/\/[^/\s:@]+:[^/\s@]+@/i;
@@ -71572,7 +71784,7 @@ function collectInput(cwd) {
         else if (input.files.length >= 32 || stat.size > 16384 || bytes + stat.size + Buffer.byteLength(path) + 64 > 49152)
           reason2 = "size-limit";
         else {
-          const content = readFileSync71(join90(root, path), "utf8");
+          const content = readFileSync72(join90(root, path), "utf8");
           if (binary(content))
             reason2 = "binary";
           else if (SECRET_CONTENT.test(content))
@@ -71706,11 +71918,11 @@ var isCommand = ajv18.compile({ type: "string" });
 if (false) {}
 
 // src/maintenance/host-probe-version.ts
-import { readdirSync as readdirSync26, readFileSync as readFileSync72 } from "fs";
+import { readdirSync as readdirSync26, readFileSync as readFileSync73 } from "fs";
 import { join as join93 } from "path";
 
 // src/review-isolation-probe/host-cli.ts
-import { spawnSync as spawnSync14 } from "child_process";
+import { spawnSync as spawnSync15 } from "child_process";
 import { accessSync as accessSync3, constants as constants3 } from "fs";
 import { join as join92 } from "path";
 var VERSION_TIMEOUT_MS = 5000;
@@ -71760,7 +71972,7 @@ function captureHostVersion(binaries, versionArgs, options2) {
   const bin = which(binaries, env.PATH);
   if (bin === null)
     return HOST_VERSION_NOT_ON_PATH;
-  const result2 = spawnSync14(bin, [...versionArgs], {
+  const result2 = spawnSync15(bin, [...versionArgs], {
     encoding: "utf8",
     timeout: timeoutMs,
     killSignal: "SIGKILL",
@@ -71865,7 +72077,7 @@ function readLatestProbedHostVersion(factsRoot, host) {
   for (const date of dates.toSorted().toReversed()) {
     const path = join93(factsRoot, date, `review-isolation-${host}.md`);
     try {
-      const version2 = parseProbedHostVersion(readFileSync72(path, "utf8"));
+      const version2 = parseProbedHostVersion(readFileSync73(path, "utf8"));
       if (version2 !== null)
         return { date, version: version2, path };
     } catch {
@@ -71926,6 +72138,119 @@ init_config();
 init_paths();
 init_session_context();
 init_lessons();
+
+// src/learn/lesson-checks.ts
+import { mkdirSync as mkdirSync47, mkdtempSync as mkdtempSync11, rmSync as rmSync31, writeFileSync as writeFileSync35 } from "fs";
+import { tmpdir as tmpdir10 } from "os";
+import { join as join94 } from "path";
+init_lessons();
+var SHA_BEFORE = "1".repeat(40);
+var SHA_AFTER = "2".repeat(40);
+function probeVerdict() {
+  const mixed = ["Summary: WORTHY on first read.", "Then the reviewer found a blocking defect.", "VERDICT: REJECT"];
+  const unstructured = ["The change looks WORTHY to me."];
+  const trailing = ["VERDICT: WORTHY", "Second thoughts: this needs more work."];
+  return {
+    blocksFailure: [mixed, unstructured, trailing].every((lines) => failClosedAdversarialVerdict(lines.join(`
+`)) === "REJECT"),
+    passesNormal: failClosedAdversarialVerdict(`Reviewed the diff and the tests.
+VERDICT: WORTHY
+`) === "WORTHY"
+  };
+}
+function probeExactHeadReceipts() {
+  const root = mkdtempSync11(join94(tmpdir10(), "ak-lesson-probe-receipts-"));
+  try {
+    const dir = join94(root, "evidence");
+    const run5 = "lesson-probe";
+    const gates = ["verify", "review-readiness"];
+    const recorded = { repo: root, revision: SHA_BEFORE, diff_hash: "0".repeat(64) };
+    const moved = { ...recorded, revision: SHA_AFTER };
+    for (const gate of gates) {
+      mkdirSync47(join94(dir, run5, gate), { recursive: true });
+      writeFileSync35(join94(dir, run5, gate, "2026-01-01T00-00-00Z.json"), JSON.stringify({
+        schema: "lifecycle-gate",
+        schema_version: 1,
+        run_id: run5,
+        gate,
+        recorded_at: "2026-01-01T00:00:00.000Z",
+        snapshot: recorded
+      }));
+    }
+    const judge2 = (head) => checkGates({ dir, run: run5, gates, project: root, head });
+    const stale = judge2(moved);
+    return { blocksFailure: !stale.ok && stale.refusals.length === gates.length, passesNormal: judge2(recorded).ok };
+  } finally {
+    rmSync31(root, { recursive: true, force: true });
+  }
+}
+function probeVerifiedStop() {
+  const head = { ref: "refs/heads/lane", expected: SHA_BEFORE };
+  const gone = [{ pid: 4242, alive: false }];
+  const refused3 = [
+    judgeStop({ processes: [{ pid: 4242, alive: true }], heads: [{ ...head, observed: SHA_BEFORE }] }),
+    judgeStop({ processes: gone, heads: [{ ...head, observed: SHA_AFTER }] }),
+    judgeStop({ processes: gone, heads: [{ ...head, observed: null }] }),
+    judgeStop({ processes: gone, heads: [{ ...head, observed: null, error: "remote unreachable" }] }),
+    judgeStop({ processes: gone, heads: [] })
+  ];
+  return {
+    blocksFailure: refused3.every((verdict2) => !verdict2.verified),
+    passesNormal: judgeStop({ processes: gone, heads: [{ ...head, observed: SHA_BEFORE }] }).verified
+  };
+}
+function probeUnpublishedAge() {
+  const now = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const minutesAgo = (minutes) => (_project, args) => {
+    const answers = new Map([
+      ["rev-parse", "abc1234"],
+      ["branch", "lane"],
+      ["remote", "https://example.com/lesson-probe.git"],
+      ["log", String(Math.floor((now - minutes * 60000) / 1000))]
+    ]);
+    return { code: 0, text: answers.get(args[0] ?? "") ?? "", stderr: "" };
+  };
+  const judge2 = (minutes) => checkUnpublished("/lesson-probe", 30, { now: () => now, git: minutesAgo(minutes) }).overdue;
+  return { blocksFailure: judge2(45), passesNormal: !judge2(10) };
+}
+var LESSON_CHECK_PROBES = new Map([
+  ["strict-final-verdict", probeVerdict],
+  ["exact-head-receipts", probeExactHeadReceipts],
+  ["verified-stop", probeVerifiedStop],
+  ["unpublished-commit-age", probeUnpublishedAge]
+]);
+function lessonCheckFindings(probes = LESSON_CHECK_PROBES) {
+  return RUNNABLE_LESSON_CHECKS.filter((check2) => check2.kind !== "doctor").map((check2) => {
+    const where = check2.at ?? "its command";
+    const fail4 = (detail2, remedy) => ({
+      level: "FAIL",
+      check: check2.doctorCheck,
+      detail: detail2,
+      remedy
+    });
+    const probe = probes.get(check2.id);
+    if (probe === undefined)
+      return fail4(`no probe exists for ${check2.kind} check '${check2.id}', so nothing shows it still bites`, "Add its probe to LESSON_CHECK_PROBES in src/learn/lesson-checks.ts.");
+    let result2;
+    try {
+      result2 = probe();
+    } catch (error2) {
+      return fail4(`the probe for '${check2.id}' threw: ${error2 instanceof Error ? error2.message : String(error2)}`, `Repair ${where} or its probe.`);
+    }
+    if (!result2.blocksFailure)
+      return fail4(`the check at ${where} let the failure fixture through, so it no longer enforces its lesson`, `Restore the refusal in ${where}.`);
+    if (!result2.passesNormal)
+      return fail4(`the check at ${where} refused the normal fixture: a false block`, `Narrow the refusal in ${where} so the normal case passes.`);
+    return {
+      level: "PASS",
+      check: check2.doctorCheck,
+      detail: `refuses its failure fixture and lets the normal one through (${check2.kind === "gate" ? "enforced" : "available, opt-in,"} at ${where})`,
+      remedy: "No action needed."
+    };
+  });
+}
+
+// src/maintenance/cli.ts
 var ajv19 = new import_ajv33.default;
 var pluginSchema = {
   type: "object",
@@ -72004,7 +72329,7 @@ function finding(level, check2, detail2, remedy) {
 }
 function command(binary2, args, cwd = process.cwd(), env = process.env, timeoutMs = COMMAND_TIMEOUT_MS) {
   const safeEnv = binary2 === "git" ? Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_"))) : env;
-  const run5 = spawnSync15(binary2, args, { cwd, encoding: "utf8", env: safeEnv, timeout: timeoutMs });
+  const run5 = spawnSync16(binary2, args, { cwd, encoding: "utf8", env: safeEnv, timeout: timeoutMs });
   return { ok: run5.status === 0, output: (run5.stdout || run5.stderr || run5.error?.message || "").trim() };
 }
 function parseJson4(source, validate2) {
@@ -72054,9 +72379,9 @@ function isCodexSource(source, ref) {
   return ref === "published" && (source === "Pibomeister/agent-kit" || source === "https://github.com/Pibomeister/agent-kit.git" || source === "https://github.com/Pibomeister/agent-kit");
 }
 function codexSourceConfigured() {
-  const file = join94(process.env.CODEX_HOME ?? join94(homedir9(), ".codex"), "config.toml");
+  const file = join95(process.env.CODEX_HOME ?? join95(homedir9(), ".codex"), "config.toml");
   try {
-    const value = Bun.TOML.parse(readFileSync73(file, "utf8"));
+    const value = Bun.TOML.parse(readFileSync74(file, "utf8"));
     if (!validCodexConfig2(value))
       return false;
     const source = value.marketplaces?.["agent-kit"];
@@ -72095,10 +72420,10 @@ function checkSource(host, published, configured = true, failure) {
 }
 function checkProjectEnablement(project) {
   const top = command("git", ["rev-parse", "--show-toplevel"], project);
-  const file = join94(top.ok ? top.output : project, ".claude", "settings.json");
+  const file = join95(top.ok ? top.output : project, ".claude", "settings.json");
   let settings;
   try {
-    settings = parseJson4(readFileSync73(file, "utf8"), validSettings);
+    settings = parseJson4(readFileSync74(file, "utf8"), validSettings);
   } catch {
     return finding("WARN", "project enablement", "no readable .claude/settings.json", `Set enabledPlugins["${ID3}"] to true in ${file}.`);
   }
@@ -72109,7 +72434,7 @@ function checkProjectEnablement(project) {
 }
 function findBindingRoot(start) {
   const root = findProjectRoot(start);
-  return existsSync67(join94(root, BINDING_FILE)) ? root : null;
+  return existsSync68(join95(root, BINDING_FILE)) ? root : null;
 }
 function parseBinding(root) {
   if (!root)
@@ -72121,7 +72446,7 @@ function parseBinding(root) {
   if (loaded.binding === null) {
     const issue = loaded.issues[0];
     return {
-      finding: finding("FAIL", "tracker binding", issue?.message ?? "invalid binding", `Repair ${join94(root, BINDING_FILE)}, then run ak tracker check.`),
+      finding: finding("FAIL", "tracker binding", issue?.message ?? "invalid binding", `Repair ${join95(root, BINDING_FILE)}, then run ak tracker check.`),
       binding: null
     };
   }
@@ -72167,11 +72492,11 @@ function checkLinearis(root, backend) {
   const topResult = command("git", ["rev-parse", "--show-toplevel"], root);
   const top = topResult.ok ? realpathSync33(topResult.output) : realpathSync33(root);
   for (const base2 of new Set([root, top])) {
-    const binary2 = join94(base2, "node_modules", ".bin", "linearis");
-    if (!existsSync67(binary2))
+    const binary2 = join95(base2, "node_modules", ".bin", "linearis");
+    if (!existsSync68(binary2))
       continue;
     const target = realpathSync33(binary2);
-    if ([root, top].every((folder) => relative23(join94(realpathSync33(folder), "node_modules"), target).startsWith("..")))
+    if ([root, top].every((folder) => relative23(join95(realpathSync33(folder), "node_modules"), target).startsWith("..")))
       return finding("FAIL", "linearis", "project binary resolves outside the dependency tree", "Install linearis in this project's node_modules.");
     const version2 = command(binary2, ["--version"], root, { ...process.env, NO_UPDATE_NOTIFIER: "1" });
     if (version2.ok && version2.output === "2026.8.0")
@@ -72184,7 +72509,7 @@ async function manifest(host, root = ROOT, timeoutMs = FETCH_TIMEOUT_MS) {
   const suffix = `dist/${host}/.${host === "codex" ? "codex" : "claude"}-plugin/plugin.json`;
   try {
     if (isAbsolute28(root)) {
-      const value = parseJson4(readFileSync73(join94(root, suffix), "utf8"), validManifest);
+      const value = parseJson4(readFileSync74(join95(root, suffix), "utf8"), validManifest);
       return { value, failure: value ? undefined : { reason: "invalid" } };
     } else {
       const response = await fetch(`${root}/${suffix}`, { signal: AbortSignal.timeout(timeoutMs) });
@@ -72258,13 +72583,14 @@ async function doctor2(json = false, lessonsDir) {
     hasCodex || codexConfigured ? checkSource("Codex", codexSource.value, codexConfigured, codexSource.failure) : finding("WARN", "Codex marketplace source", "not configured", "Add Pibomeister/agent-kit --ref published."),
     checkPlugin("Claude Code", claude, claudeSource.value?.version ?? null),
     checkPlugin("Codex", codex, codexSource.value?.version ?? null),
-    ...probedHostVersionFindings(join94(hostRoot, "research/host-facts"), (host) => readInstalledHostVersion(host, process.env)),
+    ...probedHostVersionFindings(join95(hostRoot, "research/host-facts"), (host) => readInstalledHostVersion(host, process.env)),
     checkProjectEnablement(process.cwd()),
     binding.finding,
     checkToken(root, binding.binding),
     checkLinearis(root, binding.binding?.backend ?? null),
     checkKnowledgebase(process.cwd()),
-    checkSemanticLint(join94(homedir9(), semantic_lint_default.key_file), process.env.AK_JEV_ENABLED)
+    checkSemanticLint(join95(homedir9(), semantic_lint_default.key_file), process.env.AK_JEV_ENABLED),
+    ...lessonCheckFindings()
   ];
   items2.push(...doctorLessonsFindings(lessonsDir, items2));
   if (!hasClaude && !hasCodex) {
@@ -72282,8 +72608,8 @@ async function maintenanceCommandNotice() {
   if (!path || basename35(path) !== "ak")
     return null;
   try {
-    const current2 = readFileSync73(path, "utf8");
-    const published = isAbsolute28(ROOT) ? readFileSync73(join94(ROOT, "dist/claude-code/bin/ak"), "utf8") : await (async () => {
+    const current2 = readFileSync74(path, "utf8");
+    const published = isAbsolute28(ROOT) ? readFileSync74(join95(ROOT, "dist/claude-code/bin/ak"), "utf8") : await (async () => {
       const response = await fetch(`${ROOT}/dist/claude-code/bin/ak`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
       });
