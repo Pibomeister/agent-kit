@@ -93,10 +93,14 @@ interface AttemptFacts {
   outcome: string;
 }
 
+function retryText(text: string): string {
+  return text.replaceAll("_", " ").replace(/\b(?:try[ -]+again|retry(?:[ -]+again)?)[ -]+in\b/gi, "retry after");
+}
+
 function statusText(text: string): string {
-  return text
-    .replaceAll("_", " ")
-    .replace(/retry[- ]after[:\s]+\d+/gi, " ")
+  return retryText(text)
+    .replace(/retry[- ]after[: \t]+\d+(?:\.\d+)?/gi, " ")
+    .replace(/\b\d+(?:\.\d+)?[ \t-]*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/gi, " ")
     .replace(/resets?(?: at)?[:\s]+\d{4}-\d\d-\d\dT[\d:.]+Z/gi, " ");
 }
 
@@ -127,7 +131,7 @@ const RETRY_UNIT_MS = new Map<string, number>([
  * message; null when absent. A bare number is seconds; a unit not listed is not read as one.
  */
 function retryAfterMs(text: string, now: number): number | null {
-  const after = /retry[- ]after[:\s]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
+  const after = /retry[- ]after[: \t]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
   const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
   if (after !== null && unit !== undefined) return now + Number(after[1]) * unit;
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
@@ -162,7 +166,7 @@ export function nextRetryAt(
   const cap =
     rule.scope === "request" && requestHoldHours > 0 ? Math.min(rule.capMs, requestHoldHours * HOUR) : rule.capMs;
   if (cause === "quota") {
-    const message = text.replaceAll("_", " ");
+    const message = retryText(text);
     const reset = retryAfterMs(message, now) ?? (/daily cap/i.test(message) ? nextLocalMidnight(now) : null);
     if (reset !== null) return Math.min(reset, now + cap);
   }

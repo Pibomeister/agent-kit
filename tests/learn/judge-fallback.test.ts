@@ -207,8 +207,14 @@ describe("judge continuity", () => {
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
   });
 
-  test.each([401, 403])("quota retry after %i seconds advances and sets the binding reset", (seconds) => {
-    const f = fixture(`echo 'quota exceeded, retry after ${seconds} s' >&2; exit 1`);
+  test.each([
+    [401, "quota exceeded, retry after 401 s", ">&2"],
+    [403, "quota exceeded, retry after 403 s", ">&2"],
+    [401, '{"error":{"status":429,"message":"Rate limit exceeded. Please try again in 401 seconds."}}', ">&2"],
+    [403, '{"error":{"status":429,"message":"Rate limit exceeded. Please try again in 403 seconds."}}', ""],
+    [403, '{"status_code":429,"message":"Retry in 403 seconds."}', ""],
+  ] as const)("quota delay of %i seconds advances and sets the binding reset: %s", (seconds, message, redirect) => {
+    const f = fixture(`echo '${message}' ${redirect}; exit 1`);
     const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
     const failures: unknown[] = [];
     const reply = runtime.judgeFn("prompt", { ...CONTEXT, onProcessResult: (failure) => failures.push(failure) });
@@ -218,6 +224,7 @@ describe("judge continuity", () => {
     expect(f.rows()[0]).toMatchObject({ error_class: "service", cause: "quota" });
     const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
     if (!hold) throw new Error("missing quota hold");
+    expect(hold.cause).toBe("quota");
     expect(hold.next_retry_at).toBe(hold.failed_at + seconds * 1000);
   });
 
@@ -235,6 +242,13 @@ describe("judge continuity", () => {
     expect(f.judge("prompt", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
     expect(f.rows()[0]?.cause).toBe("unknown");
+  });
+
+  test.each([401, 403, 429, 502, 503, 504, 529])("a duration of %i seconds alone is not a status", (seconds) => {
+    const f = fixture(`echo 'operation lasted ${seconds} seconds'; exit 1`);
+    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    expect(f.rows()[0]).toMatchObject({ cause: "unknown", error_class: "reported" });
   });
 
   test("an authentication error envelope preserves failure reporting and does not advance", () => {
