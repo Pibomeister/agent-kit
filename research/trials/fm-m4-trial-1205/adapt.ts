@@ -768,8 +768,10 @@ export function adaptRow(raw: Record<string, unknown>, ctx: AdaptContext): Adapt
  * Adapts one ledger file. A human answer or an answer without `asked_at` joins the pending
  * ask row with the same (machine, decision_id) — the pending rewrite with
  * the latest `ts`, ties by later import order, whose `asked_at` is at or before
- * the answer's `answered_at` — regardless of line order. An answer with no
- * such ask is a diagnostic, never a negative wait. Earlier pending rewrites
+ * the answer's time (`answered_at`, or `ts` for a `latency_s`-only answer) —
+ * regardless of line order. An answer with no such ask adapts on its own when
+ * it is self-contained, and is otherwise a diagnostic, never a negative wait.
+ * Earlier pending rewrites
  * stay separate rows. A leftover pending rewrite of the joined ask that
  * outranks the joined row in readout order (later `ts`, or the same `ts`
  * imported later) does not; a pending ask first asked after the answer is a
@@ -802,15 +804,28 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
       else diagnostics.push({ index, reason: standalone.reason });
       return;
     }
-    // `latency_s` derives `answered_at` from whichever ask joins, so it is
-    // at or after any candidate; the other sources fix the answer time here.
-    const answerAt = internal.answeredAt ?? (internal.latencyS === undefined ? internal.ts : undefined);
+    // The answer time bounds which asks can join: the explicit `answered_at`,
+    // or `ts` when only `latency_s` is carried (`answered_at` is then derived
+    // from the joined ask, but the answer was still logged at `ts`, so an ask
+    // first asked after `ts` cannot be the one it answers).
+    const answerAt = internal.answeredAt ?? internal.ts;
     let ask: { index: number; row: Record<string, unknown> } | undefined;
     for (const candidate of candidates) {
       if (answerAt !== undefined && compareTime(String(candidate.row.asked_at), answerAt) > 0) continue;
       if (!ask || compareTime(String(candidate.row.ts), String(ask.row.ts)) >= 0) ask = candidate;
     }
     if (!ask) {
+      // A self-contained settled row needs no pending ask: it adapts on its
+      // own unless that would still produce a negative wait.
+      const standalone = adaptRow(raw, ctx);
+      if (
+        standalone.ok &&
+        (standalone.row.answered_at === null ||
+          compareTime(String(standalone.row.answered_at), String(standalone.row.asked_at)) >= 0)
+      ) {
+        internals[index] = { kind: "row", row: standalone.row };
+        return;
+      }
       diagnostics.push({
         index,
         reason:

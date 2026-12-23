@@ -534,6 +534,65 @@ describe("trial settlement and readout ordering", () => {
     expect(batch.diagnostics[0]?.reason).toContain("before every pending asked_at");
   });
 
+  test("a self-contained settled row stays settled when a later re-ask exists", () => {
+    const settled = {
+      type: "human_ask",
+      id: "pair",
+      owner_asked_at: "2026-12-07T10:00:00Z",
+      owner_answered_at: "2026-12-07T12:00:00Z",
+      owner_answer: "now",
+      recommended: "now",
+    };
+    const reAsk = { ...ask, asked_at: "2026-12-07T14:00:00Z", ts: "2026-12-07T14:00:00Z" };
+    const batch = adaptRows([settled, reAsk], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([0, 1]);
+    expect(batch.rows[0]).toMatchObject({
+      asked_at: "2026-12-07T10:00:00Z",
+      answered_at: "2026-12-07T12:00:00Z",
+      answer: "now",
+    });
+    expect(batch.rows[1]).toMatchObject({ asked_at: "2026-12-07T14:00:00Z", answered_at: null, answer: null });
+
+    const derived = {
+      type: "owner_answer",
+      id: "pair",
+      answered_at: "2026-12-07T12:00:00Z",
+      latency_s: 7200,
+      answer: "now",
+      recommended: "now",
+    };
+    const derivedBatch = adaptRows([derived, reAsk], CTX);
+    expect(derivedBatch.diagnostics).toEqual([]);
+    expect(derivedBatch.rowIndexes).toEqual([0, 1]);
+    expect(derivedBatch.rows[0]).toMatchObject({
+      asked_at: "2026-12-07T10:00:00.000Z",
+      answered_at: "2026-12-07T12:00:00Z",
+      answer: "now",
+    });
+    expect(derivedBatch.rows[1]).toMatchObject({ asked_at: "2026-12-07T14:00:00Z", answered_at: null });
+  });
+
+  test("a latency-only answer pairs with the earlier ask, not a later re-ask", () => {
+    const reAsk = { ...ask, asked_at: "2026-12-07T14:00:00Z", ts: "2026-12-07T14:00:00Z" };
+    const latencyAnswer = {
+      type: "owner_answer",
+      id: "pair",
+      answer: "now",
+      ts: "2026-12-07T12:00:00Z",
+      latency_s: 3600,
+    };
+    const batch = adaptRows([ask, latencyAnswer, reAsk], CTX);
+    expect(batch.diagnostics).toEqual([]);
+    expect(batch.rowIndexes).toEqual([1, 2]);
+    expect(batch.rows[0]).toMatchObject({
+      asked_at: "2026-12-07T10:00:00Z",
+      answered_at: "2026-12-07T11:00:00.000Z",
+      answer: "now",
+    });
+    expect(batch.rows[1]).toMatchObject({ asked_at: "2026-12-07T14:00:00Z", answered_at: null, answer: null });
+  });
+
   test("UTC conversion and latency retain fractional seconds across a second boundary", () => {
     const start = "2026-12-07T10:00:00.0002Z";
     const log = { id: "log", chooser: "human", answer: "now", recommended: "now" };
