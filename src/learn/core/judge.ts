@@ -591,6 +591,7 @@ function diagnostic(output: string): string {
       stringField(field.result),
       stringField(field.subtype),
       stringField(field.error),
+      ...(Array.isArray(field.errors) ? field.errors.map(stringField) : []),
       stringField(field.message),
       stringField(field.type),
       field.code,

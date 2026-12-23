@@ -124,6 +124,7 @@ describe("judge continuity", () => {
     '{"error":"quota exhausted"}',
     '{"message":"service unavailable"}',
     '{"error":{"status":503}}',
+    '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Rate limit exceeded"]}',
   ])("a failed wrapper's diagnostic advances to the fallback: %s", (diagnostic) => {
     const f = fixture(`echo '${diagnostic}'; exit 1`);
     expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
@@ -131,10 +132,16 @@ describe("judge continuity", () => {
     expect(f.rows().map((row) => row.error_class)).toEqual(["service", null]);
   });
 
-  test.each(["", ">&2"])("enforce honors a wrapper quota reset across prompts: %s", (redirect) => {
-    const f = fixture(`echo '{"error":{"code":"rate_limit_error","message":"retry after 120 s"}}' ${redirect}; exit 1`);
+  test.each([
+    `echo '{"error":{"code":"rate_limit_error","message":"retry after 120 s"}}'; exit 1`,
+    `echo '{"error":{"code":"rate_limit_error","message":"retry after 120 s"}}' >&2; exit 1`,
+    `echo '{"is_error":true,"errors":["Rate limit exceeded","retry after 120 s"]}'`,
+    `echo '{"error":{"errors":["Rate limit exceeded","retry after 120 s"]}}' >&2; exit 1`,
+  ])("enforce honors a wrapper quota reset across prompts: %s", (body) => {
+    const f = fixture(body);
     const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
     expect(runtime.judgeFn("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows()[0]?.error_reason).toContain("retry after 120 s");
     const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
     if (!hold) throw new Error("missing quota hold");
     expect(hold.cause).toBe("quota");
@@ -156,7 +163,7 @@ describe("judge continuity", () => {
 
   test("numbers inside a JSON reply do not read as an availability failure", () => {
     const f = fixture(
-      'echo \'{"is_error":true,"result":"bad request","duration_ms":503,"usage":{"input_tokens":429}}\'',
+      `echo '{"is_error":true,"result":"bad request","errors":[429,{"usage":503}],"duration_ms":503,"usage":{"input_tokens":429}}'`,
     );
     expect(f.judge("prompt", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
