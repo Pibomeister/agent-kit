@@ -1,6 +1,7 @@
 import { join, posix, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { stringify as stringifyYaml } from "yaml";
 
 import { DIRECTORY_SECTIONS, entryBodyPath, entryDir } from "../catalog/layout.ts";
@@ -127,9 +128,9 @@ const GATE_BUILDER = join(import.meta.dir, "../lifecycle/build-gate.ts");
 function buildMaintenanceScript(root: string, adapterIds: readonly string[]): MaintenanceBody | null {
   const source = join(root, "src/maintenance/cli.ts");
   if (!existsSync(source)) return null;
-  const scratch = join(root, ".work");
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "ak-maintenance-"));
+  // Bundler scratch lives under the OS temp directory, not the source tree:
+  // a build from a read-only checkout has nowhere to write inside it.
+  const dir = mkdtempSync(join(tmpdir(), "ak-maintenance-"));
   try {
     const outfile = join(dir, "ak.mjs");
     const result = spawnSync(
@@ -281,9 +282,9 @@ function gateScript(root: string, source: string, adapterIds: readonly string[])
   const key = JSON.stringify([source, ...gateInputs(root, adapterIds)]);
   const cached = gateScripts.get(key);
   if (cached !== undefined) return cached;
-  const scratch = join(root, ".work");
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "ak-gate-"));
+  // Bundler scratch lives under the OS temp directory, not the source tree:
+  // a build from a read-only checkout has nowhere to write inside it.
+  const dir = mkdtempSync(join(tmpdir(), "ak-gate-"));
   try {
     const outfile = join(dir, "ak-gate.mjs");
     const built = spawnSync(

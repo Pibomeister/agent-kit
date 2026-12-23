@@ -72,6 +72,7 @@ import { hasBlockingSkips, hasErrors } from "../src/validation/types.ts";
 import { expectError } from "./helpers/issues.ts";
 import { parseJson, type JsonValue } from "./helpers/json.ts";
 import { EMPTY_ADAPTATIONS, EMPTY_LOCK, makeTree } from "./helpers/tree.ts";
+import { makeWritable } from "./helpers/process-tmp.ts";
 import { BUILD_RECORD, HOSTS } from "../src/firstmate/constants.ts";
 
 const HEAD = (name: string) => `---\nname: ${name}\ndescription: Use when asked.\n---\n`;
@@ -477,6 +478,13 @@ function recordWithoutOutputs(recordPath: string): JsonValue {
   if (!(listed instanceof Object) || Array.isArray(listed)) throw new Error("build record is not an object");
   const { outputs: _dropped, ...rest } = listed;
   return rest;
+}
+
+/** Every file under `path` read-only, directories included, as in a sealed export. */
+function makeReadOnly(path: string): void {
+  const stat = statSync(path);
+  chmodSync(path, stat.isDirectory() ? 0o555 : 0o444);
+  if (stat.isDirectory()) for (const name of readdirSync(path)) makeReadOnly(join(path, name));
 }
 
 const gateFixture = (
@@ -3207,6 +3215,23 @@ describe("ak build and --check", () => {
     expectError(built.issues, "packaging.gate-build-failed", "JSON");
     for (const host of HOST_IDS)
       expect(readFileSync(join(ctx.root, "dist", host, "installed-gate.txt"), "utf8")).toBe(host);
+  }, 60_000);
+
+  test("plans a bundle against a read-only root", () => {
+    // The bundler's scratch is its own temp directory; planning must not need
+    // a writable source tree, or a build from a sealed export cannot start.
+    const ctx = gateFixture(
+      readFileSync(join(REPO, "schemas/verification.schema.json"), "utf8"),
+      "const BUNDLED_ADAPTER_IDS: readonly string[] = [];\nconsole.log('gate from a read-only root');\n",
+    );
+    makeReadOnly(ctx.root);
+    try {
+      const plan = planBundle(ctx, "claude-code", {});
+      expect(plan.issues.filter((issue) => issue.severity === "error")).toEqual([]);
+      expect(plan.files.has(GATE_FILE)).toBe(true);
+    } finally {
+      makeWritable(ctx.root);
+    }
   }, 60_000);
 
   test("validate includes a gate-build failure even when its schemas are valid", () => {
