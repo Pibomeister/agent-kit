@@ -618,7 +618,9 @@ describe("the licence files the distribution is obliged to carry", () => {
       expect(hasErrors(plan.issues)).toBe(false);
       for (const path of cited) {
         const published = relocateForHost(host, path);
-        expect(plan.files.get(published)?.contents).toBe(readFileSync(join(packagingRoot(), citedSource(path)), "utf8"));
+        expect(plan.files.get(published)?.contents).toBe(
+          readFileSync(join(packagingRoot(), citedSource(path)), "utf8"),
+        );
         if (host === "cursor") expect(plan.files.has(path)).toBe(false);
       }
       for (const path of held) {
@@ -753,7 +755,8 @@ describe("the licence files the distribution is obliged to carry", () => {
   test("the built standalone bin/ak contains each required licence and notice text", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repo catalog did not load");
-    const script = planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
+    const script =
+      planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
     expect(script.startsWith("#!/usr/bin/env bun\n")).toBe(true);
     const missing: string[] = [];
     const notice = readFileSync(join(REPO, "NOTICE"), "utf8");
@@ -4282,7 +4285,8 @@ describe("semantic lint Stop hook in the plugin bundles", () => {
   test("the bundled bin/ak runs the Stop hook disabled and stays quiet", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repo catalog did not load");
-    const script = planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
+    const script =
+      planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
     const home = makeTree({});
     writeFileSync(join(home, "ak"), script);
     const hook = (args: string[]) =>

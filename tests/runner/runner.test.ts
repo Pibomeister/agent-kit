@@ -3560,7 +3560,9 @@ describe("runner guards", () => {
     const { catalog } = loadCatalog(root);
     if (catalog === null) throw new Error("no catalog");
     const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
-    for (const file of planBundle({ root: packagingRoot(), catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+    for (const file of planBundle({ root: packagingRoot(), catalog }, "cursor", {
+      profile: "autonomy",
+    }).files.values()) {
       mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
       writeFileSync(join(bundle, file.path), file.contents);
     }
@@ -3593,7 +3595,9 @@ describe("runner guards", () => {
     const { catalog } = loadCatalog(root);
     if (catalog === null) throw new Error("no catalog");
     const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
-    for (const file of planBundle({ root: packagingRoot(), catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+    for (const file of planBundle({ root: packagingRoot(), catalog }, "cursor", {
+      profile: "autonomy",
+    }).files.values()) {
       mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
       writeFileSync(join(bundle, file.path), file.contents);
     }
