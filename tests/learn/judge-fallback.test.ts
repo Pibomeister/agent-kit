@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../../src/learn/core/config.ts";
-import { commandJudge, type JudgeTraceRow } from "../../src/learn/core/judge.ts";
+import { commandJudge, commandRuntime, type JudgeTraceRow } from "../../src/learn/core/judge.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { scratch } from "./helpers.ts";
 
@@ -131,11 +131,27 @@ describe("judge continuity", () => {
     expect(f.rows().map((row) => row.error_class)).toEqual(["service", null]);
   });
 
+  test.each(["", ">&2"])("enforce honors a wrapper quota reset across prompts: %s", (redirect) => {
+    const f = fixture(`echo '{"error":{"code":"rate_limit_error","message":"retry after 120 s"}}' ${redirect}; exit 1`);
+    const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
+    expect(runtime.judgeFn("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    if (!hold) throw new Error("missing quota hold");
+    expect(hold.cause).toBe("quota");
+    expect(hold.next_retry_at).toBe(hold.failed_at + 120_000);
+    expect(runtime.judgeFn("next prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1, 1]);
+  });
+
   test.each(["", ">&2"])("wrapper usage counts do not advance the binding: %s", (redirect) => {
     const f = fixture(`echo '{"error":{"message":"bad request"},"usage":{"input_tokens":429}}' ${redirect}; exit 1`);
-    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    const judge = commandJudge({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
+    expect(judge("prompt", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
     for (const row of f.rows()) expect(row.error_class).not.toBe("service");
+    expect(f.rows().map((row) => row.cause)).toEqual(["unknown", "unknown"]);
+    expect(judge("next prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0, 0, 0]);
   });
 
   test("numbers inside a JSON reply do not read as an availability failure", () => {

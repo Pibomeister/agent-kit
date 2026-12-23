@@ -203,7 +203,7 @@ export interface JudgeTraceRow {
   is_error: boolean | null;
   /** Null unless `outcome` is `error`; `unknown` when the attempt failed and said nothing about why. */
   error_class: JudgeErrorClass | null;
-  /** The envelope's `result` text, else the stderr tail, first `ERROR_TEXT_CHARS` characters. */
+  /** The envelope's `result` text, else filtered diagnostics, first `ERROR_TEXT_CHARS` characters. */
   error_reason: string | null;
   error_subtype: string | null;
   /**
@@ -313,15 +313,6 @@ function hostEnvelope(stdout: string): HostEnvelope {
   } catch {
     return {};
   }
-}
-
-/** An auth failure named in stderr or in the host's own words, never in a JSON reply's other fields. */
-function authFailure(result: ReturnType<typeof run>): boolean {
-  const envelope = hostEnvelope(result.stdout);
-  const reported = result.stdout.trim().startsWith("{")
-    ? `${stringField(envelope.subtype) ?? ""}\n${stringField(envelope.result) ?? ""}`
-    : result.stdout;
-  return AUTH_FAILURE.test(`${result.stderr}\n${reported}`);
 }
 
 function stringField(value: JsonValue | undefined): string | null {
@@ -446,6 +437,7 @@ function traceAttempt(
   binding: { index: number; command: readonly string[]; descriptor: BindingDescriptor },
   link: AttemptLink | undefined,
   cause: FailureCause | null,
+  error: ReturnType<typeof judgeError>,
 ): string {
   const callId = randomUUID();
   try {
@@ -485,7 +477,7 @@ function traceAttempt(
       total_cost_usd: numberField(envelope.total_cost_usd),
       session_id: stringField(envelope.session_id),
       is_error: booleanField(envelope.is_error),
-      ...judgeError(result, outcome, (text) => gateText(config.runtimeDir, trace, text)),
+      ...error,
       logical_request_id: link?.logicalRequestId ?? null,
       invocation_id: link?.invocationId ?? null,
       binding: binding.descriptor,
@@ -589,7 +581,7 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
 /** sysexits `EX_TEMPFAIL`: the wrapper declares its binding temporarily unavailable (a cap, a lease). */
 const EX_TEMPFAIL = 75;
 
-function serviceDiagnostic(output: string): string {
+function diagnostic(output: string): string {
   if (!output.trimStart().startsWith("{")) return output;
   const envelope = hostEnvelope(output);
   if (Object.keys(envelope).length === 0) return output;
@@ -614,10 +606,9 @@ function serviceDiagnostic(output: string): string {
  * say nothing about service availability. Each alternative's wrapper must check its current capacity.
  * Exit 75 declares the binding unavailable whatever it says.
  */
-function serviceUnavailable(result: ReturnType<typeof run>, outcome: JudgeOutcome): boolean {
-  if (outcome !== "error") return false;
+function serviceUnavailable(result: ReturnType<typeof run>, text: string): boolean {
   if (result.timedOut || result.code === EX_TEMPFAIL) return true;
-  const message = [result.stderr, result.stdout].map(serviceDiagnostic).join("\n").replaceAll("_", " ");
+  const message = text.replaceAll("_", " ");
   return /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(
     message,
   );
@@ -639,17 +630,19 @@ function clipped(text: string | null, scrub: (text: string) => string): string |
 function judgeError(
   result: ReturnType<typeof run>,
   outcome: JudgeOutcome,
+  text: string,
+  unavailable: boolean,
   scrub: (text: string) => string,
 ): Pick<JudgeTraceRow, "error_class" | "error_reason" | "error_subtype"> {
   if (outcome !== "error") return { error_class: null, error_reason: null, error_subtype: null };
   const envelope = hostEnvelope(result.stdout);
   const subtype = clipped(stringField(envelope.subtype), scrub);
-  const reason = clipped(stringField(envelope.result), scrub) ?? clipped(stderrTail(result.stderr), scrub);
+  const reason = clipped(stringField(envelope.result), scrub) ?? clipped(text, scrub);
   const error_class: JudgeErrorClass = result.timedOut
     ? "timeout"
-    : authFailure(result)
+    : AUTH_FAILURE.test(text.replaceAll("_", " "))
       ? "auth"
-      : serviceUnavailable(result, outcome)
+      : unavailable
         ? "service"
         : reason !== null || subtype !== null
           ? "reported"
@@ -765,13 +758,13 @@ function sendJudge(
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const failure = result.timedOut ? "timeout" : outcome === "error" && authFailure(result) ? "auth" : null;
-      context.onProcessResult?.(failure);
+      const scrub = (value: string) => gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), value);
+      const text = outcome === "error" ? scrub([result.stderr, result.stdout].map(diagnostic).join("\n").trim()) : "";
+      const unavailable = outcome === "error" && serviceUnavailable(result, text);
+      const error = judgeError(result, outcome, text, unavailable, scrub);
+      const failure = error.error_class;
+      context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
       attempt += 1;
-      const error = judgeError(result, outcome, (text) =>
-        gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), text),
-      );
-      const text = `${error.error_subtype ?? ""} ${error.error_reason ?? ""}`;
       const cause =
         outcome === "ok" || outcome === "unavailable"
           ? null
@@ -779,7 +772,7 @@ function sendJudge(
               code: result.code,
               timedOut: result.timedOut,
               spawnError: result.code === 127 && !result.timedOut,
-              text: `${text} ${stderrTail(result.stderr)}`,
+              text,
               outcome,
             });
       const callId = traceAttempt(
@@ -794,6 +787,7 @@ function sendJudge(
         { index, command: configured, descriptor },
         sendOptions.link,
         cause,
+        error,
       );
       attempts.push({
         call_id: callId,
@@ -801,7 +795,7 @@ function sendJudge(
         binding: descriptor,
         outcome,
         cause,
-        text: text.trim(),
+        text,
         timed_out: result.timedOut,
       });
       if (outcome === "unavailable")
@@ -810,7 +804,7 @@ function sendJudge(
       lastCause = cause;
       lastFailure =
         outcome === "error" ? `${error.error_class ?? "unknown"}: ${error.error_reason ?? "no diagnostics"}` : outcome;
-      if (serviceUnavailable(result, outcome)) {
+      if (unavailable) {
         if (config.judgeFallbackCommands.length > 0) {
           advance = true;
           break;
