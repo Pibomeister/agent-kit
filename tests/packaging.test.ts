@@ -60,6 +60,7 @@ import {
   BUILD_RECORD_FILE,
   GATE_FILE,
   SHARED_ROOT,
+  canonicalBundleText,
   inlinedSetFromMetafile,
   isExecutable,
   planBundle,
@@ -3233,6 +3234,13 @@ describe("ak build and --check", () => {
       makeWritable(ctx.root);
     }
   }, 60_000);
+
+  test("bundle module comments name the package path, not where dependencies sat", () => {
+    const outside = "// ../../elsewhere/tree/node_modules/ajv/dist/compile/codegen/code.js\n";
+    expect(canonicalBundleText(outside)).toBe("// node_modules/ajv/dist/compile/codegen/code.js\n");
+    expect(canonicalBundleText("// node_modules/ajv/index.js\n")).toBe("// node_modules/ajv/index.js\n");
+    expect(canonicalBundleText("// src/cli.ts\n")).toBe("// src/cli.ts\n");
+  });
 
   test("validate includes a gate-build failure even when its schemas are valid", () => {
     const ctx = gateFixture(

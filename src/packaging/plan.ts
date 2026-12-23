@@ -122,6 +122,21 @@ export function inlinedSetFromMetafile(text: string): string[] | null {
   return [...names].toSorted();
 }
 
+/**
+ * The bundle text with the bundler's module comments in their canonical form.
+ *
+ * The bundler heads each inlined module with a `// <path>` comment naming the
+ * file it read, relative to the build's working directory. A `node_modules`
+ * that is a link to a directory outside the tree (a sealed export borrowing
+ * an ancestor's dependencies) makes those comments name that outside path, so
+ * the same sources would ship different bytes depending on where dependencies
+ * happened to sit. The comment is a label, not code: naming the package path
+ * from `node_modules/` down keeps the bundle a function of its sources alone.
+ */
+export function canonicalBundleText(text: string): string {
+  return text.replace(/^\/\/ [^\n]*?node_modules\//gm, "// node_modules/");
+}
+
 /** Builds `bin/ak` and `bin/ak-gate.mjs`, which both carry the lifecycle gate. */
 const GATE_BUILDER = join(import.meta.dir, "../lifecycle/build-gate.ts");
 
@@ -152,7 +167,7 @@ function buildMaintenanceScript(root: string, adapterIds: readonly string[]): Ma
           throw new Error(`${schema}: inlined schema leaves its source tree through a symlink`);
       }
     }
-    const body = readFileSync(outfile, "utf8").replace(/^#![^\n]*\n/, "");
+    const body = canonicalBundleText(readFileSync(outfile, "utf8")).replace(/^#![^\n]*\n/, "");
     const inlined = inlinedSetFromMetafile(metadata);
     return { body, inlined };
   } finally {
@@ -293,7 +308,7 @@ function gateScript(root: string, source: string, adapterIds: readonly string[])
       { cwd: root, encoding: "utf8" },
     );
     if (built.status !== 0) throw new Error(built.stderr || "gate build failed");
-    const script = readFileSync(outfile, "utf8");
+    const script = canonicalBundleText(readFileSync(outfile, "utf8"));
     const metaText = readTextIfPresent(`${outfile}.meta.json`);
     const compiled = {
       script,
