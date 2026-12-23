@@ -21,7 +21,7 @@ import type { LearnRole } from "./roles.ts";
 import { carrierOf, recordJudgeAttempt } from "./trace.ts";
 import { bindingDescriptor } from "./binding.ts";
 import { workRuntime, type WorkRuntime } from "./executor.ts";
-import { classifyAttempt } from "./policy.ts";
+import { classifyAttempt, EX_TEMPFAIL, failureSummary } from "./policy.ts";
 import { normalizeUsage } from "./usage.ts";
 import type { AttemptUsage, BindingDescriptor, FailureCause } from "./work.ts";
 
@@ -239,7 +239,6 @@ export interface AttemptRecord {
 /** Why an attempt failed: `reported` carries the host's own words in `error_reason`. */
 type JudgeErrorClass = "timeout" | "auth" | "service" | "reported" | "unknown";
 
-const ERROR_TEXT_CHARS = 300;
 const AUTH_FAILURE = /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in)\b/i;
 
 const STDERR_TAIL_BYTES = 2 * 1024;
@@ -578,9 +577,6 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
 
-/** sysexits `EX_TEMPFAIL`: the wrapper declares its binding temporarily unavailable (a cap, a lease). */
-const EX_TEMPFAIL = 75;
-
 function diagnostic(output: string): string {
   if (!output.trimStart().startsWith("{")) return output;
   const envelope = hostEnvelope(output);
@@ -607,20 +603,19 @@ function diagnostic(output: string): string {
  * say nothing about service availability. Each alternative's wrapper must check its current capacity.
  * Exit 75 declares the binding unavailable whatever it says.
  */
-function serviceUnavailable(result: ReturnType<typeof run>, text: string): boolean {
-  if (result.timedOut || result.code === EX_TEMPFAIL) return true;
-  const message = text.replaceAll("_", " ");
-  return /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(
-    message,
+function serviceUnavailable(code: number, cause: FailureCause | null, text: string): boolean {
+  return (
+    code === EX_TEMPFAIL ||
+    cause === "timeout" ||
+    cause === "quota" ||
+    cause === "transient" ||
+    /\bENOENT\b/i.test(text.replaceAll("_", " "))
   );
 }
 
 /** Redacted before clipping, so a credential cut at the limit cannot slip past the pattern that would match it whole. */
 function clipped(text: string | null, scrub: (text: string) => string): string | null {
-  const flat = scrub(text ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return flat === "" ? null : flat.slice(0, ERROR_TEXT_CHARS);
+  return failureSummary(scrub(text ?? "")) || null;
 }
 
 /**
@@ -761,11 +756,6 @@ function sendJudge(
       const outcome = judgeOutcome(result, parsed);
       const scrub = (value: string) => gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), value);
       const text = outcome === "error" ? scrub([result.stderr, result.stdout].map(diagnostic).join("\n").trim()) : "";
-      const unavailable = outcome === "error" && serviceUnavailable(result, text);
-      const error = judgeError(result, outcome, text, unavailable, scrub);
-      const failure = error.error_class;
-      context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
-      attempt += 1;
       const cause =
         outcome === "ok" || outcome === "unavailable"
           ? null
@@ -776,6 +766,11 @@ function sendJudge(
               text,
               outcome,
             });
+      const unavailable = outcome === "error" && serviceUnavailable(result.code, cause, text);
+      const error = judgeError(result, outcome, text, unavailable, scrub);
+      const failure = error.error_class;
+      context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
+      attempt += 1;
       const callId = traceAttempt(
         config,
         prompt,

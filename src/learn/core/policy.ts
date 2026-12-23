@@ -75,7 +75,12 @@ const TRANSIENT =
   /\b(?:overload(?:ed)?|service unavailable|temporarily unavailable|502|503|504|529|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT|socket hang up)\b/i;
 const SETUP = /\b(?:ENOENT|EACCES|command not found|no such file)\b/i;
 /** sysexits `EX_TEMPFAIL`: the runner's wrapper declares the binding temporarily unavailable (a cap, a lease). */
-const EX_TEMPFAIL = 75;
+export const EX_TEMPFAIL = 75;
+const ERROR_TEXT_CHARS = 300;
+
+export function failureSummary(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, ERROR_TEXT_CHARS);
+}
 
 interface AttemptFacts {
   code: number;

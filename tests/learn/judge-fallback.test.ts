@@ -105,6 +105,30 @@ describe("judge continuity", () => {
     expect(existsSync(join(dir, "input-1"))).toBe(false);
   });
 
+  test.each([
+    ["daily cap 24 reached", "quota"],
+    ["socket hang up", "transient"],
+  ])("policy failure %s advances without retrying the primary", (message, cause) => {
+    const f = fixture(`echo '{"error":{"message":"${message}"}}'; exit 1`);
+    expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+    expect(f.rows()[0]).toMatchObject({ error_class: "service", cause });
+  });
+
+  test.each(["", ">&2"])("binding holds clip the summary but honor a later retry time: %s", (redirect) => {
+    const message = `quota ${"x".repeat(400)} retry after 120 s`;
+    const f = fixture(`echo '${message}' ${redirect}; exit 1`, []);
+    const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
+    expect(runtime.judgeFn("prompt", CONTEXT)).toBeNull();
+    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    if (!hold) throw new Error("missing quota hold");
+    expect(hold.original_failure).toBe(`quota: ${message.slice(0, 300)}`);
+    expect(hold.next_retry_at).toBe(hold.failed_at + 120_000);
+    const next = runtime.begin("next prompt", CONTEXT, { ledgerScope: "shop", gateVersion: "legacy" });
+    expect(next.execution).toMatchObject({ kind: "deferred", original_failure: hold.original_failure });
+    expect(f.rows()).toHaveLength(2);
+  });
+
   test("exit 75 declares the binding unavailable and advances to the fallback", () => {
     const f = fixture("echo 'daily cap 24 reached' >&2; exit 75");
     expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
