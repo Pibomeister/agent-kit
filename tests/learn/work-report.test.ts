@@ -373,6 +373,8 @@ describe("replay", () => {
     ["Please try again in 401 seconds", "retry after 401 s"],
     ["retry in 0.5 seconds", "retry after 0.5 s"],
     ["retry_after: 1.5 minutes", "retry after 90 s"],
+    ["Please try again in 1m30s", "retry after 90 s"],
+    ["Retry after 2-minutes", "retry after 120 s"],
     ["daily cap reached, retry after 0.1 hours", "retry after 360 s"],
   ])("export and replay honor the quota delay in %s", (message, hint) => {
     const config = runtime();

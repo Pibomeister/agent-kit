@@ -595,19 +595,24 @@ function diagnosticFields(envelope: HostEnvelope): string {
 }
 
 function diagnostic(output: string): string {
-  const whole = output.trimStart().startsWith("{") ? jsonObject(output) : null;
-  if (whole !== null) return diagnosticFields(whole);
   const records: string[] = [];
-  for (const line of output.split(/\r?\n/)) {
-    const start = line.indexOf("{");
-    if (start === -1) {
-      records.push(line);
-      continue;
+  let cursor = 0;
+  for (let start = output.indexOf("{"); start !== -1; start = output.indexOf("{", cursor)) {
+    records.push(output.slice(cursor, start));
+    let depth = 1;
+    let quoted = false;
+    cursor = start + 1;
+    while (cursor < output.length && depth > 0) {
+      const char = output[cursor++];
+      if (quoted && char === "\\") cursor += 1;
+      else if (char === '"') quoted = !quoted;
+      else if (!quoted && char === "{") depth += 1;
+      else if (!quoted && char === "}") depth -= 1;
     }
-    const record = jsonObject(line.slice(start));
-    if (record === null) break;
-    records.push(line.slice(0, start) + diagnosticFields(record));
+    const record = jsonObject(output.slice(start, cursor));
+    if (record !== null) records.push(diagnosticFields(record));
   }
+  records.push(output.slice(cursor));
   return records.join("\n");
 }
 

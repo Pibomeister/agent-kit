@@ -204,6 +204,44 @@ describe("judge continuity", () => {
     expect(capped.rows()[0]?.cause).toBe("quota");
   });
 
+  test.each(["", ">&2"])("mixed multiline errors advance and preserve retry hints: %s", (redirect) => {
+    const error = JSON.stringify(
+      {
+        error: { message: 'warning } "{" retry after 1m30s', status: 429 },
+        usage: { input_tokens: 401 },
+      },
+      null,
+      2,
+    );
+    const f = fixture(`{ echo warning; printf '%s\\n' '${error}'; echo done; } ${redirect}; exit 1`);
+    const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
+    expect(runtime.judgeFn("first", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+    expect(f.rows()[0]).toMatchObject({ cause: "quota", error_class: "service", retry_hint: "retry after 90 s" });
+    const hold = runtime
+      .store()
+      ?.holds()
+      .find((row) => row.scope === "binding");
+    if (!hold) throw new Error("missing quota hold");
+    expect(hold.next_retry_at).toBe(hold.failed_at + 90_000);
+    expect(exportReplayInput(f.config, () => "shop", 0, Date.now()).attempts[0]?.hint).toBe("retry after 90 s");
+  });
+
+  test("mixed multiline usage and unfinished replies stay out of diagnostics", () => {
+    const f = fixture(`echo warning
+echo '{
+  "error": "bad request",
+  "usage": {"input_tokens": 429}
+}'
+echo '{
+  "memory": "private reflection",
+  "error": {"status": 429}'
+exit 1`);
+    expect(f.judge("first", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    expect(f.rows()[0]).toMatchObject({ cause: "unknown", error_reason: "warning bad request" });
+  });
+
   test("partial stdout stays out of metadata, breaker records and binding holds", () => {
     const body = `printf '%s' '{"memory":"private reflection'`;
     const failed = fixture(`${body}; exit 1`, []);
@@ -268,6 +306,9 @@ describe("judge continuity", () => {
     [0.5, "HTTP 429. Please try again in 0.5 seconds", ""],
     [90, "HTTP 429. Retry after 1.5 minutes", ">&2"],
     [5400, "HTTP 429. Retry-After: 1.5 hours", ""],
+    [90, "HTTP 429. Please try again in 1m30s", ""],
+    [120, "HTTP 429. Retry after 2-minutes", ">&2"],
+    [3705, "HTTP 429. Retry after 1h 1m 45s", ""],
   ] as const)("quota delay of %i seconds advances and sets the binding reset: %s", (seconds, message, redirect) => {
     const f = fixture(`echo '${message}' ${redirect}; exit 1`);
     const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });

@@ -97,9 +97,12 @@ function retryText(text: string): string {
   return text.replaceAll("_", " ").replace(/\b(?:try[ -]+again|retry(?:[ -]+again)?)[ -]+in\b/gi, "retry after");
 }
 
+const RETRY_DURATION =
+  /retry[- ]after[: \t]+((?:\d{1,6}(?:\.\d+)?[ \t-]*[a-z]+[ \t]*)+|\d{1,6}(?:\.\d+)?[ \t]*)(?=$|[\r\n,;!?)\]}]|\.(?!\d))/gi;
+
 function statusText(text: string): string {
   return retryText(text)
-    .replace(/retry[- ]after[: \t]+\d+(?:\.\d+)?/gi, " ")
+    .replace(RETRY_DURATION, " ")
     .replace(/\b\d+(?:\.\d+)?[ \t-]*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/gi, " ")
     .replace(/resets?(?: at)?[:\s]+\d{4}-\d\d-\d\dT[\d:.]+Z/gi, " ");
 }
@@ -132,9 +135,19 @@ const RETRY_UNIT_MS = new Map<string, number>([
  * message; null when absent. A bare number is seconds; a unit not listed is not read as one.
  */
 function retryAfterMs(text: string, now: number): number | null {
-  const after = /retry[- ]after[: \t]+(\d{1,6}(?:\.\d+)?)(?!\d|\.\d)[ \t]*([a-z]*)/i.exec(text);
-  const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
-  if (after !== null && unit !== undefined) return now + Math.ceil(Number(after[1]) * unit);
+  const duration = text.matchAll(RETRY_DURATION).next().value?.[1];
+  if (duration !== undefined) {
+    let delay = 0;
+    for (const [, amount, label] of duration.matchAll(/(\d+(?:\.\d+)?)[ \t-]*([a-z]*)/gi)) {
+      const unit = RETRY_UNIT_MS.get((label ?? "").toLowerCase());
+      if (unit === undefined) {
+        delay = NaN;
+        break;
+      }
+      delay += Number(amount) * unit;
+    }
+    if (Number.isFinite(delay)) return now + Math.ceil(delay);
+  }
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
   const stamp = iso?.[1];
   if (stamp !== undefined) {
