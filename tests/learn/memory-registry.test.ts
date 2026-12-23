@@ -11,6 +11,7 @@ import { memoryDir } from "../../src/learn/memory/ledger.ts";
 import { discoverProjects, discoverySince, readRegistry, registerRoot } from "../../src/learn/memory/registry.ts";
 import { sessionStartBlock } from "../../src/learn/memory/session-context.ts";
 import { ClaudeMemSource, type CwdRow } from "../../src/learn/sources/claude-mem.ts";
+import { isInside } from "../../src/util/fs.ts";
 import { MemFixture, projectScratch, removeProjectScratch, scratch, testContext } from "./helpers.ts";
 
 function setup() {
@@ -42,6 +43,7 @@ afterAll(removeProjectScratch);
 describe("registry", () => {
   test("a subdirectory resolves to its root and a worktree suffix is stripped", () => {
     const { dir, repo, config } = setup();
+    expect(isInside(repo, join(import.meta.dir, "../.."))).toBe(false);
     const registry = discoverProjects(
       config,
       rows(dir, [{ project: "myrepo/some-branch", cwd: join(repo, "packages", "api"), at: Date.now() }]),

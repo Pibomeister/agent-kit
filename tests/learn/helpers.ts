@@ -14,8 +14,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
-import { join, sep } from "node:path";
+import { hostname, userInfo } from "node:os";
+import { isAbsolute, join, sep } from "node:path";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import type { LearnContext } from "../../src/learn/core/context.ts";
 import { judgeFnSend, type WorkRuntime, workRuntime } from "../../src/learn/core/executor.ts";
@@ -72,18 +72,18 @@ const projectScratchBase =
     ? run(["getconf", "DARWIN_USER_TEMP_DIR"]).stdout.trim()
     : process.platform === "linux"
       ? "/dev/shm"
-      : join(import.meta.dir, "..", "..", ".work");
+      : userInfo().homedir;
 
 /**
  * A fixture project that discovery must find. On macOS use the native user
  * temporary directory, outside managed gate paths even when TMPDIR is /tmp.
  * On Linux use shared-memory scratch: discovery skips /tmp and managed
- * worktrees. Other platforms use `.work/`. Remove with `removeProjectScratch`.
+ * worktrees. Remove with `removeProjectScratch`.
  */
 export function projectScratch(): string {
-  const base = projectScratchBase;
-  mkdirSync(base, { recursive: true });
-  const dir = realpathSync(mkdtempSync(join(base, "ak-learn-")));
+  if (!isAbsolute(projectScratchBase)) throw new Error("Project scratch needs an absolute parent directory");
+  mkdirSync(projectScratchBase, { recursive: true });
+  const dir = realpathSync(mkdtempSync(join(projectScratchBase, "ak-learn-")));
   projectScratches.push(dir);
   return dir;
 }
