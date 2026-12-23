@@ -7,6 +7,11 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.190
+
+Added cohort activation, verified rollback and Codex plugin cache drift reports.
+See [ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md) for scope and recovery rules.
+
 ## 0.1.188
 
 `ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
