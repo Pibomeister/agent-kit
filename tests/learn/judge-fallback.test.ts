@@ -105,6 +105,28 @@ describe("judge continuity", () => {
     expect(existsSync(join(dir, "input-1"))).toBe(false);
   });
 
+  test("exit 75 declares the binding unavailable and advances to the fallback", () => {
+    const f = fixture("echo 'daily cap 24 reached' >&2; exit 75");
+    expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+    expect(f.rows().map((row) => row.error_class)).toEqual(["service", null]);
+  });
+
+  test("exit 75 advances even when it says nothing about why", () => {
+    const f = fixture("exit 75");
+    expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+  });
+
+  test("numbers inside a JSON reply do not read as an availability failure", () => {
+    const f = fixture(
+      'echo \'{"is_error":true,"result":"bad request","duration_ms":503,"usage":{"input_tokens":429}}\'',
+    );
+    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    expect(existsSync(join(f.dir, "input-1"))).toBe(false);
+  });
+
   test("an error envelope with exit zero is a failure, never a usable judgement", () => {
     const f = fixture('echo \'{"is_error":true,"result":"quota exhausted"}\'');
     expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });

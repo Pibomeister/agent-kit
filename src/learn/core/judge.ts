@@ -586,18 +586,27 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
 
+/** sysexits `EX_TEMPFAIL`: the wrapper declares its binding temporarily unavailable (a cap, a lease). */
+const EX_TEMPFAIL = 75;
+
 /**
  * Only process failures can advance the binding. A role's unavailable reply and malformed JSON
  * say nothing about service availability. Each alternative's wrapper must check its current capacity.
+ * Exit 75 declares the binding unavailable whatever it says. The words are read from stderr and,
+ * when stdout is a host envelope, its `result` and `subtype` fields alone: numbers inside a JSON
+ * reply (a duration, a token count) are not an availability failure.
  */
 function serviceUnavailable(result: ReturnType<typeof run>, outcome: JudgeOutcome): boolean {
-  const message = `${result.stderr}\n${result.stdout}`.replaceAll("_", " ");
-  return (
-    outcome === "error" &&
-    (result.timedOut ||
-      /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(
-        message,
-      ))
+  if (outcome !== "error") return false;
+  if (result.timedOut || result.code === EX_TEMPFAIL) return true;
+  const envelope = hostEnvelope(result.stdout);
+  const reported =
+    Object.keys(envelope).length > 0
+      ? `${stringField(envelope.result) ?? ""}\n${stringField(envelope.subtype) ?? ""}`
+      : result.stdout;
+  const message = `${result.stderr}\n${reported}`.replaceAll("_", " ");
+  return /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(
+    message,
   );
 }
 

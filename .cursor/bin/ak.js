@@ -27572,9 +27572,16 @@ function judgeOutcome(result, parsed) {
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
 function serviceUnavailable(result, outcome) {
+  if (outcome !== "error")
+    return false;
+  if (result.timedOut || result.code === EX_TEMPFAIL2)
+    return true;
+  const envelope = hostEnvelope(result.stdout);
+  const reported = Object.keys(envelope).length > 0 ? `${stringField(envelope.result) ?? ""}
+${stringField(envelope.subtype) ?? ""}` : result.stdout;
   const message = `${result.stderr}
-${result.stdout}`.replaceAll("_", " ");
-  return outcome === "error" && (result.timedOut || /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(message));
+${reported}`.replaceAll("_", " ");
+  return /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(message);
 }
 function clipped(text, scrub) {
   const flat = scrub(text ?? "").replace(/\s+/g, " ").trim();
@@ -27689,7 +27696,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
   }
   return done(null, attempts.length === 0 && lastCause === null ? null : lastFailure);
 }
-var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, ERROR_TEXT_CHARS = 300, AUTH_FAILURE, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow;
+var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, ERROR_TEXT_CHARS = 300, AUTH_FAILURE, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow, EX_TEMPFAIL2 = 75;
 var init_judge = __esm(() => {
   init_proc();
   init_breaker();

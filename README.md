@@ -134,7 +134,8 @@ evidence. If the skills ledger is absent, the command reports zero counts withou
 
 Learning and memory use `AK_LEARN_JUDGE` as the primary judge command. Optional
 `AK_LEARN_JUDGE_FALLBACKS` is a JSON array of command strings, tried in order after a quota or
-service availability failure, missing executable or timeout. For example:
+service availability failure, missing executable or timeout. A wrapper that exits 75 declares its
+binding temporarily unavailable and advances the same way. For example:
 `["/opt/judges/secondary --json", "/opt/judges/reserve --json"]`. Commands use the primary's
 quote splitting rules, with no shell expansion. Every command receives the same prompt on stdin
 and must return the same JSON object on stdout. Ordinary failures and malformed replies retain

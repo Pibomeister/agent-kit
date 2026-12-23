@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.194
+
+A judge wrapper that exits 75 (`EX_TEMPFAIL`) now declares its binding temporarily unavailable, so
+a configured `AK_LEARN_JUDGE_FALLBACKS` entry is tried in the same call instead of the capped
+binding being retried. Availability words are read from stderr and the host envelope's own fields,
+so numbers inside a JSON reply no longer read as a quota or service failure.
+
 ## Unreleased
 
 Protected lifecycle commands run in read-only Bubblewrap exports under a
