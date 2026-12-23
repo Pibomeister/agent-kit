@@ -588,8 +588,8 @@ async function verifyOnRunnerEndpoint(state: string, worker: string, run: string
   }
 }
 
-test("protected state refuses a checkout owned by the supervisor account", () => {
-  if (process.platform !== "linux") return;
+// A separate unprivileged worker account is a Linux arrangement.
+test.skipIf(process.platform !== "linux")("protected state refuses a checkout owned by the supervisor account", () => {
   expect(protectedStateProblem(processScratch("ak-supervisor-state-"), repo())).toContain(
     "separate unprivileged Linux worker account",
   );
