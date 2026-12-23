@@ -1,3 +1,4 @@
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -409,7 +410,7 @@ describe("super-ship's trusted-evidence ceiling", () => {
   // its sections are the contract read here, not the source file.
   for (const host of HOST_IDS) {
     test(`the packaged ${host} bundle states the trusted-evidence hard gate and stop condition`, () => {
-      const plan = planBundle({ root: REPO, catalog }, host, {});
+      const plan = planBundle({ root: packagingRoot(), catalog }, host, {});
       const body = plan.files.get(packagedSkillFile(host, "super-ship"))?.contents ?? "";
       const section = (heading: string) => body.split(/^## /m).find((part) => part.startsWith(`${heading}\n`)) ?? "";
 

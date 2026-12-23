@@ -1,3 +1,4 @@
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -685,7 +686,7 @@ test("source and packaged entrypoints enforce the guard from an isolated install
     if (catalog === null) throw new Error("test catalog did not load");
     const entries = [join(ROOT, "src", "cli.ts"), join(ROOT, "src", "maintenance", "cli.ts")];
     for (const host of HOST_IDS) {
-      const plan = planBundle({ root: ROOT, catalog }, host, {});
+      const plan = planBundle({ root: packagingRoot(), catalog }, host, {});
       const script = plan.files.get(packagedAkScriptFile(host));
       if (script === undefined)
         throw new Error(`no ${packagedAkScriptFile(host)} for ${host}: ${JSON.stringify(plan.issues)}`);

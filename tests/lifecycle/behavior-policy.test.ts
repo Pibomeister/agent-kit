@@ -1,6 +1,7 @@
 /**
  * BV-T01: real `ak lifecycle open|record|check` against frozen behavior policy snapshots.
  */
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -1419,7 +1420,7 @@ function plantEnabled(cwd: string, ticket: JsonObject, runId: string) {
 function bundledGate(): string {
   const { catalog } = loadCatalog(ROOT);
   if (catalog === null) throw new Error("no catalog");
-  const file = planBundle({ root: ROOT, catalog }, "claude-code", {}).files.get(GATE_FILE);
+  const file = planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get(GATE_FILE);
   if (file === undefined) throw new Error("planned gate missing");
   const script = join(processScratch("ak-bv-gate-"), "ak-gate.mjs");
   writeFileSync(script, file.contents);

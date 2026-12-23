@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 
 import { runKb } from "../src/kb/cli.ts";
+import { walkFiles } from "../src/util/fs.ts";
 
 const REPO = join(import.meta.dir, "..");
 
@@ -166,9 +167,7 @@ function stopsOnCoverageLimit(text: string): string[] {
 }
 
 describe("no lifecycle instruction ties a stop to a knowledgebase coverage limit", () => {
-  const roles = spawnSync("git", ["ls-files", "roles"], { cwd: REPO, encoding: "utf8" })
-    .stdout.split("\n")
-    .filter((f) => f.endsWith(".md"));
+  const roles = walkFiles(REPO, "roles").filter((f) => f.endsWith(".md"));
   const files = [
     ...PHASES.flatMap((p) => [`skills/super-${p}/SKILL.md`, `skills/super-${p}/skill.yaml`]),
     "skills/doc-review/SKILL.md",

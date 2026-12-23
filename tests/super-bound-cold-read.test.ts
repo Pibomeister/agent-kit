@@ -5,6 +5,7 @@
  * not change class or score. When on, an unavailable read raises green to
  * yellow-agent by the captain's Q1 decision. The scorer formula is unchanged.
  */
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -24,7 +25,7 @@ const scorer = readFileSync(join(REPO, "src/delegation.ts"), "utf8");
 function packagedFile(path: string): string {
   const { catalog } = loadCatalog(REPO);
   if (catalog === null) throw new Error("no catalog");
-  const { files } = planBundle({ root: REPO, catalog }, "claude-code", {});
+  const { files } = planBundle({ root: packagingRoot(), catalog }, "claude-code", {});
   const packed = files.get(path);
   if (packed === undefined) throw new Error(`the bundle lacks ${path}`);
   return packed.contents;

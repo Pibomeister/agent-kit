@@ -16,6 +16,7 @@ import { parseDocument, type Document } from "yaml";
 import { runCli } from "../src/cli.ts";
 import { runValidation } from "../src/validation/run.ts";
 import type { Issue } from "../src/validation/types.ts";
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { copyWritable, processScratch } from "./helpers/process-tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -75,14 +76,14 @@ const errorRules = (issues: readonly Issue[]) => [...new Set(issues.map((i) => i
 
 /** The errors of a run that plans every host's bundle under `project`, the packager's view of the record. */
 function packagerErrors(project: string): string[] {
-  const issues = runValidation(ROOT, { only: ["constitution", "links-bundle"], build: { project } }).issues;
+  const issues = runValidation(packagingRoot(), { only: ["constitution", "links-bundle"], build: { project } }).issues;
   return errorRules(issues.filter((i) => i.severity === "error"));
 }
 
 /** The summary line, and the error lines a later failure would otherwise discard. */
 function summary(argv: string[]) {
   const out: string[] = [];
-  runCli(argv, { cwd: ROOT, io: { out: (l) => out.push(l), err: (l) => out.push(l) } });
+  runCli(argv, { cwd: packagingRoot(), io: { out: (l) => out.push(l), err: (l) => out.push(l) } });
   return {
     line: out.findLast((l) => l.startsWith("ak validate:")) ?? "",
     errors: out.filter((l) => l.startsWith("ERROR")).join("\n"),

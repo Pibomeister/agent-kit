@@ -1,3 +1,4 @@
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { afterAll, afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -25,6 +26,7 @@ import { assert as fcAssert, constantFrom, property, subarray, tuple } from "fas
 import { loadCatalog } from "../../src/catalog/load.ts";
 import { runCli } from "../../src/cli.ts";
 import { HOST_IDS, relocateForHost } from "../../src/packaging/hosts.ts";
+import { writeBundles } from "../../src/packaging/build.ts";
 import { planBundle } from "../../src/packaging/plan.ts";
 import { runRunner } from "../../src/runner/cli.ts";
 import { Runner } from "../../src/runner/core.ts";
@@ -3533,7 +3535,7 @@ describe("runner guards", () => {
     if (catalog === null) throw new Error("no catalog");
     for (const host of HOST_IDS) {
       const bundle = mkdtempSync(join(scratchRoot, `ak-${host}-bundle-`));
-      for (const file of planBundle({ root, catalog }, host, { profile: "autonomy" }).files.values()) {
+      for (const file of planBundle({ root: packagingRoot(), catalog }, host, { profile: "autonomy" }).files.values()) {
         mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
         writeFileSync(join(bundle, file.path), file.contents);
       }
@@ -3558,7 +3560,7 @@ describe("runner guards", () => {
     const { catalog } = loadCatalog(root);
     if (catalog === null) throw new Error("no catalog");
     const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
-    for (const file of planBundle({ root, catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+    for (const file of planBundle({ root: packagingRoot(), catalog }, "cursor", { profile: "autonomy" }).files.values()) {
       mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
       writeFileSync(join(bundle, file.path), file.contents);
     }
@@ -3591,7 +3593,7 @@ describe("runner guards", () => {
     const { catalog } = loadCatalog(root);
     if (catalog === null) throw new Error("no catalog");
     const bundle = mkdtempSync(join(scratchRoot, "ak-cursor-bundle-"));
-    for (const file of planBundle({ root, catalog }, "cursor", { profile: "autonomy" }).files.values()) {
+    for (const file of planBundle({ root: packagingRoot(), catalog }, "cursor", { profile: "autonomy" }).files.values()) {
       mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
       writeFileSync(join(bundle, file.path), file.contents);
     }
@@ -6281,7 +6283,12 @@ describe("runner guards", () => {
       await waitForPath(socket, server);
       const firstmateHome = process.env["AK_RUNNER_STOCK_FM_HOME"];
       if (firstmateHome !== undefined) {
-        const stock = preflightStock(firstmateHome, f.worker, "codex", root, join(root, "dist", "codex"), socket);
+        const { catalog } = loadCatalog(root);
+        if (catalog === null) throw new Error("no catalog");
+        const out = mkdtempSync(join(scratchRoot, "ak-codex-bundle-"));
+        const built = writeBundles({ root: packagingRoot(), catalog }, { hosts: ["codex"], profile: "autonomy", out });
+        expect(built.issues.filter((issue) => issue.severity === "error")).toEqual([]);
+        const stock = preflightStock(firstmateHome, f.worker, "codex", root, out, socket);
         expect(stock.checks.filter((check) => !check.ok)).toEqual([]);
         expect(stock.mode).toBe("runner-candidate");
         transcript.push(

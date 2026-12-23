@@ -5,6 +5,7 @@
  * Every case is a temp repository with a linked worktree standing in for the worker's, a temp
  * supervisor home outside both, and a temp ledger handed to `main` in place of the account's.
  */
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -1538,7 +1539,7 @@ function bundledGateScript(): string {
   const { catalog } = loadCatalog(REPO);
   if (catalog === null) throw new Error("no catalog");
   const script = join(dir("ak-bypass-bundle-"), "ak-gate.mjs");
-  const bundled = planBundle({ root: REPO, catalog }, "claude-code", {}).files.get(GATE_FILE);
+  const bundled = planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get(GATE_FILE);
   if (bundled === undefined) throw new Error(`no ${GATE_FILE} in the bundle`);
   writeFileSync(script, bundled.contents);
   cachedGateScript = script;

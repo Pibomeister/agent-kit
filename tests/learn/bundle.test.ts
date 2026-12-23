@@ -5,6 +5,7 @@
  * HOME and config dir. Nothing here may reach a checkout's roles, templates
  * or catalog, or the operator's home.
  */
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -36,7 +37,7 @@ beforeAll(() => {
     ["claude-code", bundle],
     ["codex", codexBundle],
   ] as const) {
-    for (const file of planBundle({ root: REPO, catalog }, host, {}).files.values()) {
+    for (const file of planBundle({ root: packagingRoot(), catalog }, host, {}).files.values()) {
       mkdirSync(dirname(join(target, file.path)), { recursive: true });
       writeFileSync(join(target, file.path), file.contents);
     }

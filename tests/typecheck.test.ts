@@ -17,6 +17,7 @@
  * checked set) and a positive control (the binary still reports a planted
  * error). Each answers a different way the first one can be a lie.
  */
+import { dependencies } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
@@ -24,7 +25,7 @@ import { join, relative, resolve } from "node:path";
 import { processScratch } from "./helpers/process-tmp.ts";
 
 const REPO = resolve(import.meta.dir, "..");
-const TSC = join(REPO, "node_modules", ".bin", "tsc");
+const TSC = join(dependencies, ".bin", "tsc");
 
 function tsc(args: string[], cwd = REPO) {
   return spawnSync(TSC, args, { cwd, encoding: "utf8" });
