@@ -750,7 +750,7 @@ function copyKit(): string {
   copyWritable(join(root, "schemas"), join(kit, "schemas"));
   mkdirSync(join(kit, "policies"), { recursive: true });
   cpSync(join(root, "policies/invocation.yaml"), join(kit, "policies/invocation.yaml"));
-  cpSync(join(root, "package.json"), join(kit, "package.json"));
+  copyWritable(join(root, "package.json"), join(kit, "package.json"));
   copyWritable(join(root, "skills/autopilot"), join(kit, "skills/autopilot"));
   return kit;
 }
