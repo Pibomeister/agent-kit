@@ -121,6 +121,7 @@ export function classifyAttempt(facts: AttemptFacts): FailureCause {
 }
 
 const RETRY_UNIT_MS = new Map<string, number>([
+  ...["ms", "millisecond", "milliseconds"].map((unit) => [unit, 1] as const),
   ...["", "s", "sec", "secs", "second", "seconds"].map((unit) => [unit, 1000] as const),
   ...["m", "min", "mins", "minute", "minutes"].map((unit) => [unit, 60_000] as const),
   ...["h", "hr", "hrs", "hour", "hours"].map((unit) => [unit, 3_600_000] as const),
@@ -131,9 +132,9 @@ const RETRY_UNIT_MS = new Map<string, number>([
  * message; null when absent. A bare number is seconds; a unit not listed is not read as one.
  */
 function retryAfterMs(text: string, now: number): number | null {
-  const after = /retry[- ]after[: \t]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
+  const after = /retry[- ]after[: \t]+(\d{1,6}(?:\.\d+)?)(?!\d|\.\d)[ \t]*([a-z]*)/i.exec(text);
   const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
-  if (after !== null && unit !== undefined) return now + Number(after[1]) * unit;
+  if (after !== null && unit !== undefined) return now + Math.ceil(Number(after[1]) * unit);
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
   const stamp = iso?.[1];
   if (stamp !== undefined) {
@@ -141,6 +142,13 @@ function retryAfterMs(text: string, now: number): number | null {
     if (Number.isFinite(at) && at > now) return at;
   }
   return null;
+}
+
+export function retryHint(text: string, now: number): string {
+  const message = retryText(text);
+  const reset = retryAfterMs(message, now);
+  if (reset !== null) return `retry after ${Math.min(reset - now, POLICY_DEFAULTS.quota.capMs) / 1000} s`;
+  return /daily cap/i.test(message) ? "daily cap reached" : "";
 }
 
 /** The next local midnight after `now`: a wrapper's daily cap resets then. */

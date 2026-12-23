@@ -369,6 +369,23 @@ describe("replay", () => {
     expect(JSON.stringify(parseReplayInput("nope"))).toContain("not JSON");
   });
 
+  test.each([
+    ["Please try again in 401 seconds", "retry after 401 s"],
+    ["retry in 0.5 seconds", "retry after 0.5 s"],
+    ["retry_after: 1.5 minutes", "retry after 90 s"],
+    ["daily cap reached, retry after 0.1 hours", "retry after 360 s"],
+  ])("export and replay honor the quota delay in %s", (message, hint) => {
+    const config = runtime();
+    const rows = [
+      call("first", T0, { outcome: "error", exit_code: 1, error_reason: `HTTP 429. ${message}` }),
+      call("next", T0 + 410_000, { prompt_sha256: "b".repeat(64) }),
+    ];
+    writeFileSync(join(config.runtimeDir, "judge-calls.jsonl"), lines(rows));
+    const exported = exportReplayInput(config, () => "shop", T0, T0 + 411_000);
+    expect(exported.attempts[0]?.hint).toBe(hint);
+    expect(replayReport(exported, JSON.stringify(exported)).policies.enforce).toMatchObject({ replies: 1 });
+  });
+
   test("export sanitizes: no prompt, reply or diagnostic text, projects digested, causes and hints kept", () => {
     const config = runtime();
     const secret = "token=abc123 /home/someone/project";

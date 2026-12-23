@@ -579,21 +579,27 @@ function diagnostic(output: string): string {
   if (!output.trimStart().startsWith("{")) return output;
   const envelope = hostEnvelope(output);
   if (Object.keys(envelope).length === 0) return output;
-  const fields = validateHostEnvelope(envelope.error) ? [envelope, envelope.error] : [envelope];
-  return fields
-    .flatMap((field) => [
+  const fields = [envelope];
+  const values: JsonValue[] = [];
+  for (const field of fields) {
+    values.push(
       stringField(field.result),
       stringField(field.subtype),
       stringField(field.error),
-      ...(Array.isArray(field.errors) ? field.errors.map(stringField) : []),
       stringField(field.message),
       stringField(field.type),
-      field.code,
-      field.status,
-      field.status_code,
-    ])
-    .filter((value) => typeof value === "string" || typeof value === "number")
-    .join("\n");
+      field.code ?? null,
+      field.status ?? null,
+      field.status_code ?? null,
+    );
+    if (validateHostEnvelope(field.error)) fields.push(field.error);
+    if (!Array.isArray(field.errors)) continue;
+    for (const entry of field.errors) {
+      if (typeof entry === "string") values.push(entry);
+      else if (validateHostEnvelope(entry)) fields.push(entry);
+    }
+  }
+  return values.filter((value) => typeof value === "string" || typeof value === "number").join("\n");
 }
 
 /**

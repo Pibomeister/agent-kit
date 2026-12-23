@@ -148,6 +148,8 @@ describe("judge continuity", () => {
     '{"error":"quota exhausted"}',
     '{"message":"service unavailable"}',
     '{"error":{"status":503}}',
+    '{"error":{"errors":[{"message":"Rate limit exceeded","status":429}]}}',
+    '{"errors":[{"status_code":503}]}',
     '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Rate limit exceeded"]}',
   ])("a failed wrapper's diagnostic advances to the fallback: %s", (diagnostic) => {
     const f = fixture(`echo '${diagnostic}'; exit 1`);
@@ -161,6 +163,8 @@ describe("judge continuity", () => {
     `echo '{"error":{"code":"rate_limit_error","message":"retry after 120 s"}}' >&2; exit 1`,
     `echo '{"is_error":true,"errors":["Rate limit exceeded","retry after 120 s"]}'`,
     `echo '{"error":{"errors":["Rate limit exceeded","retry after 120 s"]}}' >&2; exit 1`,
+    `echo '{"errors":[{"code":"rate_limit_error","message":"retry after 120 s"}]}' >&2; exit 1`,
+    `echo '{"is_error":true,"error":{"errors":[{"status":429,"result":"retry after 120 s"}]}}'`,
   ])("enforce honors a wrapper quota reset across prompts: %s", (body) => {
     const f = fixture(body);
     const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
@@ -175,7 +179,8 @@ describe("judge continuity", () => {
   });
 
   test.each(["", ">&2"])("wrapper usage counts do not advance the binding: %s", (redirect) => {
-    const f = fixture(`echo '{"error":{"message":"bad request"},"usage":{"input_tokens":429}}' ${redirect}; exit 1`);
+    const diagnostic = '{"error":{"message":"bad request","errors":[{"usage":{"input_tokens":429}}]},"usage":{"input_tokens":429}}';
+    const f = fixture(`echo '${diagnostic}' ${redirect}; exit 1`);
     const judge = commandJudge({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
     expect(judge("prompt", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
@@ -213,6 +218,9 @@ describe("judge continuity", () => {
     [401, '{"error":{"status":429,"message":"Rate limit exceeded. Please try again in 401 seconds."}}', ">&2"],
     [403, '{"error":{"status":429,"message":"Rate limit exceeded. Please try again in 403 seconds."}}', ""],
     [403, '{"status_code":429,"message":"Retry in 403 seconds."}', ""],
+    [0.5, "HTTP 429. Please try again in 0.5 seconds", ""],
+    [90, "HTTP 429. Retry after 1.5 minutes", ">&2"],
+    [5400, "HTTP 429. Retry-After: 1.5 hours", ""],
   ] as const)("quota delay of %i seconds advances and sets the binding reset: %s", (seconds, message, redirect) => {
     const f = fixture(`echo '${message}' ${redirect}; exit 1`);
     const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
