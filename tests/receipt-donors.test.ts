@@ -687,19 +687,24 @@ exec "${bunBin}" "$@"
 });
 
 describe("provenance pin check skip count", () => {
-  test("a raw git archive extract shows the donor-paths skip", () => {
-    const dest = processScratch("ak-extract-without-donors-");
-    const sha = git(ROOT, "rev-parse", "HEAD").trim();
-    const archived = spawnSync("sh", ["-c", `git archive "${sha}" | tar -x -C "${dest}"`], {
-      cwd: ROOT,
-      encoding: "utf8",
-    });
-    expect(archived.status, archived.stderr).toBe(0);
-    expect(existsSync(join(dest, ".donors"))).toBe(false);
-    symlinkSync(join(ROOT, "node_modules"), join(dest, "node_modules"));
-    const summary = summaryOf(dest);
-    expect(summary.line).toContain("donor paths at pin");
-  }, 180_000);
+  // This case archives this repository's HEAD, which a sealed export has not got.
+  test.skipIf(!existsSync(join(ROOT, ".git")))(
+    "a raw git archive extract shows the donor-paths skip",
+    () => {
+      const dest = processScratch("ak-extract-without-donors-");
+      const sha = git(ROOT, "rev-parse", "HEAD").trim();
+      const archived = spawnSync("sh", ["-c", `git archive "${sha}" | tar -x -C "${dest}"`], {
+        cwd: ROOT,
+        encoding: "utf8",
+      });
+      expect(archived.status, archived.stderr).toBe(0);
+      expect(existsSync(join(dest, ".donors"))).toBe(false);
+      symlinkSync(join(ROOT, "node_modules"), join(dest, "node_modules"));
+      const summary = summaryOf(dest);
+      expect(summary.line).toContain("donor paths at pin");
+    },
+    180_000,
+  );
 
   test.if(donorsPresent || donorsRequired)(
     "is 0 when every lock donor is a clone holding its pin",

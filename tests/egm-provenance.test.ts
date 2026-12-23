@@ -61,7 +61,7 @@ import {
   loadDonors,
   parseDonorSource,
 } from "../src/validation/provenance.ts";
-import { processScratch } from "./helpers/process-tmp.ts";
+import { copyWritable, makeWritable, processScratch } from "./helpers/process-tmp.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const EGM_COMMIT = "403d8881d62022490637d740657b33f01e321ea8";
@@ -608,6 +608,9 @@ function gitMode(root: string, args: string[]): string {
 
 function readPinned(root: string, file: string): Uint8Array {
   pinnedReads.add(file);
+  // A sealed export has no HEAD or index to compare against; the worktree
+  // bytes are the only layer there, and they are what the checks below read.
+  if (!existsSync(join(root, ".git"))) return Uint8Array.from(readFileSync(join(root, file)));
   const head = revBlob(root, `HEAD:${file}`);
   const index = revBlob(root, `:${file}`);
   const worktree = Uint8Array.from(readFileSync(join(root, file)));
@@ -1021,6 +1024,7 @@ function scratchTracked(files: string[]): string {
   for (const file of files) {
     mkdirSync(join(root, dirname(file)), { recursive: true });
     cpSync(join(REPO, file), join(root, file));
+    makeWritable(join(root, file));
   }
   git(root, ["add", "-A"]);
   git(root, ["commit", "-q", "-m", "honest"]);
@@ -1399,9 +1403,7 @@ describe("EGM provenance (GS-004f)", () => {
     const scratch = processScratch("egm-lock-indent-");
     mkdirSync(join(scratch, "provenance"));
     writeFileSync(join(scratch, LOCK), rewritten);
-    cpSync(join(REPO, "provenance/adaptations.d"), join(scratch, "provenance/adaptations.d"), {
-      recursive: true,
-    });
+    copyWritable(join(REPO, "provenance/adaptations.d"), join(scratch, "provenance/adaptations.d"));
     const { donors } = loadDonors(scratch);
     const egm = donors.get("egm");
     expect(egm?.commit).toBe(EGM_COMMIT);

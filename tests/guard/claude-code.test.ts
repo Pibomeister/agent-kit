@@ -1,14 +1,5 @@
 import { spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import { afterAll, describe, expect, test } from "bun:test";
@@ -347,7 +338,7 @@ describe("resolveLink", () => {
   });
 
   test("follows dangling relative, absolute, chained and directory links before resolving dot segments", () => {
-    const work = mkdtempSync(join(ROOT, ".guard-link-"));
+    const work = processScratch("ak-guard-link-");
     try {
       mkdirSync(join(work, "src"));
       mkdirSync(join(work, "tests"));
@@ -381,7 +372,7 @@ const FILE_TOOLS = [
 describe("file tool path boundaries", () => {
   for (const { tool, field, rule, directory } of FILE_TOOLS) {
     test(`${tool} protects reported and resolved paths with every root source`, () => {
-      const work = mkdtempSync(join(ROOT, ".guard-path-"));
+      const work = processScratch("ak-guard-path-");
       try {
         const root = join(work, "repo");
         const alias = join(work, "alias");
@@ -460,7 +451,7 @@ describe("ak guard hook", () => {
       path?: string;
       output_mode?: "content" | "files_with_matches" | "count";
     }
-    const work = mkdtempSync(join(ROOT, ".guard-search-"));
+    const work = processScratch("ak-guard-search-");
     try {
       const root = join(work, "repo");
       const alias = join(work, "alias");
@@ -545,7 +536,7 @@ describe("ak guard hook", () => {
   });
 
   test("every unjudged call needs a loadable policy and valid arguments before it passes", () => {
-    const work = mkdtempSync(join(ROOT, ".guard-policy-"));
+    const work = processScratch("ak-guard-policy-");
     try {
       const invalid = join(work, "invalid.yaml");
       writeFileSync(invalid, "version: not-a-policy\n");
@@ -688,7 +679,7 @@ describe("the hook process", () => {
 });
 
 test("source and packaged entrypoints enforce the guard from an isolated install", async () => {
-  const work = mkdtempSync(join(ROOT, ".guard-bundle-"));
+  const work = processScratch("ak-guard-bundle-");
   try {
     const { catalog } = loadCatalog(ROOT);
     if (catalog === null) throw new Error("test catalog did not load");

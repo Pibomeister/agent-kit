@@ -47,7 +47,7 @@ import { charterAllowsProtectedStart } from "../../src/lifecycle/protected-start
 import { artifactHash } from "../../src/util/hash.ts";
 import { checkDocument, indexDocuments } from "../../src/validation/docrules.ts";
 import { parseJson } from "../helpers/json.ts";
-import { processScratch } from "../helpers/process-tmp.ts";
+import { copyWritable, processScratch } from "../helpers/process-tmp.ts";
 
 // Most tests drive git, the live runner service and separate seat processes. Under heavy host load
 // any ordinary case can pass 30s, and which one does varies run to run, so the default bound is a
@@ -747,11 +747,11 @@ function withAuditCadence(f: ReturnType<typeof fixture>, delegateReplacements?: 
 
 function copyKit(): string {
   const kit = mkdtempSync(join(scratchRoot, "ak-kit-"));
-  cpSync(join(root, "schemas"), join(kit, "schemas"), { recursive: true });
+  copyWritable(join(root, "schemas"), join(kit, "schemas"));
   mkdirSync(join(kit, "policies"), { recursive: true });
   cpSync(join(root, "policies/invocation.yaml"), join(kit, "policies/invocation.yaml"));
   cpSync(join(root, "package.json"), join(kit, "package.json"));
-  cpSync(join(root, "skills/autopilot"), join(kit, "skills/autopilot"), { recursive: true });
+  copyWritable(join(root, "skills/autopilot"), join(kit, "skills/autopilot"));
   return kit;
 }
 

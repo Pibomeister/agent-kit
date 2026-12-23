@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
@@ -304,16 +304,22 @@ describe("catalog-progress.sh", () => {
     });
   });
 
-  test("this repository's catalog has no unexplained difference from the baseline", () => {
-    const run = Bun.spawnSync(["bash", PROBE], { cwd: ROOT });
-    expect(new TextDecoder().decode(run.stderr)).not.toContain("DISAGREEMENT");
-    expect(run.exitCode).toBe(0);
-    // A full clone has every commit the record cites, so a SKIPPED line here
-    // means a check did not run, not that the record held up.
-    if (git(ROOT, "rev-parse", "--is-shallow-repository") === "false") {
-      expect(new TextDecoder().decode(run.stdout)).not.toContain("SKIPPED");
-    }
-    // The probe walks this repository's real history, which takes about as
-    // long as the default limit allows; the fixtures above have two commits.
-  }, 30_000);
+  // This case runs the probe against this repository's own history, which a
+  // sealed export does not carry.
+  test.skipIf(!existsSync(join(ROOT, ".git")))(
+    "this repository's catalog has no unexplained difference from the baseline",
+    () => {
+      const run = Bun.spawnSync(["bash", PROBE], { cwd: ROOT });
+      expect(new TextDecoder().decode(run.stderr)).not.toContain("DISAGREEMENT");
+      expect(run.exitCode).toBe(0);
+      // A full clone has every commit the record cites, so a SKIPPED line here
+      // means a check did not run, not that the record held up.
+      if (git(ROOT, "rev-parse", "--is-shallow-repository") === "false") {
+        expect(new TextDecoder().decode(run.stdout)).not.toContain("SKIPPED");
+      }
+      // The probe walks this repository's real history, which takes about as
+      // long as the default limit allows; the fixtures above have two commits.
+    },
+    30_000,
+  );
 });

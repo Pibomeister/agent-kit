@@ -7,7 +7,7 @@
  * names: the assertion is the complete set of constitution rule ids the run
  * reports, not a subset it must contain.
  */
-import { cpSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, test } from "bun:test";
@@ -16,7 +16,7 @@ import { parseDocument, type Document } from "yaml";
 import { runCli } from "../src/cli.ts";
 import { runValidation } from "../src/validation/run.ts";
 import type { Issue } from "../src/validation/types.ts";
-import { processScratch } from "./helpers/process-tmp.ts";
+import { copyWritable, processScratch } from "./helpers/process-tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const FIXTURES = join(import.meta.dir, "fixtures", "constitution");
@@ -54,7 +54,7 @@ function freshRepository(): string {
 /** A repository holding a copy of the fixture registry at `registry/`, with `change` applied to its articles. */
 function brokenRegistry(change: (articles: Map<string, Document>, dir: string) => void): Issue[] {
   const repo = freshRepository();
-  cpSync(join(FIXTURES, "registry"), join(repo, "registry"), { recursive: true });
+  copyWritable(join(FIXTURES, "registry"), join(repo, "registry"));
   const dir = join(repo, "registry", "articles");
   const articles = new Map<string, Document>();
   for (const name of readdirSync(dir)) {
@@ -91,7 +91,13 @@ function summary(argv: string[]) {
 
 describe("a registry the record names", () => {
   test("the invented fixture registry passes every check", () => {
-    expect(constitutionIssues(join(FIXTURES, "project.json"))).toEqual([]);
+    // The record is read through the repository it lives in (`.git`), which a
+    // sealed export does not carry, so the fixture registry is copied into a
+    // scratch repository and the record written there, as `brokenRegistry`
+    // does for its cases.
+    const repo = freshRepository();
+    copyWritable(join(FIXTURES, "registry"), join(repo, "registry"));
+    expect(constitutionIssues(writeRecord(repo, { path: "registry" }))).toEqual([]);
   });
 
   test("an article with no source span fails constitution.missing-source-span, and only that", () => {

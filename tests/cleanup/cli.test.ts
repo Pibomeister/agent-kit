@@ -351,7 +351,8 @@ describe("ak cleanup review round 1", () => {
     expect(result.code).toBe(0);
   });
 
-  test("F2 a live cwd under a TMPDIR symlink is held using /proc", () => {
+  // This case reads the child's cwd back through /proc, which only Linux has.
+  test.skipIf(process.platform !== "linux")("F2 a live cwd under a TMPDIR symlink is held using /proc", () => {
     const fx = fixture();
     const realTmp = fx.tmp;
     const linkTmp = join(fx.root, "tmp-link");
