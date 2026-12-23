@@ -21,7 +21,7 @@ import type { LearnRole } from "./roles.ts";
 import { carrierOf, recordJudgeAttempt } from "./trace.ts";
 import { bindingDescriptor } from "./binding.ts";
 import { workRuntime, type WorkRuntime } from "./executor.ts";
-import { classifyAttempt, EX_TEMPFAIL, failureSummary } from "./policy.ts";
+import { authenticationFailure, classifyAttempt, EX_TEMPFAIL, failureSummary } from "./policy.ts";
 import { normalizeUsage } from "./usage.ts";
 import type { AttemptUsage, BindingDescriptor, FailureCause } from "./work.ts";
 
@@ -238,8 +238,6 @@ export interface AttemptRecord {
 
 /** Why an attempt failed: `reported` carries the host's own words in `error_reason`. */
 type JudgeErrorClass = "timeout" | "auth" | "service" | "reported" | "unknown";
-
-const AUTH_FAILURE = /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in)\b/i;
 
 const STDERR_TAIL_BYTES = 2 * 1024;
 const TRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -636,7 +634,7 @@ function judgeError(
   const reason = clipped(stringField(envelope.result), scrub) ?? clipped(text, scrub);
   const error_class: JudgeErrorClass = result.timedOut
     ? "timeout"
-    : AUTH_FAILURE.test(text.replaceAll("_", " "))
+    : authenticationFailure(text)
       ? "auth"
       : unavailable
         ? "service"

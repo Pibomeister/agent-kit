@@ -93,9 +93,20 @@ interface AttemptFacts {
   outcome: string;
 }
 
+function statusText(text: string): string {
+  return text
+    .replaceAll("_", " ")
+    .replace(/retry[- ]after[:\s]+\d+/gi, " ")
+    .replace(/resets?(?: at)?[:\s]+\d{4}-\d\d-\d\dT[\d:.]+Z/gi, " ");
+}
+
+export function authenticationFailure(text: string): boolean {
+  return AUTH.test(statusText(text));
+}
+
 /** The cause of one failed attempt. Never `null` for a failure: an attempt that says nothing is `unknown`. */
 export function classifyAttempt(facts: AttemptFacts): FailureCause {
-  const text = facts.text.replaceAll("_", " ");
+  const text = statusText(facts.text);
   if (facts.timedOut) return "timeout";
   if (facts.outcome === "empty" || facts.outcome === "unparseable") return "invalid-output";
   if (AUTH.test(text)) return "auth";
@@ -151,7 +162,8 @@ export function nextRetryAt(
   const cap =
     rule.scope === "request" && requestHoldHours > 0 ? Math.min(rule.capMs, requestHoldHours * HOUR) : rule.capMs;
   if (cause === "quota") {
-    const reset = retryAfterMs(text, now) ?? (/daily cap/i.test(text) ? nextLocalMidnight(now) : null);
+    const message = text.replaceAll("_", " ");
+    const reset = retryAfterMs(message, now) ?? (/daily cap/i.test(message) ? nextLocalMidnight(now) : null);
     if (reset !== null) return Math.min(reset, now + cap);
   }
   const exponent = Math.max(0, Math.min(failures - 1, 16));

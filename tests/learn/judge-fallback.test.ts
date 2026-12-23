@@ -207,6 +207,36 @@ describe("judge continuity", () => {
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
   });
 
+  test.each([401, 403])("quota retry after %i seconds advances and sets the binding reset", (seconds) => {
+    const f = fixture(`echo 'quota exceeded, retry after ${seconds} s' >&2; exit 1`);
+    const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
+    const failures: unknown[] = [];
+    const reply = runtime.judgeFn("prompt", { ...CONTEXT, onProcessResult: (failure) => failures.push(failure) });
+    expect(reply).toEqual({ memory: "kept" });
+    expect(failures).toEqual([null, null]);
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+    expect(f.rows()[0]).toMatchObject({ error_class: "service", cause: "quota" });
+    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    if (!hold) throw new Error("missing quota hold");
+    expect(hold.next_retry_at).toBe(hold.failed_at + seconds * 1000);
+  });
+
+  test.each([401, 403])("HTTP %i remains an authentication failure alongside a retry delay", (status) => {
+    const f = fixture(`echo '{"error":{"status":${status},"message":"Retry-After: 429"}}'; exit 1`);
+    const failures: unknown[] = [];
+    expect(f.judge("prompt", { ...CONTEXT, onProcessResult: (failure) => failures.push(failure) })).toBeNull();
+    expect(failures).toEqual(["auth", "auth"]);
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    expect(f.rows()[0]).toMatchObject({ error_class: "auth", cause: "auth" });
+  });
+
+  test.each([429, 503])("a Retry-After value of %i alone does not advance", (seconds) => {
+    const f = fixture(`echo '{"error":"Retry-After: ${seconds}"}'; exit 1`);
+    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    expect(f.rows()[0]?.cause).toBe("unknown");
+  });
+
   test("an authentication error envelope preserves failure reporting and does not advance", () => {
     const f = fixture('echo \'{"is_error":true,"result":"Unauthorized"}\'');
     const failures: unknown[] = [];
