@@ -118,6 +118,26 @@ describe("judge continuity", () => {
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
   });
 
+  test.each([
+    '{"error":{"code":"rate_limit_error","message":"quota exhausted"}}',
+    '{"error":{"code":"rate_limit_error"}}',
+    '{"error":"quota exhausted"}',
+    '{"message":"service unavailable"}',
+    '{"error":{"status":503}}',
+  ])("a failed wrapper's diagnostic advances to the fallback: %s", (diagnostic) => {
+    const f = fixture(`echo '${diagnostic}'; exit 1`);
+    expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+    expect(f.rows().map((row) => row.error_class)).toEqual(["service", null]);
+  });
+
+  test.each(["", ">&2"])("wrapper usage counts do not advance the binding: %s", (redirect) => {
+    const f = fixture(`echo '{"error":{"message":"bad request"},"usage":{"input_tokens":429}}' ${redirect}; exit 1`);
+    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    for (const row of f.rows()) expect(row.error_class).not.toBe("service");
+  });
+
   test("numbers inside a JSON reply do not read as an availability failure", () => {
     const f = fixture(
       'echo \'{"is_error":true,"result":"bad request","duration_ms":503,"usage":{"input_tokens":429}}\'',

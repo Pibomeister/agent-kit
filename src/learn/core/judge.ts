@@ -589,22 +589,35 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
 /** sysexits `EX_TEMPFAIL`: the wrapper declares its binding temporarily unavailable (a cap, a lease). */
 const EX_TEMPFAIL = 75;
 
+function serviceDiagnostic(output: string): string {
+  if (!output.trimStart().startsWith("{")) return output;
+  const envelope = hostEnvelope(output);
+  if (Object.keys(envelope).length === 0) return output;
+  const fields = validateHostEnvelope(envelope.error) ? [envelope, envelope.error] : [envelope];
+  return fields
+    .flatMap((field) => [
+      stringField(field.result),
+      stringField(field.subtype),
+      stringField(field.error),
+      stringField(field.message),
+      stringField(field.type),
+      field.code,
+      field.status,
+      field.status_code,
+    ])
+    .filter((value) => typeof value === "string" || typeof value === "number")
+    .join("\n");
+}
+
 /**
  * Only process failures can advance the binding. A role's unavailable reply and malformed JSON
  * say nothing about service availability. Each alternative's wrapper must check its current capacity.
- * Exit 75 declares the binding unavailable whatever it says. The words are read from stderr and,
- * when stdout is a host envelope, its `result` and `subtype` fields alone: numbers inside a JSON
- * reply (a duration, a token count) are not an availability failure.
+ * Exit 75 declares the binding unavailable whatever it says.
  */
 function serviceUnavailable(result: ReturnType<typeof run>, outcome: JudgeOutcome): boolean {
   if (outcome !== "error") return false;
   if (result.timedOut || result.code === EX_TEMPFAIL) return true;
-  const envelope = hostEnvelope(result.stdout);
-  const reported =
-    Object.keys(envelope).length > 0
-      ? `${stringField(envelope.result) ?? ""}\n${stringField(envelope.subtype) ?? ""}`
-      : result.stdout;
-  const message = `${result.stderr}\n${reported}`.replaceAll("_", " ");
+  const message = [result.stderr, result.stdout].map(serviceDiagnostic).join("\n").replaceAll("_", " ");
   return /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(
     message,
   );
