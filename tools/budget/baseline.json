@@ -743,8 +743,8 @@
     },
     "bundle/claude-code:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3921,
-      "tokens": 981
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/claude-code:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -908,8 +908,8 @@
     },
     "bundle/claude-code:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10386,
-      "tokens": 2597
+      "bytes": 10359,
+      "tokens": 2590
     },
     "bundle/claude-code:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -1683,8 +1683,8 @@
     },
     "bundle/codex:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3921,
-      "tokens": 981
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/codex:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -1848,8 +1848,8 @@
     },
     "bundle/codex:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10476,
-      "tokens": 2619
+      "bytes": 10449,
+      "tokens": 2613
     },
     "bundle/codex:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -2618,8 +2618,8 @@
     },
     "bundle/cursor:.cursor/skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3921,
-      "tokens": 981
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/cursor:.cursor/skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -2783,8 +2783,8 @@
     },
     "bundle/cursor:.cursor/skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10377,
-      "tokens": 2595
+      "bytes": 10350,
+      "tokens": 2588
     },
     "bundle/cursor:.cursor/skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -3563,8 +3563,8 @@
     },
     "bundle/droid:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3921,
-      "tokens": 981
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/droid:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -3728,8 +3728,8 @@
     },
     "bundle/droid:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10467,
-      "tokens": 2617
+      "bytes": 10440,
+      "tokens": 2610
     },
     "bundle/droid:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -4503,8 +4503,8 @@
     },
     "bundle/grok:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3921,
-      "tokens": 981
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/grok:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -4668,8 +4668,8 @@
     },
     "bundle/grok:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10377,
-      "tokens": 2595
+      "bytes": 10350,
+      "tokens": 2588
     },
     "bundle/grok:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -5443,8 +5443,8 @@
     },
     "bundle/kimi:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3921,
-      "tokens": 981
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/kimi:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -5608,8 +5608,8 @@
     },
     "bundle/kimi:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10485,
-      "tokens": 2622
+      "bytes": 10458,
+      "tokens": 2615
     },
     "bundle/kimi:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",

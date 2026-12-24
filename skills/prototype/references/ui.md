@@ -30,7 +30,7 @@ Alone on an empty route, every variant looks fine.
 
 ## Build
 
-If pack-frontend attached, load `packs/pack-frontend/references/anti-generic.md`.
+Load `packs/pack-frontend/references/anti-generic.md`.
 
 1. **State the question and the count.** Three variants by default, five at most; beyond five they
    stop being different and become noise. Write the plan in one line at the top of the prototype,
