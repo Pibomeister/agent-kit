@@ -65,7 +65,8 @@ the author, and the author closes nothing.
 
 The same note changes five other places, so that the skill is not the only part of the catalog that
 knows the cause is the unit. The shared text is one reference, `references/review-response/`, which
-`receiving-feedback`, `super-ship` and `super-review` load and `apply-findings` links.
+`receiving-feedback` and `super-ship` load and that `apply-findings` and the `super-review` panel
+reference link.
 
 1. **A pre-review record, written once.** Requirements, what was checked and how, and design
    choices with reasons. It opens the pull request description that `super-ship` writes, which is
@@ -84,8 +85,9 @@ knows the cause is the unit. The shared text is one reference, `references/revie
    verification receipt per finding and independent closure are unchanged.
 4. **The reviewer before submission is given the project's recorded review themes as
    requirements.** `super-review` already convenes fresh contexts that read the repository and
-   whose findings need a location and a consequence. It now says that a change bound for human
-   review also carries those themes. Themes come from the project's record and are never invented.
+   whose findings need a location and a consequence. Its panel reference now says that the packet
+   for a change bound for human review also carries those themes. The skill body is locked to a
+   reviewed golden and is not changed. Themes come from the project's record and are never invented.
 5. **A repeated mechanical comment becomes a proposed check.** When a comment a program could
    decide repeats, the author's report proposes a lint rule or test to the human. An accepted one is
    a ticket of its own and lands with a message that says how to fix the violation. The run that

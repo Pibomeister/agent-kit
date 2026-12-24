@@ -35,8 +35,8 @@ The same research changes the rest of the review-response path. A new reference,
 review loop stops, what a reviewer before submission is given, how a repeated mechanical comment
 becomes a proposed check, and two measures: human review rounds per merged pull request and the
 repeat-theme rate. `super-ship` opens the pull request description with the pre-review record.
-`super-review` gives a change bound for human review the project's recorded review themes as
-requirements. The apply-findings protocol now checks each finding against the current head, records
+The `super-review` panel reference gives a change bound for human review the project's recorded
+review themes as requirements. The apply-findings protocol now checks each finding against the current head, records
 its cause and other locations, and makes one change per cause inside the change under review;
 closure and receipts stay per finding. `research/evals/receiving-feedback/replay/` holds the design
 of a replay on past pull requests and three scripts for it, with tests. No replay has been run, and

@@ -110,7 +110,7 @@ references:
     - ids: [review-response]
       reason: >-
         The pre-review record, the verdict table by cause, the stop rule and the two review
-        measures are used by receiving-feedback, super-ship, super-review and the apply-findings
+        measures are used by receiving-feedback, super-ship, the super-review panel and the apply-findings
         protocol. One reference states them once so the four cannot drift apart.
       commits: [d4a28e7b]
       docs: [docs/decisions/0022-receiving-feedback-by-cause.md]

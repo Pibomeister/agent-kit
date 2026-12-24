@@ -950,7 +950,7 @@ references:
     batch: 15
     provenance_origin: donor
     status: authored
-    loaded_by: [receiving-feedback, super-ship, super-review]
+    loaded_by: [receiving-feedback, super-ship]
     summary: >-
       The pre-review record, the verdict table by cause, when a review loop stops, what a
       pre-submission reviewer is given, turning a repeated mechanical comment into a check, and the

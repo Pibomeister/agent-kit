@@ -1269,7 +1269,7 @@ describe("bundle planning", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repository has no catalog");
     const authoredRefs = catalog.bySection("references").filter((entry) => entry.status === "authored");
-    expect(authoredRefs).toHaveLength(10);
+    expect(authoredRefs).toHaveLength(11);
     const mentions = catalogMentionResolver();
     const delegationHref = "[`delegation_classes`](../../policies/authority-defaults.yaml)";
     const mentionGeneratedHref = "[`policies/limits.yaml`](../../policies/limits.yaml)";
