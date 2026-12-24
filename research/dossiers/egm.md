@@ -118,16 +118,17 @@ Neither row is a pass of R3. Adapter `isolated-review-context` stays `partial`.
 Verify against `provenance/upstream.lock.yaml` and `provenance/adaptations.yaml`,
 not against an older README.
 
-Lock donors: 15. Research-only Apache pins with no catalog adaptation:
+Lock donors: 22. Research-only Apache pins with no catalog adaptation:
 `tester-army-e2e`, `blocks`. Semantic-hook MIT pin that is not a catalog donor:
 the mizchi lint hook recorded in the lock.
 
 Catalog donors with at least one adaptation under `skills/`, `roles/`,
 `packs/`, `protocols/`, `references/`, `policies/`, or `adapters/`:
 
-- ten MIT: compound-engineering, superpowers, pocock, addy, omc, omx,
-  builderio-skills, pstack, claude-reflect, common-skills
-- two Apache-2.0: claude-mem, egm
+- fifteen MIT: compound-engineering, superpowers, pocock, addy, omc, omx,
+  builderio-skills, pstack, claude-reflect, common-skills, emilkowalski-skills,
+  no-slop-ui, hallmark, no-slop-design, taste-skill
+- four Apache-2.0: claude-mem, egm, impeccable, anthropics-skills
 
-Twelve catalog donors. EGM is the second Apache-2.0 catalog donor because
+Nineteen catalog donors. EGM remains an Apache-2.0 catalog donor because
 comprehension, cold read, and the isolation probe already adapt its files.

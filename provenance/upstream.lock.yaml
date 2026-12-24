@@ -154,6 +154,74 @@ donors:
     license: Apache-2.0
     copyright: "Copyright 2026 Google LLC"
     license_file: provenance/licenses/google_elephant-goldfish-model.LICENSE
+  # Frontend-taste donors. Adapted into pack-frontend's anti-generic-defaults
+  # reference. Catalog donors because that file lives under packs/.
+  - id: emilkowalski-skills
+    repo: emilkowalski/skills
+    url: https://github.com/emilkowalski/skills
+    path: .donors/emilkowalski_skills
+    commit: 82d613b20ae1ef6e8c1951232d8f8edabf784f95
+    commit_date: "2026-12-17T16:15:43+01:00"
+    license: MIT
+    copyright: "Copyright (c) 2026 Emil Kowalski"
+    license_file: provenance/licenses/emilkowalski_skills.LICENSE
+  - id: no-slop-ui
+    repo: LeoStehlik/no-slop-ui
+    url: https://github.com/LeoStehlik/no-slop-ui
+    path: .donors/LeoStehlik_no-slop-ui
+    commit: 50a6a729f009597b3d1b992af475c455bec777ba
+    commit_date: "2026-12-24T11:22:26+00:00"
+    license: MIT
+    copyright: "Copyright (c) 2026 Leo Stehlik"
+    license_file: provenance/licenses/LeoStehlik_no-slop-ui.LICENSE
+  - id: hallmark
+    repo: Nutlope/hallmark
+    url: https://github.com/Nutlope/hallmark
+    path: .donors/Nutlope_hallmark
+    commit: 04977e15f3dfd6ee4b74c887dac3eb52665d6c92
+    commit_date: "2026-11-11T11:56:04+00:00"
+    license: MIT
+    copyright: "Copyright (c) 2026 Hallmark contributors"
+    license_file: provenance/licenses/Nutlope_hallmark.LICENSE
+  - id: impeccable
+    repo: pbakaus/impeccable
+    url: https://github.com/pbakaus/impeccable
+    path: .donors/pbakaus_impeccable
+    commit: a6ee310ec2cd7dd51334d47a111dd25fc38ecdef
+    commit_date: "2026-12-24T10:56:29+09:00"
+    license: Apache-2.0
+    copyright: "Copyright 2025 Paul Bakaus"
+    license_file: provenance/licenses/pbakaus_impeccable.LICENSE
+    notice_file: provenance/licenses/pbakaus_impeccable.NOTICE
+  - id: no-slop-design
+    repo: agshinrajabov/no-slop-design
+    url: https://github.com/agshinrajabov/no-slop-design
+    path: .donors/agshinrajabov_no-slop-design
+    commit: ae2ecc20970ff982a7f2cc7b145d859e1df9ef21
+    commit_date: "2026-09-25T13:46:18+05:00"
+    license: MIT
+    copyright: "Copyright (c) 2026 Agshin Rajabov and contributors"
+    license_file: provenance/licenses/agshinrajabov_no-slop-design.LICENSE
+  # Only skills/frontend-design/ is adapted. Its LICENSE.txt is Apache-2.0 and
+  # names no copyright holder. Other skills in this repo are not copied.
+  - id: anthropics-skills
+    repo: anthropics/skills
+    url: https://github.com/anthropics/skills
+    path: .donors/anthropics_skills
+    commit: 719bc4d770751e89b8937629f83a2f87bcdef070
+    commit_date: "2026-12-22T19:49:57+00:00"
+    license: Apache-2.0
+    copyright: "the frontend-design LICENSE.txt names no copyright holder"
+    license_file: provenance/licenses/anthropics_skills.LICENSE
+  - id: taste-skill
+    repo: Leonxlnx/taste-skill
+    url: https://github.com/Leonxlnx/taste-skill
+    path: .donors/Leonxlnx_taste-skill
+    commit: bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
+    commit_date: "2026-12-17T23:29:58+01:00"
+    license: MIT
+    copyright: "Copyright (c) 2026 Leonxlnx"
+    license_file: provenance/licenses/Leonxlnx_taste-skill.LICENSE
 # ---------------------------------------------------------------------------
 # Local sources: third-party or design material held in-repo rather than at a
 # donor pin. This block is the register that says what these files are, who owns
