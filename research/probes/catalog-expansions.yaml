@@ -21,7 +21,7 @@
 
 skills:
   baseline: 33
-  catalog: 36
+  catalog: 37
   expansions:
     - ids: [verify]
       reason: >-
@@ -40,6 +40,14 @@ skills:
         no-question stopping rule, while repository surveys, alignment, review and implementation
         remain with their existing lifecycle owners.
       commits: [be033471]
+    - ids: [receiving-feedback]
+      reason: >-
+        Revising a change after review feedback needs a model-invoked skill that works by cause
+        and not by comment, with one corrective pass and a stop for a repeated theme. No existing
+        skill covers it: receiving-review assesses and answers threads and writes no code, and the
+        apply-findings protocol applies one accepted finding at a time inside a review run.
+      commits: [ef6853eb]
+      docs: [docs/decisions/0022-receiving-feedback-by-cause.md]
 
 protocols:
   baseline: 7
