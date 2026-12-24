@@ -570,19 +570,37 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
 
-function diagnosticFields(envelope: HostEnvelope): string {
+const ERROR_LINE =
+  /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b)/i;
+
+function errorResult(field: HostEnvelope): string | null {
+  const result = stringField(field.result);
+  if (field.is_error !== true || field.subtype === "success" || !result || /^\s*(?:\{|\[)/.test(result)) return null;
+  return result;
+}
+
+function diagnosticFields(envelope: HostEnvelope, metadata: boolean): string {
   const fields = [envelope];
   const values: JsonValue[] = [];
   for (const field of fields) {
+    if (metadata && (field.is_error === false || field.subtype === "success")) continue;
+    const message = stringField(field.message);
+    const status = field.status ?? field.status_code;
+    const failed = (typeof status === "number" || typeof status === "string") && /^[45]\d\d$/.test(String(status));
+    const identified =
+      !metadata ||
+      field.is_error === true ||
+      field.type === "error" ||
+      (field.result === undefined && (field !== envelope || failed));
     values.push(
-      stringField(field.result),
-      stringField(field.subtype),
+      metadata ? errorResult(field) : stringField(field.result),
+      !metadata || field.is_error === true ? stringField(field.subtype) : null,
       stringField(field.error),
-      stringField(field.message),
-      stringField(field.type),
-      field.code ?? null,
-      field.status ?? null,
-      field.status_code ?? null,
+      identified || ERROR_LINE.test(message ?? "") ? message : null,
+      identified ? stringField(field.type) : null,
+      identified ? field.code ?? null : null,
+      identified ? field.status ?? null : null,
+      identified ? field.status_code ?? null : null,
     );
     if (validateHostEnvelope(field.error)) fields.push(field.error);
     if (!Array.isArray(field.errors)) continue;
@@ -594,11 +612,16 @@ function diagnosticFields(envelope: HostEnvelope): string {
   return values.filter((value) => typeof value === "string" || typeof value === "number").join("\n");
 }
 
-function diagnostic(output: string): string {
+function diagnostic(output: string): { text: string; summary: string } {
   const records: string[] = [];
+  const summaries: string[] = [];
+  function plain(text: string): void {
+    records.push(text);
+    for (const line of text.split(/\r?\n/)) if (ERROR_LINE.test(line)) summaries.push(line);
+  }
   let cursor = 0;
   for (let start = output.indexOf("{"); start !== -1; start = output.indexOf("{", cursor)) {
-    records.push(output.slice(cursor, start));
+    plain(output.slice(cursor, start));
     let depth = 1;
     let quoted = false;
     cursor = start + 1;
@@ -610,10 +633,13 @@ function diagnostic(output: string): string {
       else if (!quoted && char === "}") depth -= 1;
     }
     const record = jsonObject(output.slice(start, cursor));
-    if (record !== null) records.push(diagnosticFields(record));
+    if (record !== null) {
+      records.push(diagnosticFields(record, false));
+      summaries.push(diagnosticFields(record, true));
+    }
   }
-  records.push(output.slice(cursor));
-  return records.join("\n");
+  plain(output.slice(cursor));
+  return { text: records.join("\n"), summary: summaries.join("\n") };
 }
 
 /**
@@ -645,20 +671,22 @@ function judgeError(
   result: ReturnType<typeof run>,
   outcome: JudgeOutcome,
   text: string,
+  summary: string,
   unavailable: boolean,
   scrub: (text: string) => string,
 ): Pick<JudgeTraceRow, "error_class" | "error_reason" | "error_subtype"> {
   if (outcome !== "error") return { error_class: null, error_reason: null, error_subtype: null };
   const envelope: HostEnvelope = result.timedOut ? {} : hostEnvelope(result.stdout);
-  const subtype = clipped(stringField(envelope.subtype), scrub);
-  const reason = clipped(stringField(envelope.result), scrub) ?? clipped(text, scrub);
+  const subtype = envelope.is_error === true ? clipped(stringField(envelope.subtype), scrub) : null;
+  const reason = clipped(errorResult(envelope), scrub) ?? clipped(summary, scrub) ??
+    (text ? (result.timedOut ? "timeout" : `exit ${result.code}`) : null);
   const error_class: JudgeErrorClass = result.timedOut
     ? "timeout"
     : authenticationFailure(text)
       ? "auth"
       : unavailable
         ? "service"
-        : reason !== null || subtype !== null
+        : text !== "" || subtype !== null
           ? "reported"
           : "unknown";
   return { error_class, error_reason: reason, error_subtype: subtype };
@@ -774,8 +802,8 @@ function sendJudge(
       const outcome = judgeOutcome(result, parsed);
       const scrub = (value: string) => gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), value);
       const stderr = diagnostic(result.stderr);
-      const stdout = outcome === "error" && !result.timedOut ? diagnostic(result.stdout) : "";
-      const text = outcome === "error" ? scrub(`${stderr}\n${stdout}`.trim()) : "";
+      const stdout = diagnostic(outcome === "error" && !result.timedOut ? result.stdout : "");
+      const text = outcome === "error" ? scrub([stderr.text, stdout.text].join("\n").trim()) : "";
       const cause =
         outcome === "ok" || outcome === "unavailable"
           ? null
@@ -787,7 +815,10 @@ function sendJudge(
               outcome,
             });
       const unavailable = outcome === "error" && serviceUnavailable(result.code, cause, text);
-      const error = judgeError(result, outcome, text, unavailable, scrub);
+      const hint = cause === "quota" ? retryHint(text, startedAt) : "";
+      const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join("\n").trim()) : "";
+      const retained = hint && retryHint(summary, startedAt) !== hint ? [hint, summary].join("\n") : summary;
+      const error = judgeError(result, outcome, text, retained, unavailable, scrub);
       const failure = error.error_class;
       context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
       attempt += 1;
@@ -798,12 +829,12 @@ function sendJudge(
         carrier,
         attempt,
         startedAt,
-        { ...result, stderr },
+        { ...result, stderr: stderr.summary },
         outcome,
         { index, command: configured, descriptor },
         sendOptions.link,
         cause,
-        { ...error, retry_hint: cause === "quota" ? retryHint(text, startedAt) : "" },
+        { ...error, retry_hint: hint },
       );
       attempts.push({
         call_id: callId,
@@ -811,7 +842,7 @@ function sendJudge(
         binding: descriptor,
         outcome,
         cause,
-        text,
+        text: retained,
         timed_out: result.timedOut,
       });
       if (outcome === "unavailable")

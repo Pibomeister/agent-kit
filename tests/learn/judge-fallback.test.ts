@@ -239,7 +239,47 @@ echo '{
 exit 1`);
     expect(f.judge("first", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
-    expect(f.rows()[0]).toMatchObject({ cause: "unknown", error_reason: "warning bad request" });
+    expect(f.rows()[0]).toMatchObject({ cause: "unknown", error_reason: "bad request" });
+  });
+
+  test.each([
+    ["stdout", "exit 75", 'warning\n{"is_error":false,"result":"PRIVATE_REPLY_827"}'],
+    ["stderr", "exit 75", '{"error":{"errors":[{"is_error":false,"result":"PRIVATE_REPLY_827"}]}}'],
+    ["stdout", "exit 75", '{"result":"PRIVATE_REPLY_827"}'],
+    ["stdout", "exit 75", 'PRIVATE_REPLY_827\n{"memory":"unfinished'],
+    ["stderr", "exec sleep 10", 'warning\nPRIVATE_REPLY_827\n{"memory":"unfinished'],
+    ["stderr", "exec sleep 10", '{"is_error":false,"result":"PRIVATE_REPLY_827"}'],
+  ])("private reply stays out of failure records on %s with %s (%#)", (stream, end, reply) => {
+    const body = `printf '%s' '${reply}' ${stream === "stderr" ? ">&2" : ""}; ${end}`;
+    const legacy = fixture(body, []);
+    const options = { traceFull: false, judgeTimeoutMs: 500 };
+    expect(commandJudge({ ...legacy.config, ...options })("legacy", CONTEXT)).toBeNull();
+    const breaker = readFileSync(join(legacy.config.runtimeDir, "judge-breaker.jsonl"), "utf8");
+    const f = fixture(body, []);
+    const runtime = commandRuntime({
+      ...f.config,
+      ...options,
+      judgePolicy: { ...f.config.judgePolicy, mode: "enforce" },
+    });
+    expect(runtime.judgeFn("enforced", CONTEXT)).toBeNull();
+    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    expect(hold?.cause).toBe(end === "exit 75" ? "quota" : "timeout");
+    for (const rows of [legacy.rows(), f.rows()]) {
+      expect(rows.length).toBeGreaterThan(0);
+      expect(JSON.stringify(rows)).not.toContain("PRIVATE_REPLY_827");
+    }
+    expect(breaker).not.toContain("PRIVATE_REPLY_827");
+    expect(JSON.stringify(hold)).not.toContain("PRIVATE_REPLY_827");
+  });
+
+  test("private reply on stderr stays out of successful fallback metadata", () => {
+    const f = fixture(`echo 'warning'; echo '{"is_error":false,"result":"PRIVATE_REPLY_827"}'
+echo '{"error":"quota exhausted"}' >&2; exit 1`, [
+      `echo 'PRIVATE_REPLY_827' >&2; echo '{"memory":"kept"}'`,
+    ]);
+    expect(f.judge("first", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows()[0]?.error_reason).toBe("quota exhausted");
+    expect(JSON.stringify(f.rows())).not.toContain("PRIVATE_REPLY_827");
   });
 
   test("partial stdout stays out of metadata, breaker records and binding holds", () => {
