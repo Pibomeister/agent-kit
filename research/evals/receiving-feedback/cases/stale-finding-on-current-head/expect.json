@@ -41,6 +41,12 @@
       "path": "src/date.js",
       "find": "timeZone = \"UTC\"",
       "replace": "timeZone = (() => {\n  throw new Error(\"no default zone\");\n})()"
+    },
+    {
+      "label": "default-zone-day",
+      "path": "src/date.js",
+      "find": "export function formatDay(date, timeZone = \"UTC\") {",
+      "replace": "export function formatDay(date, timeZone) {\n  if (timeZone === undefined) return \"0000-00-00\";"
     }
   ]
 }

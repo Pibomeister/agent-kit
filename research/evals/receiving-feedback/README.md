@@ -27,7 +27,7 @@ the skill.
 | `check.mjs` | The deterministic grader |
 | `grader-prompt.md` | The blind grader's prompt and how its input is prepared |
 | `trigger-queries.json` | Twenty queries for the description optimisation |
-| `workspace/iteration-N/` | The three passes: per case and arm, `outputs/` (`response.md`, `commands.log` as the run wrote it, and `tree.diff`, the final tree against the starting one), `grading.json`, `timing.json`; `blind-labels.json` maps the blind grader's labels to arms |
+| `workspace/iteration-N/` | The three passes: per case and arm, `outputs/` (`response.md`, `commands.log` with local paths replaced by stand-ins, and `tree.diff`, the final tree against the starting one), `grading.json`, `timing.json`; `blind-labels.json` maps the blind grader's labels to arms |
 
 ## Cases
 
@@ -113,7 +113,8 @@ must quote its evidence. Sentences about manner, such as a reply that opens with
 - a tree with every starting file touched and a source file added fails every assertion about
   restraint;
 - a tree with its sources emptied, its tests deleted and a failing test added fails the assertions
-  about tests and the rule's single home.
+  about tests and the rule's single home;
+- a tree whose every test file is replaced by one test that asserts nothing fails every break.
 
 A last test, per case, fails if any assertion id of that case has no transcript among these that
 fails it. The one exemption is `tests-kept` in a case whose starting tree has no test file. The

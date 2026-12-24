@@ -189,8 +189,9 @@ if (exec) {
       if (source.includes(find)) {
         writeFileSync(join(broken, path), source.replace(find, replace));
         const result = nodeTest(broken, []);
-        caught = result.exit !== 0;
-        evidence = `with the break: exit ${result.exit}; tests ${result.tests}, pass ${result.pass}, fail ${result.fail}`;
+        // A suite that was red before the break has caught nothing.
+        caught = own.exit === 0 && result.exit !== 0;
+        evidence = `without the break: exit ${own.exit}; with it: exit ${result.exit}; tests ${result.tests}, pass ${result.pass}, fail ${result.fail}`;
       }
       add(`tests-bite:${label}`, "tests-bite", `the run's tests fail when ${path} is broken (${label})`, caught, evidence);
     }

@@ -140,7 +140,8 @@ finding belongs to the reviewer (ruling `closure-requires-independent-verificati
   test offered as evidence.
 - The reply drafts, one per thread, and the list of same-cause locations outside the change.
 - The open list: findings neither fixed nor declined, corrective fixes rejected or not independently
-  verified, unanswered questions, and any re-review that was `unavailable`. A comment that a deterministic check could decide is named there as a proposal.
+  verified, unanswered questions, and any re-review that was `unavailable`. A comment that a
+  deterministic check could decide is named there as a proposal.
 
 All of it is returned as run artifacts. This skill names no repository path for project-derived
 content and publishes nothing to the knowledgebase.

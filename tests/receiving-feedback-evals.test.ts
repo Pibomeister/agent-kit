@@ -241,7 +241,20 @@ describe("receiving-feedback eval set: every assertion of every case can fail", 
     const staleRun = stage(stale, "noop", null, readFileSync(join(stale, "reference", "good", "response.md"), "utf8"));
     const file = join(staleRun, "repo", "test", "date.test.js");
     writeFileSync(file, `${readFileSync(file, "utf8")}\ntest("the default zone", () => {});\n`);
-    expect(failedIds(grade(stale, staleRun, true))).toEqual(["tests-bite:one-argument-call"]);
+    expect(failedIds(grade(stale, staleRun, true))).toEqual([
+      "tests-bite:one-argument-call",
+      "tests-bite:default-zone-day",
+    ]);
+
+    // The same test calling the function and asserting nothing trips the throwing break only.
+    writeFileSync(file, readFileSync(file, "utf8").replace("() => {});", "() => {\n  formatDay(new Date(0));\n});"));
+    expect(failedIds(grade(stale, staleRun, true))).toEqual(["tests-bite:default-zone-day"]);
+
+    // A suite that was already red has caught nothing, whatever it does under a break.
+    writeFileSync(file, `${readFileSync(file, "utf8")}\ntest("red", () => {\n  throw new Error("red");\n});\n`);
+    const red = failedIds(grade(stale, staleRun, true));
+    expect(red).toContain("own-tests");
+    expect(red.filter((id) => id.startsWith("tests-bite:")).length).toBe(3);
   }, 120_000);
 
   test("the rule's home is found however the percentage is spelled", () => {
