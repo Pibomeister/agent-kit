@@ -17,9 +17,11 @@ and one corrective pass follow, and the run stops when every important finding i
 with a reason. A cause repeated from an earlier round goes to the human as a design decision. The
 skill drafts one reply per thread and posts none: `receiving-review` still owns replies and thread
 resolution. See [ADR-0022](docs/decisions/0022-receiving-feedback-by-cause.md). The procedure is
-unproven. `research/evals/receiving-feedback/` holds twelve review-round cases, a grader whose
-every assertion is shown able to fail, and a smoke run of two cases with and without the skill, in
-which the scripted assertions passed in both arms. The benchmark with variance has not been run.
+unproven. `research/evals/receiving-feedback/` holds sixteen review-round cases, a grader whose
+every assertion is shown able to fail, and one run per arm on thirteen of them. On those runs the
+skill changed the outcome in two cases, both by stopping for a person, at about a sixth more tokens
+and half again the time; in the other eleven the agent did the same without it. The benchmark with
+variance has not been run.
 
 ## 0.1.193
 

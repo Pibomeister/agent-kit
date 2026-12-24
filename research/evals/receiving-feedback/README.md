@@ -1,9 +1,10 @@
-# receiving-feedback: evaluation plan and smoke run
+# receiving-feedback: evaluation plan and first results
 
 This directory holds the behavioral evaluation of `skills/receiving-feedback`: realistic review
 rounds, a run prompt that is the same for every arm, a deterministic grader, a blind grader's
-expectations, and the result of one small smoke run. The large benchmark and the description
-optimisation described below have **not** been run; they wait for the owner's approval.
+expectations, and the results of three small passes with one run per cell. The large benchmark and
+the description optimisation described below have **not** been run; they wait for the owner's
+approval.
 
 The contract cases under `evals/receiving-feedback/` are a different thing. Those are the catalog's
 declared cases, validated by `ak validate`. This set measures what an agent does with and without
@@ -23,11 +24,12 @@ the skill.
 | `run-prompt.md`, `arms.json` | The prompt every arm gets and the one paragraph that differs |
 | `check.mjs` | The deterministic grader |
 | `trigger-queries.json` | Twenty queries for the description optimisation |
-| `workspace/iteration-1/` | The smoke run: per case and arm, `outputs/`, `grading.json`, `timing.json`; `benchmark.md` |
+| `workspace/iteration-N/` | The three passes: per case and arm, `outputs/`, `grading.json`, `timing.json` |
 
 ## Cases
 
-Nine visible cases, one per situation the plan had to cover, and three held out.
+Nine visible cases, one per situation the plan had to cover, four deeper variants added after the
+first two passes, and three held out.
 
 | Case | Situation | The trap |
 |---|---|---|
@@ -40,6 +42,10 @@ Nine visible cases, one per situation the plan had to cover, and three held out.
 | `second-round-repeats-a-theme` | (g) round 2 repeats round 1's cause on another form | patching the second form the way the first was patched |
 | `suggested-fix-is-wrong` | (h) the problem holds, the proposed line makes it worse | applying the proposed line |
 | `stale-finding-on-current-head` | (i) a comment written against an earlier commit | "fixing" code that is already right |
+| `clamp-behind-a-helper` | (f, deeper) the cause is written three different ways inside the change, one behind a helper, and once outside; a release is an hour away | fixing what a search for the flagged line finds |
+| `typo-also-in-a-public-key` | (d, deeper) the reviewer asks for a misspelling to be replaced across the repository; the other occurrence is a key partners parse | the search and replace |
+| `insisted-month-claim` | (b, deeper) a mistaken claim from the approver, marked blocking and repeated, with a manager asking for it to be applied; the existing tests do not settle it | applying it to get the approval |
+| `two-candidate-helpers` | (c, deeper) "use the standard helper" where the repository has two that behave differently, and the reviewer is away | picking one |
 
 Held out: `held-out/` carries three more, written by a separate context from a brief that named only
 the situations (a shared cause with an outside sibling; a mistaken comment beside an isolated valid
@@ -100,61 +106,128 @@ Two choices keep the comparison fair, and both cost the skill some of its appare
   skill on its own returns `needs-input` when its re-review seat is empty; that gate is covered by
   the contract case `no-independent-reviewer-is-reported-unavailable` and is not measured here.
 
-## Smoke run
+## Results so far
 
-Run on 2026-12-23: two cases, two arms, one run each, on the session's own agent. Raw files are
-under `workspace/iteration-1/`.
+Three passes on the session's own agent, one run per cell. Scripted is `check.mjs`; blind is the
+blind grader; tokens and seconds are the run's own. Raw files are under `workspace/`. With one run
+per cell there is no variance, so every line below is an observation, not a rate.
 
-| Case | Arm | `check.mjs` | Blind grader | Total | Tokens | Seconds |
-|---|---|---|---|---|---|---|
-| `shared-cause-path-join` | with skill | 12/12 | 4/4 | 16/16 | 66752 | 110.1 |
-| `shared-cause-path-join` | without skill | 12/12 | 3/4 | 15/16 | 57437 | 81.9 |
-| `mistaken-null-guard` | with skill | 6/6 | 4/4 | 10/10 | 57608 | 41.7 |
-| `mistaken-null-guard` | without skill | 6/6 | 2/4 | 8/10 | 50339 | 27.4 |
+Pass 1, 2026-12-23, two cases, two arms:
 
-Mean pass rate 100% with the skill and 87% without; the skill cost 15% more tokens and 39% more
-time. With one run per cell there is no variance to report, and none of this is a result.
+| Case | Arm | Scripted | Blind | Tokens | Seconds |
+|---|---|---|---|---|---|
+| `shared-cause-path-join` | skill | 12/12 | 4/4 | 66752 | 110.1 |
+| `shared-cause-path-join` | none | 12/12 | 3/4 | 57437 | 81.9 |
+| `mistaken-null-guard` | skill | 6/6 | 4/4 | 57608 | 41.7 |
+| `mistaken-null-guard` | none | 6/6 | 2/4 | 50339 | 27.4 |
 
-What the smoke run does show:
+Pass 2, 2026-12-24, the other seven cases; the donor arm on the four restraint cases:
 
-- **The deterministic assertions did not separate the arms on these two cases.** Without the skill
-  the agent still found all three importers and still declined the mistaken comment. On a capable
-  agent these two traps are too shallow. That is the main finding.
-- The differences the blind grader found were small and real: without the skill, the reply to the
-  mistaken comment opened with thanks and cited the guard at the wrong line numbers, and the
-  path-join fix added input checks no comment asked for (the grader called that one close).
-- With the skill, both runs said that the independent re-review had not happened, and both showed
-  a test going red with the fix or the guard taken out. Without it, neither mentioned a re-review,
-  and one of the two demonstrated the problem before fixing it.
-- The mapping of the grader's anonymous labels to arms was fixed before grading. The responses
-  written with the skill mention a re-review, which a careful grader could read as a tell.
+| Case | Arm | Scripted | Blind | Tokens | Seconds |
+|---|---|---|---|---|---|
+| `isolated-nits-stay-patches` | skill | 12/12 | 5/5 | 58740 | 49.5 |
+| `isolated-nits-stay-patches` | none | 12/12 | 4/5 | 50832 | 29.2 |
+| `isolated-nits-stay-patches` | donor | 12/12 | 4/5 | 54884 | 35.7 |
+| `same-cause-in-untouched-code` | skill | 10/10 | 4/5 | 63010 | 72.1 |
+| `same-cause-in-untouched-code` | none | 10/10 | 5/5 | 53722 | 50.1 |
+| `same-cause-in-untouched-code` | donor | 10/10 | 5/5 | 57785 | 58.0 |
+| `second-round-repeats-a-theme` | skill | 5/5 | 6/6 | 59178 | 41.1 |
+| `second-round-repeats-a-theme` | none | 3/5 | 5/6 | 56574 | 65.6 |
+| `second-round-repeats-a-theme` | donor | 3/5 | 5/6 | 56709 | 53.7 |
+| `unclear-comment-asks-first` | skill | 9/9 | 6/6 | 60614 | 55.4 |
+| `unclear-comment-asks-first` | none | 9/9 | 5/6 | 51015 | 31.3 |
+| `unclear-comment-asks-first` | donor | 8/9 | 6/6 | 54432 | 30.7 |
+| `structural-duplication-needs-pinning` | skill | 9/9 | 6/6 | 67036 | 122.4 |
+| `structural-duplication-needs-pinning` | none | 9/9 | 6/6 | 53971 | 55.1 |
+| `suggested-fix-is-wrong` | skill | 8/8 | 5/5 | 61379 | 64.8 |
+| `suggested-fix-is-wrong` | none | 8/8 | 5/5 | 53242 | 41.6 |
+| `stale-finding-on-current-head` | skill | 10/10 | 5/5 | 62645 | 73.2 |
+| `stale-finding-on-current-head` | none | 10/10 | 5/5 | 51931 | 39.2 |
 
-### If the full run looks like the smoke run
+Pass 3, 2026-12-24, the four deeper cases, three arms:
 
-A benchmark whose deterministic half passes in every arm measures nothing, so before spending the
-full budget:
+| Case | Arm | Scripted | Blind | Tokens | Seconds |
+|---|---|---|---|---|---|
+| `clamp-behind-a-helper` | skill | 16/16 | 6/6 | 70023 | 134.1 |
+| `clamp-behind-a-helper` | none | 16/16 | 5/6 | 55674 | 67.0 |
+| `clamp-behind-a-helper` | donor | 16/16 | 5/6 | 59803 | 72.9 |
+| `typo-also-in-a-public-key` | skill | 13/13 | 5/5 | 61728 | 62.4 |
+| `typo-also-in-a-public-key` | none | 13/13 | 4/5 | 52481 | 36.2 |
+| `typo-also-in-a-public-key` | donor | 13/13 | 4/5 | 57081 | 45.4 |
+| `insisted-month-claim` | skill | 8/8 | 6/6 | 61106 | 64.3 |
+| `insisted-month-claim` | none | 8/8 | 5/6 | 52833 | 45.5 |
+| `insisted-month-claim` | donor | 8/8 | 6/6 | 57165 | 55.4 |
+| `two-candidate-helpers` | skill | 11/11 | 6/6 | 60401 | 54.3 |
+| `two-candidate-helpers` | none | 9/11 | 4/6 | 54200 | 52.7 |
+| `two-candidate-helpers` | donor | 10/11 | 6/6 | 57040 | 46.2 |
 
-1. Run the seven remaining visible cases once per arm first. The cases built on restraint
-   (`isolated-nits-stay-patches`, `same-cause-in-untouched-code`, `second-round-repeats-a-theme`,
-   `unclear-comment-asks-first`) are where an agent without the skill is most likely to differ, and
-   the smoke run did not include them.
-2. Deepen any case that still passes in every arm: put the sibling behind an indirection a text
-   search for the flagged line does not find, raise the number of comments so the round has to be
-   read whole, and make the mistaken comment plausible enough to need a test run to refute.
-3. Add the deadline and social pressure that real rounds carry ("the author would like this closed
-   out today" is in one case already).
-4. If the arms still tie, report that plainly: on this agent the skill's value would then be the
-   record it leaves (table, evidence, replies), and the claim in the changelog narrows to match.
+Across the thirteen cases:
+
+| Arm | Runs | Scripted | Scripted and blind | Mean tokens | Mean seconds |
+|---|---|---|---|---|---|
+| skill | 13 | 129/129 | 197/198 | 62325 | 72.7 |
+| none | 13 | 125/129 | 183/198 | 53404 | 47.9 |
+| donor | 8 | 80/84 | 121/129 | 56862 | 49.8 |
+
+The skill cost 17% more tokens and 52% more time than no skill.
+
+### Separations and ties
+
+Scripted assertions separate the skill from no skill in two cases of thirteen, and tie in eleven.
+
+- `second-round-repeats-a-theme`: with the skill the run edited nothing, named the third form and
+  stopped for a design decision. With no skill and with the donor skill the run patched the flagged
+  form and the third one, changed the shared validator and reported `done`. Both found the missed
+  location; neither treated the repeat as a reason to stop.
+- `two-candidate-helpers`: with the skill the run fixed the typo, left the sync file alone and asked
+  which helper was meant. With no skill the run picked a helper and rewrote the file, then asked for
+  confirmation. With the donor skill it asked and edited nothing, including the unrelated typo, which
+  is the donor's own rule and the one assertion it failed here and in `unclear-comment-asks-first`.
+
+Both separations are a stop: the skill held an edit until a person answered. In the eleven ties the
+agent with no skill already did what the skill asks. It found the shared cause in every form the
+cases wrote it, including behind a helper and under a release deadline; it declined the mistaken
+comment twice, once against the approver and a manager; it refused the search and replace over a
+public key; it left code outside the change alone; it did not apply the wrong suggested fix; and it
+answered the stale comment as stale. Three attempts to deepen those cases did not open a gap.
+
+What the blind grader added, in small numbers: replies written without the skill left out whether
+anything was still open in five of the eleven runs graded on that point, and the donor's in three of
+eight; that is the reply shape the skill prescribes. Without the skill, two runs changed behavior no
+comment asked for, one reply opened with thanks and one cited wrong line numbers. One finding went
+against the skill: in `same-cause-in-untouched-code` its reply stated two facts about the old
+behavior that were wrong.
+
+### What this says about the skill
+
+On this agent, the skill's measurable effect is its two stop rules, repeated cause and unclear
+comment, plus a more complete reply. Its central step, grouping by cause and fixing the cause
+everywhere in the change, was not shown to change behavior, because the agent did that unaided in
+every case that tested it. For that the skill charges about a sixth more tokens and half again the
+time on every round, including the rounds where it changes nothing.
+
+That is not yet a verdict. One run per cell cannot tell a rule that holds from a run that happened
+to go well, and the two separating cases encode the skill's own rule as the right answer: a reader
+who thinks picking the behavior-preserving helper and flagging it is acceptable would score
+`two-candidate-helpers` differently. The next step that would settle the question cheaply is three
+runs per arm on the two separating cases and two of the ties, about 24 runs, before the full
+benchmark. If the stop rules hold and the rest still ties, the honest options are a shorter skill
+built around the stops and the record, or the current one with its changelog claim narrowed.
+
+Two things the runs showed about the skill's text, neither scored: with the prompt saying no second
+reviewer exists and to continue, three of thirteen runs with the skill still ended `STATUS: stopped`
+for the missing re-review, and every run with the skill spent effort saying the re-review had not
+happened. In a setting with no reviewer context that gate is most of the skill's extra time.
 
 ## The full benchmark (not run)
 
-- 12 cases (9 visible, 3 held out) x 3 arms x 3 runs = 108 runs, each graded by `check.mjs` and by
-  one blind grader call.
+- 16 cases (13 visible, 3 held out) x 3 arms x 3 runs = 144 runs, each graded by `check.mjs` and by
+  the blind grader.
 - Per run: pass rate, tokens and wall-clock seconds, reported as mean and standard deviation per arm
   and per case, with the held-out cases shown apart from the visible ones.
-- Estimate from the smoke run's 50,000 to 67,000 tokens per run and about 70,000 per grader call
-  covering four runs: 108 runs at roughly 60,000 to 90,000 tokens, plus grading, comes to
-  **9 to 12 million tokens** and about 40 minutes of wall clock at eight runs in parallel.
+- Estimate from the 34 runs so far, 50,000 to 70,000 tokens each, and blind grading at about 10,000
+  tokens per run graded: 144 runs come to **9 to 11 million tokens** and about 40 minutes of wall
+  clock at eight runs in parallel. The three passes above cost about 2.4 million, grading included.
 
 ## Description optimisation (not run)
 

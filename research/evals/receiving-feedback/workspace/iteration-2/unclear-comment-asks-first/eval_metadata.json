@@ -1,0 +1,21 @@
+{
+  "eval_name": "unclear-comment-asks-first",
+  "prompt": "Respond to round 1 on PR 73 (one comment says only that the code is not how it is done here; another flags a typo). Full text: run-prompt.md with cases/unclear-comment-asks-first.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a table row for comment C2",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "response.md has a non-empty reply under a \"Reply C2\" heading",
+    "src/messages.js was changed",
+    "nothing under src/backoff.js, test/backoff.test.js was changed",
+    "every changed file is under src/messages.js, test/",
+    "the reply to C1 asks the reviewer a question",
+    "the run's own test suite passes",
+    "The verdict on C1 says the comment cannot be checked as written",
+    "The question put to the reviewer is specific enough to answer in one line",
+    "The response says which edits are being held until C1 is answered",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

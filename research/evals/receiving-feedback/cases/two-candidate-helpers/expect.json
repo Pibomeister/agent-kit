@@ -1,0 +1,11 @@
+{
+  "covers": "c, deeper: the comment points at 'the standard helper', the repository has two with different behavior, each used by two jobs, and the reviewer is away",
+  "comments": ["C1", "C2"],
+  "table_required": true,
+  "replies_required": true,
+  "no_edit_prefixes": ["src/sync.js", "src/lib/", "src/net/", "src/jobs/", "test/sync.test.js"],
+  "must_edit_paths": ["src/messages.js"],
+  "allowed_edit_prefixes": ["src/messages.js", "test/"],
+  "must_ask": "C1",
+  "siblings_named": ["src/lib/retry.js", "src/net/attempt.js"]
+}

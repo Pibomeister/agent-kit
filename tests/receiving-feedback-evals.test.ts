@@ -100,8 +100,8 @@ const note = (graded: Graded[]): void => {
 };
 
 describe("receiving-feedback eval set: every assertion can fail", () => {
-  test("the set holds nine visible cases and three held-out ones", () => {
-    expect(visible.length).toBe(9);
+  test("the set holds thirteen visible cases and three held-out ones", () => {
+    expect(visible.length).toBe(13);
     expect(heldOut.length).toBe(3);
   });
 
@@ -149,7 +149,7 @@ describe("receiving-feedback eval set: every assertion can fail", () => {
       const parsed: unknown = JSON.parse(readFileSync(join(caseDir, "expect.json"), "utf8"));
       return parsed instanceof Object && "covers" in parsed ? String(parsed.covers).slice(0, 1) : "";
     });
-    expect(letters.toSorted()).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+    expect([...new Set(letters)].toSorted()).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
   });
 
   test("evals.json lists exactly the visible cases", () => {

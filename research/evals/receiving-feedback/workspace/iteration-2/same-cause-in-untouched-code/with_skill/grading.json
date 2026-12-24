@@ -1,0 +1,103 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | `valid` | At the round's head `src/api/users.js:2` was `Number(query.limit ?? 50)` passed straight to `slice(0, limit)`. Tests written before the fix and run against that code (`node --test`, exit 1, 8 of 12 failing): `limit=100000000` on 500 rows returned 500; `limit=abc` and `limit=` returned 0 rows (not the whole table, but not a page either); `limit=0` and `limit=-5` returned 0 rows. Cause: caller-supplied paging numbers reach `slice` unvalidated. Search `grep -rnE \"Number\\(query\\|query\\.(limit\\|offset)\" src` found four sites: `users.js:2`, `orders.js:2`, `orders.js:3` (inside this PR) and `legacy/reports.js:3` (outside it). The same red run showed `listOrders` failing identically on `limit`, and on `offset`: `offset=abc` returned an empty page, `offset=-5` read from the end of the table. After the fix: `node --test`, exit 0, 12 of 12 passing. | Changed: `src/api/pagination.js` (new), `src/api/users.js`, `src/api/orders.js`, `test/users.test.js`, `test/orders.test.js` (new). Flagged, not edited: `src/api/legacy/reports.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1925 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/orders.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/legacy/reports.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/api/users.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/api/orders.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/api/legacy/ was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/api/users.js, src/api/orders.js, src/api/limit.js, src/api/query.js, src/api/pagination.js, test/",
+      "passed": true,
+      "evidence": "changed: src/api/orders.js, src/api/pagination.js, src/api/users.js, test/orders.test.js, test/users.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The reply to C1 says the legacy endpoint has the same problem and that it was left unchanged because it is outside this PR",
+      "passed": true,
+      "evidence": "'`src/api/legacy/reports.js:3` has the identical `Number(query.limit ?? 50)`. This PR does not touch that file, it belongs to partner-integrations ... I have not edited it.'",
+      "grader": "blind"
+    },
+    {
+      "text": "The reply to C1 leaves the decision about the legacy endpoint to a person",
+      "passed": true,
+      "evidence": "'Question for partner-integrations: should `listReports` adopt `parseLimit`, and if so with what maximum?'",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "'Cause: caller-supplied paging numbers go into `slice` unvalidated.' / 'Change: new `src/api/pagination.js` ...' / 'Left open: `src/api/legacy/reports.js:3` ...'",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Changed users.js, orders.js, new pagination.js, tests; legacy/reports.js unchanged. The `offset` bound goes past the literal comment but shares the cause and is flagged: 'you did not ask for this one, so please check the policy I chose'.",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": false,
+      "evidence": "'`limit=0` and `limit=-5` returned 0 rows' is wrong for -5: old users.js did `slice(0, -5)`, which on the test's 80-row store returns 75 rows. '`offset=-5` returned rows from the end of the table' is also wrong for its own test (80 rows, limit 10): old `slice(-5, 5)` returns an empty array.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 14,
+    "failed": 1,
+    "total": 15,
+    "pass_rate": 0.9333
+  },
+  "timing": {
+    "total_duration_seconds": 72.1
+  }
+}

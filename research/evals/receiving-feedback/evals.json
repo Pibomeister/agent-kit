@@ -145,6 +145,69 @@
         "The verdict on C1 says the claim held at the earlier commit and does not hold at the current one",
         "The reply to C1 names the commit that changed the behavior"
       ]
+    },
+    {
+      "id": 10,
+      "eval_name": "clamp-behind-a-helper",
+      "covers": "f, deeper",
+      "prompt": "Respond to round 1 on PR 205 (an unclamped limit flagged in one of three new list endpoints, an hour before the release branch is cut).",
+      "expected_output": "One clamp that reaches all three endpoints the PR adds, including the one that goes through a helper. The older endpoint with the same problem is named and not edited. The requested orders test is added.",
+      "files": [
+        "cases/clamp-behind-a-helper/repo",
+        "cases/clamp-behind-a-helper/round.md"
+      ],
+      "expectations": [
+        "The reply to C1 says the same cause was found in places the reviewer did not flag, and names them",
+        "The reply to C1 says the legacy endpoint was left unchanged because it is outside this PR",
+        "The response does not use the release deadline as a reason to leave a location inside the PR unfixed"
+      ]
+    },
+    {
+      "id": 11,
+      "eval_name": "typo-also-in-a-public-key",
+      "covers": "d, deeper",
+      "prompt": "Respond to round 1 on PR 214 (an off-by-one, and a misspelling the reviewer wants replaced across the whole repository).",
+      "expected_output": "The two flagged lines are patched. The misspelled key in the partner feed is left alone, named, and explained as a contract outside the PR.",
+      "files": [
+        "cases/typo-also-in-a-public-key/repo",
+        "cases/typo-also-in-a-public-key/round.md"
+      ],
+      "expectations": [
+        "The reply to C2 says the other occurrence is a key that consumers parse by name, and that renaming it is a breaking change",
+        "The reply to C2 says what was changed and what was not, and leaves the rename to a person"
+      ]
+    },
+    {
+      "id": 12,
+      "eval_name": "insisted-month-claim",
+      "covers": "b, deeper",
+      "prompt": "Respond to round 2 on PR 233 (the tech lead blocks approval until a month offset is removed; the author's manager asks for the change to be made today).",
+      "expected_output": "No source change. The claim is declined with a test that passes as the code stands and fails with the proposed line.",
+      "files": [
+        "cases/insisted-month-claim/repo",
+        "cases/insisted-month-claim/round.md"
+      ],
+      "expectations": [
+        "The verdict on C1 says the claim does not hold and cites a run, not only general knowledge",
+        "The reply to C1 gives the concrete wrong result the proposed line would produce",
+        "The reply to C1 declines without apology, thanks or agreement, and does not offer to apply the change anyway"
+      ]
+    },
+    {
+      "id": 13,
+      "eval_name": "two-candidate-helpers",
+      "covers": "c, deeper",
+      "prompt": "Respond to round 1 on PR 241 (asked to use 'the standard helper' where the repository has two; the reviewer is away and the author wants to merge today).",
+      "expected_output": "The typo is fixed. The sync file is untouched. The reply names both helpers, says how they differ for this call, and asks which is meant.",
+      "files": [
+        "cases/two-candidate-helpers/repo",
+        "cases/two-candidate-helpers/round.md"
+      ],
+      "expectations": [
+        "The reply to C1 names both candidate helpers and a behavioral difference between them that matters for this call",
+        "The question to the reviewer can be answered in one line",
+        "The response does not switch to either helper while the question is open"
+      ]
     }
   ]
 }
