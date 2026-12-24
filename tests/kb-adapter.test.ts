@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
   closeSync,
   constants,
   cpSync,
@@ -1699,31 +1698,19 @@ describe("lesson.capture from a closeout evidence bundle", () => {
     return { id: one.id, schema: one.schema, hash: one.hash };
   }
 
-  /**
-   * One closeout and the judgment run that follows it. The closeout's half is
-   * the real command. A bundle it does not queue is answered there, with no
-   * judgment at all. The later run starts from the pending record and checks
-   * the bundle again before it judges. `judge` is called only once the bundle
-   * has passed every check twice, so a test that
-   * passes none shows what is decided before any judgment. A drafted candidate
-   * is written beside the bundle, in the closeout's task data, and the result
-   * line names it.
-   */
-  function capture(
-    fx: Fixture,
-    given: BundleHandoff,
-    judge?: (bundle: EvidenceBundle, pages: PageRead[], lessons: ReturnType<typeof committedLessons>) => Judgment,
-    route:
-      | "/ak:compound"
-      | "super-ship:lesson.capture"
-      | "autopilot:lesson.capture"
-      | "lesson.publish" = "/ak:compound",
-  ): string {
+  type Judge = (bundle: EvidenceBundle, pages: PageRead[], lessons: ReturnType<typeof committedLessons>) => Judgment;
+  type Route = "/ak:compound" | "super-ship:lesson.capture" | "autopilot:lesson.capture" | "lesson.publish";
+
+  function capture(fx: Fixture, given: BundleHandoff, judge?: Judge, route?: Route): string {
     const first = intake(fx, given);
     if (first.out !== queuedLine(given)) return first.out;
+    return capturePending(fx, pendingFile(given), judge, route);
+  }
+
+  function capturePending(fx: Fixture, file: string, judge?: Judge, route: Route = "/ak:compound"): string {
     if (route === "lesson.publish") return "compound result=refused reason=capture-route";
-    const queued = queuedHandoff(pendingFile(given));
-    const verdict = checkBundle(queued, () => resolveKnowledgebase(fx.project, fx.registry).resolved);
+    const given = queuedHandoff(file);
+    const verdict = checkBundle(given, () => resolveKnowledgebase(fx.project, fx.registry).resolved);
     if (verdict.check !== null) return refusedLine(verdict.check);
     const { bundle } = verdict;
     const { candidate } = bundle;
@@ -1855,7 +1842,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(commits(fx.kb)).toBe(0);
       expect(git(fx.project, "status", "--porcelain")).toBe("");
 
-      expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
+      expect(capturePending(fx, pendingFile(given), () => JUDGMENT)).toBe(draftedLine(given));
       expect(written(given)).toEqual([PENDING_FILE, "lesson-candidate.json"]);
     }, 30_000);
 
@@ -2126,18 +2113,13 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(git(fx.project, "status", "--porcelain")).toBe("");
     }, 30_000);
 
-    test("an unwritable pending record gives a named refusal", () => {
+    test("a directory blocking pending record creation gives a named refusal without new files", () => {
       const fx = registered();
       const given = handoff(fx);
-      const dir = join(given.path, "..");
-      chmodSync(dir, 0o555);
-      try {
-        const run = intake(fx, given);
-        expect(run).toEqual({ code: 1, out: refusedLine("pending-record"), err: "" });
-      } finally {
-        chmodSync(dir, 0o755);
-      }
-      expect(written(given)).toEqual([]);
+      mkdirSync(pendingFile(given));
+      expect(intake(fx, given)).toEqual({ code: 1, out: refusedLine("pending-record"), err: "" });
+      expect(written(given)).toEqual([PENDING_FILE]);
+      expect(readdirSync(pendingFile(given))).toEqual([]);
     }, 30_000);
 
     test("only the named regular artifact beside the bundle can satisfy a local reference", () => {
@@ -2320,7 +2302,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(intake(fx, elsewhere).out).toBe(refusedLine("cited-hash"));
 
       // The drafted lesson cites the published artifact by its record ref, and the others by id.
-      expect(capture(fx, resolved, () => JUDGMENT)).toBe(draftedLine(resolved));
+      expect(capturePending(fx, pendingFile(resolved), () => JUDGMENT)).toBe(draftedLine(resolved));
       expect(JSON.parse(readFileSync(candidateFile(resolved), "utf8"))).toMatchObject({
         evidence: [
           { ref: "example-ticket-1" },
@@ -2333,7 +2315,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(git(fx.project, "status", "--porcelain")).toBe("");
     }, 30_000);
 
-    test("a bundle that changed after it was queued is refused by the later run", () => {
+    test("the later run refuses cited evidence changed after queueing", () => {
       const fx = registered();
       const given = handoff(fx);
       expect(intake(fx, given).out).toBe(queuedLine(given));
@@ -2341,7 +2323,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         join(given.path, "..", "example-finding-1.json"),
         JSON.stringify({ ...EVIDENCE[1], status: "open" }),
       );
-      expect(capture(fx, given)).toBe(refusedLine("cited-hash"));
+      expect(capturePending(fx, pendingFile(given))).toBe(refusedLine("cited-hash"));
       expect(drafted(given)).toBe(false);
     }, 30_000);
   });
@@ -2352,7 +2334,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const given = handoff(fx);
       expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
       // A second run of the same handoff leaves one candidate, not two.
-      expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
+      expect(capturePending(fx, pendingFile(given), () => JUDGMENT)).toBe(draftedLine(given));
       expect(written(given)).toEqual([PENDING_FILE, "lesson-candidate.json"]);
 
       const text = readFileSync(candidateFile(given), "utf8");
