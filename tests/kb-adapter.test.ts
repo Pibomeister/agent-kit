@@ -1741,6 +1741,8 @@ describe("lesson.capture from a closeout evidence bundle", () => {
     }
 
     const work = [...bundle.work.ticket_refs, ...bundle.work.finding_refs, ...bundle.work.verification_refs];
+    // With nothing cited under `work`, the verified occurrence is the evidence.
+    const evidence = work.length > 0 ? work : [candidate.occurrence];
     const draft = {
       schema: "lesson",
       schema_version: 1,
@@ -1748,14 +1750,14 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       project: { id: "example-project", repo: bundle.landing.repo },
       run_id: bundle.task.id,
       created_by: { role: "orchestrator", skill: "compound", operation: "lesson.capture" },
-      inputs: work.map(contentRef),
+      inputs: evidence.map(contentRef),
       source_revision: { repo: bundle.landing.repo, revision: bundle.landing.landed_head },
       created_at: "2026-12-03T00:00:00Z",
       status: "candidate",
       title: judgment.title,
       statement: candidate.statement,
       trigger: { kind: candidate.trigger_kind, occurrence: contentRef(candidate.occurrence) },
-      evidence: work.map((one) => ({ ref: one.kb_ref ?? one.id, kind: "artifact", hash: one.hash })),
+      evidence: evidence.map((one) => ({ ref: one.kb_ref ?? one.id, kind: "artifact", hash: one.hash })),
       applies_to: { domains: judgment.domains },
     };
     // A related lesson is named by its id and the hash recomputed over its committed record.
@@ -2149,21 +2151,43 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(intake(fx, reserved).out).toBe(refusedLine("cited-hash"));
     }, 30_000);
 
-    test("queueing refuses project and knowledgebase work trees even through directory links", () => {
+    test("queueing refuses a bundle inside the work tree of the project the command is pointed at", () => {
       const fx = registered();
       const given = handoff(fx);
-      for (const root of [fx.project, fx.kb]) {
-        const dir = join(root, "handoff");
-        cpSync(join(given.path, ".."), dir, { recursive: true });
-        const alias = join(fx.scratch, basename(root) + "-alias");
-        symlinkSync(dir, alias, "dir");
-        for (const folder of [dir, alias]) {
-          const inside = { ...given, path: join(folder, basename(given.path)) };
-          expect(intake(fx, inside)).toEqual({ code: 1, out: refusedLine("bundle-location"), err: "" });
-          expect(written(inside)).toEqual([]);
-        }
+      const dir = join(fx.project, "handoff");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const alias = join(fx.scratch, "project-alias");
+      symlinkSync(dir, alias, "dir");
+      const nested = join(fx.project, "nested");
+      mkdirSync(nested);
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      for (const folder of [dir, alias]) {
+        const inside = { ...given, path: join(folder, basename(given.path)) };
+        expect(intake(fx, inside)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", fx.project)).toEqual(refused);
+        // The project is its whole work tree, whichever of its directories the command is pointed at.
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", nested)).toEqual(refused);
+        expect(written(inside)).toEqual([]);
       }
-    }, 30_000);
+    }, 90_000);
+
+    test("queueing accepts a bundle in another repository's work tree, as a closeout's own task data is", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const home = join(fx.scratch, "closeout-home");
+      mkdirSync(home);
+      git(home, "init", "-q");
+      const dir = join(home, "data", "example-task-1");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const other = { ...given, path: join(dir, basename(given.path)) };
+      expect(intake(fx, other)).toEqual({ code: 0, out: queuedLine(other), err: "" });
+      expect(intakeFrom(fx, home, other, "--dir", fx.project).out).toBe(queuedLine(other));
+      expect(written(other)).toEqual([PENDING_FILE]);
+      // Pointed at that repository itself, the same bundle is inside the project.
+      rmSync(pendingFile(other));
+      expect(intakeFrom(fx, home, other).out).toBe(refusedLine("bundle-location"));
+      expect(written(other)).toEqual([]);
+    }, 90_000);
 
     test("a pending record that stands for another bundle is refused and never replaced", () => {
       const fx = registered();
@@ -2315,6 +2339,35 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(git(fx.project, "status", "--porcelain")).toBe("");
     }, 30_000);
 
+    test("a malformed run record never hides the valid record it stands before or after", () => {
+      const fx = registered();
+      const cited = publishedFinding(fx);
+      const ref = cited.kb_ref ?? "";
+      const row = storedAt(fx, ref);
+      const file = join(fx.kb, ARTIFACTS);
+      const valid = readFileSync(file, "utf8");
+      const malformed = [
+        "{not json",
+        JSON.stringify({ ...row, artifact: "not an object" }),
+        JSON.stringify({ ...row, artifact: null }),
+        JSON.stringify({ ...row, artifact: [row.artifact] }),
+        JSON.stringify({ ...row, artifact: {} }),
+        JSON.stringify({ record: { ref }, artifact: { id: cited.id, schema: cited.schema } }),
+      ];
+      const rows = `${malformed.join("\n")}\n`;
+      for (const text of [rows + valid, valid + rows]) {
+        writeFileSync(file, text);
+        git(fx.kb, "commit", "-qam", "malformed rows");
+        const given = handoff(fx, (b) => void b.work.finding_refs.push(cited));
+        expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      }
+      // A malformed row is no record either: alone, it satisfies no reference.
+      writeFileSync(file, rows);
+      git(fx.kb, "commit", "-qam", "malformed rows alone");
+      const alone = handoff(fx, (b) => void b.work.finding_refs.push(cited));
+      expect(intake(fx, alone).out).toBe(refusedLine("cited-hash"));
+    }, 90_000);
+
     test("the later run refuses cited evidence changed after queueing", () => {
       const fx = registered();
       const given = handoff(fx);
@@ -2329,7 +2382,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
   });
 
   describe("judgment follows the existing compound rules", () => {
-    test("a qualifying correction drafts one candidate, kept out of the work tree and never published", () => {
+    test("a qualifying correction drafts one candidate, kept out of the project's work tree and never published", () => {
       const fx = registered();
       const given = handoff(fx);
       expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
@@ -2364,6 +2417,25 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(git(fx.project, "status", "--porcelain")).toBe("");
       expect(commits(fx.kb)).toBe(0);
     }, 30_000);
+
+    test("with every work list empty, the verified occurrence is the candidate's one evidence entry", () => {
+      const fx = registered();
+      const cited = publishedFinding(fx);
+      const local = beside("example-finding-1");
+      for (const occurrence of [local, cited]) {
+        const given = handoff(fx, (b) => {
+          b.work = { ticket_refs: [], finding_refs: [], verification_refs: [] };
+          if (b.candidate === null) throw new Error("missing fixture candidate");
+          b.candidate.occurrence = occurrence;
+        });
+        expect(capture(fx, given, () => JUDGMENT)).toContain("compound result=drafted ");
+        const text = readFileSync(candidateFile(given), "utf8");
+        expect(checkRunArtifact(text).problem).toBe("");
+        expect(JSON.parse(text)).toHaveProperty("evidence", [
+          { ref: occurrence.kb_ref ?? occurrence.id, kind: "artifact", hash: occurrence.hash },
+        ]);
+      }
+    }, 90_000);
 
     test("an equivalent current lesson is reused: nothing is drafted", () => {
       const fx = registered();

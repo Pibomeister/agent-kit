@@ -8,6 +8,7 @@ import { checkInvocation, extractSkillReferences } from "../src/validation/invoc
 import { checkPolicies } from "../src/validation/policies.ts";
 import { loadCatalog } from "../src/catalog/load.ts";
 import { loadSkillManifest } from "../src/packaging/manifest.ts";
+import { parseFrontmatter } from "../src/util/frontmatter.ts";
 import { makeTree } from "./helpers/tree.ts";
 
 const CATALOG = `schema_version: 1
@@ -411,6 +412,44 @@ describe("the closeout caller of lesson.capture", () => {
       .catalog.bySection("skills")
       .map((skill) => skill.id);
     for (const caller of operation("lesson.capture").external_callers ?? []) expect(skills).not.toContain(caller);
+  });
+
+  /**
+   * The ticket's `start-routes` check. A host loads the description to decide a start, and the run
+   * reads step 1 to accept or refuse one (ADR-0003), so these two texts are the start gate itself.
+   * The expected routes are the approved ticket's, not read from the skill: the typed command,
+   * super-ship, autopilot, and lesson.publish under a grant.
+   */
+  test("the compound description and first workflow step name no start route beyond the approved ones", () => {
+    const skill = parseFrontmatter(readFileSync(join(ROOT, "skills", "compound", "SKILL.md"), "utf8"));
+    const description = String(skill.data?.description ?? "").replace(/\s+/g, " ");
+    const step = (/^1\. [\s\S]*?(?=^2\. )/m.exec(skill.body)?.[0] ?? "").replace(/\s+/g, " ");
+
+    // Every start clause, whole: a route added in any words changes the list.
+    const clauses = (text: string, from: string) =>
+      (text.split(from)[1]?.split(". ")[0] ?? "").split(/,? or (?=when )|, (?=when )/).map((one) => one.trim());
+    expect(clauses(description, "it runs only ")).toEqual([
+      "when the human's message begins with `/ak:compound`",
+      "when a shipping or autopilot run reaches its lesson operation",
+    ]);
+    expect(clauses(step, "It is started only ")).toEqual([
+      "when the human's message begins with `/ak:compound`",
+      "when a `super-ship` or `autopilot` run reached lesson.capture",
+      "when `lesson.publish` runs under a validated grant",
+    ]);
+
+    // Nothing else in either text names a skill, an operation or an external caller that could be a route.
+    const ids = [
+      ...realTree()
+        .catalog.bySection("skills")
+        .map((one) => one.id),
+      ...operations().flatMap((one) => [one.id, ...(one.external_callers ?? [])]),
+    ];
+    const named = (text: string) =>
+      ids.filter((id) => new RegExp(`(?<![\\w.-])${id.replaceAll(".", "\\.")}(?![\\w-])`, "i").test(text)).toSorted();
+    expect(named(description)).toEqual(["autopilot", "compound"]);
+    expect(named(step)).toEqual(["autopilot", "compound", "lesson.capture", "lesson.publish", "super-ship"]);
+    for (const text of [description, step]) expect(text).not.toMatch(/closeout|bundle|pending record/i);
   });
 
   test("the repository's own policy and invocation graph validate with the caller registered", () => {

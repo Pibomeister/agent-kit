@@ -352,7 +352,7 @@ function bundleIntake(options: KbOptions, args: KbArgs): number {
     task: { id: task, home, launch_generation: generation },
   };
   const knowledgebase = () => resolveKnowledgebase(root, options.registry ?? registryPath()).resolved;
-  const outcome = intakeBundle(given, knowledgebase);
+  const outcome = intakeBundle(given, root, knowledgebase);
   options.io.out(resultLine(outcome));
   return outcome.result === "refused" ? 1 : 0;
 }

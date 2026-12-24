@@ -220,9 +220,10 @@ bundle, and never look for its evidence anywhere else.
    the working directory. An unreadable binding fails the check.
 8. `exclusions`: every exclusion flag is present and `true`, and there is no other.
 
-For a non-null candidate the command refuses a directory inside a work tree
-(`bundle-location`). A pending record must be new or an identical regular unlinked file.
-On conflict or write failure, preserve any existing record and refuse with `pending-record`.
+For a non-null candidate the command refuses a bundle inside the work tree of the project it is
+pointed at, by `--dir` or else the working directory (`bundle-location`). A bundle in another
+repository's work tree is accepted. A pending record must be new or an identical regular unlinked
+file. On conflict or write failure, preserve any existing record and refuse with `pending-record`.
 
 Judge the queued bundle by steps 2 to 5.
 
@@ -243,8 +244,9 @@ Judge the queued bundle by steps 2 to 5.
 - Draft at most one `lesson`, status `candidate`. Its trigger is the candidate's kind, and the
   `id`, `schema` and `hash` of its occurrence, without `kb_ref`. Its evidence cites only
   what the bundle cites under `work`: one entry for each reference, kind `artifact` with the
-  reference's hash, and its ref is the `kb_ref`, or the `id` where the `kb_ref` is `null`.
-- Write it as `lesson-candidate.json` beside the bundle file, outside every work tree.
+  reference's hash, and its ref is the `kb_ref`, or the `id` where the `kb_ref` is `null`. Where
+  every `work` list is empty, the verified occurrence is the one entry, in the same form.
+- Write it as `lesson-candidate.json` beside the bundle file, outside the project's work tree.
   Never write through a link or overwrite another file. Skip steps 6 and 7: nothing is proposed or published.
 
 Each result is one line, and nothing else:

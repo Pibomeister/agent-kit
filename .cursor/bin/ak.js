@@ -49410,6 +49410,7 @@ import { isAbsolute as isAbsolute12, join as join18, resolve as resolve10 } from
 
 // src/kb/bundle-intake.ts
 init_common_schema();
+init_fs();
 init_hash();
 init_git();
 var import__20209 = __toESM(require_2020(), 1);
@@ -49561,6 +49562,11 @@ var isStored = ajv5.compile({
   type: "object",
   required: ["record", "artifact"],
   properties: {
+    artifact: {
+      type: "object",
+      required: ["id", "schema"],
+      properties: { id: { type: "string" }, schema: { type: "string" } }
+    },
     record: {
       type: "object",
       required: ["ref", "content_hash", "idempotency_key", "links"],
@@ -49591,8 +49597,11 @@ function committedRecords(kb) {
     } catch {
       continue;
     }
-    if (isStored(value))
-      records.set(value.record.ref, value.artifact);
+    if (!isStored(value))
+      continue;
+    const { record, artifact } = value;
+    if (record.ref.endsWith(`/${artifact.schema}/${artifact.id}`))
+      records.set(record.ref, artifact);
   }
   return records;
 }
@@ -49670,19 +49679,20 @@ function pendingRecord(given) {
     task: { id, home, launch_generation }
   });
 }
-function outsideWorktree(path) {
+function workTreeOf2(dir) {
+  for (let top = realpathSync10.native(dir);; top = dirname11(top)) {
+    if (lstatSync8(join17(top, ".git"), { throwIfNoEntry: false }) !== undefined)
+      return top;
+    if (top === dirname11(top))
+      return null;
+  }
+}
+function insideProject(path, project) {
   try {
-    let dir = realpathSync10(dirname11(path));
-    for (;; ) {
-      if (lstatSync8(join17(dir, ".git"), { throwIfNoEntry: false }))
-        return false;
-      const parent = dirname11(dir);
-      if (dir === parent)
-        return true;
-      dir = parent;
-    }
+    const top = workTreeOf2(project);
+    return top !== null && isInside(realpathSync10.native(dirname11(path)), top);
   } catch {
-    return false;
+    return true;
   }
 }
 function queue(file, record) {
@@ -49705,7 +49715,7 @@ function queue(file, record) {
     throw cause;
   }
 }
-function intakeBundle(given, knowledgebase) {
+function intakeBundle(given, project, knowledgebase) {
   const verdict = checkBundle(given, knowledgebase);
   if (verdict.check !== null)
     return { result: "refused", reason: verdict.check };
@@ -49713,7 +49723,7 @@ function intakeBundle(given, knowledgebase) {
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
   const file = pendingFile(given);
-  if (!outsideWorktree(file))
+  if (insideProject(file, project))
     return { result: "refused", reason: "bundle-location" };
   try {
     queue(file, pendingRecord(given));
@@ -49960,7 +49970,7 @@ function bundleIntake(options, args) {
     task: { id: task, home, launch_generation: generation }
   };
   const knowledgebase = () => resolveKnowledgebase(root, options.registry ?? registryPath()).resolved;
-  const outcome = intakeBundle(given, knowledgebase);
+  const outcome = intakeBundle(given, root, knowledgebase);
   options.io.out(resultLine(outcome));
   return outcome.result === "refused" ? 1 : 0;
 }

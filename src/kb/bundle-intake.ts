@@ -32,6 +32,7 @@ import { basename, dirname, join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import commonSchema from "../../schemas/common.schema.json" with { type: "json" };
+import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
 import { git } from "./git.ts";
@@ -258,10 +259,16 @@ function readRegular(path: string): Buffer {
   }
 }
 
-const isStored = ajv.compile<{ record: { ref: string }; artifact: unknown }>({
+/** A row of the run records: its artifact is an object that says what it is. Any other row is no record. */
+const isStored = ajv.compile<{ record: { ref: string }; artifact: { id: string; schema: string } }>({
   type: "object",
   required: ["record", "artifact"],
   properties: {
+    artifact: {
+      type: "object",
+      required: ["id", "schema"],
+      properties: { id: { type: "string" }, schema: { type: "string" } },
+    },
     record: {
       type: "object",
       required: ["ref", "content_hash", "idempotency_key", "links"],
@@ -275,6 +282,11 @@ const isStored = ajv.compile<{ record: { ref: string }; artifact: unknown }>({
   },
 });
 
+/**
+ * The committed artifacts by whole record ref. As in the knowledgebase backend,
+ * the last record for a ref is the one that counts, and a malformed row is
+ * passed over, so it never hides a valid record before or after it.
+ */
 function committedRecords(kb: ResolvedKb | null): Map<string, unknown> {
   const records = new Map<string, unknown>();
   if (kb === null) return records;
@@ -289,7 +301,9 @@ function committedRecords(kb: ResolvedKb | null): Map<string, unknown> {
     } catch {
       continue;
     }
-    if (isStored(value)) records.set(value.record.ref, value.artifact);
+    if (!isStored(value)) continue;
+    const { record, artifact } = value;
+    if (record.ref.endsWith(`/${artifact.schema}/${artifact.id}`)) records.set(record.ref, artifact);
   }
   return records;
 }
@@ -373,17 +387,26 @@ function pendingRecord(given: BundleHandoff): string {
   });
 }
 
-function outsideWorktree(path: string): boolean {
+/** The top of the work tree `dir` is in, or `null` where it is in none. */
+function workTreeOf(dir: string): string | null {
+  for (let top = realpathSync.native(dir); ; top = dirname(top)) {
+    if (lstatSync(join(top, ".git"), { throwIfNoEntry: false }) !== undefined) return top;
+    if (top === dirname(top)) return null;
+  }
+}
+
+/**
+ * Whether `path` would be written into the work tree of the project the
+ * command is pointed at. Only that tree is closed to the intake: a closeout
+ * keeps its task data in a repository of its own. A location that cannot be
+ * read counts as inside.
+ */
+function insideProject(path: string, project: string): boolean {
   try {
-    let dir = realpathSync(dirname(path));
-    for (;;) {
-      if (lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return false;
-      const parent = dirname(dir);
-      if (dir === parent) return true;
-      dir = parent;
-    }
+    const top = workTreeOf(project);
+    return top !== null && isInside(realpathSync.native(dirname(path)), top);
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -413,14 +436,15 @@ function queue(file: string, record: string): void {
   }
 }
 
-export function intakeBundle(given: BundleHandoff, knowledgebase: KbLocator): IntakeOutcome {
+/** Check one handed-over bundle and queue it. `project` is the directory the command is pointed at. */
+export function intakeBundle(given: BundleHandoff, project: string, knowledgebase: KbLocator): IntakeOutcome {
   const verdict = checkBundle(given, knowledgebase);
   if (verdict.check !== null) return { result: "refused", reason: verdict.check };
   if (verdict.bundle.candidate === null) {
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
   const file = pendingFile(given);
-  if (!outsideWorktree(file)) return { result: "refused", reason: "bundle-location" };
+  if (insideProject(file, project)) return { result: "refused", reason: "bundle-location" };
   try {
     queue(file, pendingRecord(given));
   } catch {

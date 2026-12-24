@@ -443,7 +443,8 @@ intake", in that order, and prints one plain line, `compound result=<queued|no-l
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
 a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. Only `queued`
 writes a file: `compound-pending.json`, in canonical JSON, beside the bundle file, the same bytes on
-every run. The command refuses a queue destination inside any work tree (`bundle-location`).
+every run. The command refuses to queue inside the work tree of the project that `--dir` or the
+working directory names (`bundle-location`), and accepts a bundle in any other repository's.
 It accepts an existing pending file only if it is regular, unlinked and byte-identical.
 A conflict or write failure preserves existing records and returns
 `compound result=refused reason=pending-record` with exit 1.
