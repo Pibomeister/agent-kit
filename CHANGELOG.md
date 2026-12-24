@@ -12,9 +12,10 @@ child. Existing evidence requires replay under the new boundary.
 Added `receiving-feedback`, a model-invoked skill for revising a change after a round of review
 feedback. It works by cause, not by comment. Every comment gets a verdict with evidence before any
 edit, comments that share a cause get one change, and the cause is fixed everywhere the change
-touches. A test offered as evidence is first seen to fail without the fix. One independent re-review
-and one corrective pass follow, and the reviewer checks that pass once: a corrective fix it did not
-confirm is reported as not independently verified and the run is not complete. The run stops when
+touches. A test offered as evidence is first seen to fail without the fix. Where an independent
+reviewer context exists, one re-review and one corrective pass follow, and the reviewer checks that
+pass once: a corrective fix it did not confirm is reported as not independently verified and the
+run is not complete. Where none exists the run says that no re-review happened. The run stops when
 every valid comment and every important finding is fixed or declined with a reason. A cause
 repeated from an earlier round goes to the human as a design decision. The
 skill drafts one reply per thread and posts none: `receiving-review` still owns replies and thread
@@ -24,8 +25,22 @@ assertions are each shown to fail, case by case, by a committed bad transcript o
 test applies (one assertion, that no starting test file was deleted, cannot fail in a case that
 starts with none), and one run per arm on thirteen of them. Those runs used an earlier, looser grader and prompt and were not rerun. On them
 the skill changed the outcome in two cases, both by stopping for a person, at about a sixth more
-tokens and half again the time; in the other eleven the agent did the same without it. The
-benchmark with variance has not been run.
+tokens and half again the time; in the other eleven the agent did the same without it. A later
+check of three runs per arm on four cases, with the current grader, kept both separations in three
+runs of three at 13% more tokens and 18% more time, and showed no benefit on the cases that had
+tied. The full benchmark has not been run.
+
+The same research changes the rest of the review-response path. A new reference,
+`references/review-response/`, states the pre-review record, the verdict table by cause, when a
+review loop stops, what a reviewer before submission is given, how a repeated mechanical comment
+becomes a proposed check, and two measures: human review rounds per merged pull request and the
+repeat-theme rate. `super-ship` opens the pull request description with the pre-review record.
+`super-review` gives a change bound for human review the project's recorded review themes as
+requirements. The apply-findings protocol now checks each finding against the current head, records
+its cause and other locations, and makes one change per cause inside the change under review;
+closure and receipts stay per finding. `research/evals/receiving-feedback/replay/` holds the design
+of a replay on past pull requests and three scripts for it, with tests. No replay has been run, and
+no command computes the measures yet.
 
 ## 0.1.193
 

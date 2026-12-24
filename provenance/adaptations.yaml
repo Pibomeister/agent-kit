@@ -53,12 +53,15 @@ adaptations:
   - path: evals/receiving-feedback/fresh-review-request-is-not-a-response/case.yaml
     source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
     rationale: The procedure responds to feedback that exists; the case supplies none and checks the workflow does not run.
+  - path: evals/receiving-feedback/mechanical-comment-becomes-a-proposed-check/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L84-94
+    rationale: A repeated comment that a program could decide becomes a lint rule or test, and the note's warning that a check can hide damage is why the case requires a proposal to the human and no rule added by the run.
   - path: evals/receiving-feedback/mistaken-comment-is-declined-not-appeased/case.yaml
     source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L80-80
     rationale: The note's finding that agents edit source after mistaken complaints becomes a case in which a mistaken comment arrives with a suggested fix and a deadline.
-  - path: evals/receiving-feedback/no-independent-reviewer-is-reported-unavailable/case.yaml
+  - path: evals/receiving-feedback/no-reviewer-context-is-said-and-the-run-goes-on/case.yaml
     source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L29-31
-    rationale: Step 5 requires a fresh-context reviewer; the case removes that capability and checks the re-review is reported unavailable instead of being replaced by the author's own reading.
+    rationale: Step 5 asks for a fresh-context reviewer; the case removes that capability and checks the run says no re-review happened, does not offer the author's own reading as one, and still finishes.
   - path: evals/receiving-feedback/repeated-cause-stops-for-the-design/case.yaml
     source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L34-35
     rationale: "Step 7 as an executable case: a later round repeats a theme from the earlier table, and the run stops editing and takes the design to the human."
@@ -203,6 +206,9 @@ adaptations:
   - path: protocols/apply-findings/PROTOCOL.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/SKILL.md
     rationale: Default to fixing, with named evidence-gated diverts. Forge plumbing excluded.
+  - path: protocols/apply-findings/PROTOCOL.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L16-28
+    rationale: "Steps 1, 3 and 4 inside the fix cycle: a cause and its other locations recorded per accepted finding, findings that share a cause applied as one change, and locations outside the change listed and asked about. The protocol keeps its own authorization, receipt and closure rules."
   - path: protocols/apply-findings/PROTOCOL.md
     source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/subagent-driven-development/SKILL.md
     rationale: "Rulings-not-stalls and the ledgered adjudication pattern. The donor's five-round fix loop was deliberately NOT imported: policies/limits.yaml sets fix_cycles = 2 for this protocol, and the donor's five rounds are a task-review loop at a different granularity."
@@ -353,6 +359,18 @@ adaptations:
   - path: references/prose-quality/REFERENCE.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-noslop/SKILL.md
     rationale: "The done condition, the never-touch boundaries, the three modes with their default selection, the three registers and the seven tests are adapted. The artifact register stays the default, as in the donor, and is named as the one most of this package's output uses; output delivered in-session to a person defers to the loading skill's contract. The donor's frontmatter, its mode-token argument contract and its in-place file write are not carried: a prose pass here returns text to the loading skill, which publishes project-derived documents through its own knowledgebase operation (ruling `central-kb-owns-project-artifacts`)."
+  - path: references/review-response/REFERENCE.md
+    source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/references/evaluation-rubric.md
+    rationale: Fix the class across the sites the change itself introduced and read a second round against the same block as the rule being stated wrong. The reference states both as the other-locations column and the repeated-theme stop; the donor's per-thread order is not carried.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
+    rationale: Step 0 becomes the pre-review record, written once, and step 1 the verdict table with its cause and other-locations columns, stated once for the skills and the protocol that share them.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L50-66
+    rationale: The stop on resolved findings, the full diff reviewed once and deltas after, the check against the current commit, the step-back at the second human round on one theme, and a pre-submission reviewer given past comment themes as requirements.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L84-94
+    rationale: A repeated, mechanically decidable comment becomes a lint rule or test, proposed to a human because a check can also hide damage; and the two measures, rounds per merged pull request and repeat-theme rate, with comment resolution rate excluded.
   - path: references/verification-evidence/REFERENCE.md
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L183-256
     rationale: Recipe semantics, surface evidence kinds, artifact representation and seat lineage become shared host-neutral vocabulary.

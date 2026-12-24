@@ -97,7 +97,17 @@ const PARTS: ReadonlyArray<Part> = [
     text: "The same cause outside it is listed for the human and not edited.",
   },
   { name: "evidence must be able to fail", file: "skill", text: "Gate: a check that cannot fail is not evidence." },
-  { name: "the independent re-review", file: "skill", text: "Gate: the re-review is independent of the author." },
+  {
+    name: "the re-review only where a reviewer context exists",
+    file: "skill",
+    text: "Where none exists, say that no re-review happened and go on to step 11.",
+  },
+  {
+    name: "the author's re-read is not a re-review",
+    file: "skill",
+    text: "Gate: the author's own re-read is never reported as a re-review.",
+  },
+  { name: "the round record", file: "templates", text: "> Round record: <pull request>, round <n>" },
   {
     name: "one corrective pass, not closed by the author",
     file: "skill",

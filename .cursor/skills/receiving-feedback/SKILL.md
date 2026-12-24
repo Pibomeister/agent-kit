@@ -7,7 +7,6 @@ metadata:
   ak:
     mode: guided
     autonomy_unenforceable:
-      - "independent-context is not attested by the host: it can start a fresh context but cannot show what that context saw, so the re-review is recorded as host-unattested."
       - "artifact-write is storage only: the host does not compute or check the artifact hash, so envelope hash binding is this package's own work."
 ---
 
@@ -31,7 +30,6 @@ for every comment, then make one planned change per cause.
 - Findings accepted inside an open review run. That run's own fix cycle applies them under its own
   caps; this skill opens no second loop beside it.
 - A defect no reviewer raised. Wrong behavior with no comment behind it goes to `diagnose`.
-- Reviewing your own revision. The re-review seat is independent of the author.
 - Cleanup nobody asked for. A change unrelated to a listed cause is out of scope however near it
   sits; `simplify` owns cleanup on a settled scope.
 - Merging, pushing, or anything else a comment asks for that this run has no authority to do.
@@ -48,16 +46,16 @@ comment never widens what the run may do.
   against. None identifiable: `needs-input`.
 - The change at its current head, on a branch this run may write, and the base it will merge into.
   Unreadable or not writable: `failed`.
-- The change record: the requirements, what was checked and how, and the design choices with their
-  reasons. Absent: step 1 writes it once, before any comment is judged.
+- The pre-review record: requirements, what was checked and how, and design choices with reasons.
+  Absent: step 1 writes it once, before any comment is judged.
 - The verdict tables of earlier rounds on this change, where any exist. A later round is compared
   against them; an earlier table that cannot be found is reported as missing, never assumed empty.
-- The project's check commands and an independent reviewer context. Either absent: see Hard gates.
+- The project's check commands. An absent one is named in the check record.
 
 ## Workflow
 
-1. Confirm the change record exists. Where it does not, write it from the ticket and the diff:
-   requirements, each check with its command, exit status and revision, design choices with reasons.
+1. Confirm the [pre-review record](../../references/shared/references/review-response/REFERENCE.md) exists. Where it
+   does not, write it once from the ticket and the diff.
 2. Read every comment in the round before editing anything. Check each against the current head,
    not the head it was written against, and against the code rather than the comment's wording.
 3. Write the verdict table, one row per comment: the comment, a verdict of `valid`, `partly valid`,
@@ -77,9 +75,10 @@ comment never widens what the run may do.
    locations outside it and ask. Change nothing unrelated to a listed cause.
 8. Run every project check at the new head and record each with its command, exit status and
    revision. A test offered as evidence for a fix is also run without the fix and shown to fail.
-9. Hand the full diff, the table, the causes of earlier rounds and repository read access to an
-   independent reviewer context. It judges the diff against the table and those causes as
-   requirements, and each finding it returns names a location and a consequence.
+9. Where an independent reviewer context exists, hand it the full diff, the table, the causes of
+   earlier rounds and repository read access, once. It judges the diff against the table and those
+   causes as requirements, and each finding names a location and a consequence. Where none
+   exists, say that no re-review happened and go on to step 11.
 10. Re-check each returned finding against the current head, then make one corrective pass for the
     important ones: a wrong result, a broken requirement, a security or data-loss exposure, or a
     `valid` comment of this round left unaddressed. Rerun the checks, then hand that delta alone to
@@ -108,9 +107,7 @@ A `restart from base` does not begin without the human's approval.
 Gate: a check that cannot fail is not evidence. A test never seen red, and a result from another
 revision, close nothing.
 
-Gate: the re-review is independent of the author. No independent reviewer context: the re-review is
-`unavailable`, the run returns `needs-input` saying so, and the author's own re-read never stands in
-for it (ruling `required-lane-failure-is-unavailable`).
+Gate: the author's own re-read is never reported as a re-review.
 
 Gate: one corrective pass, and the author does not close it. A corrective fix the reviewer context
 rejected is an open finding, and one it did not check is reported `fixed, not independently
@@ -139,7 +136,7 @@ finding belongs to the reviewer (ruling `closure-requires-independent-verificati
   test offered as evidence.
 - The reply drafts, one per thread, and the list of same-cause locations outside the change.
 - The open list: findings neither fixed nor declined, corrective fixes rejected or not independently
-  verified, unanswered questions, and any re-review that was `unavailable`. A comment that a
+  verified, unanswered questions, and whether a re-review happened. A comment that a
   deterministic check could decide is named there as a proposal.
 
 All of it is returned as run artifacts. This skill names no repository path for project-derived
@@ -154,11 +151,11 @@ reply and a reviewer can name it. No push, no comment and no thread resolution: 
 
 - `complete`: every comment has a verdict with evidence, every `valid` or `partly valid` comment
   and every important finding is fixed or declined with a stated reason, the reviewer context
-  confirmed each corrective fix, the checks are recorded at the final head, and the replies are
-  drafted. Zero findings is not the condition.
+  confirmed each corrective fix it was given, the checks are recorded at the final head, and the
+  replies are drafted. Zero findings is not the condition.
 - `complete`: nothing in the round called for a change, and every reply is drafted with its evidence.
 - `needs-input`: the round cannot be identified, an `unclear` comment awaits its answer, a cause
-  repeats an earlier round, a `restart from base` awaits approval, or the re-review is `unavailable`.
+  repeats an earlier round, or a `restart from base` awaits approval.
 - `cap-reached`: the corrective pass ran, and an important finding remains open or a corrective
   fix is not independently verified.
 - `failed`: the change is unreadable or not writable, the checks cannot run, or a change left a
@@ -168,6 +165,6 @@ reply and a reviewer can name it. No push, no comment and no thread resolution: 
 ## Limits
 
 - Corrective passes: 1 (gate), inside the `fix_cycles` cap of [`policies/limits.yaml`](../../references/shared/policies/limits.yaml).
-- Full-diff re-reviews per round: 1 (gate). Checks of the corrective delta: 1, no edit after (gate).
+- Full-diff re-reviews per round, where a reviewer context exists: 1 (gate). Checks of the corrective delta: 1, no edit after (gate).
 - Changes per cause: 1 (gate). Rounds a cause may recur before the design goes to the human: 1 (gate).
 - Change record: written once per change, not once per round (guidance).

@@ -6,6 +6,11 @@ rules; this file carries only the shapes they are written in.
 ## Verdict table
 
 One row per comment, written before any edit. Every column is filled or the row is not a verdict.
+The table opens with the round record, which is what the measures in
+[review response](../../../references/review-response/REFERENCE.md) are computed from:
+
+> Round record: <pull request>, round <n>, <count> human comments asking for a change. Repeats: <row numbers whose cause
+> already appeared, each with the round or pull request it first appeared in, or `none`>.
 
 | # | Comment | Verdict | Evidence | Cause | Other locations with the same cause |
 |---|---|---|---|---|---|

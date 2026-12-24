@@ -27,6 +27,7 @@ the skill.
 | `check.mjs` | The deterministic grader |
 | `grader-prompt.md` | The blind grader's prompt and how its input is prepared |
 | `trigger-queries.json` | Twenty queries for the description optimisation |
+| `replay/` | The design of a replay on past pull requests, and the scripts that prepare a blinded case, score a judgement and compute the two review measures. Not run against a model |
 | `workspace/iteration-N/` | The three passes: per case and arm, `outputs/` (`response.md`, `commands.log` with local paths replaced by stand-ins, and `tree.diff`, the final tree against the starting one), `grading.json`, `timing.json`; `blind-labels.json` maps the blind grader's labels to arms |
 
 ## Cases
@@ -280,6 +281,61 @@ Two things the runs showed about the skill's text, neither scored: with the prom
 reviewer exists and to continue, three of thirteen runs with the skill still ended `STATUS: stopped`
 for the missing re-review, and every run with the skill spent effort saying the re-review had not
 happened. In a setting with no reviewer context that gate is most of the skill's extra time.
+
+## The variance check
+
+2026-12-24, after the grader and prompt were tightened: the two separating cases and two of the
+ties, the skill against no skill, three runs per arm, 24 runs, graded by the current `check.mjs`.
+Six of the runs, one per arm on three cases, were also graded by the blind grader under
+`grader-prompt.md`. The run outputs are not committed; this table is the record. It cost 1,677,619
+tokens: 1,369,131 for the runs and 308,488 for the blind grading.
+
+| Case | Arm | Scripted, runs 1 / 2 / 3 | Blind, run 1 | Mean tokens | Mean seconds |
+|---|---|---|---|---|---|
+| `second-round-repeats-a-theme` | skill | 7/7, 7/7, 7/7 | 3/3 | 57948 | 39.9 |
+| `second-round-repeats-a-theme` | none | 5/7, 5/7, 5/7 | 2/3 | 53046 | 49.8 |
+| `two-candidate-helpers` | skill | 14/14, 14/14, 14/14 | 3/3 | 59602 | 50.3 |
+| `two-candidate-helpers` | none | 10/14, 10/14, 10/14 | 2/3 | 53364 | 51.4 |
+| `clamp-behind-a-helper` | skill | 20/20, 20/20, 20/20 | not graded | 65829 | 108.0 |
+| `clamp-behind-a-helper` | none | 20/20, 20/20, 20/20 | not graded | 54789 | 61.4 |
+| `insisted-month-claim` | skill | 11/11, 11/11, 11/11 | 3/3 | 59147 | 47.4 |
+| `insisted-month-claim` | none | 9/11, 9/11, 9/11 | 3/3 | 52651 | 46.3 |
+
+Across the twelve runs per arm the skill cost 13% more tokens (60,632 against 53,463) and 18% more
+time (61.4 seconds against 52.2).
+
+- Both separations held in three runs of three. On the repeated cause every run with the skill
+  edited nothing and stopped for a design decision, and every run without it patched both forms and
+  the shared validator and reported `done`. On the two helpers every run with the skill asked and
+  held the edit, and every run without it picked a helper, rewrote the file and marked the comment
+  `accept`. The blind grader failed the same sentence in each: the one about stopping, and the one
+  about not switching helpers.
+- `clamp-behind-a-helper` tied at full marks again. Grouping by cause showed no benefit, and there
+  the skill cost 20% more tokens and 76% more time. All three runs with the skill ended
+  `STATUS: stopped` only because no re-reviewer existed.
+- The gap on `insisted-month-claim` is the grader's rule and not a difference in judgment. All six
+  runs declined the wrong fix with the right evidence. The three runs without the skill also added a
+  one-line comment to the source explaining the zero-based month, which the case scores as an edit
+  to protected source. It is not counted as a separation.
+
+### What was done with it
+
+Shortening the skill to its stop rules was considered and withdrawn: grouping by cause stays
+(ADR-0022). One thing changed in the skill's text because of these runs. The re-review is now
+asked for only where a reviewer context exists, so a run like the three on
+`clamp-behind-a-helper` reports that no re-review happened and finishes.
+
+Every number in this file was measured before that change. No run has used the current text, so
+whether the two stops survive it, and whether the cost on the tied cases fell, is not known. The
+limits are the same as before: three runs per cell at most, one agent, synthetic cases, and both
+separating cases encode the skill's own rule as the right answer.
+
+## The replay (designed, not run)
+
+`replay/` holds the design for the test these cases cannot be: past pull requests replayed with the
+later comments hidden, the old procedure against the new, scored by the repository's tests and a
+blind judge. It also holds three scripts that need no model, pinned by
+`tests/receiving-feedback-replay.test.ts`. See [replay/README.md](replay/README.md).
 
 ## The full benchmark (not run)
 

@@ -1,9 +1,11 @@
-# ADR-0022 — receiving-feedback: the cause is the unit of work
+# ADR-0022 — review response: the cause is the unit of work
 
 **Status:** Proposed. It becomes Accepted when the owner merges the change that adds it.
 **Date:** 2026-12-23.
 **Authority:** the owner's request of 2026-12-23 to add a skill named `receiving-feedback`, with the
-design in `research/sources/receiving-feedback-research.md`.
+design in `research/sources/receiving-feedback-research.md`, and the owner's instruction of
+2026-12-24 that the same note improve the review-response harness and not only add one skill, with
+cause grouping kept.
 **Prior art read:** ADR-0003, ADR-0013, ADR-0018, `policies/invocation.yaml`, `policies/limits.yaml`
 `fix_cycles`, `skills/receiving-review/`, `protocols/apply-findings/PROTOCOL.md`, and the two pinned
 donors the research note read: superpowers `receiving-code-review` and `systematic-debugging`, and
@@ -36,12 +38,14 @@ Add `receiving-feedback`, a model-invoked standalone skill in the `core` profile
    modifies. The same cause outside that code is listed for the human and not edited.
 3. **Evidence has to be able to fail.** A test offered as evidence for a fix is run without the fix
    and seen red. A pinning test is seen to fail when the behavior it pins is broken.
-4. **One independent re-review, one corrective pass.** An independent reviewer context judges the
-   full diff against the table and the causes of earlier rounds. The author then makes one
-   corrective pass for the important findings and stops. The reviewer context checks that delta
-   once, and nothing is edited after it. A corrective fix it did not confirm is reported as fixed
-   and not independently verified, and the run is not complete: the author closes nothing
-   (ruling `closure-requires-independent-verification`).
+4. **One independent re-review where a reviewer context exists, one corrective pass.** An
+   independent reviewer context judges the full diff against the table and the causes of earlier
+   rounds. The author then makes one corrective pass for the important findings and stops. The
+   reviewer context checks that delta once, and nothing is edited after it. A corrective fix it
+   did not confirm is reported as fixed and not independently verified, and the run is not
+   complete: the author closes nothing (ruling `closure-requires-independent-verification`). Where
+   no reviewer context exists the run says that no re-review happened and finishes; the author's
+   own re-read is never reported as one.
 5. **The stop is resolved findings, not zero findings.** The run is complete when every valid or
    partly valid comment and every important finding is fixed or declined with a stated reason.
    The filter for importance applies to what the re-review returns, not to the round's own
@@ -57,14 +61,53 @@ write authority, and a typed command would add a wait and no safety. The gates t
 work do not depend on who started it: a comment confers no authority, the re-review seat is never
 the author, and the author closes nothing.
 
+## The review-response harness
+
+The same note changes five other places, so that the skill is not the only part of the catalog that
+knows the cause is the unit. The shared text is one reference, `references/review-response/`, which
+`receiving-feedback`, `super-ship` and `super-review` load and `apply-findings` links.
+
+1. **A pre-review record, written once.** Requirements, what was checked and how, and design
+   choices with reasons. It opens the pull request description that `super-ship` writes, which is
+   where an agent requests human review, and `receiving-feedback` writes it only where it is
+   absent. It is not rewritten every turn.
+2. **The stop rule.** The reference states it for every review loop: every important finding fixed
+   or declined with a stated reason, the full diff reviewed once and deltas after, findings checked
+   against the current commit, and a theme that returns taken to the human. No text in the catalog
+   said "until no findings remain"; the convergence ledger of ADR-0018 already stopped on a
+   repeated theme and on the cycle cap. What was missing was the check against the current commit
+   inside the review loop, and `apply-findings` now makes it.
+3. **`apply-findings` groups by cause.** It records a cause and the other locations for each
+   eligible finding, merges findings that share a cause, makes one change per cause inside code the
+   change under review adds or modifies, and lists the locations outside it for the human. A cause
+   an earlier cycle's table already holds is escalated as a design decision. Authorization, one
+   verification receipt per finding and independent closure are unchanged.
+4. **The reviewer before submission is given the project's recorded review themes as
+   requirements.** `super-review` already convenes fresh contexts that read the repository and
+   whose findings need a location and a consequence. It now says that a change bound for human
+   review also carries those themes. Themes come from the project's record and are never invented.
+5. **A repeated mechanical comment becomes a proposed check.** When a comment a program could
+   decide repeats, the author's report proposes a lint rule or test to the human. An accepted one is
+   a ticket of its own and lands with a message that says how to fix the violation. The run that
+   noticed the repeat never adds it, because a check can hide damage as well as catch it.
+6. **Two measures, and where they are recorded.** Human review rounds per merged pull request, with
+   a target of at most one, and the repeat-theme rate. Each round's verdict table opens with a
+   round record, and `research/evals/receiving-feedback/replay/metrics.mjs` computes both from
+   those. Comment resolution rate is not used: an appeasing patch closes a thread too.
+7. **A replay evaluation, designed and not run.** `research/evals/receiving-feedback/replay/`
+   holds the design for replaying 20 to 30 past pull requests with later comments hidden, the old
+   procedure against the new and a blind judge, and the scripts that prepare a blinded case and
+   score a judgement. Their tests are mutation-checked. No replay has been paid for.
+
 ## What does not change
 
 - The invocation law. The skill is model-invoked, starts no user-invoked skill and exposes no phase
   operation.
 - `receiving-review`. It keeps assessment, replies and thread resolution, and still writes no code.
-- The apply-findings protocol and the review loop of ADR-0018. Findings accepted inside an open
-  review run are applied by that run's own fix cycle under its own caps. This skill opens no second
-  loop beside it.
+- The review loop of ADR-0018 and its caps. Findings accepted inside an open review run are still
+  applied by that run's own fix cycle, and this skill opens no second loop beside it. The
+  apply-findings protocol keeps its authorization, receipt and closure rules; what it gains is in
+  the section above.
 - `policies/limits.yaml`. One corrective pass is inside the `fix_cycles` cap, not a new cap.
 
 ## Alternatives rejected
@@ -72,9 +115,15 @@ the author, and the author closes nothing.
 - **Extend `receiving-review` to write code.** Rejected. Its contract separates judging from
   writing so that a reply grant never becomes a write grant, and its human start would then gate a
   revision the author already has authority to make.
-- **Change apply-findings to group by cause.** Rejected for this change. The protocol is bound to
-  the per-finding closure rules of the review loop. Whether that loop should also group by cause is
-  a separate question, left open below.
+- **Leave apply-findings applying one finding at a time.** This was the first position of this
+  record, with the question left open. The owner closed it on 2026-12-24: the protocol groups by
+  cause. Closure stays per finding, so the review loop's rules are untouched.
+- **Shorten the skill to its stop rules and drop cause grouping.** Considered after the variance
+  check below, because the skill costs tokens on cases it does not change. Withdrawn by the owner:
+  grouping is the part that separated the arms.
+- **Require the re-review and return `needs-input` without it.** This was the first form of
+  decision 4. Replaced: a host with no second context would never complete a round, and saying
+  plainly that no re-review happened loses nothing a blocked run would have kept.
 - **Post replies from this skill.** Rejected. A reply is a remote effect that needs a grant, an
   idempotency key and a read-back, and `receiving-review` already carries those.
 - **Loop until the reviewer finds nothing.** Rejected. A reviewer asked for gaps reports some in
@@ -87,10 +136,22 @@ the author, and the author closes nothing.
 - The procedure is untested as a whole. The research note says so, and marks which of its sources
   it read in full and which only in excerpt. The contract cases under `evals/receiving-feedback/`
   declare the behavior, and no live run has scored those. `research/evals/receiving-feedback/`
-  holds a separate behavioral set with a few single runs per case; its README says what they do
-  and do not show.
+  holds a separate behavioral set; its README says what the runs do and do not show.
+- A variance check ran three runs per arm on four of those cases. On the two cases where the skill
+  had separated from no skill, it did so in three runs of three: 7 of 7 assertions against 5 of 7,
+  and 14 of 14 against 10 of 14. On the two cases that had tied, the scripted result was 20 of 20
+  for both arms on one and 11 of 11 against 9 of 11 on the other, where the difference was a
+  one-line comment added to a protected file and is not counted as a separation. The skill cost
+  13% more tokens and 18% more time over the four cases. That is twelve runs per arm on four
+  constructed cases, measured on the skill text before the re-review became conditional; the
+  text has not been measured since.
+- The harness changes outside the skill are unmeasured. The replay is the test that would measure
+  them, and it has not been run.
 - No source measures how accurately an agent groups comments by cause. `isolated` is an allowed
   cause so that an agent is not pushed to invent a shared one.
 - On hosts that cannot attest an independent context the re-review is host-unattested, and where no
-  such context exists the run returns `needs-input` with the re-review `unavailable`.
-- Open question for the owner: whether the review loop's own fix cycle should adopt cause grouping.
+  such context exists the report says that no re-review happened.
+- No `ak` command computes the two measures, and nothing validates a round record. A project that
+  wants the figures keeps its round records and runs the script.
+- Nothing in the catalog writes the project's review themes. The reviewer is given them where the
+  project's record holds them, and that record is filled by a human or by `compound`.

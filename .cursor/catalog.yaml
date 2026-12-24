@@ -946,6 +946,15 @@ references:
     summary: >-
       Host-neutral recipe semantics, surface evidence kinds, receipt representation, verifier-seat
       lineage and the criterion coverage predicate shared across the lifecycle.
+  - id: review-response
+    batch: 15
+    provenance_origin: donor
+    status: authored
+    loaded_by: [receiving-feedback, super-ship, super-review]
+    summary: >-
+      The pre-review record, the verdict table by cause, when a review loop stops, what a
+      pre-submission reviewer is given, turning a repeated mechanical comment into a check, and the
+      two measures of review rounds.
   - id: knowledgebase-binding
     batch: 14
     provenance_origin: conversation

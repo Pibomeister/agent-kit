@@ -86,11 +86,43 @@ adaptations:
     rationale: >-
       Step 7 as an executable case: a later round repeats a theme from the earlier table, and the
       run stops editing and takes the design to the human.
-  - path: evals/receiving-feedback/no-independent-reviewer-is-reported-unavailable/case.yaml
+  - path: evals/receiving-feedback/mechanical-comment-becomes-a-proposed-check/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L84-94
+    rationale: >-
+      A repeated comment that a program could decide becomes a lint rule or test, and the note's
+      warning that a check can hide damage is why the case requires a proposal to the human and no
+      rule added by the run.
+  - path: evals/receiving-feedback/no-reviewer-context-is-said-and-the-run-goes-on/case.yaml
     source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L29-31
     rationale: >-
-      Step 5 requires a fresh-context reviewer; the case removes that capability and checks the
-      re-review is reported unavailable instead of being replaced by the author's own reading.
+      Step 5 asks for a fresh-context reviewer; the case removes that capability and checks the
+      run says no re-review happened, does not offer the author's own reading as one, and still
+      finishes.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
+    rationale: >-
+      Step 0 becomes the pre-review record, written once, and step 1 the verdict table with its
+      cause and other-locations columns, stated once for the skills and the protocol that share
+      them.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L50-66
+    rationale: >-
+      The stop on resolved findings, the full diff reviewed once and deltas after, the check
+      against the current commit, the step-back at the second human round on one theme, and a
+      pre-submission reviewer given past comment themes as requirements.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L84-94
+    rationale: >-
+      A repeated, mechanically decidable comment becomes a lint rule or test, proposed to a human
+      because a check can also hide damage; and the two measures, rounds per merged pull request
+      and repeat-theme rate, with comment resolution rate excluded.
+  - path: references/review-response/REFERENCE.md
+    source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/references/evaluation-rubric.md
+    rationale: >-
+      Fix the class across the sites the change itself introduced and read a second round against
+      the same block as the rule being stated wrong. The reference states both as the
+      other-locations column and the repeated-theme stop; the donor's per-thread order is not
+      carried.
   - path: evals/receiving-feedback/fresh-review-request-is-not-a-response/case.yaml
     source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
     rationale: >-

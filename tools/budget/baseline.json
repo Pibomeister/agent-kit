@@ -71,6 +71,11 @@
       "bytes": 10482,
       "tokens": 2620
     },
+    "bundle/claude-code:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
+      "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
+      "bytes": 11889,
+      "tokens": 2972
+    },
     "bundle/claude-code:references/shared/packs/pack-delete/PACK.md": {
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
@@ -103,8 +108,8 @@
     },
     "bundle/claude-code:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 10412,
-      "tokens": 2600
+      "bytes": 12033,
+      "tokens": 3005
     },
     "bundle/claude-code:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -195,6 +200,11 @@
       "file": "references/read-economy/REFERENCE.md",
       "bytes": 1371,
       "tokens": 343
+    },
+    "bundle/claude-code:references/shared/references/review-response/REFERENCE.md": {
+      "file": "references/review-response/REFERENCE.md",
+      "bytes": 6490,
+      "tokens": 1623
     },
     "bundle/claude-code:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -743,13 +753,13 @@
     },
     "bundle/claude-code:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12181,
-      "tokens": 3046
+      "bytes": 11768,
+      "tokens": 2942
     },
     "bundle/claude-code:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
-      "bytes": 3222,
-      "tokens": 806
+      "bytes": 3608,
+      "tokens": 902
     },
     "bundle/claude-code:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -828,8 +838,8 @@
     },
     "bundle/claude-code:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26739,
-      "tokens": 6678
+      "bytes": 26923,
+      "tokens": 6724
     },
     "bundle/claude-code:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -853,8 +863,8 @@
     },
     "bundle/claude-code:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 23935,
-      "tokens": 5979
+      "bytes": 24050,
+      "tokens": 6008
     },
     "bundle/claude-code:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -1016,6 +1026,11 @@
       "bytes": 10482,
       "tokens": 2620
     },
+    "bundle/codex:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
+      "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
+      "bytes": 11889,
+      "tokens": 2972
+    },
     "bundle/codex:references/shared/packs/pack-delete/PACK.md": {
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
@@ -1048,8 +1063,8 @@
     },
     "bundle/codex:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 10412,
-      "tokens": 2600
+      "bytes": 12033,
+      "tokens": 3005
     },
     "bundle/codex:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -1140,6 +1155,11 @@
       "file": "references/read-economy/REFERENCE.md",
       "bytes": 1371,
       "tokens": 343
+    },
+    "bundle/codex:references/shared/references/review-response/REFERENCE.md": {
+      "file": "references/review-response/REFERENCE.md",
+      "bytes": 6490,
+      "tokens": 1623
     },
     "bundle/codex:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -1688,13 +1708,13 @@
     },
     "bundle/codex:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12181,
-      "tokens": 3046
+      "bytes": 11768,
+      "tokens": 2942
     },
     "bundle/codex:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
-      "bytes": 3222,
-      "tokens": 806
+      "bytes": 3608,
+      "tokens": 902
     },
     "bundle/codex:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -1773,8 +1793,8 @@
     },
     "bundle/codex:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26786,
-      "tokens": 6690
+      "bytes": 26970,
+      "tokens": 6736
     },
     "bundle/codex:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -1798,8 +1818,8 @@
     },
     "bundle/codex:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24096,
-      "tokens": 6019
+      "bytes": 24211,
+      "tokens": 6048
     },
     "bundle/codex:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -1961,6 +1981,11 @@
       "bytes": 10482,
       "tokens": 2620
     },
+    "bundle/cursor:.cursor/references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
+      "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
+      "bytes": 11889,
+      "tokens": 2972
+    },
     "bundle/cursor:.cursor/references/shared/packs/pack-delete/PACK.md": {
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
@@ -1993,8 +2018,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 10412,
-      "tokens": 2600
+      "bytes": 12033,
+      "tokens": 3005
     },
     "bundle/cursor:.cursor/references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -2085,6 +2110,11 @@
       "file": "references/read-economy/REFERENCE.md",
       "bytes": 1371,
       "tokens": 343
+    },
+    "bundle/cursor:.cursor/references/shared/references/review-response/REFERENCE.md": {
+      "file": "references/review-response/REFERENCE.md",
+      "bytes": 6490,
+      "tokens": 1623
     },
     "bundle/cursor:.cursor/references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -2628,13 +2658,13 @@
     },
     "bundle/cursor:.cursor/skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12181,
-      "tokens": 3046
+      "bytes": 11768,
+      "tokens": 2942
     },
     "bundle/cursor:.cursor/skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
-      "bytes": 3222,
-      "tokens": 806
+      "bytes": 3608,
+      "tokens": 902
     },
     "bundle/cursor:.cursor/skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -2713,8 +2743,8 @@
     },
     "bundle/cursor:.cursor/skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26775,
-      "tokens": 6687
+      "bytes": 26959,
+      "tokens": 6733
     },
     "bundle/cursor:.cursor/skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -2738,8 +2768,8 @@
     },
     "bundle/cursor:.cursor/skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 23968,
-      "tokens": 5987
+      "bytes": 24083,
+      "tokens": 6016
     },
     "bundle/cursor:.cursor/skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -2906,6 +2936,11 @@
       "bytes": 10482,
       "tokens": 2620
     },
+    "bundle/droid:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
+      "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
+      "bytes": 11889,
+      "tokens": 2972
+    },
     "bundle/droid:references/shared/packs/pack-delete/PACK.md": {
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
@@ -2938,8 +2973,8 @@
     },
     "bundle/droid:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 10412,
-      "tokens": 2600
+      "bytes": 12033,
+      "tokens": 3005
     },
     "bundle/droid:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -3030,6 +3065,11 @@
       "file": "references/read-economy/REFERENCE.md",
       "bytes": 1371,
       "tokens": 343
+    },
+    "bundle/droid:references/shared/references/review-response/REFERENCE.md": {
+      "file": "references/review-response/REFERENCE.md",
+      "bytes": 6490,
+      "tokens": 1623
     },
     "bundle/droid:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -3578,13 +3618,13 @@
     },
     "bundle/droid:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12181,
-      "tokens": 3046
+      "bytes": 11768,
+      "tokens": 2942
     },
     "bundle/droid:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
-      "bytes": 3222,
-      "tokens": 806
+      "bytes": 3608,
+      "tokens": 902
     },
     "bundle/droid:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -3663,8 +3703,8 @@
     },
     "bundle/droid:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26784,
-      "tokens": 6689
+      "bytes": 26968,
+      "tokens": 6735
     },
     "bundle/droid:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -3688,8 +3728,8 @@
     },
     "bundle/droid:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24079,
-      "tokens": 6015
+      "bytes": 24194,
+      "tokens": 6044
     },
     "bundle/droid:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -3851,6 +3891,11 @@
       "bytes": 10482,
       "tokens": 2620
     },
+    "bundle/grok:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
+      "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
+      "bytes": 11889,
+      "tokens": 2972
+    },
     "bundle/grok:references/shared/packs/pack-delete/PACK.md": {
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
@@ -3883,8 +3928,8 @@
     },
     "bundle/grok:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 10412,
-      "tokens": 2600
+      "bytes": 12033,
+      "tokens": 3005
     },
     "bundle/grok:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -3975,6 +4020,11 @@
       "file": "references/read-economy/REFERENCE.md",
       "bytes": 1371,
       "tokens": 343
+    },
+    "bundle/grok:references/shared/references/review-response/REFERENCE.md": {
+      "file": "references/review-response/REFERENCE.md",
+      "bytes": 6490,
+      "tokens": 1623
     },
     "bundle/grok:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -4523,13 +4573,13 @@
     },
     "bundle/grok:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12181,
-      "tokens": 3046
+      "bytes": 11768,
+      "tokens": 2942
     },
     "bundle/grok:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
-      "bytes": 3222,
-      "tokens": 806
+      "bytes": 3608,
+      "tokens": 902
     },
     "bundle/grok:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -4608,8 +4658,8 @@
     },
     "bundle/grok:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26739,
-      "tokens": 6678
+      "bytes": 26923,
+      "tokens": 6724
     },
     "bundle/grok:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -4633,8 +4683,8 @@
     },
     "bundle/grok:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 23920,
-      "tokens": 5975
+      "bytes": 24035,
+      "tokens": 6004
     },
     "bundle/grok:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -4796,6 +4846,11 @@
       "bytes": 10482,
       "tokens": 2620
     },
+    "bundle/kimi:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
+      "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
+      "bytes": 11889,
+      "tokens": 2972
+    },
     "bundle/kimi:references/shared/packs/pack-delete/PACK.md": {
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
@@ -4828,8 +4883,8 @@
     },
     "bundle/kimi:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 10412,
-      "tokens": 2600
+      "bytes": 12033,
+      "tokens": 3005
     },
     "bundle/kimi:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -4920,6 +4975,11 @@
       "file": "references/read-economy/REFERENCE.md",
       "bytes": 1371,
       "tokens": 343
+    },
+    "bundle/kimi:references/shared/references/review-response/REFERENCE.md": {
+      "file": "references/review-response/REFERENCE.md",
+      "bytes": 6490,
+      "tokens": 1623
     },
     "bundle/kimi:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -5468,13 +5528,13 @@
     },
     "bundle/kimi:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12181,
-      "tokens": 3046
+      "bytes": 11768,
+      "tokens": 2942
     },
     "bundle/kimi:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
-      "bytes": 3222,
-      "tokens": 806
+      "bytes": 3608,
+      "tokens": 902
     },
     "bundle/kimi:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -5553,8 +5613,8 @@
     },
     "bundle/kimi:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26786,
-      "tokens": 6690
+      "bytes": 26970,
+      "tokens": 6736
     },
     "bundle/kimi:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -5578,8 +5638,8 @@
     },
     "bundle/kimi:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24111,
-      "tokens": 6023
+      "bytes": 24226,
+      "tokens": 6052
     },
     "bundle/kimi:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",

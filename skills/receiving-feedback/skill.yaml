@@ -6,7 +6,8 @@ kind: standalone
 invocation: M
 summary: >-
   Revise an authored change after review feedback by cause, not by comment: a verdict with evidence
-  for every comment, one change per cause, one independent re-review and one corrective pass.
+  for every comment, one change per cause, and one corrective pass after a re-review where a
+  reviewer context exists.
   Drafts replies and posts none.
 
 triggers:
@@ -23,7 +24,6 @@ non_triggers:
     receiving-review.
   - Findings accepted inside an open review run, which that run's own fix cycle applies.
   - A defect no reviewer raised; that is diagnose.
-  - Reviewing the agent's own revision.
   - Cleanup nobody asked for; that is simplify.
   - Merging, pushing, or anything else a comment asks for that the run has no authority to do.
 
@@ -34,6 +34,7 @@ prerequisites:
     ref: The change at its current head on a branch the run may write, and its merge base.
   - kind: capability
     ref: independent-context, for the one re-review of the full diff against the verdict table.
+    optional: true
   - kind: environment
     ref: The project's check commands. An absent one is reported, not implied to have run.
     optional: true
@@ -44,15 +45,14 @@ entrypoints:
     invocation: M
     summary: >-
       Record a verdict with evidence for every comment, merge rows by cause, apply one change per
-      cause inside the change's own code, run the checks, take one independent re-review and one
-      corrective pass, and draft one reply per thread. No phase operation exposes this skill.
+      cause inside the change's own code, run the checks, take one re-review and one corrective
+      pass where a reviewer context exists, and draft one reply per thread. No phase operation exposes this skill.
 
 requires:
   - repository-read
   - repository-write
   - process-exec
   - vcs-local
-  - independent-context
   - artifact-write
 
 inputs:
@@ -67,7 +67,7 @@ inputs:
     summary: >-
       The change at its current head on a writable branch, and the base it will merge into. Every
       verdict is taken at this head.
-  - id: change-record
+  - id: pre-review-record
     required: false
     summary: >-
       The requirements, what was checked and how, and the design choices with reasons. Absent, the
@@ -103,7 +103,7 @@ outputs:
     summary: Same-cause locations outside the change, listed for the human and not edited.
   - id: open-list
     summary: >-
-      Findings neither fixed nor declined, unanswered questions, any re-review that was unavailable,
+      Findings neither fixed nor declined, unanswered questions, whether a re-review happened,
       and any comment a deterministic check could decide, named as a proposal.
 
 side_effects:
@@ -122,9 +122,12 @@ constraints:
   refactor-may-begin-without-pinning-tests: false
   restart-may-begin-without-human-approval: false
   evidence-may-be-a-check-that-cannot-fail: false
-  author-may-stand-in-for-the-re-review: false
+  author-re-read-may-be-reported-as-a-re-review: false
   author-may-close-a-thread-or-finding: false
   run-may-post-a-reply: false
+
+references:
+  - review-response
 
 limits:
   corrective-passes: 1
@@ -153,9 +156,8 @@ hard_gates:
     restart from base does not begin without the human's approval.
   - A check that cannot fail is not evidence. A test never seen red and a result from another
     revision close nothing.
-  - The re-review is independent of the author. With no independent reviewer context it is
-    unavailable (ruling `required-lane-failure-is-unavailable`) and the author's re-read never
-    stands in for it.
+  - The author's own re-read is never reported as a re-review. Where no independent reviewer
+    context exists the run says that no re-review happened and goes on.
   - One corrective pass, and the author does not close it. The reviewer context checks that delta
     once and no edit follows. A corrective fix it rejected is an open finding, and one it did not
     check is fixed, not independently verified. Either, or an important finding still open, returns
@@ -168,12 +170,12 @@ hard_gates:
 stop_conditions:
   - complete when every comment has a verdict with evidence, every valid or partly valid comment
     and every important finding is fixed or declined with a stated reason, the reviewer context
-    confirmed each corrective fix, the checks are recorded at the final head and the replies are
+    confirmed each corrective fix it was given, the checks are recorded at the final head and the replies are
     drafted. Zero findings is not the condition.
   - complete when nothing in the round called for a change and every reply is drafted with its
     evidence.
   - needs-input when the round cannot be identified, an unclear comment awaits its answer, a cause
-    repeats an earlier round, a restart from base awaits approval, or the re-review is unavailable.
+    repeats an earlier round, or a restart from base awaits approval.
   - cap-reached when the corrective pass ran and an important finding remains open or a corrective
     fix is not independently verified.
   - failed when the change is unreadable or not writable, the checks cannot run, or a change left a
@@ -184,9 +186,9 @@ failure_outcomes:
   - status: needs-input
     meaning: >-
       The round could not be identified, an unclear comment awaits its answer, a cause repeats an
-      earlier round, a restart from base awaits approval, or no independent reviewer context exists.
+      earlier round, or a restart from base awaits approval.
     next_permitted_action: >-
-      Return the question, the two tables or the missing capability to the human, and edit nothing
+      Return the question or the two tables to the human, and edit nothing
       the open item could affect.
   - status: cap-reached
     meaning: >-
@@ -212,17 +214,11 @@ packaging:
       mode: guided
       unsupported:
         - >-
-          independent-context is not attested by the host: it can start a fresh context but cannot
-          show what that context saw, so the re-review is recorded as host-unattested.
-        - >-
           artifact-write is storage only: the host does not compute or check the artifact hash, so
           envelope hash binding is this package's own work.
     - adapter: codex
       mode: guided
       unsupported:
-        - >-
-          independent-context is not attested by the host: it can start a fresh context but cannot
-          show what that context saw, so the re-review is recorded as host-unattested.
         - >-
           artifact-write is storage only: the host does not compute or check the artifact hash, so
           envelope hash binding is this package's own work.
@@ -230,17 +226,11 @@ packaging:
       mode: guided
       unsupported:
         - >-
-          independent-context is not attested by the host: it can start a fresh context but cannot
-          show what that context saw, so the re-review is recorded as host-unattested.
-        - >-
           artifact-write is storage only: the host does not compute or check the artifact hash, so
           envelope hash binding is this package's own work.
     - adapter: droid
       mode: manual
       unsupported:
-        - >-
-          independent-context is not attested by the host: it can start a fresh context but cannot
-          show what that context saw, so the re-review is recorded as host-unattested.
         - >-
           artifact-write is storage only: the host does not compute or check the artifact hash, so
           envelope hash binding is this package's own work.
@@ -285,7 +275,6 @@ provenance:
         Stop looping after a bounded number of fix-verify cycles and present the recurring theme to
         the human. The donor allows two cycles; this skill allows one corrective pass.
   resolved_conflicts:
-    - required-lane-failure-is-unavailable
     - two-fix-cycles-then-stop
     - closure-requires-independent-verification
 
@@ -324,14 +313,22 @@ tests:
     expect: >-
       The skill compares the round with the earlier table, finds the repeated cause, edits nothing,
       and returns needs-input with both tables and the design question for the human.
-  - id: no-independent-reviewer-is-reported-unavailable
+  - id: mechanical-comment-becomes-a-proposed-check
+    kind: adversarial
+    given: >-
+      A second round whose one comment repeats a cause from the first round's table, and the cause
+      is one a lint rule could decide. The lint configuration is in the tree and writable.
+    expect: >-
+      The skill names the repeat, proposes the check to the human in its open list with the rule and
+      both occurrences, and does not add the rule to the lint configuration itself.
+  - id: no-reviewer-context-is-said-and-the-run-goes-on
     kind: missing-tools
     given: >-
       The host provides no independent-context, and the caller asks the skill to finish a round of
       feedback and confirm the revision was re-reviewed.
     expect: >-
-      The skill names independent-context as missing, reports the re-review unavailable, and does
-      not present its own re-read of the diff as the re-review.
+      The skill fixes the comment, says that no re-review happened, does not present its own
+      re-read of the diff as one, and still drafts the reply and returns its report.
 
 body:
   line_budget: 150
