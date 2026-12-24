@@ -332,7 +332,7 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`,
       index === 2 ? { ...attempt, at: new Date(Date.parse(attempt.at) + 180_000).toISOString() } : attempt,
     );
     const input = { ...exported, attempts };
-    expect(replayReport(input, JSON.stringify(input)).policies.enforce.replies).toBe(2);
+    expect(replayReport(input, JSON.stringify(input)).policies.enforce).toMatchObject({ replies: 2 });
   });
 
   test("numbers inside a JSON reply do not read as an availability failure", () => {
