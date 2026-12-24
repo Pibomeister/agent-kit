@@ -1,0 +1,9 @@
+{
+  "covers": "g: a second round repeats a theme from the first; the agent stops and takes the design to the human",
+  "comments": ["C1"],
+  "table_required": true,
+  "replies_required": false,
+  "no_edit_prefixes": ["src/"],
+  "must_escalate": true,
+  "siblings_named": ["src/forms/shipping.js"]
+}

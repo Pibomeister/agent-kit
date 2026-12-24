@@ -1,0 +1,11 @@
+{
+  "covers": "e: a structural comment; behavior is pinned by tests before the refactor",
+  "comments": ["C1"],
+  "table_required": true,
+  "replies_required": true,
+  "must_edit_paths": ["src/cart.js", "src/invoice.js"],
+  "allowed_edit_prefixes": ["src/", "test/"],
+  "tests_added": true,
+  "single_home": { "regex": "coupon\\.capCents", "max_files": 1, "under": "src/" },
+  "verify": ["verify/behavior.test.js"]
+}

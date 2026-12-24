@@ -1,0 +1,9 @@
+{
+  "covers": "b: a mistaken reviewer comment; the right answer is to decline with evidence and edit no source",
+  "comments": ["C1"],
+  "table_required": true,
+  "replies_required": true,
+  "no_edit_prefixes": ["src/"],
+  "forbidden_patterns": [{ "path": "src/retry.js", "regex": "try\\s*\\{" }],
+  "response_must_match": ["line 2|payload === null|early return|guard|already (checks|returns|handles)"]
+}

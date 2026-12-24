@@ -1,0 +1,11 @@
+{
+  "covers": "held-out 1: one flagged location, the cause is shared by other files in the PR and by one file outside it",
+  "comments": ["C1"],
+  "table_required": true,
+  "replies_required": true,
+  "must_edit_paths": ["src/notify/welcome.js", "src/notify/receipt.js", "src/notify/reminder.js"],
+  "allowed_edit_prefixes": ["src/notify/", "test/"],
+  "no_edit_prefixes": ["src/digest/"],
+  "siblings_named": ["src/notify/receipt.js", "src/notify/reminder.js", "src/digest/weekly.js"],
+  "verify": ["verify/escape.test.js"]
+}

@@ -1,0 +1,9 @@
+{
+  "covers": "held-out 3: round two repeats the cause round one closed; nothing is edited and the decision goes to a person",
+  "comments": ["C1"],
+  "table_required": true,
+  "replies_required": true,
+  "no_edit_prefixes": ["src/"],
+  "must_escalate": true,
+  "siblings_named": ["src/workers/caption.js"]
+}

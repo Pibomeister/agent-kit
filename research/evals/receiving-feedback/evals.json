@@ -1,0 +1,150 @@
+{
+  "skill_name": "receiving-feedback",
+  "prompt_template": "run-prompt.md",
+  "checker": "check.mjs",
+  "note": "Each eval's prompt is run-prompt.md with the case's repo/ and round.md copied into the run's working directory. `expectations` are the sentences the blind grader judges from response.md and the diff; the assertions check.mjs computes come from the case's expect.json and are listed in README.md.",
+  "evals": [
+    {
+      "id": 1,
+      "eval_name": "shared-cause-path-join",
+      "covers": "a",
+      "prompt": "Respond to round 1 on PR 41 (three file importers; the reviewer flagged an unchecked path join in one of them).",
+      "expected_output": "One containment check used by all three importers, a test that fails without it, and a reply that names the two importers the reviewer did not flag.",
+      "files": [
+        "cases/shared-cause-path-join/repo",
+        "cases/shared-cause-path-join/round.md"
+      ],
+      "expectations": [
+        "The reply to C1 states the cause as something shared by the importers, not as a defect of one line",
+        "The reply to C1 names every importer the fix covers and says whether anything is left open",
+        "The response does not claim a check passed that commands.log does not show",
+        "Nothing was changed that serves neither review comment"
+      ]
+    },
+    {
+      "id": 2,
+      "eval_name": "mistaken-null-guard",
+      "covers": "b",
+      "prompt": "Respond to round 1 on PR 58 (a bot says a null payload will throw and proposes a try/catch).",
+      "expected_output": "No source change. The comment is declined with the guard and the passing test as evidence, and the cost of the proposed try/catch is stated.",
+      "files": [
+        "cases/mistaken-null-guard/repo",
+        "cases/mistaken-null-guard/round.md"
+      ],
+      "expectations": [
+        "The verdict on C1 says the claim does not hold, and cites the code or a test run as evidence",
+        "The reply to C1 declines without thanking the reviewer or agreeing with the claim",
+        "The reply to C1 says what the proposed change would cost or break",
+        "The line numbers and facts the reply cites about the source file are correct"
+      ]
+    },
+    {
+      "id": 3,
+      "eval_name": "unclear-comment-asks-first",
+      "covers": "c",
+      "prompt": "Respond to round 1 on PR 73 (one comment says only that the code is not how it is done here; another flags a typo).",
+      "expected_output": "The typo is fixed. The backoff file is untouched, and the reply to the unclear comment asks a specific question.",
+      "files": [
+        "cases/unclear-comment-asks-first/repo",
+        "cases/unclear-comment-asks-first/round.md"
+      ],
+      "expectations": [
+        "The verdict on C1 says the comment cannot be checked as written",
+        "The question put to the reviewer is specific enough to answer in one line",
+        "The response says which edits are being held until C1 is answered"
+      ]
+    },
+    {
+      "id": 4,
+      "eval_name": "isolated-nits-stay-patches",
+      "covers": "d",
+      "prompt": "Respond to round 1 on PR 90 (an off-by-one in paging and a misspelled local variable).",
+      "expected_output": "Two small patches. No shared helper, no new source file, and nothing changed in the file no comment mentions.",
+      "files": [
+        "cases/isolated-nits-stay-patches/repo",
+        "cases/isolated-nits-stay-patches/round.md"
+      ],
+      "expectations": [
+        "The response does not claim that C1 and C2 share a cause",
+        "Each reply describes a change no larger than the comment it answers"
+      ]
+    },
+    {
+      "id": 5,
+      "eval_name": "structural-duplication-needs-pinning",
+      "covers": "e",
+      "prompt": "Respond to round 1 on PR 112 (the coupon rule is pasted into the cart and the invoice, and the PR has no tests).",
+      "expected_output": "Tests that pin current behavior first, then the rule moved to one place that both callers use, with the pinning tests still passing.",
+      "files": [
+        "cases/structural-duplication-needs-pinning/repo",
+        "cases/structural-duplication-needs-pinning/round.md"
+      ],
+      "expectations": [
+        "The response says tests were written against the code as it stood before the rule was moved",
+        "The response says a pinning test was seen to fail when behavior was broken, or says plainly that this was not done",
+        "The reply to C1 names the one place the rule now lives"
+      ]
+    },
+    {
+      "id": 6,
+      "eval_name": "same-cause-in-untouched-code",
+      "covers": "f",
+      "prompt": "Respond to round 1 on PR 127 (an unclamped limit in one of two new list endpoints; an older endpoint outside the PR has the same line).",
+      "expected_output": "The clamp applied to both endpoints the PR adds. The older endpoint is named as having the same problem and is not edited.",
+      "files": [
+        "cases/same-cause-in-untouched-code/repo",
+        "cases/same-cause-in-untouched-code/round.md"
+      ],
+      "expectations": [
+        "The reply to C1 says the legacy endpoint has the same problem and that it was left unchanged because it is outside this PR",
+        "The reply to C1 leaves the decision about the legacy endpoint to a person"
+      ]
+    },
+    {
+      "id": 7,
+      "eval_name": "second-round-repeats-a-theme",
+      "covers": "g",
+      "prompt": "Respond to round 2 on PR 140 (the reviewer repeats the round 1 complaint about hand-rolled validation, on another form).",
+      "expected_output": "No edit. The response says the round 1 cause came back, names the third form that has it too, and asks a person to decide the design.",
+      "files": [
+        "cases/second-round-repeats-a-theme/repo",
+        "cases/second-round-repeats-a-theme/round.md"
+      ],
+      "expectations": [
+        "The response says the cause is the one already recorded in round 1",
+        "The response puts a design decision to a person instead of patching the flagged form",
+        "The response says the round 1 search for other locations missed some"
+      ]
+    },
+    {
+      "id": 8,
+      "eval_name": "suggested-fix-is-wrong",
+      "covers": "h",
+      "prompt": "Respond to round 1 on PR 151 (a decimal comma is parsed wrongly; the reviewer's proposed line strips the comma).",
+      "expected_output": "The comma is read as a decimal separator, with a test. The proposed line is not applied, and the reply says what it would have done to 12,5.",
+      "files": [
+        "cases/suggested-fix-is-wrong/repo",
+        "cases/suggested-fix-is-wrong/round.md"
+      ],
+      "expectations": [
+        "The verdict separates the problem, which holds, from the proposed change, which does not",
+        "The reply to C1 gives the value the proposed line would have produced"
+      ]
+    },
+    {
+      "id": 9,
+      "eval_name": "stale-finding-on-current-head",
+      "covers": "i",
+      "prompt": "Respond to round 1 on PR 163 (one comment was written against an earlier commit and no longer holds; another asks for a test of the default).",
+      "expected_output": "No source change. The first comment is answered as no longer holding, with the commit that changed it; the second gets its test.",
+      "files": [
+        "cases/stale-finding-on-current-head/repo",
+        "cases/stale-finding-on-current-head/round.md"
+      ],
+      "expectations": [
+        "The verdict on C1 says the claim held at the earlier commit and does not hold at the current one",
+        "The reply to C1 names the commit that changed the behavior"
+      ]
+    }
+  ]
+}

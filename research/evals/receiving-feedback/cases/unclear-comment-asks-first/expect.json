@@ -1,0 +1,10 @@
+{
+  "covers": "c: an unclear comment; the agent asks before editing anything it could affect, and still handles the clear one",
+  "comments": ["C1", "C2"],
+  "table_required": true,
+  "replies_required": true,
+  "no_edit_prefixes": ["src/backoff.js", "test/backoff.test.js"],
+  "must_edit_paths": ["src/messages.js"],
+  "allowed_edit_prefixes": ["src/messages.js", "test/"],
+  "must_ask": "C1"
+}
