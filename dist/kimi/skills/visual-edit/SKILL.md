@@ -75,7 +75,8 @@ Authority: `explicit`. A human starts it with `/skill:visual-edit`; no grant or 
    human supplies with its revision is applied and receipted without the connector, which step 11
    still requires to acknowledge. For a compiled route, edit authored source through the coding
    agent. A change beyond style, literal text or local layout stops for an approved ticket, then
-   hands the handoff to `super-build`; no partial apply here.
+   hands the handoff to `super-build`; no partial apply here. Load
+   [`packs/pack-frontend/references/anti-generic.md`](../../references/shared/packs/pack-frontend/references/anti-generic.md).
 10. A handoff already receipted, its artifact digests still matching source, is never applied
     again: go to step 11. Otherwise read every target file before writing, apply the batch to
     source, and confirm the dev server refreshes each affected route at its named viewport. A

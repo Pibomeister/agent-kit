@@ -4,8 +4,8 @@
     "name": "agent-kit maintainers"
   },
   "metadata": {
-    "version": "0.1.193",
-    "description": "One engineering lifecycle, amalgamated from twelve donors: ten MIT, two Apache-2.0."
+    "version": "0.1.195",
+    "description": "One engineering lifecycle, amalgamated from nineteen donors: fifteen MIT, four Apache-2.0."
   },
   "plugins": [
     {
