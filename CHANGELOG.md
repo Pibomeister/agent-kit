@@ -4,8 +4,8 @@
 
 A judge wrapper that exits 75 (`EX_TEMPFAIL`) now declares its binding temporarily unavailable, so
 a configured `AK_LEARN_JUDGE_FALLBACKS` entry is tried in the same call instead of the capped
-binding being retried. Availability words are read from stderr and the host envelope's own fields,
-so numbers inside a JSON reply no longer read as a quota or service failure.
+binding being retried. The judge now checks diagnostics on both output streams and ignores
+unrelated JSON fields such as usage counts when identifying availability failures.
 
 ## Unreleased
 

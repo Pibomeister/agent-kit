@@ -202,7 +202,7 @@ export interface JudgeTraceRow {
   is_error: boolean | null;
   /** Null unless `outcome` is `error`; `unknown` when the attempt failed and said nothing about why. */
   error_class: JudgeErrorClass | null;
-  /** The envelope's `result` text, else filtered diagnostics, first `ERROR_TEXT_CHARS` characters. */
+  /** A filtered failure summary. A generic reason can stand in for omitted diagnostics. */
   error_reason: string | null;
   error_subtype: string | null;
   retry_hint?: string;
@@ -236,7 +236,7 @@ export interface AttemptRecord {
   timed_out: boolean;
 }
 
-/** Why an attempt failed: `reported` carries the host's own words in `error_reason`. */
+/** `reported` means the host supplied diagnostics, even if filtering removed their text. */
 type JudgeErrorClass = "timeout" | "auth" | "service" | "reported" | "unknown";
 
 const STDERR_TAIL_BYTES = 2 * 1024;
@@ -663,9 +663,8 @@ function clipped(text: string | null, scrub: (text: string) => string): string |
 }
 
 /**
- * The class and the host's own words for a failed attempt. A host that exits 1 with `is_error`
- * and an empty stderr still puts its reason in the envelope's `result`; an attempt with neither
- * is `unknown`, never a success.
+ * Classify from the full diagnostic text. Only use filtered fields for the stored reason,
+ * since the same streams can carry a judge reply.
  */
 function judgeError(
   result: ReturnType<typeof run>,

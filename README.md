@@ -144,8 +144,13 @@ failure keeps that same retry, and a timeout still returns at once. A role's `un
 ends the call. Exhaustion returns no judgement and writes no learned content. `judge-calls.jsonl` records each attempt's outcome, `judge_index` (primary 0)
 and `judge_command_sha256` (SHA256 of the configured argv as JSON), identifying the answering binding
 without storing its arguments. No alternatives run unless configured.
-A failed attempt also records `error_class` (`timeout`, `auth`, `service`, `reported` or `unknown`)
-and the first 300 characters of the host's reason and subtype, redacted. A role and prompt whose last
+For an `error` outcome, the trace records `error_class` (`timeout`, `auth`, `service`, `reported` or
+`unknown`). The reason and subtype, when available, are redacted and limited to 300 characters
+each. The reason can be a filtered diagnostic summary, an exit code or a timeout. `stderr_tail`
+contains only filtered diagnostics. For quota failures, `retry_hint` preserves a recognized
+retry delay or daily cap for replay even when the reason is clipped.
+
+A role and prompt whose last
 call failed is not sent again for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6; 0 turns it off): the
 call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` records the
 suppression. The breaker never switches to another judge command.
