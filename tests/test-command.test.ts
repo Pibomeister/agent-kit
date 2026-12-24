@@ -23,6 +23,7 @@ const heavy = [
   "tests/lifecycle/bypass.test.ts",
   "tests/lifecycle/check.test.ts",
   "tests/runner/runner.test.ts",
+  "tests/bundle-cli.test.ts",
 ];
 
 describe("configured test lanes", () => {

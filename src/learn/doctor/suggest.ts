@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
 import { declaredUnavailable } from "../core/judge.ts";
+import type { WorkRuntime } from "../core/executor.ts";
 import type { Ledger } from "../core/ledger.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { nowIso, readJson, writeGated, writeJson } from "../core/store.ts";
@@ -482,10 +483,12 @@ export function recordRun(
   scores: readonly SessionScore[],
   aggregate: Aggregate,
   advice: Advice,
+  work: Pick<WorkRuntime, "reconcile">,
 ): string | null {
   const release = ledger.tryLock();
   if (release === null) return null;
   try {
+    work.reconcile(ledger);
     const rows = scores.map((score) => ({
       key: score.key,
       host: score.host,
@@ -525,10 +528,12 @@ export function decide(
   id: string,
   status: "accepted" | "rejected",
   reason: string | undefined,
+  work: Pick<WorkRuntime, "reconcile">,
 ): "ok" | "unknown" | "decided" | "locked" | "uncommitted" {
   const release = ledger.tryLock();
   if (release === null) return "locked";
   try {
+    work.reconcile(ledger);
     const impact = loadImpact(ledger.dir);
     const entry = impact.find((item) => item.id === id);
     if (entry === undefined) return "unknown";

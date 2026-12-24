@@ -32,7 +32,7 @@ import {
 } from "../../src/learn/memory/reflect.ts";
 import { securityRecord, withSecurityRecord, type SecurityNote } from "../../src/learn/memory/redact.ts";
 import { ClaudeMemSource } from "../../src/learn/sources/claude-mem.ts";
-import { MemFixture, reflectorReply, scratch, testContext } from "./helpers.ts";
+import { claimsTakenOver, ledgerBytes, MemFixture, reflectorReply, scratch, testContext } from "./helpers.ts";
 
 describe("provenance", () => {
   test("a bullet needs a known id; blank lines and headings pass through", () => {
@@ -536,6 +536,32 @@ describe("reflect", () => {
       ]),
     ).toEqual([[ids[0], ids[2]]]);
     expect(readFileSync(ledger.path("memory.md"), "utf8")).toContain("- latest finding");
+  });
+
+  test.each(["reflect", "backfill"])("a %s result whose claim was taken over writes and commits nothing", (job) => {
+    const { ledger } = setup();
+    const dbPath = join(scratch(), "mem.db");
+    const mem = new MemFixture(dbPath);
+    mem.session({ sid: "session", project: "app", started: 1 });
+    for (const title of ["unscreened", "screened", "new"])
+      mem.observation({ sid: "session", project: "app", type: "discovery", title, at: Date.now() });
+    mem.close();
+    appendRun(ledger, { job: "reflect", status: "ok", obs_ids: [2] });
+    saveState(ledger, { last_obs_id_reflected: 2, last_reflect: 1 });
+    const ctx = testContext();
+    ctx.judge = (prompt) => reflectorReply(prompt);
+    const before = ledgerBytes(ledger);
+    const source = ClaudeMemSource.open(dbPath);
+    if (source === null) throw new Error("fixture database unavailable");
+    try {
+      const stale = claimsTakenOver(ctx);
+      const result =
+        job === "reflect" ? reflect(stale, source, ledger, "app") : backfill(stale, source, ledger, "app", [1]);
+      expect(result).toContain("stale result: a newer claim owns this request, nothing applied");
+    } finally {
+      source.close();
+    }
+    expect(ledgerBytes(ledger)).toEqual(before);
   });
 
   test("no judge output records a failed attempt", () => {

@@ -174,6 +174,9 @@ const FALSE_POSITIVES: readonly string[] = [
   "$HOME/.config/agent-kit",
   "/homepage and /home and /home/ alone",
   "/Users/Shared/Logs/build.log",
+  "C:\\Users\\Shared\\build.log and /mnt/c/Users/Shared/build.log",
+  "C:\\code\\shop\\src\\cart.ts and /mnt/c/code/shop",
+  "https://example.com/c/Users/list",
   "/rootfs/etc/hosts",
   "/var/lib/app/data.db",
   "src/home/view.ts and ./home/alice/notes.md",
@@ -208,6 +211,46 @@ describe("home paths", () => {
       `bracketed: (${H}/x) [${H}/y] {${H}/z} <${H}/w>`,
     ],
     ["listed: /home/alice/a,/home/bob/b;/Users/carol/c|/Users/dan/d", `listed: ${H}/a,${H}/b;${H}/c|${H}/d`],
+    ["Windows: C:\\Users\\alice\\notes.md", `Windows: ${H}\\notes.md`],
+    ["C:\\USERS\\John Smith/src/app.ts", `${H}/src/app.ts`],
+    ["C:/uSeRs/John Smith\\notes.md", `${H}\\notes.md`],
+    ["/mnt/c/USERS/John Smith\\\\src", `${H}\\\\src`],
+    ["C--USERS-alice-shop/memory", `${H}/memory`],
+    ["-mnt-c-uSerS-alice-shop/memory", `${H}/memory`],
+    ["Windows, lower case: c:\\users\\alice", `Windows, lower case: ${H}`],
+    ["Windows, short name: C:\\Users\\ALICES~1\\AppData", `Windows, short name: ${H}\\AppData`],
+    ["Windows, escaped: C:\\\\Users\\\\alice\\\\notes.md", `Windows, escaped: ${H}\\\\notes.md`],
+    ["Windows, slashes: C:/Users/alice/notes.md", `Windows, slashes: ${H}/notes.md`],
+    ["Windows file URL: file:///C:/Users/alice/notes.md", `Windows file URL: file://${H}/notes.md`],
+    ['cd "C:\\Users\\John Smith"', `cd "${H}"`],
+    ["cd '/mnt/c/Users/Ana de Souza'", `cd '${H}'`],
+    ["C:/Users/John Smith", H],
+    ["/c/Users/Pat O'Neil", H],
+    ["Windows, spaced name: C:\\Users\\John Smith\\notes.md", `Windows, spaced name: ${H}\\notes.md`],
+    ["Windows, escaped spaced name: C:\\\\Users\\\\Ana de Souza\\\\x", `Windows, escaped spaced name: ${H}\\\\x`],
+    ["Windows, apostrophe: C:\\Users\\Pat O'Neil\\x", `Windows, apostrophe: ${H}\\x`],
+    ["Windows, hyphenated name: C:\\Users\\mary-jane\\src\\app.ts", `Windows, hyphenated name: ${H}\\src\\app.ts`],
+    ["Windows, escaped hyphenated name: C:\\\\Users\\\\mary-jane\\\\x", `Windows, escaped hyphenated name: ${H}\\\\x`],
+    ["Windows, hyphenated slashes: C:/Users/mary-jane/x", `Windows, hyphenated slashes: ${H}/x`],
+    ["WSL mount, hyphenated name: /mnt/c/Users/mary-jane/x", `WSL mount, hyphenated name: ${H}/x`],
+    ["Windows, accented name: C:\\Users\\José\\notes.md", `Windows, accented name: ${H}\\notes.md`],
+    ["Windows, bare accented name: C:\\Users\\José", `Windows, bare accented name: ${H}`],
+    ["Windows, extended length: \\\\?\\C:\\Users\\alice\\x", `Windows, extended length: ${H}\\x`],
+    ["Windows, in prose: copy C:\\Users\\bob to D:\\backup", `Windows, in prose: copy ${H} to D:\\backup`],
+    ["Windows, in a command: cd C:/Users/bob && ls src/x", `Windows, in a command: cd ${H} && ls src/x`],
+    ["Windows, quoted: 'C:\\Users\\bob' 'src\\x'", `Windows, quoted: '${H}' 'src\\x'`],
+    ["next argument, relative: cp -r /mnt/c/Users/bob ./backup/x", `next argument, relative: cp -r ${H} ./backup/x`],
+    ["next argument, hidden: cp C:/Users/bob .config/x", `next argument, hidden: cp ${H} .config/x`],
+    ["next argument, option: ls C:/Users/bob -I/x", `next argument, option: ls ${H} -I/x`],
+    ["next argument, other separator: cp C:\\Users\\bob src/app", `next argument, other separator: cp ${H}/app`],
+    ["next argument, ambiguous: rsync C:/Users/bob src/app", `next argument, ambiguous: rsync ${H}/app`],
+    ["WSL mount, spaced name: /mnt/c/Users/John Smith/x.ts", `WSL mount, spaced name: ${H}/x.ts`],
+    ["Linux, accented name: /home/josé/x", `Linux, accented name: ${H}/x`],
+    ["macOS, accented name: /Users/zoë/x", `macOS, accented name: ${H}/x`],
+    ["WSL mount: /mnt/c/Users/alice/code/x.ts", `WSL mount: ${H}/code/x.ts`],
+    ["Git Bash: /c/Users/alice/code/x.ts", `Git Bash: ${H}/code/x.ts`],
+    ["WSL share: \\\\wsl.localhost\\Ubuntu\\home\\alice\\x", `WSL share: ${H}\\x`],
+    ["WSL share, older: \\\\wsl$\\Ubuntu-24.04\\root\\x", `WSL share, older: ${H}\\x`],
     ["first line\n/home/alice/x at a line start", `first line\n${H}/x at a line start`],
   ];
   for (const [input, expected] of PATHS) {
@@ -217,6 +260,61 @@ describe("home paths", () => {
       expect(found["home-path"]).toBe(expected.split(H).length - 1);
     });
   }
+
+  test.each([
+    ["/home/alice/.claude/projects/-home-alice-code-shop/memory/a.md", `${H}/.claude/projects/${H}/memory/a.md`],
+    ["~/.claude/projects/-Users-alice-code/memory/a.md", `~/.claude/projects/${H}/memory/a.md`],
+    ["C:\\Users\\alice\\.claude\\projects\\C--Users-alice-code\\m.md", `${H}\\.claude\\projects\\${H}\\m.md`],
+    ["C:/Users/alice/.claude/projects/C--Users-alice-code/m.md", `${H}/.claude/projects/${H}/m.md`],
+    ["/mnt/c/Users/alice/.claude/projects/-mnt-c-Users-alice-x/m.md", `${H}/.claude/projects/${H}/m.md`],
+    ["ls ~/.claude/projects/-home-alice-code src/app", `ls ~/.claude/projects/${H} src/app`],
+    ["see ~/.claude/projects/-home-alice-code.", `see ~/.claude/projects/${H}.`],
+    ["cat '/root/.claude/projects/-home-alice'", `cat '${H}/.claude/projects/${H}'`],
+    ["~/.claude/projects/-srv-app/memory/a.md", `~/.claude/projects/${H}/memory/a.md`],
+    ["~/.claude/projects//-home-alice-code/x", `~/.claude/projects//${H}/x`],
+    ["/tmp/claude-1000/-home-alice-code-shop/0000/tasks/b1.output", `/tmp/claude-1000/${H}/0000/tasks/b1.output`],
+    ["/private/tmp/claude-501/-Users-alice-code/0000/n.md", `/private/tmp/claude-501/${H}/0000/n.md`],
+    [
+      "C:\\Users\\alice\\AppData\\Local\\Temp\\claude\\C--Users-alice-code\\n.md",
+      `${H}\\AppData\\Local\\Temp\\claude\\${H}\\n.md`,
+    ],
+    ["/isolated/cfg/projects/-home-alice-code/memory/a.md", `/isolated/cfg/projects/${H}/memory/a.md`],
+    ["/isolated/cfg/projects/-mnt-c-Users-alice-code/a.md", `/isolated/cfg/projects/${H}/a.md`],
+    ["/isolated/cfg/projects/--wsl-localhost-Ubuntu-home-alice-x/a.md", `/isolated/cfg/projects/${H}/a.md`],
+    ["-home-alice-code\n-home-alice-shop\nc--Users-alice-x", `${H}\n${H}\n${H}`],
+  ])("a Claude Code project folder named after a home is replaced whole: %s", (text, expected) => {
+    expect(scrubSecrets(text).text).toBe(expected);
+    expect(scrubSecrets(expected)).toEqual({ text: expected, found: {} });
+  });
+
+  test.each([
+    "src/my-home-page/a.ts and projects/all-Users-list/b.ts",
+    "/tmp/claude-1000/-srv-app/a.md and run --home-dir x",
+    ".claude/projects/notes.md and .claude/projects/my-app/a.md",
+    "ls ~/.claude/projects/ -la",
+    ".claude/skills/home-x/SKILL.md",
+  ])("a path that holds no Claude Code project folder name stays: %s", (text) => {
+    expect(scrubSecrets(text)).toEqual({ text, found: {} });
+  });
+
+  test("a serialized Claude Code project folder is replaced whole and the text after it stays", () => {
+    const row = {
+      file: "C:\\Users\\alice\\.claude\\projects\\C--Users-alice-code\\memory\\a.md",
+      ends: "C:\\Users\\alice\\.claude\\projects\\C--Users-alice-code",
+      lines: "cd ~/.claude/projects/-home-alice-code\nbun test",
+      quoted: 'cd "/home/alice/.claude/projects/-home-alice-code" next',
+      flag: "ls C:\\Users\\alice\\.claude\\projects\n--all and ~/.claude/projects\n--all",
+      listed: "total 2\n-home-alice-code\n--Users-x",
+    };
+    expect(JSON.parse(scrubJsonText(JSON.stringify(row)).text)).toEqual({
+      file: `${H}\\.claude\\projects\\${H}\\memory\\a.md`,
+      ends: `${H}\\.claude\\projects\\${H}`,
+      lines: `cd ~/.claude/projects/${H}\nbun test`,
+      quoted: `cd "${H}/.claude/projects/${H}" next`,
+      flag: `ls ${H}\\.claude\\projects\n--all and ~/.claude/projects\n--all`,
+      listed: `total 2\n${H}\n--Users-x`,
+    });
+  });
 
   test("serialized JSON stays JSON and loses only the home prefix, escaped line breaks included", () => {
     const row = {
@@ -237,6 +335,32 @@ describe("home paths", () => {
       }),
     );
     expect(found).toEqual({ "home-path": 4 });
+  });
+
+  test("serialized Windows homes lose the account name and stay JSON", () => {
+    const row = { cwd: "C:\\Users\\alice\\app", log: "saved\nC:\\Users\\alice\nthen \\\\wsl$\\Ubuntu\\home\\bob\\x" };
+    const { text } = scrubJsonText(JSON.stringify(row));
+    expect(JSON.parse(text)).toEqual({
+      cwd: "[redacted:home-path]\\app",
+      log: "saved\n[redacted:home-path]\nthen [redacted:home-path]\\x",
+    });
+  });
+
+  test("an escape after a bare Windows home ends no account name, so the words before it stay", () => {
+    const row = {
+      slashes: "ls C:/Users/bob src\nbun test",
+      backslashes: "open C:\\Users\\bob then rerun\nthe failing test",
+      quoted: 'say "C:\\Users\\bob is home"\tdone',
+      mixed: "C:/USERS/John Smith\\temp",
+      spaced: "C:\\Users\\John Smith\\notes.md",
+    };
+    expect(JSON.parse(scrubJsonText(JSON.stringify(row)).text)).toEqual({
+      slashes: "ls [redacted:home-path] src\nbun test",
+      backslashes: "open [redacted:home-path] then rerun\nthe failing test",
+      quoted: 'say "[redacted:home-path] is home"\tdone',
+      mixed: "[redacted:home-path]\\temp",
+      spaced: "[redacted:home-path]\\notes.md",
+    });
   });
 
   test("a match never spans two JSON values", () => {

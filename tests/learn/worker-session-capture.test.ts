@@ -13,10 +13,11 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { type LearnContext, parseLearnArgs } from "../../src/learn/core/context.ts";
 import { Ledger, RAW_STORE_FILE } from "../../src/learn/core/ledger.ts";
 import { inProtectedFolder, projectFolderName, registryPath } from "../../src/learn/core/paths.ts";
@@ -213,6 +214,7 @@ function execResult(code: number): string {
 /** Every host's fixture home under `dir`. */
 function hostHomes(dir: string) {
   return {
+    claude: [join(dir, "claude")],
     codex: [join(dir, "codex")],
     droid: [join(dir, "droid")],
     grok: [join(dir, "grok")],
@@ -635,6 +637,7 @@ describe("worker session parsers", () => {
     );
     expect([...scan.sessions.keys()]).toEqual(["/registered"]);
     expect((scan.sessions.get("/registered") ?? []).map((session) => session.platform).toSorted()).toEqual([
+      "claude",
       "codex",
       "droid",
       "grok",
@@ -655,6 +658,7 @@ describe("worker session parsers", () => {
       warn: (line) => warnings.push(line),
     });
     expect((scan.sessions.get("/registered") ?? []).map((session) => session.platform).toSorted()).toEqual([
+      "claude",
       "codex",
       "droid",
       "grok",
@@ -689,7 +693,7 @@ describe("worker session parsers", () => {
       { sinceMs: 0, warn: (line) => warnings.push(line) },
     );
     expect(scan.unmatched).toBe(3);
-    expect(scan.sessions.get("/registered")).toHaveLength(4);
+    expect(scan.sessions.get("/registered")).toHaveLength(5);
     expect(asked.filter((cwd) => cwd === "/unregistered/project")).toHaveLength(3);
     expect(warnings).toEqual([]);
   });
@@ -721,7 +725,7 @@ describe("worker scan against what the ledger holds", () => {
   test("a finished session the ledger holds as its record stands is not parsed again and still counts as activity", () => {
     const codex = scratch("ak-worker-held-");
     const path = writeRollout(codex, "held", "/code/shop", rows);
-    const homes = { codex: [codex], droid: [], grok: [], kimi: [] };
+    const homes = { claude: [], codex: [codex], droid: [], grok: [], kimi: [] };
     const ledger = ensureMemoryLedger(scratch("ak-capture-held-"));
     const stored = WorkerSessionSource.open(ledger);
     const first = scanWorkerSessions(homes, () => "/code/shop", { stored: () => stored });
@@ -749,7 +753,7 @@ describe("worker scan against what the ledger holds", () => {
     const quiet = new Date(Date.now() - 2 * 3_600_000);
     const path = writeDroid(droid, "quiet", "/code/shop", turn);
     utimesSync(path, quiet, quiet);
-    const homes = { codex: [], droid: [droid], grok: [], kimi: [] };
+    const homes = { claude: [], codex: [], droid: [droid], grok: [], kimi: [] };
     const stored = WorkerSessionSource.open(ensureMemoryLedger(scratch("ak-capture-quiet-")));
     const first = scanWorkerSessions(homes, () => "/code/shop", { stored: () => stored });
     const parsed = first.sessions.get("/code/shop") ?? [];
@@ -776,7 +780,7 @@ describe("worker scan against what the ledger holds", () => {
       { type: "event_msg", payload: { type: "task_started" } },
       codexMessage("user", "now the checkout"),
     ]);
-    const homes = { codex: [codex], droid: [], grok: [], kimi: [] };
+    const homes = { claude: [], codex: [codex], droid: [], grok: [], kimi: [] };
     const stored = WorkerSessionSource.open(ensureMemoryLedger(scratch("ak-capture-running-")));
     const first = scanWorkerSessions(homes, () => "/code/shop", { stored: () => stored });
     expect(stored.capture(first.sessions.get("/code/shop") ?? [])).toEqual({ observations: 1, sessions: 1 });
@@ -791,7 +795,7 @@ describe("worker scan against what the ledger holds", () => {
     const other = writeRollout(codex, "other", "/code/blog", rows);
     appendFileSync(other, "\n{not json");
     const warnings: string[] = [];
-    const scan = scanWorkerSessions({ codex: [codex], droid: [], grok: [], kimi: [] }, (cwd) => cwd, {
+    const scan = scanWorkerSessions({ claude: [], codex: [codex], droid: [], grok: [], kimi: [] }, (cwd) => cwd, {
       wanted: (root) => root === "/code/shop",
       warn: (line) => warnings.push(line),
     });
@@ -816,7 +820,7 @@ describe("worker scan places every record before parsing any", () => {
     const cutoff = Date.now() - 7 * 86_400_000;
     const asked: Array<[string, number]> = [];
     const warnings: string[] = [];
-    const scan = scanWorkerSessions({ codex: [codex], droid: [], grok: [], kimi: [] }, (cwd) => cwd, {
+    const scan = scanWorkerSessions({ claude: [], codex: [codex], droid: [], grok: [], kimi: [] }, (cwd) => cwd, {
       wanted: (root, newestMs) => {
         asked.push([root, newestMs]);
         return newestMs >= cutoff;
@@ -869,6 +873,7 @@ describe("memory tick worker capture", () => {
     const ctx = testContext({
       cwd: linked,
       env: {
+        AK_LEARN_CLAUDE_HOMES: join(homes, "claude"),
         AK_LEARN_CODEX_HOMES: join(homes, "codex"),
         AK_LEARN_DROID_HOMES: join(homes, "droid"),
         AK_LEARN_GROK_HOMES: join(homes, "grok"),
@@ -885,22 +890,23 @@ describe("memory tick worker capture", () => {
       loadEpisodes(ledger)
         .map((episode) => episode.platform)
         .toSorted(),
-    ).toEqual(["codex", "droid", "grok", "kimi"]);
-    expect(ctx.out.some((line) => line.includes("worker observations +4"))).toBe(true);
+    ).toEqual(["claude", "codex", "droid", "grok", "kimi"]);
+    expect(ctx.out.some((line) => line.includes("worker observations +5"))).toBe(true);
     expect(ctx.prompts).toHaveLength(1);
     expect(ctx.prompts[0]).toContain("200 warnings remain");
     expect(ctx.prompts[0]).toContain("verifier still reports the same finding");
     expect(ctx.prompts[0]).toContain("Typecheck failed in src/capture.ts");
+    expect(ctx.prompts[0]).toContain("retry budget exceeded");
     expect(ctx.prompts[0]).toContain("1 fail: upload retries twice");
     expect(readState(ledger).last_worker_obs_id_reflected).toBeGreaterThanOrEqual(CAPTURE_ID_BASE);
 
     expect(tick(ctx, { only: main, job: "nightly", force: true })).toBe(0);
     expect(ctx.prompts).toHaveLength(2);
-    expect(ctx.out.some((line) => line.includes("nightly: 4/4 episodes"))).toBe(true);
+    expect(ctx.out.some((line) => line.includes("nightly: 5/5 episodes"))).toBe(true);
 
     expect(tick(ctx, { only: main, job: "reflect", force: true })).toBe(0);
     expect(ctx.prompts).toHaveLength(2);
-    expect(WorkerSessionSource.open(ledger).observationsSince("", 0)).toHaveLength(4);
+    expect(WorkerSessionSource.open(ledger).observationsSince("", 0)).toHaveLength(5);
     expect(ctx.out.some((line) => line.includes("worker sessions skipped"))).toBe(false);
   });
 
@@ -1015,6 +1021,36 @@ describe("memory tick worker capture", () => {
     expect(workerRootResolver({ main: { ...entry, root: main } }, {}, guard)(join(linked, "src"))).toBe(main);
   });
 
+  test("a Windows-spelled cwd and gitdir pointer resolve to the registered root under WSL", () => {
+    if (process.platform === "win32") return;
+    const { main, linked } = linkedRepo();
+    // The fixture's parent folder stands in for drive C: through a symlinked mount root.
+    const mount = scratch("ak-wsl-mount-");
+    symlinkSync(dirname(main), join(mount, "c"));
+    const winMain = join(mount, "c", basename(main));
+    const pointer = join(linked, ".git");
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(pointer, "utf8"))?.[1]?.trim() ?? "";
+    const winGitdir = `C:\\${basename(main)}\\${relative(main, gitdir).replaceAll("/", "\\")}`;
+    writeFileSync(pointer, `gitdir: ${winGitdir}\n`);
+    const previous = process.env.AK_LEARN_WSL_MOUNT;
+    process.env.AK_LEARN_WSL_MOUNT = mount;
+    try {
+      const rootFor = workerRootResolver(
+        { main: { root: winMain, mem_project: "main", last_seen: 1 } },
+        {},
+        {
+          home: scratch("ak-fake-home-"),
+          platform: "linux",
+        },
+      );
+      expect(rootFor(`C:\\${basename(main)}\\src`)).toBe(winMain);
+      expect(rootFor(join(linked, "src"))).toBe(winMain);
+    } finally {
+      if (previous === undefined) delete process.env.AK_LEARN_WSL_MOUNT;
+      else process.env.AK_LEARN_WSL_MOUNT = previous;
+    }
+  });
+
   test("a removed worktree's sessions still reach its project, and unplaced sessions are counted in one line", () => {
     const { main, linked } = linkedRepo();
     const codex = scratch("ak-worker-removed-");
@@ -1110,7 +1146,7 @@ describe("worker capture in a macOS protected folder", () => {
     writeRollout(codex, "desktop", "/home/Desktop/blog", rows);
     writeRollout(codex, "stray", "/unregistered/project", rows);
     writeRollout(codex, "placed", "/code/shop", rows);
-    const scan = scanWorkerSessions({ codex: [codex], droid: [], grok: [], kimi: [] }, (cwd) =>
+    const scan = scanWorkerSessions({ claude: [], codex: [codex], droid: [], grok: [], kimi: [] }, (cwd) =>
       cwd.startsWith("/home/") ? PROTECTED_FOLDER : cwd === "/code/shop" ? cwd : null,
     );
     expect(scan.protectedFolders).toBe(2);

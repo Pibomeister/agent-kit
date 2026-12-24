@@ -329,6 +329,31 @@ export function loadDonors(root: string): { donors: Map<string, Donor>; issues: 
   return { donors, issues };
 }
 
+/** The only top-level key a fragment under `provenance/adaptations.d/` may carry (AUTHORING.md §5). */
+export const ADAPTATION_FRAGMENT_KEYS = ["adaptations"] as const;
+
+/** The keys an adaptation row under `provenance/adaptations.d/` may carry (AUTHORING.md §5). */
+export const ADAPTATION_ROW_KEYS = ["path", "source", "rationale"] as const;
+
+const ALLOWED_FRAGMENT_KEYS = new Set<string>(ADAPTATION_FRAGMENT_KEYS);
+const ALLOWED_ROW_KEYS = new Set<string>(ADAPTATION_ROW_KEYS);
+
+interface AdaptationPathRow {
+  path: string;
+}
+
+const hasAdaptationPath = new Ajv2020({ strict: false }).compile<AdaptationPathRow>({
+  type: "object",
+  required: ["path"],
+  properties: {
+    path: { type: "string", pattern: "\\S" },
+  },
+});
+
+const isMappingObject = new Ajv2020({ strict: false }).compile<object>({
+  type: "object",
+});
+
 export interface Adaptation {
   path: string;
   source: string;
@@ -365,15 +390,72 @@ export function loadAdaptationFragments(root: string): { rows: Adaptation[]; iss
   const claimed = new Map<string, { file: string; sources: Map<string, Adaptation> }>();
   for (const name of names) {
     const file = `${ADAPTATIONS_FRAGMENT_DIR}/${name}`;
-    const doc = readYaml(root, file);
-    if (doc === null) continue;
-    if ("error" in doc) {
-      issues.push(doc.error);
+    const text = readTextIfPresent(join(root, file));
+    if (text === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(text);
+    } catch (cause) {
+      issues.push(error("provenance.unparseable", file, cause instanceof Error ? cause.message : String(cause)));
       continue;
     }
-    for (const entry of listOf(doc.value, ["adaptations"])) {
-      const path = entry["path"];
-      if (typeof path !== "string") continue;
+    if (!isMappingObject(parsed)) {
+      issues.push(
+        error(
+          "provenance.adaptation-missing-path",
+          file,
+          `Fragment root must be a YAML mapping carrying top-level 'adaptations:' (AUTHORING.md §5).`,
+        ),
+      );
+      continue;
+    }
+    const docValue = record(parsed);
+    for (const key of Object.keys(docValue).toSorted()) {
+      if (ALLOWED_FRAGMENT_KEYS.has(key)) continue;
+      issues.push(
+        error(
+          "provenance.fragment-unknown-top-level-key",
+          file,
+          `Top-level key '${key}' beside 'adaptations:' is dropped by the merge into ${ADAPTATIONS_FILE}. A fragment carries only ${ADAPTATION_FRAGMENT_KEYS.join(", ")}; record non-donor capabilities in ${CONVERSATION_MAP} instead (AUTHORING.md §5).`,
+        ),
+      );
+    }
+    const rawAdaptations = docValue["adaptations"];
+    if (!Array.isArray(rawAdaptations)) {
+      issues.push(
+        error(
+          "provenance.adaptation-missing-path",
+          file,
+          `Top-level 'adaptations:' must be present and must be a list of rows keyed 'path:' (AUTHORING.md §5).`,
+        ),
+      );
+      continue;
+    }
+    for (const [index, item] of rawAdaptations.entries()) {
+      const entry = record(item);
+      if (!hasAdaptationPath(item)) {
+        const found = Object.keys(entry).toSorted();
+        const detail = found.length === 0 ? "no mapping keys" : `found keys: ${found.join(", ")}`;
+        issues.push(
+          error(
+            "provenance.adaptation-missing-path",
+            file,
+            `adaptations[${index}] is missing required non-empty string key 'path:' (${detail}). Every adaptation row must be keyed 'path:' so adapted files cannot silently drop out of ${ADAPTATIONS_FILE} (AUTHORING.md §5).`,
+          ),
+        );
+        continue;
+      }
+      const path = item.path;
+      for (const key of Object.keys(entry).toSorted()) {
+        if (ALLOWED_ROW_KEYS.has(key)) continue;
+        issues.push(
+          error(
+            "provenance.adaptation-unknown-key",
+            file,
+            `Row for '${path}' carries unknown key '${key}'. Adaptation rows admit only ${ADAPTATION_ROW_KEYS.join(", ")} so unchecked fields cannot leak into ${ADAPTATIONS_FILE} (AUTHORING.md §5).`,
+          ),
+        );
+      }
       const source = typeof entry["source"] === "string" ? entry["source"] : "";
       const row: Adaptation = { path, source, file, row: entry };
 
@@ -880,7 +962,8 @@ const RATIONALE_SECTION = /(?:(\S+)[ \t]+)?§\s*(\d+(?:\.\d+)*)/g;
  */
 function sectionAnchor(token: string | undefined): "plan" | "arch" | null {
   if (token === undefined) return null;
-  const word = token.replace(/[^A-Za-z]/g, "").toLowerCase();
+  const match = /^[^A-Za-z0-9]*(plan|arch)[^A-Za-z0-9]*$/i.exec(token);
+  const word = match?.[1]?.toLowerCase();
   return word === "plan" || word === "arch" ? word : null;
 }
 
@@ -1014,7 +1097,9 @@ export function checkProvenance(ctx: CheckContext): Issue[] {
   issues.push(...checkScenarioReferences(root, planScenarios(root)));
   const { rows, issues: adaptationIssues } = loadAdaptationFragments(root);
   issues.push(...adaptationIssues);
-  issues.push(...checkAdaptationsSync(ctx));
+  if (!adaptationIssues.some((i) => i.severity === "error")) {
+    issues.push(...checkAdaptationsSync(ctx));
+  }
   issues.push(...checkAdaptationRationales(root, rows));
 
   const donorRows = rows.filter((row) => parseDonorSource(row.source) !== null);

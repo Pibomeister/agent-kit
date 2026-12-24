@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { runLearn } from "../../src/learn/cli.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
 import type { Ledger } from "../../src/learn/core/ledger.ts";
 import { appendEvents, loadEvents, makeEvent } from "../../src/learn/review/events.ts";
 import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
@@ -316,6 +318,34 @@ describe("rollback, retire and promote by hand", () => {
     expect(retire(ledger, "rp-404")).toBe("unknown pattern 'rp-404'; did you mean rp-001?");
     expect(retire(ledger, "rp-404", true)).toBe("unknown pattern 'rp-404'; did you mean rp-001?");
     expect(retire(ledger, "rp-001", true)).toBe("dry run: would retire rp-001");
+  });
+
+  test("a review verb settles a batch left prepared before its own commit stages the ledger", async () => {
+    const { ctx, ledger, root, write } = setup(gitRepo(join(scratch(), "shop")));
+    write("rp-001", { count: 3 });
+    propose(ctx, ledger, root, 3);
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed batch",
+      { loop: "review", role: "pattern-maintainer", project: "shop", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "pattern-maintainer@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(ledger.path("patterns", "rp-999.md"), page("rp-999", { count: 1 }));
+    const io = { out: (line: string) => ctx.out.push(line), err: (line: string) => ctx.err.push(line) };
+    expect(
+      await runLearn(["review", "retire", "--id", "rp-001", "--repo", root], {
+        cwd: root,
+        io,
+        env: ctx.env,
+        judge: ctx.judge,
+      }),
+    ).toBe(0);
+    expect(ledger.git(["log", "-1", "--format=%s"]).stdout.trim()).toBe("retire: rp-001");
+    expect(ledger.git(["ls-tree", "-r", "--name-only", "HEAD"]).stdout).not.toContain("rp-999.md");
+    expect(existsSync(ledger.path("patterns", "rp-999.md"))).toBe(false);
   });
 
   test("a human promotes one pattern whatever its count; retired and promoted patterns are refused", () => {

@@ -45,6 +45,7 @@ function everyKind(): LedgerEvent[] {
   const late = script.finding();
   script.repro(late, 1, 0).close().open(6).verdict().dispute(late).close().open(7).verdict().close();
   script.council([{ id: late, choice: "follow-up" }]);
+  script.trunkSync(8, 90);
   return script.events;
 }
 

@@ -11,9 +11,11 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import Ajv from "ajv";
+import { bindingDeclarations, type BindingDeclaration } from "./binding.ts";
+import { policyConfig, type PolicyConfig } from "./policy.ts";
 
 export interface LearnConfig {
-  /** `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Ledgers live under `<configDir>/projects/`. */
+  /** `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Review and skills ledgers live under `<configDir>/projects/`; memory ledgers under `memoryHome` (`paths.ts`). */
   configDir: string;
   /** Runtime-wide state outside any project: the project registry, the tick log and the judge-call trace. */
   runtimeDir: string;
@@ -22,6 +24,20 @@ export interface LearnConfig {
   /** Ordered, operator-verified alternatives, with the same stdin/JSON contract as the primary. */
   judgeFallbackCommands: string[][];
   judgeTimeoutMs: number;
+  /** `AK_LEARN_PENDING_ALERT_HOURS`: judge work pending this long raises the health alert; zero turns it off. */
+  pendingAlertHours: number;
+  /**
+   * `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6): a role and prompt whose last call failed is not sent
+   * again for this many hours (`breaker.ts`). Zero or less turns the breaker off.
+   */
+  judgeBreakerHours: number;
+  /** `AK_LEARN_JUDGE_POLICY`, `AK_LEARN_JUDGE_COALESCE`, `AK_LEARN_JUDGE_REUSE` (`policy.ts`, ADR-0019). */
+  judgePolicy: PolicyConfig;
+  /**
+   * The runner's nonsecret binding declarations (`AK_LEARN_JUDGE_BINDING`), one per configured judge in
+   * order: the primary, then the fallbacks. A missing entry declares nothing, and its fields stay unknown.
+   */
+  judgeBindings: readonly BindingDeclaration[];
   /**
    * The tool-call distiller per worker host, as argv: `AK_LEARN_DISTILL_<HOST>`, the host's name in
    * capitals. The prompt goes to stdin; JSON comes back on stdout. A host with no entry keeps excerpts.
@@ -37,6 +53,11 @@ export interface LearnConfig {
   traceMaxBytes: number;
   /** claude-mem's SQLite database, opened read-only. */
   memDb: string;
+  /**
+   * `AK_LEARN_FLEET_LEDGER`: Firstmate's fleet activity ledger, read in place for task outcomes
+   * (`sources/fleet-ledger.ts`) and never copied. Null when the operator names none.
+   */
+  fleetLedger: string | null;
   /** Review loop: events needed before a pattern is active, and before it is promoted. */
   activeAt: number;
   promoteAt: number;
@@ -55,6 +76,43 @@ export interface LearnConfig {
   repos: readonly string[] | null;
   /** Where the scope came from: `AK_LEARN_REPOS` overrides the file `setup scope` writes. */
   reposSource: "none" | "file" | "env";
+  /**
+   * Client lanes: repository names whose prompts the correction capture never records
+   * (`review/client-lanes.ts`). Configured via the runtime's `client-lanes` file and
+   * `AK_LEARN_CLIENT_LANES`, which combine additively with `DEFAULT_CLIENT_LANES` (empty by
+   * default).
+   */
+  clientLanes: readonly string[];
+}
+
+/** Built-in default client lanes (empty; operators configure lanes via `<runtime>/client-lanes` or `AK_LEARN_CLIENT_LANES`). */
+export const DEFAULT_CLIENT_LANES: readonly string[] = [];
+
+/** The client-lane file: names separated by whitespace, commas or colons; `#` starts a comment. */
+export function clientLanesFile(runtimeDir: string): string {
+  return join(runtimeDir, "client-lanes");
+}
+
+/** The client-lane names a variable or file adds, lowercased; none when it is absent or blank. */
+export function parseClientLanes(text: string | undefined): string[] {
+  if (text === undefined) return [];
+  return text
+    .replace(/#[^\n]*/g, "")
+    .split(/[\s,:]+/)
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => name !== "");
+}
+
+function clientLanes(env: NodeJS.ProcessEnv, runtimeDir: string): string[] {
+  let stored: string | undefined;
+  try {
+    stored = readFileSync(clientLanesFile(runtimeDir), "utf8");
+  } catch {
+    stored = undefined;
+  }
+  return [
+    ...new Set([...DEFAULT_CLIENT_LANES, ...parseClientLanes(stored), ...parseClientLanes(env.AK_LEARN_CLIENT_LANES)]),
+  ];
 }
 
 /**
@@ -261,6 +319,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     judgeCommand: judge,
     judgeFallbackCommands: judgeFallbacks(env.AK_LEARN_JUDGE_FALLBACKS),
     judgeTimeoutMs: int(env, "AK_LEARN_JUDGE_TIMEOUT_S", 300) * 1000,
+    pendingAlertHours: int(env, "AK_LEARN_PENDING_ALERT_HOURS", 24),
+    judgeBreakerHours: int(env, "AK_LEARN_JUDGE_BREAKER_HOURS", 6),
+    judgePolicy: policyConfig(env, int(env, "AK_LEARN_JUDGE_BREAKER_HOURS", 6)),
+    judgeBindings: bindingDeclarations(env.AK_LEARN_JUDGE_BINDING),
     distillCommands: distillCommands(env),
     distillTimeoutMs: int(env, "AK_LEARN_DISTILL_TIMEOUT_S", 120) * 1000,
     distillMaxRequests: Math.max(0, int(env, "AK_LEARN_DISTILL_MAX_REQUESTS", 20)),
@@ -268,6 +330,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     traceMaxBytes: 10 * 1024 * 1024,
     memDb:
       env.AK_LEARN_MEM_DB && env.AK_LEARN_MEM_DB.trim() !== "" ? env.AK_LEARN_MEM_DB : join(memDir, "claude-mem.db"),
+    fleetLedger:
+      env.AK_LEARN_FLEET_LEDGER && env.AK_LEARN_FLEET_LEDGER.trim() !== "" ? env.AK_LEARN_FLEET_LEDGER.trim() : null,
     activeAt: int(env, "AK_LEARN_ACTIVE_AT", 2),
     promoteAt: int(env, "AK_LEARN_PROMOTE_AT", 3),
     idleS: int(env, "AK_LEARN_IDLE_S", 300),
@@ -278,5 +342,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): LearnConfig {
     dryRun: env.AK_LEARN_DRY_RUN === "1",
     repos: scope === null ? null : parseRepos(scope.text),
     reposSource: scope?.source ?? "none",
+    clientLanes: clientLanes(env, runtimeDir),
   };
 }

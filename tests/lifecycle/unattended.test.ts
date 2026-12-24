@@ -8,8 +8,9 @@
  * unattended path reads a forge. Declarations, attestations and bodies live in temporary directories outside
  * the repository, as the contract requires.
  */
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import * as childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -1551,6 +1552,62 @@ function deltaUnder(deltaSupervisor: string) {
   return { cwd, run };
 }
 
+/** Rewrites the supervisor one gate record names, leaving every other record of that gate as it is. */
+function setRecordSupervisor(path: string, supervisor: string) {
+  const record = readObject(path);
+  const policy = isObj(record.policy) ? record.policy : {};
+  writeFileSync(path, JSON.stringify({ ...record, policy: { ...policy, supervisor } }));
+}
+
+/**
+ * An opened run whose full review requested changes. Two review-delta records follow it: `cover` is at the
+ * head and recorded at the full review's own time, and a newer decoy names another snapshot, another
+ * supervisor and a failing command. Only the cover matches the head and the time.
+ */
+function twoDeltaRecords() {
+  const cwd = repo();
+  declareSupervisor();
+  setEnv({ AK_LIFECYCLE_POLICY: "unattended" });
+  const ticketPath = ticketFile();
+  for (const g of ["align", "bound", "scout"]) expect(ak(cwd, "record", "--gate", g, "--", ...ok).code).toBe(0);
+  const run = runId(ak(cwd, "open", "--ticket", ticketPath).out);
+  expect(ak(cwd, "record", "--gate", "build-checks", "--", ...ok).code).toBe(0);
+  expect(ak(cwd, "record", "--gate", "review-full", "--verdict", "changes-requested", "--", ...ok).code).toBe(0);
+  expect(ak(cwd, "record", "--gate", "review-delta", "--", "sh", "-c", "echo cover").code).toBe(0);
+  const full = recordsOf(cwd, run, "review-full")[0];
+  const recorded = recordsOf(cwd, run, "review-delta")[0];
+  const command = recorded?.commands?.[0];
+  if (full === undefined || recorded === undefined || command === undefined)
+    throw new Error("cover delta has no command");
+  const coverPath = recordFile(cwd, run, "review-delta");
+  const cover = readObject(coverPath);
+  cover.recorded_at = full.recorded_at;
+  writeFileSync(coverPath, JSON.stringify(cover));
+  const decoySnapshot = { revision: "0".repeat(40), diff_hash: recorded.snapshot.diff_hash };
+  const policy = isObj(cover.policy) ? cover.policy : {};
+  const decoy = {
+    ...cover,
+    recorded_at: "9999-01-01T00:00:00.000Z",
+    snapshot: decoySnapshot,
+    policy: { ...policy, supervisor: "other-crew" },
+    commands: [
+      {
+        ...command,
+        argv: ["sh", "-c", "echo decoy"],
+        exit_status: 1,
+        output: sha("decoy\n"),
+        snapshot: decoySnapshot,
+      },
+    ],
+  };
+  writeFileSync(join(dirname(coverPath), "decoy-delta.json"), JSON.stringify(decoy));
+  expect(ak(cwd, "record", "--gate", "review-readiness", "--", ...ok).code).toBe(0);
+  expect(ak(cwd, "record", "--gate", "verify", "--receipt", receiptFile(cwd, run, ticketPath), "--", ...ok).code).toBe(
+    0,
+  );
+  return { cwd, run, coverPath, coverOutput: sha("cover\n") };
+}
+
 /** Everything a refused ship-preflight must leave alone: the run's file list and its run.json text. */
 const runState = (cwd: string, run: string) => ({
   files: runFiles(cwd, run),
@@ -1686,6 +1743,60 @@ describe("binding at open and ship-preflight (AC-4)", () => {
 
   test("a covering review-delta under the declared supervisor ships", () => {
     const { cwd, run } = deltaUnder("firstmate");
+    expect(ak(cwd, "record", "--gate", "ship-preflight").code).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("delta-selection: command evidence and the supervisor name read the one review-delta at the head recorded at or after the full review", () => {
+    const { cwd, run, coverPath, coverOutput } = twoDeltaRecords();
+    const [full] = recordsOf(cwd, run, "review-full");
+    const deltas = recordsOf(cwd, run, "review-delta");
+    const cover = deltas.find((record) => record.snapshot.revision !== "0".repeat(40));
+    const decoy = deltas.find((record) => record.snapshot.revision === "0".repeat(40));
+    expect(deltas).toHaveLength(2);
+    expect(cover?.snapshot).toEqual(full?.snapshot);
+    expect(cover?.snapshot).toEqual(snapshotOf(cwd));
+    expect(cover?.recorded_at).toBe(full?.recorded_at);
+    expect((decoy?.recorded_at ?? "") > (cover?.recorded_at ?? "")).toBe(true);
+    expect(decoy?.policy?.supervisor).toBe("other-crew");
+    expect(decoy?.commands?.[0]?.exit_status).toBe(1);
+    expect(ak(cwd, "check").code).toBe(0);
+    const artifact = join(store(cwd), run, "artifacts", coverOutput.slice(7));
+    const bytes = readFileSync(artifact);
+    writeFileSync(artifact, "forged\n");
+    const tampered = ak(cwd, "check");
+    expect(tampered.code).toBe(1);
+    expect(tampered.err).toContain(`gate review-delta evidence output ${coverOutput} is absent or changed`);
+    expect(tampered.err).not.toContain("echo decoy");
+    writeFileSync(artifact, bytes);
+    expect(ak(cwd, "check").code).toBe(0);
+    setRecordSupervisor(coverPath, "cover-crew");
+    const refused = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain('gate review-delta was recorded under supervisor "cover-crew"');
+    expect(refused.err).not.toContain("other-crew");
+    setRecordSupervisor(coverPath, "firstmate");
+    const preflight = ak(cwd, "record", "--gate", "ship-preflight");
+    expect(preflight.code, `${preflight.err}\n${preflight.out}`).toBe(0);
+    expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
+  });
+
+  test("delta-selection: a review-full current at the head does not consult a review-delta", () => {
+    const { cwd, run } = ready();
+    const [full] = recordsOf(cwd, run, "review-full");
+    expect(full?.verdict).toBeUndefined();
+    expect(full?.snapshot).toEqual(snapshotOf(cwd));
+    expect(ak(cwd, "record", "--gate", "review-delta", "--", "sh", "-c", "echo bad; exit 1").code).toBe(1);
+    retag(cwd, run, "review-delta", "other-crew");
+    const [delta] = recordsOf(cwd, run, "review-delta");
+    expect(delta?.snapshot).toEqual(full?.snapshot);
+    expect((delta?.recorded_at ?? "") >= (full?.recorded_at ?? "~")).toBe(true);
+    expect(delta?.policy?.supervisor).toBe("other-crew");
+    expect(delta?.commands?.some((entry) => entry.exit_status !== 0)).toBe(true);
+    const checked = ak(cwd, "check");
+    expect(checked.code).toBe(0);
+    expect(checked.err).not.toContain("review-delta");
+    expect(checked.err).not.toContain("other-crew");
     expect(ak(cwd, "record", "--gate", "ship-preflight").code).toBe(0);
     expect(recordsOf(cwd, run, "ship-preflight")).toHaveLength(1);
   });
@@ -2495,6 +2606,83 @@ function files(value: Json, body: string = bodyOf(), text?: string) {
   return { attestation, bodyFile, flags: ["--attestation", attestation, "--body-file", bodyFile] };
 }
 const finalShip = (cwd: string, flags: string[]) => ak(cwd, "record", "--gate", "ship-preflight", ...flags);
+/** True when spawnSync's second argument is an argv list rather than an options object. */
+const isArgv = (value: readonly string[] | childProcess.SpawnSyncOptions | undefined): value is readonly string[] =>
+  Array.isArray(value);
+
+/**
+ * Runs `body` while named git commands in `cwd` return a fixed spawn result.
+ * Final ship resolves git from `/usr/bin` or `/bin`, so a PATH shim cannot make `git log` print nothing.
+ * The stand-in ignores every other repository, so a parallel test keeps its own git.
+ * It lists spawnSync's overloads: a three-argument function is not assignable to the one-argument call.
+ */
+function withFinalShipGit<T>(
+  cwd: string,
+  forced: readonly { command: string; code: number; stdout?: string; stderr?: string }[],
+  body: () => T,
+): T {
+  const root = realpathSync(cwd);
+  const real = childProcess.spawnSync;
+  function standIn(command: string): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    options: childProcess.SpawnSyncOptionsWithStringEncoding,
+  ): childProcess.SpawnSyncReturns<string>;
+  function standIn(
+    command: string,
+    options: childProcess.SpawnSyncOptionsWithBufferEncoding,
+  ): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer>;
+  function standIn(command: string, args: readonly string[]): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    args: readonly string[],
+    options: childProcess.SpawnSyncOptionsWithStringEncoding,
+  ): childProcess.SpawnSyncReturns<string>;
+  function standIn(
+    command: string,
+    args: readonly string[],
+    options: childProcess.SpawnSyncOptionsWithBufferEncoding,
+  ): childProcess.SpawnSyncReturns<NonSharedBuffer>;
+  function standIn(
+    command: string,
+    args?: readonly string[],
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer>;
+  function standIn(
+    file: string,
+    args?: readonly string[] | childProcess.SpawnSyncOptions,
+    options?: childProcess.SpawnSyncOptions,
+  ): childProcess.SpawnSyncReturns<string | NonSharedBuffer> {
+    const at = options?.cwd === undefined ? "" : String(options.cwd);
+    let here = at === root;
+    if (!here && at !== "") {
+      try {
+        here = realpathSync(at) === root;
+      } catch {
+        here = false;
+      }
+    }
+    const list = here && isArgv(args) ? args : [];
+    const hit = here ? forced.find((item) => list.includes(item.command)) : undefined;
+    if (hit === undefined) {
+      if (isArgv(args)) return real(file, args, options);
+      return args === undefined ? real(file, options) : real(file, args);
+    }
+    const stdout = Buffer.from(hit.stdout ?? "");
+    const stderr = Buffer.from(hit.stderr ?? "");
+    return { pid: 0, output: [null, stdout, stderr], stdout, stderr, status: hit.code, signal: null };
+  }
+  const spy = spyOn(childProcess, "spawnSync").mockImplementation(standIn);
+  try {
+    return body();
+  } finally {
+    spy.mockRestore();
+  }
+}
 const entriesOf = (s: Shipped) =>
   (recordsOf(s.cwd, s.run, "ship-preflight")[0]?.commands ?? []).map((entry) => entry.builtin);
 const outputOf = (s: Shipped, index: number): JsonObject => {
@@ -2578,6 +2766,69 @@ describe("final ship (AC-5)", () => {
     const output = outputOf(s, 1);
     expect(output).not.toHaveProperty("pull_request");
     expect(output.commits_after).toEqual([]);
+  });
+
+  test("final ship refuses a commits-after list when git log exits non-zero and names the log command", () => {
+    const s = shipped();
+    git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a failed log");
+    const head = git(s.cwd, "rev-parse", "HEAD");
+    git(s.cwd, "config", "log.date", "not-a-date");
+    const r = finalShip(s.cwd, files(attestationOf(head)).flags);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`git log --no-show-signature --format=%H%x09%s ${s.head}..${head}`);
+    expect(r.out).not.toContain("final ship:");
+    expect(entriesOf(s)).toEqual(["supervisor"]);
+  });
+
+  test.serial(
+    "final ship refuses a commits-after list when git log prints nothing and rev-list --count is above 0",
+    () => {
+      const s = shipped();
+      git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a silent log");
+      const head = git(s.cwd, "rev-parse", "HEAD");
+      const range = `${s.head}..${head}`;
+      const r = withFinalShipGit(s.cwd, [{ command: "log", code: 0 }], () =>
+        finalShip(s.cwd, files(attestationOf(head)).flags),
+      );
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`git log --no-show-signature --format=%H%x09%s ${range}`);
+      expect(r.err).toContain(`git rev-list --count ${range}`);
+      expect(r.err).toContain("printed 1");
+      expect(r.out).not.toContain("final ship:");
+      expect(entriesOf(s)).toEqual(["supervisor"]);
+    },
+  );
+
+  test.serial("final ship refuses a commits-after list when git log prints nothing and rev-list --count fails", () => {
+    const s = shipped();
+    git(s.cwd, "commit", "--allow-empty", "-q", "-m", "hidden by a failed count");
+    const head = git(s.cwd, "rev-parse", "HEAD");
+    const range = `${s.head}..${head}`;
+    const r = withFinalShipGit(
+      s.cwd,
+      [
+        { command: "log", code: 0 },
+        { command: "rev-list", code: 128, stderr: "fatal: count failed" },
+      ],
+      () => finalShip(s.cwd, files(attestationOf(head)).flags),
+    );
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`git rev-list --count ${range}`);
+    expect(r.err).toContain("exited 128");
+    expect(r.out).not.toContain("final ship:");
+    expect(entriesOf(s)).toEqual(["supervisor"]);
+  });
+
+  test.serial("final ship records commits-after [] when git log prints nothing and rev-list --count prints 0", () => {
+    const s = shipped();
+    const r = withFinalShipGit(s.cwd, [{ command: "log", code: 0 }], () =>
+      finalShip(s.cwd, files(attestationOf(s.head)).flags),
+    );
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("0 commit(s) after the shipped revision");
+    expect(entriesOf(s)).toEqual(["supervisor", "final-ship"]);
+    expect(outputOf(s, 1).commits_after).toEqual([]);
   });
 
   test("a later valid attestation for a descendant head appends a further entry", () => {
@@ -2729,6 +2980,13 @@ describe("final ship (AC-5)", () => {
     expect(r.err).toContain("carries no supervisor stamp");
     expect(r.err).toContain(RECOVERY);
     expect(entriesOf(s)).toEqual(["supervisor"]);
+  });
+
+  test("the record usage line lists --attestation and --body-file", () => {
+    const r = ak(ROOT);
+    expect(r.code).toBe(2);
+    const record = r.err.split("\n").find((line) => line.includes("ak lifecycle record --gate"));
+    expect(record).toContain("--attestation <absolute-path> --body-file <file>");
   });
 
   test("final ship refuses a relative attestation path and names it", () => {

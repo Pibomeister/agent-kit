@@ -6,7 +6,8 @@
  * numbers speak for the in-process function the rest of the suite tests.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import Ajv from "ajv";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../src/learn/core/proc.ts";
 import {
@@ -17,6 +18,7 @@ import {
   SECTIONS,
   writeLesson,
 } from "../../src/learn/memory/ledger.ts";
+import { CODEX_PAYLOAD_CHARS, serializedChars } from "../../src/learn/memory/capped-block.ts";
 import { applyReflection } from "../../src/learn/memory/reflect.ts";
 import { sessionStartBlock } from "../../src/learn/memory/session-context.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
@@ -41,6 +43,36 @@ function hook(
     timeoutMs: TIMEOUT_MS,
   });
   return { code: result.code, stdout: result.stdout };
+}
+
+interface StartSpan {
+  name: string;
+  attrs: {
+    payload_chars?: number;
+    rendered?: string;
+    shown_rev?: string[];
+    budget_chars?: number;
+    cut?: number;
+    omitted?: number;
+    required_dropped?: number;
+  };
+}
+
+const isStartSpan = new Ajv({ strict: false }).compile<StartSpan>({
+  type: "object",
+  required: ["name", "attrs"],
+  properties: { name: { const: "hook.session-start" }, attrs: { type: "object" } },
+});
+
+/** The session-start spans the hook subprocess wrote. */
+function startSpans(ctx: TestContext): StartSpan[] {
+  return readFileSync(join(ctx.config.runtimeDir, "spans.jsonl"), "utf8")
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .flatMap((line) => {
+      const row: unknown = JSON.parse(line);
+      return isStartSpan(row) ? [row] : [];
+    });
 }
 
 /** Memory through the reflect gate, a confirmed lesson and a guardrail; `last_reflect` pinned days back so both calls print the same age. */
@@ -116,14 +148,67 @@ describe("ak learn hook session-start as a subprocess", () => {
   );
 
   test(
-    "with --source codex the roster names human-only commands in the Codex form",
+    "with --source codex and the cap off, the uncapped block names human-only commands in the Codex form",
     () => {
-      const { ctx, root } = seeded();
+      const { ctx, root } = seeded({ AK_LEARN_CODEX_CHARS: "0" });
       const codex = hook(ctx, root, JSON.stringify({ cwd: root }), ["--source", "codex"]);
       expect(codex.stdout).toBe(`${sessionStartBlock(ctx, "codex").trimEnd()}\n`);
       expect(codex.stdout).toContain("$ak:super-align");
       expect(codex.stdout).not.toContain("/ak:super-align");
       expect(sessionStartBlock(ctx)).toContain("/ak:super-align");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "with --source codex a block within the default budget is printed whole, lesson ids first",
+    () => {
+      const { ctx, root } = seeded();
+      const codex = hook(ctx, root, JSON.stringify({ cwd: root }), ["--source", "codex"]);
+      const fitted = sessionStartBlock(ctx, "codex", { budgetChars: CODEX_PAYLOAD_CHARS });
+      expect(codex.stdout).toBe(`${fitted.trimEnd()}\n`);
+      expect(serializedChars(codex.stdout)).toBeLessThanOrEqual(CODEX_PAYLOAD_CHARS);
+      expect(codex.stdout.indexOf("[ls-001]")).toBeLessThan(6_000);
+      expect(codex.stdout).toContain("- [rp-001] check the diff against the PR body");
+      expect(codex.stdout).toContain("$ak:super-align");
+      expect(codex.stdout).not.toContain("(omitted to fit");
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a codex start records its delivery receipt: serialized size, rendered hash, budget and each lesson's shown revision",
+    () => {
+      const { ctx, root } = seeded();
+      hook(ctx, root, JSON.stringify({ cwd: root }), ["--source", "codex"]);
+      const start = startSpans(ctx).at(-1);
+      expect(start?.attrs).toMatchObject({
+        budget_chars: CODEX_PAYLOAD_CHARS,
+        cut: 0,
+        omitted: 0,
+        required_dropped: 0,
+      });
+      expect(start?.attrs.rendered).toMatch(/^[0-9a-f]{16}$/);
+      expect(start?.attrs.payload_chars).toBeGreaterThan(0);
+      expect(start?.attrs.shown_rev).toEqual([expect.stringMatching(/^lg-[0-9a-f]{12}:ls-001@[0-9a-f]{8}$/)]);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "a codex budget too small for the guardrails says so on stderr, records it, and still exits 0",
+    () => {
+      const { ctx, root } = seeded({ AK_LEARN_CODEX_CHARS: "300" });
+      const env = { ...ctx.env, TZ: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      const result = run([process.execPath, CLI, "learn", "hook", "session-start", "--source", "codex"], {
+        cwd: root,
+        input: JSON.stringify({ cwd: root }),
+        env,
+        timeoutMs: TIMEOUT_MS,
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toContain("guardrail(s) did not fit the 300-character host limit");
+      expect(startSpans(ctx).at(-1)?.attrs.required_dropped).toBeGreaterThan(0);
     },
     TIMEOUT_MS,
   );

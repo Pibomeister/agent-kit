@@ -20,16 +20,19 @@
  * is counted on it rather than written again, and a new lesson lists the
  * existing ones it resembles (`core/similar.ts`).
  */
+import Ajv from "ajv";
 import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { LearnContext } from "../core/context.ts";
-import type { Ledger } from "../core/ledger.ts";
+import { type WorkRuntime, workOf } from "../core/executor.ts";
+import { EVENTS_FILE, type Ledger } from "../core/ledger.ts";
 import type { PageMeta } from "../core/pages.ts";
 import { patchBody, renderPage } from "../core/pages.ts";
 import { type Candidate, type Comparable, contentKey, similarLine, similarTo } from "../core/similar.ts";
+import { hasLists, listedEntries } from "../core/reply-schema.ts";
 import { buildPrompt } from "../core/roles.ts";
-import { appendJsonl, nowIso, nowMs, readJsonl, todayLocal, tokens, writeGated } from "../core/store.ts";
+import { appendJsonl, nowIso, nowMs, readJsonl, todayLocal, tokens, writeGated, writeJsonl } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
 import { LIVE_LESSON_STATUSES } from "../lessons.ts";
 import { appendEvents, makeEvent, type ReviewEvent } from "../review/events.ts";
@@ -295,8 +298,7 @@ export interface ConsolidateSummary {
   superseded: string[];
   /** Created or repeated lessons newly `confirmed`. */
   confirmed: string[];
-  review_events: number;
-  /** Events held in the memory ledger because the review ledger was locked. */
+  /** Review events held in the memory ledger until its commit lands and the review ledger is free. */
   review_events_parked: number;
   /** Existing lessons a judged lesson repeated, counted on that lesson instead of written again; once per repeat. */
   repeated: string[];
@@ -305,8 +307,9 @@ export interface ConsolidateSummary {
 }
 
 /**
- * Create lesson pages, mark superseded ones, and forward review events when a
- * review ledger is given. The runtime sets every id, status and count. A cited
+ * Create lesson pages, mark superseded ones, and park review events in
+ * `PENDING_REVIEW_FILE` when `review` is given, for delivery once the memory
+ * commit lands (`deliverReviewEvents`). The runtime sets every id, status and count. A cited
  * worker observation also puts its session's `S<sid>` on the lesson, since the
  * captured row is dropped from the ledger long before the lesson is.
  *
@@ -325,7 +328,7 @@ export function applyConsolidation(
   valid: ReadonlySet<string>,
   obsSession: ReadonlyMap<string, string>,
   options: {
-    review?: { ledger: Ledger; project: string; sessions: ReadonlyMap<string, string> };
+    review?: { project: string; sessions: ReadonlyMap<string, string> };
     runId?: string;
     today?: string;
     sessionOf?: ReadonlyMap<string, string>;
@@ -339,7 +342,6 @@ export function applyConsolidation(
     dropped: 0,
     superseded: [],
     confirmed: [],
-    review_events: 0,
     review_events_parked: 0,
     repeated: [],
     similar: [],
@@ -422,23 +424,21 @@ export function applyConsolidation(
   }
   if (options.review !== undefined) {
     const events = Array.isArray(reply.review_events) ? (reply.review_events as JudgedEvent[]) : [];
-    const delivered = forwardReviewEvents(
-      options.review.ledger,
-      ledger,
+    const parked = buildReviewEvents(
       options.review.project,
       events,
       valid,
       options.runId ?? null,
       options.review.sessions,
     );
-    summary.review_events = delivered.forwarded;
-    summary.review_events_parked = delivered.parked;
+    appendJsonl(ledger.path(PENDING_REVIEW_FILE), parked, ledger.dir);
+    summary.review_events_parked = parked.length;
   }
   rewriteIndex(ledger);
   return summary;
 }
 
-/** Review events built while the review ledger was locked, waiting for a run that gets the lock. */
+/** Review events waiting for the memory commit that carries their run, or for a run that gets the review ledger's lock. */
 export const PENDING_REVIEW_FILE = "raw/pending-review-events.jsonl";
 
 export function buildReviewEvents(
@@ -499,44 +499,78 @@ export function buildReviewEvents(
  * Append review events to the review ledger's raw layer, where the review
  * loop classifies them on its own next run. Takes the review ledger's lock.
  * A busy ledger parks the events in the memory ledger's
- * `raw/pending-review-events.jsonl` instead of losing them; the next call that
- * gets the lock sends the parked events first and then empties the queue.
- * `appendEvents` deduplicates by hash, so a crash between the two resends
- * nothing twice.
+ * `raw/pending-review-events.jsonl` instead of losing them. Of that queue,
+ * only the rows memory HEAD carries are sent: a row only in the working tree
+ * belongs to an application that has not committed, and is committed with it
+ * or rolled back. The sent rows leave the queue only once the review commit is
+ * verified; a failed review commit keeps the queue and reports nothing
+ * forwarded. `appendEvents` deduplicates by hash, so a retry resends nothing twice.
  */
 export function deliverReviewEvents(
   review: Ledger,
   memory: Ledger,
   events: readonly ReviewEvent[],
-): { forwarded: number; parked: number } {
+  work: Pick<WorkRuntime, "reconcile">,
+): Delivery {
   const release = review.tryLock();
   if (release === null) {
     appendJsonl(memory.path(PENDING_REVIEW_FILE), events, memory.dir);
     return { forwarded: 0, parked: events.length };
   }
   try {
+    work.reconcile(review);
     const pendingPath = memory.path(PENDING_REVIEW_FILE);
-    const parked = readJsonl<ReviewEvent>(pendingPath);
-    const fresh = appendEvents(review, [...parked, ...events]);
-    if (fresh > 0) review.commit(`learn memory: +${fresh} review events`);
-    if (existsSync(pendingPath)) rmSync(pendingPath);
+    const atHead = committedLines(memory, PENDING_REVIEW_FILE);
+    const committed = readJsonl<ReviewEvent>(pendingPath).filter((row) => atHead.has(JSON.stringify(row)));
+    const batch = [...committed, ...events];
+    if (batch.length === 0) return { forwarded: 0, parked: 0 };
+    // Forwarded counts what the review commit adds, so a retry after a failed commit still counts it.
+    const landed = new Set([...committedLines(review, EVENTS_FILE)].map((line) => hashOf(line)));
+    appendEvents(review, batch);
+    const fresh = new Set(batch.flatMap((row) => (landed.has(row.hash) ? [] : [row.hash]))).size;
+    const receipt = review.commitReceipt(`learn memory: +${fresh} review events`);
+    if (receipt.kind === "failed") {
+      appendJsonl(pendingPath, events, memory.dir);
+      return { forwarded: 0, parked: batch.length };
+    }
+    const sent = new Set(committed.map((row) => JSON.stringify(row)));
+    const left = readJsonl<ReviewEvent>(pendingPath).filter((row) => !sent.has(JSON.stringify(row)));
+    if (left.length > 0) writeJsonl(pendingPath, left);
+    else if (existsSync(pendingPath)) rmSync(pendingPath);
     return { forwarded: fresh, parked: 0 };
   } finally {
     release();
   }
 }
 
-/** Build and deliver in one step. Returns how many events reached the review ledger and how many were parked. */
-export function forwardReviewEvents(
-  review: Ledger,
-  memory: Ledger,
-  project: string,
-  events: readonly JudgedEvent[],
-  valid: ReadonlySet<string>,
-  runId: string | null,
-  sessions: ReadonlyMap<string, string>,
-): { forwarded: number; parked: number } {
-  return deliverReviewEvents(review, memory, buildReviewEvents(project, events, valid, runId, sessions));
+/** What a delivery did: events the review commit added, and events left queued. */
+interface Delivery {
+  forwarded: number;
+  parked: number;
+}
+
+/** A JSONL file's rows as `ledger`'s HEAD carries them, each re-serialized: what a landed commit recorded. */
+function committedLines(ledger: Ledger, file: string): Set<string> {
+  const shown = ledger.git(["show", `HEAD:${file}`]);
+  if (shown.code !== 0) return new Set();
+  return new Set(shown.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [reserialized(line)])));
+}
+
+/** A JSON line as `JSON.stringify` writes it, so a row compares equal however it was spaced. */
+function reserialized(line: string): string {
+  return JSON.stringify(JSON.parse(line));
+}
+
+const hasHash = new Ajv({ strict: false }).compile<{ hash: string }>({
+  type: "object",
+  required: ["hash"],
+  properties: { hash: { type: "string" } },
+});
+
+/** A serialized review event's hash, or the line itself when it has none. */
+function hashOf(line: string): string {
+  const row: unknown = JSON.parse(line);
+  return hasHash(row) ? row.hash : line;
 }
 
 /** The lesson's origin as a knowledgebase trigger: a stated preference or a corrected session is a correction. */
@@ -605,6 +639,21 @@ function nothingToConsolidate(ctx: LearnContext, ledger: Ledger, message: string
   return message;
 }
 
+/** Version of the consolidator's deterministic gates (reply schema, evidence filter); bump it when they change. */
+const CONSOLIDATOR_GATES = "consolidator@1";
+
+/** A run that got no usable reply: the backoff counter moves and nothing is consumed. */
+function nightlyFailed(ledger: Ledger, runId: string, trigger: string, reason: string): void {
+  const state = readState(ledger);
+  saveState(ledger, {
+    ...state,
+    last_nightly_attempt: nowMs(),
+    nightly_failures: (state.nightly_failures ?? 0) + 1,
+  });
+  appendRun(ledger, { job: "nightly", id: runId, status: "failed", reason, trigger });
+  logLine(ledger, `nightly failed: ${reason}`);
+}
+
 export function consolidate(
   ctx: LearnContext,
   source: MemoryObservationSource,
@@ -613,9 +662,13 @@ export function consolidate(
   review: Ledger | null,
   trigger = "tick",
 ): string {
+  const work = workOf(ctx);
+  // An accepted result an interrupted run left prepared is settled before new work, without a judge:
+  // its commit is confirmed, or its uncommitted effects are rolled back.
+  work.reconcile(ledger);
   // Events parked by an earlier run go out as soon as the review ledger is free, even on a night with nothing to consolidate.
   if (review !== null && !ctx.config.dryRun && existsSync(ledger.path(PENDING_REVIEW_FILE)))
-    deliverReviewEvents(review, ledger, []);
+    deliverReviewEvents(review, ledger, [], work);
   const all = loadEpisodes(ledger);
   const pending = unconsolidatedEpisodes(ledger);
   if (pending.length === 0) return nothingToConsolidate(ctx, ledger, "nightly: no unconsolidated episodes");
@@ -636,24 +689,30 @@ export function consolidate(
   }
   // Inside a tick the run is the job's span; called on its own it keeps the dated id rollback also reads.
   const runId = runOf(ctx).runId ?? `nightly-${todayLocal()}-${nowMs() % 100_000}`;
-  const reply = ctx.judge(prompt, {
-    runId,
-    traceId: runOf(ctx).traceId,
-    loop: "memory",
-    role: "consolidator",
-    project: basename(root),
-  });
+  const judgment = work.begin(
+    prompt,
+    { runId, traceId: runOf(ctx).traceId, loop: "memory", role: "consolidator", project: basename(root) },
+    {
+      ledgerScope: ledger.dir,
+      gateVersion: CONSOLIDATOR_GATES,
+      lineage: `consolidator\0${ledger.dir}`,
+      preHead: ledger.head(),
+    },
+  );
+  const reply = judgment.reply;
   if (reply === null) {
-    const state = readState(ledger);
-    saveState(ledger, {
-      ...state,
-      last_nightly_attempt: nowMs(),
-      nightly_failures: (state.nightly_failures ?? 0) + 1,
-    });
-    appendRun(ledger, { job: "nightly", id: runId, status: "failed", reason: "no judge output", trigger });
-    logLine(ledger, "nightly failed: no judge output");
+    nightlyFailed(ledger, runId, trigger, "no judge output");
     return "nightly: judge call failed";
   }
+  if (!hasLists(reply, ["lessons", "review_events"])) {
+    // Parseable JSON with neither list is a schema rejection: no episode is marked consolidated.
+    judgment.reject("reply has no lessons or review_events list", "invalid-output");
+    nightlyFailed(ledger, runId, trigger, "reply has no lessons or review_events list");
+    return "nightly: rejected: reply has no lessons or review_events list";
+  }
+  const decision = listedEntries(reply, ["lessons", "review_events"]) > 0 ? "change" : "noop";
+  if (judgment.accept(decision) === null)
+    return "nightly: stale result: a newer claim owns this request, nothing applied";
   const shown = new Set(included.map((episode) => sid8(episode.sid).slice(1)));
   const obsSession = new Map([...obsSessionAll].filter(([, sid]) => shown.has(sid)));
   const valid = new Set([...obsSession.keys(), ...included.map((episode) => sid8(episode.sid))]);
@@ -664,7 +723,7 @@ export function consolidate(
     for (const row of obsBySid.get(episode.sid) ?? []) reviewSessions.set(`obs:${row.id}`, row.memory_session_id);
   }
   const summary = applyConsolidation(ledger, reply, valid, obsSession, {
-    review: review === null ? undefined : { ledger: review, project: basename(root), sessions: reviewSessions },
+    review: review === null ? undefined : { project: basename(root), sessions: reviewSessions },
     runId,
     sessionOf: citedObsSessions(source, ledger),
   });
@@ -726,16 +785,26 @@ export function consolidate(
   logLine(
     ledger,
     `nightly ${runId}: ${included.length}/${chosen.length} episodes, +${summary.created.length} lessons, ${summary.repeated.length} repeats counted, ` +
-      `${summary.dropped} dropped, ${summary.superseded.length} superseded, ${summary.review_events} review events forwarded, ` +
-      `${summary.review_events_parked} parked, ${proposals.length} proposals. ${log}`,
+      `${summary.dropped} dropped, ${summary.superseded.length} superseded, ${summary.review_events_parked} review events parked, ` +
+      `${proposals.length} proposals. ${log}`,
   );
   for (const { id, candidates } of summary.similar)
     logLine(ledger, `similar ${similarLine(id, candidates)}: amend or supersede`);
-  ledger.commit(`nightly ${runId}: +${summary.created.length} lessons`);
+  const receipt = judgment.apply(ledger, `nightly ${runId}: +${summary.created.length} lessons`);
+  if (receipt.kind === "failed") {
+    // The apply rolled `last_nightly` back with the run; record the attempt so the backoff holds.
+    nightlyFailed(ledger, runId, trigger, `accepted, commit failed at ${receipt.stage}: ${receipt.reason}`);
+    return `nightly: commit failed at ${receipt.stage}`;
+  }
+  let forwarded = 0;
+  if (review !== null) {
+    forwarded = deliverReviewEvents(review, ledger, [], work).forwarded;
+    ledger.commit(`learn memory: +${forwarded} review events delivered`);
+  }
   const similar = summary.similar.map(({ id, candidates }) => `; similar ${similarLine(id, candidates)}`).join("");
   const repeats = summary.repeated.length > 0 ? `, ${summary.repeated.length} repeats counted` : "";
   return (
     `nightly: ${included.length}/${chosen.length} episodes -> +${summary.created.length} lessons${repeats}, ` +
-    `${summary.review_events} review events${similar}`
+    `${forwarded} review events${similar}`
   );
 }

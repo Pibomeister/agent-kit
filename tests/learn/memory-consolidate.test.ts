@@ -1,19 +1,21 @@
 /**
  * The nightly job: hypothesis / confirmed (two sessions) / superseded lessons,
- * review events forwarded into the review ledger, only episodes that fit the
+ * review events parked until the memory commit lands, then forwarded into the review ledger, only episodes that fit the
  * prompt consolidated, 40/40/20 stratification with failure pairs, and a
  * knowledgebase draft for every newly confirmed lesson.
  */
-import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { describe, expect, setSystemTime, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { judgeFnSend, workOf, workRuntime } from "../../src/learn/core/executor.ts";
+import { WorkStore } from "../../src/learn/core/work-store.ts";
 import { appendJsonl, readJson, readJsonl, todayLocal } from "../../src/learn/core/store.ts";
 import {
   applyConsolidation,
+  buildReviewEvents,
   consolidate,
   consolidatePrompt,
   deliverReviewEvents,
-  forwardReviewEvents,
   pairFailures,
   PENDING_REVIEW_FILE,
   rankObs,
@@ -38,11 +40,22 @@ import {
 } from "../../src/learn/memory/ledger.ts";
 import { backfill, unscreenedIds } from "../../src/learn/memory/reflect.ts";
 import { lessonsBlock } from "../../src/learn/memory/session-context.ts";
+import { decide } from "../../src/learn/memory/tick.ts";
 import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
-import type { ReviewEvent } from "../../src/learn/review/events.ts";
+import { makeEvent, type ReviewEvent } from "../../src/learn/review/events.ts";
 import { ClaudeMemSource, type ObservationRow } from "../../src/learn/sources/claude-mem.ts";
 import { WorkerSessionSource } from "../../src/learn/sources/worker-sessions.ts";
-import { gitRepo, MemFixture, reflectorOrEmptyJudge, reflectorReply, scratch, testContext } from "./helpers.ts";
+import {
+  claimsTakenOver,
+  gitRepo,
+  ledgerBytes,
+  MemFixture,
+  NO_WORK,
+  reflectorOrEmptyJudge,
+  reflectorReply,
+  scratch,
+  testContext,
+} from "./helpers.ts";
 
 const REPLY = {
   lessons: [
@@ -93,12 +106,12 @@ const OBS_SESSION = new Map([
 const VALID = new Set([...OBS_SESSION.keys(), "Ssa", "Ssb", "Ssc"]);
 
 describe("consolidate apply", () => {
-  test("lessons, supersession, the index and forwarded review events", () => {
+  test("lessons, supersession, the index and parked review events", () => {
     const ctx = testContext();
     const ledger = ensureMemoryLedger(join(scratch(), "memory"));
     const review = reviewLedger(ctx.config, gitRepo(join(scratch(), "repo")));
     const summary = applyConsolidation(ledger, REPLY, VALID, OBS_SESSION, {
-      review: { ledger: review, project: "repo", sessions: OBS_SESSION },
+      review: { project: "repo", sessions: OBS_SESSION },
       runId: "nightly-test",
     });
     expect(summary).toEqual({
@@ -106,8 +119,7 @@ describe("consolidate apply", () => {
       dropped: 1,
       superseded: ["ls-001"],
       confirmed: ["ls-002"],
-      review_events: 1,
-      review_events_parked: 0,
+      review_events_parked: 1,
       repeated: [],
       similar: [],
     });
@@ -130,6 +142,12 @@ describe("consolidate apply", () => {
     ]);
     expect(readFileSync(ledger.path("lessons.md"), "utf8")).toContain("| ls-002 | confirmed | technology | 0.90 |");
 
+    expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+    // A queue no memory commit carries is not delivered (re-review round 2, finding 3).
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 0, parked: 0 });
+    expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+    expect(ledger.commit("consolidated")).not.toBeNull();
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 1, parked: 0 });
     const events = readJsonl<ReviewEvent>(review.path(EVENTS_FILE));
     expect(events.length).toBe(1);
     expect([events[0]!.source, events[0]!.kind, events[0]!.obs_id, events[0]!.path]).toEqual([
@@ -145,10 +163,8 @@ describe("consolidate apply", () => {
     expect(event?.session).toBe("sa");
     expect(review.git(["status", "--porcelain"]).stdout.trim()).toBe("");
     // The same text hashes the same, so a repeat forwards nothing.
-    expect(forwardReviewEvents(review, ledger, "repo", REPLY.review_events, VALID, "again", OBS_SESSION)).toEqual({
-      forwarded: 0,
-      parked: 0,
-    });
+    const again = buildReviewEvents("repo", REPLY.review_events, VALID, "again", OBS_SESSION);
+    expect(deliverReviewEvents(review, ledger, again, NO_WORK)).toEqual({ forwarded: 0, parked: 0 });
   });
 
   test("the runtime sets status and counts; a judged status is ignored", () => {
@@ -266,7 +282,7 @@ describe("consolidate apply", () => {
     expect([...lessons.keys()]).toEqual(["ls-001"]);
     const meta = lessons.get("ls-001")!.meta;
     expect([meta.id, meta.status, meta.sessions, meta.tags]).toEqual(["ls-001", "hypothesis", 1, ["blocker"]]);
-    expect(lessonsBlock(ledger)).toEqual({ text: "", confirmed: 0, total: 1 });
+    expect(lessonsBlock(ledger)).toEqual({ text: "", shown: [], confirmed: 0, total: 1 });
   });
 
   test("statements are one line, confidence is clamped, and a page's id comes from its file name", () => {
@@ -511,6 +527,19 @@ function growingFixture() {
 }
 
 describe("nightly", () => {
+  test("a result whose claim was taken over writes and commits nothing in either ledger", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [confirmedReply(o1, o2)]);
+    const before = ledgerBytes(ledger, review);
+    try {
+      expect(consolidate(claimsTakenOver(ctx), source, ledger, root, review)).toBe(
+        "nightly: stale result: a newer claim owns this request, nothing applied",
+      );
+    } finally {
+      source.close();
+    }
+    expect(ledgerBytes(ledger, review)).toEqual(before);
+  });
+
   test.each(["observation", "session"])("forwarded %s evidence retains full originating session ids", (kind) => {
     const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [
       {
@@ -529,6 +558,33 @@ describe("nightly", () => {
     } finally {
       source.close();
     }
+  });
+
+  test("parseable JSON with neither list is a schema rejection: no episode is consumed and the job backs off", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture(() => [{ log: "nothing useful" }]);
+    try {
+      expect(consolidate(ctx, source, ledger, root, review)).toBe(
+        "nightly: rejected: reply has no lessons or review_events list",
+      );
+    } finally {
+      source.close();
+    }
+    expect(unconsolidatedEpisodes(ledger)).toHaveLength(2);
+    expect(readState(ledger).nightly_failures).toBe(1);
+    expect(readState(ledger).last_nightly).toBeUndefined();
+  });
+
+  test("control: a valid reply with empty lists consumes the episodes as a no-op night", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture(() => [{ lessons: [], review_events: [] }]);
+    try {
+      expect(consolidate(ctx, source, ledger, root, review)).toBe(
+        "nightly: 2/2 episodes -> +0 lessons, 0 review events",
+      );
+    } finally {
+      source.close();
+    }
+    expect(unconsolidatedEpisodes(ledger)).toHaveLength(0);
+    expect(ledger.git(["log", "-1", "--format=%B"]).stdout).toContain("Ak-Apply-Id: ");
   });
 
   test("quarantined observations never reach the consolidator prompt", () => {
@@ -767,11 +823,83 @@ describe("nightly", () => {
       expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
       // Exactly once: a further run and a replay of the parked batch add nothing.
       consolidate(ctx, source, ledger, root, review);
-      expect(deliverReviewEvents(review, ledger, parked)).toEqual({ forwarded: 0, parked: 0 });
+      expect(deliverReviewEvents(review, ledger, parked, NO_WORK)).toEqual({ forwarded: 0, parked: 0 });
     } finally {
       source.close();
     }
     expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toHaveLength(1);
+  });
+
+  test("a nightly whose memory commit fails forwards no review events, and the next run delivers them once", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [
+      confirmedReply(o1, o2),
+      confirmedReply(o1, o2),
+    ]);
+    const reviewHead = review.head();
+    const lock = join(ledger.dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    try {
+      expect(consolidate(ctx, source, ledger, root, review)).toBe("nightly: commit failed at stage");
+      expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+      expect(review.head()).toBe(reviewHead);
+      expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
+      rmSync(lock);
+      expect(consolidate(ctx, source, ledger, root, review)).toBe(
+        "nightly: 2/2 episodes -> +1 lessons, 1 review events",
+      );
+      consolidate(ctx, source, ledger, root, review);
+    } finally {
+      rmSync(lock, { force: true });
+      source.close();
+    }
+    expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE)).map((event) => event.kind)).toEqual(["correction"]);
+  });
+
+  test("a commit that keeps failing holds nightly back instead of judging again every tick (G8)", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) =>
+      Array.from({ length: 11 }, () => confirmedReply(o1, o2)),
+    );
+    const lock = join(ledger.dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    const start = Date.now();
+    const quarter = 15 * 60_000;
+    const judged: number[] = [];
+    let unsettled = -1;
+    try {
+      // A scheduler ticking every 15 minutes for 150 minutes while the ledger's commit keeps failing.
+      for (let i = 0; i <= 10; i++) {
+        setSystemTime(new Date(start + i * quarter));
+        const jobs = decide(
+          {
+            now: new Date(),
+            state: readState(ledger),
+            idleS: 10_000,
+            newTokens: 0,
+            newObs: 0,
+            unscreened: 0,
+            unconsolidated: unconsolidatedEpisodes(ledger).length,
+          },
+          { idleS: 600, reflectTokens: 1, nightlyHour: 0 },
+        );
+        if (!jobs.includes("nightly")) continue;
+        judged.push(i * 15);
+        expect(consolidate(ctx, source, ledger, root, review)).toBe("nightly: commit failed at stage");
+      }
+      const store = WorkStore.open(ctx.config.runtimeDir);
+      unsettled = store.unsettledApplications(Date.now() - 60 * 60_000);
+      store.close();
+    } finally {
+      setSystemTime();
+      rmSync(lock, { force: true });
+      source.close();
+    }
+    // One judge call, then one more after the 1-hour backoff; the second failure holds it for 2 hours.
+    expect(judged).toEqual([0, 60]);
+    expect(ctx.prompts).toHaveLength(2);
+    expect(readState(ledger)).toMatchObject({ nightly_failures: 2 });
+    expect(readJsonl<{ status: string }>(ledger.path("runs.jsonl")).at(-1)?.status).toBe("failed");
+    // The held application stays untouched for over an hour, so the unsettled-application alert can fire.
+    expect(unsettled).toBe(1);
   });
 
   test("a rollback releases the episodes its undone run consolidated", () => {
@@ -817,5 +945,124 @@ describe("nightly", () => {
     expect(readState(ledger).last_nightly).toBe(todayLocal());
     expect(unconsolidatedEpisodes(ledger)).toEqual([]);
     expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+  });
+});
+
+describe("review delivery after the memory commit (re-review round 2)", () => {
+  test("a nightly that dies before apply delivers nothing; the restart rolls it back and delivers after its commit", () => {
+    const { ctx, root, ledger, review, source } = nightlyFixture((o1, o2) => [
+      confirmedReply(o1, o2),
+      confirmedReply(o1, o2),
+    ]);
+    const original = workOf(ctx);
+    const before = ledger.head();
+    let crashed = false;
+    ctx.work = {
+      ...original,
+      begin(prompt, context, meta) {
+        const judgment = original.begin(prompt, context, meta);
+        return {
+          ...judgment,
+          apply() {
+            crashed = true;
+            throw new Error("crash before prepare");
+          },
+        };
+      },
+    };
+    try {
+      expect(() => consolidate(ctx, source, ledger, root, review)).toThrow("crash before prepare");
+      expect(crashed).toBe(true);
+      expect(ledger.head()).toBe(before);
+      expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(true);
+      expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toEqual([]);
+      ctx.work = original;
+      expect(consolidate(ctx, source, ledger, root, review)).toMatch(
+        /^nightly: 2\/2 episodes -> \+1 lessons.*, 1 review events/,
+      );
+      // The events went out only once a memory commit carried the run, and the queue is gone with it.
+      expect(ledger.head()).not.toBe(before);
+      expect(ledger.git(["log", "--format=%s", `${before}..HEAD`]).stdout).toMatch(
+        /^learn memory: \+1 review events delivered\nnightly /,
+      );
+      expect(readJsonl<ReviewEvent>(review.path(EVENTS_FILE))).toHaveLength(1);
+      expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
+      expect(unconsolidatedEpisodes(ledger)).toEqual([]);
+    } finally {
+      source.close();
+    }
+  });
+
+  test("a review commit that fails keeps the memory queue and reports nothing forwarded", () => {
+    const { ledger, review, source } = nightlyFixture(() => []);
+    source.close();
+    const event = makeEvent(
+      {
+        source: "memory",
+        kind: "finding",
+        project: "shop",
+        pr: null,
+        sha: null,
+        author: "memory",
+        severity: null,
+        path: null,
+        line: null,
+        text: "outbox event",
+        url: null,
+        ts: new Date().toISOString(),
+      },
+      "event-1",
+    );
+    appendJsonl(ledger.path(PENDING_REVIEW_FILE), [event]);
+    expect(ledger.commit("durable pending")).not.toBeNull();
+    const lock = join(review.dir, ".git", "index.lock");
+    writeFileSync(lock, "");
+    const head = review.head();
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 0, parked: 1 });
+    expect(review.head()).toBe(head);
+    expect(readJsonl<ReviewEvent>(ledger.path(PENDING_REVIEW_FILE))).toHaveLength(1);
+    // Control: with the review ledger free the retry lands, counts the event once and empties the queue.
+    rmSync(lock);
+    expect(deliverReviewEvents(review, ledger, [], NO_WORK)).toEqual({ forwarded: 1, parked: 0 });
+    expect(review.head()).not.toBe(head);
+    expect(review.git(["show", `HEAD:${EVENTS_FILE}`]).stdout).toContain("outbox event");
+    expect(existsSync(ledger.path(PENDING_REVIEW_FILE))).toBe(false);
+  });
+
+  test("delivery settles a review application left prepared before its commit stages the tree", () => {
+    const { ctx, ledger, review, source } = nightlyFixture(() => []);
+    source.close();
+    const work = workOf(ctx);
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed batch",
+      { loop: "review", role: "pattern-maintainer", project: "shop", runId: null },
+      { ledgerScope: review.dir, gateVersion: "pattern-maintainer@1", preHead: review.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(review.path("crashed.md"), "effect of a run that died\n");
+    const event = makeEvent(
+      {
+        source: "memory",
+        kind: "finding",
+        project: "shop",
+        pr: null,
+        sha: null,
+        author: "memory",
+        severity: null,
+        path: null,
+        line: null,
+        text: "delivered event",
+        url: null,
+        ts: new Date().toISOString(),
+      },
+      "event-2",
+    );
+    expect(deliverReviewEvents(review, ledger, [event], work)).toEqual({ forwarded: 1, parked: 0 });
+    expect(review.git(["show", `HEAD:${EVENTS_FILE}`]).stdout).toContain("delivered event");
+    expect(review.git(["ls-tree", "-r", "--name-only", "HEAD"]).stdout).not.toContain("crashed.md");
+    expect(existsSync(review.path("crashed.md"))).toBe(false);
   });
 });

@@ -254,13 +254,19 @@ and exits 0 before reading configuration or running the verb, even with other ar
 Without a help token, unknown flags (including `--help=x`) and unexpected positional arguments
 print a usage error to stderr and exit 2 before reading or changing configuration.
 
-Under the opt-in `learning` profile, `ak learn setup wire` registers two hooks in the operator's
-host settings: `ak learn hook session-start` on `SessionStart` and `ak learn hook stop` on `Stop`.
-They inject the working memory and active guardrails at session start and queue ingestion when a
-session ends. User corrections reach the runtime on this host from claude-reflect's per-project
-queue, read-only, where that plugin is installed, rather than from a prompt hook. This bundle ships none of them: no skill in it requires
-a hook, every skill behaves the same with them absent, and `ak learn setup uninstall` removes what
-`wire` added.
+Under the opt-in `learning` profile, `ak learn setup wire` registers three hooks in the operator's
+host settings: `ak learn hook session-start` on `SessionStart`, `ak learn hook prompt --machine-only`
+on `UserPromptSubmit` and `ak learn hook stop` on `Stop`. They inject the working memory and active
+guardrails at session start, record corrections from submitted prompts and queue ingestion when a
+session ends. This bundle ships none of them: no skill in it requires a hook, every skill behaves the
+same with them absent, and `ak learn setup uninstall` removes what `wire` added.
+
+The prompt hook records only a machine's correction, such as a nag about a stalled item or a relayed
+hold, by class, task and a fingerprint, never its text, and no judge sees it. It records nothing a
+person types: a person's corrections still reach the runtime on this host from claude-reflect's
+per-project queue, read-only, where that plugin is installed. Each is stored as a fingerprint without
+its text, and a client lane's are left out, as [`adapters/codex/CONTRACT.md`](../codex/CONTRACT.md) §6 describes. The scope
+below covers this hook too.
 
 The bundle's one hook is not a learning hook. `hooks/hooks.json` runs
 `"${CLAUDE_PLUGIN_ROOT}/bin/ak" semantic-lint hook` on `Stop` with a 30-second timeout. It is the

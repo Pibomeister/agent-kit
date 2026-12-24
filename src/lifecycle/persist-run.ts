@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { IsolationObservation } from "./protected-command.ts";
 
 export interface FrozenRunRecord {
   run_id: string;
@@ -20,6 +21,7 @@ export interface FrozenRunRecord {
   base: string;
   schema_version?: number;
   behavior?: unknown;
+  isolation_observation?: IsolationObservation;
 }
 
 const safeRunId = (id: string): string => id.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 128);

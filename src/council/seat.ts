@@ -3,7 +3,8 @@
  * launcher receives the same payload on stdin and nothing else, so a seat is
  * blind to every other seat's answer. The chain moves on only when a launcher
  * fails to start, exits non-zero, or returns an answer that is not valid for
- * the card; the first valid answer ends it.
+ * the card; the first valid answer ends it. Quota preflight and seat
+ * launchers share process group cleanup on timeout and interruption.
  */
 
 import { failClosedAdversarialVerdict, parseAdversarialVerdict } from "../verdict.ts";
@@ -43,6 +44,23 @@ export function killGroup(pid: number, signal: NodeJS.Signals = "SIGKILL"): void
   } catch {
     // The group is already gone; a descendant that left it may still hold the pipes.
   }
+}
+
+export function watchCouncilSignals(live: Set<number>, cleanup?: () => void): () => void {
+  const stopOn = (code: number) => () => {
+    for (const pid of live) killGroup(pid);
+    cleanup?.();
+    process.exit(code);
+  };
+  const stops = [
+    ["SIGHUP", stopOn(129)],
+    ["SIGINT", stopOn(130)],
+    ["SIGTERM", stopOn(143)],
+  ] as const;
+  for (const [signal, stop] of stops) process.once(signal, stop);
+  return () => {
+    for (const [signal, stop] of stops) process.off(signal, stop);
+  };
 }
 
 /**

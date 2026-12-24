@@ -36,10 +36,13 @@ export interface Episode {
   priority: number;
   /**
    * The guardrail and lesson ids the session-start block showed this session,
-   * joined from its start spans. Empty when a start was recorded and showed
-   * none; absent when no start was recorded for the session.
+   * joined from its start spans; lesson ids are this ledger's own (`exposure.ts`).
+   * Empty when a start was recorded and showed none; absent when no start was
+   * recorded for the session.
    */
   shown?: string[];
+  /** The salted key of the id the host gives the session (`sessionKey`), which joins `shown` to its task. */
+  session?: string;
   /** Written by ledgers from before `raw/consolidated.jsonl`; read, never written. */
   consolidated_run?: string;
 }
@@ -259,7 +262,13 @@ export function buildEpisodes(
   ledger: Ledger,
   memProject: string,
   events: readonly EpisodeEvent[],
-  options: { now?: number; days?: number; dryRun?: boolean; shown?: ShownLookup } = {},
+  options: {
+    now?: number;
+    days?: number;
+    dryRun?: boolean;
+    shown?: ShownLookup;
+    key?: (hostSessionId: string) => string | null;
+  } = {},
 ): Episode[] {
   const now = options.now ?? nowMs();
   const existing = loadEpisodes(ledger);
@@ -272,7 +281,8 @@ export function buildEpisodes(
     if (previous !== undefined && episode.obs <= previous.obs && episode.failure_signals === previous.failure_signals)
       continue;
     const shown = shownIds(previous, session, options.shown);
-    raw.push(shown === null ? episode : { ...episode, shown });
+    const key = options.key?.(session.native_id ?? "") ?? previous?.session;
+    raw.push({ ...episode, ...(shown !== null && { shown }), ...(key !== undefined && { session: key }) });
   }
   const refreshed = new Set(raw.map((episode) => episode.sid));
   const fresh = score(

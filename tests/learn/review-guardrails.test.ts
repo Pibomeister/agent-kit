@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
 import { reflectFolderName } from "../../src/learn/core/paths.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
+import { WorkStore } from "../../src/learn/core/work-store.ts";
 import { git as kbGit } from "../../src/kb/git.ts";
 import { publishRunArtifact } from "../../src/kb/local-git.ts";
 import findingExample from "../../templates/finding.example.json" with { type: "json" };
@@ -256,5 +258,151 @@ describe("ak learn review", () => {
     expect(ctx.err).toEqual([
       `ak learn review: not inside a git repository: unknown repository '${repo}-old'; did you mean ${repo}?`,
     ]);
+  });
+});
+
+interface RollbackFixture {
+  ctx: ReturnType<typeof testContext>;
+  ledger: Ledger;
+  store: WorkStore;
+  seed: string;
+  head: string;
+}
+
+/** A promoted review ledger over `seed`, with one accepted judgment pending on it. */
+function promotedWithPending(): RollbackFixture {
+  const repo = gitRepo(join(scratch(), "app"));
+  const ctx = testContext({ cwd: repo });
+  const ledger = reviewLedger(ctx.config, repo);
+  writePage(ledger, "rp-001", 1, "2026-09-10");
+  ledger.commit("seed");
+  const seed = ledger.head() ?? "";
+  expect(run("promote", ["--id", "rp-001"], ctx)).toBe(0);
+  const head = ledger.head() ?? "";
+  expect(head).not.toBe(seed);
+  const store = WorkStore.open(ctx.config.runtimeDir);
+  const runtime = workRuntime(
+    ctx.config,
+    judgeFnSend(() => ({ event_matches: [] })),
+  );
+  const pending = runtime.begin(
+    "pending",
+    { loop: "review", role: "pattern-maintainer", project: "app", runId: null },
+    { ledgerScope: ledger.dir, gateVersion: "pattern-maintainer@1", preHead: head },
+  );
+  expect(pending.accept("change")).not.toBeNull();
+  // Settled as an interrupted application: the request stays pending for a later run.
+  runtime.reconcile(ledger);
+  expect(store.pending()).toHaveLength(1);
+  return { ctx, ledger, store, seed, head };
+}
+
+describe("review rollback verifies its commit before revoking (re-review round 3)", () => {
+  test("rollback --to whose commit git rejects exits 1, leaves HEAD and the tree, and revokes nothing", () => {
+    const { ctx, ledger, store, seed, head } = promotedWithPending();
+    const guardrails = readFileSync(ledger.path("guardrails.md"), "utf8");
+    writeFileSync(join(ledger.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    expect(run("rollback", ["--to", seed], ctx)).toBe(1);
+    expect(ctx.out.at(-1)).toStartWith(`rollback to ${seed} failed: commit`);
+    expect(ledger.head()).toBe(head);
+    expect(readFileSync(ledger.path("guardrails.md"), "utf8")).toBe(guardrails);
+    expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+    expect(store.generation(ledger.dir)).toBe(0);
+    expect(store.pending()).toHaveLength(1);
+    store.close();
+  });
+
+  test("control: the same rollback --to with an accepting hook commits, revokes and supersedes the pending work", () => {
+    const { ctx, ledger, store, seed, head } = promotedWithPending();
+    writeFileSync(join(ledger.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect(run("rollback", ["--to", seed], ctx)).toBe(0);
+    expect(ctx.out.at(-1)).toStartWith("reverted ");
+    expect(ledger.head()).not.toBe(head);
+    expect(store.generation(ledger.dir)).toBe(1);
+    expect(store.pending()).toHaveLength(0);
+    store.close();
+  });
+
+  test("rollback of HEAD whose revert git refuses exits 1 and revokes nothing", () => {
+    const { ctx, ledger, store, head } = promotedWithPending();
+    // An uncommitted edit to a file the revert must change makes git refuse it.
+    writeFileSync(ledger.path("guardrails.md"), "edited by hand\n");
+    expect(run("rollback", [], ctx)).toBe(1);
+    expect(ctx.out.at(-1)).toEndWith("failed; nothing was changed");
+    expect(ledger.head()).toBe(head);
+    expect(readFileSync(ledger.path("guardrails.md"), "utf8")).toBe("edited by hand\n");
+    expect(store.generation(ledger.dir)).toBe(0);
+    expect(store.pending()).toHaveLength(1);
+    store.close();
+  });
+});
+
+/** A review ledger whose HEAD commit adds a raw event and a page, under a pending-free store. */
+function ingestedHead(): Omit<RollbackFixture, "seed"> {
+  const repo = gitRepo(join(scratch(), "app"));
+  const ctx = testContext({ cwd: repo });
+  const ledger = reviewLedger(ctx.config, repo);
+  writePage(ledger, "rp-001", 1, "2026-09-10");
+  ledger.commit("seed");
+  appendEvents(ledger, [
+    makeEvent({
+      source: "memory",
+      kind: "finding",
+      project: "app",
+      pr: null,
+      sha: null,
+      author: "memory",
+      severity: null,
+      path: null,
+      line: null,
+      text: "raw e1",
+      url: null,
+      ts: "2026-12-14T00:00:00.000Z",
+    }),
+  ]);
+  writePage(ledger, "rp-002", 1, "2026-09-11");
+  expect(ledger.commit("ingest: e1")).not.toBeNull();
+  return { ctx, ledger, store: WorkStore.open(ctx.config.runtimeDir), head: ledger.head() ?? "" };
+}
+
+describe("review rollback of HEAD verifies every commit it makes (re-review round 4)", () => {
+  test("a rejected raw-row commit after a landed revert exits 1 and leaves nothing for the next commit", () => {
+    const { ctx, ledger, store, head } = ingestedHead();
+    // git revert runs no pre-commit hook, so the revert lands and the raw-row commit is refused.
+    writeFileSync(join(ledger.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    expect(run("rollback", [], ctx)).toBe(1);
+    expect(ctx.out.at(-1)).toStartWith("reverted 'ingest: e1'; keeping the raw rows failed: commit");
+    expect(ledger.head()).not.toBe(head);
+    expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+    // The revert landed, so its revocation stands.
+    expect(store.generation(ledger.dir)).toBe(1);
+    rmSync(join(ledger.dir, ".git", "hooks", "pre-commit"));
+    writePage(ledger, "rp-003", 1, "2026-09-12");
+    ledger.commit("maintain: unrelated");
+    expect(ledger.git(["show", "--name-only", "--format=", "HEAD"]).stdout.trim()).toBe("patterns/rp-003.md");
+    store.close();
+  });
+
+  test("control: with the commit accepted the raw rows are kept in a rollback commit and the command exits 0", () => {
+    const { ctx, ledger, store } = ingestedHead();
+    expect(run("rollback", [], ctx)).toBe(0);
+    expect(ctx.out.at(-1)).toBe("reverted 'ingest: e1'");
+    expect(ledger.git(["log", "-1", "--format=%s"]).stdout.trim()).toStartWith("rollback: keep raw/");
+    expect(readFileSync(ledger.path("raw", "review-events.jsonl"), "utf8")).toContain("raw e1");
+    expect(store.generation(ledger.dir)).toBe(1);
+    store.close();
+  });
+
+  test("a revert git reports done but that leaves HEAD where it was is not reported reverted", () => {
+    const { ctx, ledger, store, head } = promotedWithPending();
+    // A post-commit hook that drops the commit makes git revert exit 0 with HEAD unmoved.
+    writeFileSync(join(ledger.dir, ".git", "hooks", "post-commit"), "#!/bin/sh\ngit reset -q --hard HEAD~1\n", {
+      mode: 0o755,
+    });
+    expect(run("rollback", [], ctx)).toBe(1);
+    expect(ledger.head()).toBe(head);
+    expect(store.generation(ledger.dir)).toBe(0);
+    expect(store.pending()).toHaveLength(1);
+    store.close();
   });
 });

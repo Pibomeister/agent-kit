@@ -7,9 +7,10 @@
  * raw episodes and runs are never reverted (`core/ledger.ts`).
  */
 import { readFileSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { unknownSelector } from "../../util/suggest.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { flag } from "../core/context.ts";
 import { Ledger } from "../core/ledger.ts";
 import { mainRepoRoot, projectFolderName, tickLogPath } from "../core/paths.ts";
@@ -21,6 +22,7 @@ import { appendRun, ensureMemoryLedger, memoryDir, readState, rewriteIndex, save
 import { logRegistryWarnings, readRegistry, registerRoot, unknownRepo } from "./registry.ts";
 import { sessionRoot } from "./session-context.ts";
 import { type Job, JOBS, tick } from "./tick.ts";
+import { formatHistory, isBotHome, runTidy, type TidyCadence, undoTidy } from "./tidy.ts";
 
 /** The paths `rollback` restores. Everything else in the ledger is raw or state. */
 export const WIKI_PATHS = ["memory.md", "lessons.md", "lessons"];
@@ -38,6 +40,23 @@ function notARepo(ctx: LearnContext, repo: string | undefined): void {
   );
 }
 
+function botHome(args: LearnArgs, ctx: LearnContext): string | null {
+  const home = resolve(flag(args, "home") ?? ctx.cwd);
+  if (!isBotHome(home)) {
+    ctx.io.err(`ak learn memory: ${home} is not a bot home (missing SOUL.md)`);
+    return null;
+  }
+  return home;
+}
+
+function cadenceFlag(args: LearnArgs, ctx: LearnContext): TidyCadence | undefined | null {
+  const value = flag(args, "cadence");
+  if (value === undefined) return undefined;
+  if (value === "night" || value === "week" || value === "off") return value;
+  ctx.io.err(`ak learn memory: --cadence: ${unknownSelector("cadence", value, ["night", "week", "off"])}`);
+  return null;
+}
+
 function jobFlag(args: LearnArgs, ctx: LearnContext): Job | "all" | null {
   const job = flag(args, "job") ?? "all";
   if (job === "all" || (JOBS as readonly string[]).includes(job)) return job as Job | "all";
@@ -45,7 +64,10 @@ function jobFlag(args: LearnArgs, ctx: LearnContext): Job | "all" | null {
   return null;
 }
 
-/** Hold the memory ledger's lock around `body`; a held lock exits quietly with status 0. */
+/**
+ * Hold the memory ledger's lock around `body`; a held lock exits quietly with status 0. An
+ * application left prepared is settled first, so the command's own commit never stages its effects.
+ */
 function locked(ctx: LearnContext, ledger: Ledger, body: () => number): number {
   const release = ledger.tryLock();
   if (release === null) {
@@ -53,6 +75,7 @@ function locked(ctx: LearnContext, ledger: Ledger, body: () => number): number {
     return 0;
   }
   try {
+    if (!ctx.config.dryRun) workOf(ctx).reconcile(ledger);
     return body();
   } catch (error) {
     ctx.io.err(`ak learn memory: ${(error as Error).message}`);
@@ -83,7 +106,9 @@ function setMuted(args: LearnArgs, ctx: LearnContext, muted: boolean): number {
  * commit that touched them. All or nothing: a target that is not an ancestor
  * of HEAD, or uncommitted changes under the wiki paths, refuse before anything
  * is touched, and a path that fails to restore puts every path back to HEAD.
- * The restore is one new commit, so it can itself be rolled back. Every
+ * The restore is one new commit, so it can itself be rolled back, and it is
+ * verified: a commit git refuses puts every path back to HEAD and reports a
+ * failure, so nothing is revoked over an unchanged HEAD. Every
  * nightly run committed after the target is recorded as undone in that same
  * commit, so the episodes it consolidated become eligible again.
  */
@@ -124,7 +149,14 @@ export function rollbackWiki(ledger: Ledger, to?: string): string {
     ledger.path(UNDONE_RUNS_FILE),
     undone.map((run) => ({ run, rollback: resolved, ts: nowIso() })),
   );
-  ledger.commit(`rollback to ${resolved.slice(0, 12)}`);
+  const receipt = ledger.commitReceipt(`rollback to ${resolved.slice(0, 12)}`);
+  if (receipt.kind !== "committed") {
+    const touched = [...changed, UNDONE_RUNS_FILE];
+    ledger.git(["reset", "-q", "--", ...touched]);
+    restorePaths(ledger, "HEAD", touched);
+    const why = receipt.kind === "failed" ? `${receipt.stage}: ${receipt.reason}` : "nothing was staged";
+    return `rollback failed: commit ${why}; nothing was changed`;
+  }
   return `rolled back ${changed.length} file${changed.length === 1 ? "" : "s"} to ${resolved.slice(0, 12)}`;
 }
 
@@ -324,9 +356,57 @@ export const memoryArea: LearnArea = {
         }
         return locked(ctx, ledger, () => {
           const message = rollbackWiki(ledger, flag(args, "to"));
+          // Rolled-back effects must not come back from the result cache (ADR-0019).
+          if (message.startsWith("rolled back")) workOf(ctx).revoke(ledger.dir);
           ctx.io.out(message);
           return message.startsWith("rolled back") || message === "nothing to roll back" ? 0 : 1;
         });
+      },
+    },
+    tidy: {
+      usage:
+        "memory tidy [--home PATH] [--apply] [--schedule] [--force] [--paused] [--busy] [--asleep] [--cadence night|week|off] [--chats DIR]   tool-free memory/goals upkeep for an OrcaBot home (SOUL.md); dry-run unless --apply. --schedule is the host cron entry: after 3 AM local, one run per bot, only when awake, unpaused, not busy, and a day had new chats. --force runs even when the gate would skip. --paused, --busy and --asleep skip unless --force",
+      run: (args, ctx) => {
+        const home = botHome(args, ctx);
+        if (home === null) return 1;
+        const cadence = cadenceFlag(args, ctx);
+        if (cadence === null) return 2;
+        return runTidy(ctx, {
+          home,
+          apply: args.flags.has("apply"),
+          schedule: args.flags.has("schedule"),
+          force: args.flags.has("force"),
+          cadence,
+          chatsDir: flag(args, "chats"),
+          paused: args.flags.has("paused") ? true : undefined,
+          busy: args.flags.has("busy") ? true : undefined,
+          awake: args.flags.has("asleep") ? false : undefined,
+        });
+      },
+    },
+    history: {
+      usage: "memory history [--home PATH]   tidy runs recorded for an OrcaBot home",
+      run: (args, ctx) => {
+        const home = botHome(args, ctx);
+        if (home === null) return 1;
+        for (const line of formatHistory(home)) ctx.io.out(line);
+        return 0;
+      },
+    },
+    undo: {
+      usage:
+        "memory undo <run> [--home PATH]   restore the exact pre-run bytes of one applied tidy; refuses if a file changed after the run",
+      run: (args, ctx) => {
+        const home = botHome(args, ctx);
+        if (home === null) return 1;
+        const id = args.positional[0];
+        if (id === undefined || id === "") {
+          ctx.io.err("ak learn memory undo: <run> is required");
+          return 2;
+        }
+        const result = undoTidy(home, id);
+        ctx.io.out(result.message);
+        return result.ok ? 0 : 1;
       },
     },
     projects: {

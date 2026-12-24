@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { dirname, join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
 import { type LearnArgs, type LearnCommand, parseLearnArgs } from "../../src/learn/core/context.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { readJson } from "../../src/learn/core/store.ts";
 import { collectOptions, doctorArea, outputRefusal, RUN_FILE } from "../../src/learn/doctor/cli.ts";
@@ -599,6 +600,28 @@ describe("what a human does on the pull request", () => {
     expect(loop(f, "--publish")).toBe(0);
     expect(rewrites(f)).toMatchObject([{ status: "merged" }]);
     expect(loadImpact(skillsLedger(f.ctx, f.repo).dir)[0]).toMatchObject({ status: "accepted" });
+  });
+
+  test("recording an opened pull request settles a pass left prepared before its commit stages the ledger", () => {
+    const f = fixture();
+    expect(loop(f, "--publish")).toBe(0);
+    const ledger = skillsLedger(f.ctx, f.repo);
+    const crashed = workRuntime(
+      f.ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed pass",
+      { loop: "skills", role: "skill-scout", project: "repo", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "skill-scout@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(ledger.path("effect-of-a-pass-that-died.md"), "uncommitted\n");
+    // An open pull request decides nothing, so the rewrites record is the first commit of the pass.
+    writeFileSync(f.ghList, '[{"state":"OPEN","url":"https://forge.example/pull/7"}]\n');
+    expect(loop(f, "--publish")).toBe(0);
+    expect(rewrites(f)).toMatchObject([{ status: "open", pr: "https://forge.example/pull/7" }]);
+    expect(ledger.git(["log", "--all", "--format=%H", "--", "effect-of-a-pass-that-died.md"]).stdout.trim()).toBe("");
+    expect(existsSync(ledger.path("effect-of-a-pass-that-died.md"))).toBe(false);
   });
 
   test("a busy ledger leaves the entry open, and the next pass records the decision", () => {

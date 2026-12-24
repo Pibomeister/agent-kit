@@ -6,11 +6,13 @@
  * skill body depends on them (ruling `learning-runtime-is-host-adapter`).
  */
 import { readFileSync } from "node:fs";
+import { sessionActive } from "../activation/state.ts";
 import { unknownSelector } from "../util/suggest.ts";
 import { loadConfig } from "./core/config.ts";
 import type { LearnArea, LearnContext, LearnIo } from "./core/context.ts";
 import { parseLearnArgs } from "./core/context.ts";
-import { commandJudge, type JudgeFn } from "./core/judge.ts";
+import { judgeFnSend, workRuntime } from "./core/executor.ts";
+import { commandRuntime, type JudgeFn } from "./core/judge.ts";
 
 /**
  * Each area is loaded when its command runs, not at startup: the host calls
@@ -69,6 +71,12 @@ export interface RunLearnOptions {
  */
 export async function runLearn(argv: readonly string[], options: RunLearnOptions): Promise<number> {
   if (argv[0] !== "hook") return dispatch(argv, options);
+  // A session tagged AK_COHORT=<name> runs no learning hook while that cohort is off (ak activation off).
+  const gate = sessionActive(options.env ?? process.env);
+  if (!gate.active) {
+    options.io.err(`ak learn hook: skipped; ${gate.reason ?? "cohort inactive"}`);
+    return 0;
+  }
   try {
     await dispatch(argv, options);
   } catch (error) {
@@ -109,12 +117,17 @@ async function dispatch(argv: readonly string[], options: RunLearnOptions): Prom
   }
   const env = options.env ?? process.env;
   const config = loadConfig(env);
+  // The doctor hands the judge whole sessions; it answers on the signed-in seat or not at all.
+  const work =
+    options.judge === undefined
+      ? commandRuntime(config, { subscriptionOnly: areaName === "doctor" })
+      : workRuntime(config, judgeFnSend(options.judge));
   const ctx: LearnContext = {
     cwd: options.cwd,
     io: options.io,
     config,
-    // The doctor hands the judge whole sessions; it answers on the signed-in seat or not at all.
-    judge: options.judge ?? commandJudge(config, { subscriptionOnly: areaName === "doctor" }),
+    judge: options.judge ?? work.judgeFn,
+    work,
     env,
     stdin: options.stdin,
   };

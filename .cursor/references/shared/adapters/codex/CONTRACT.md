@@ -268,8 +268,14 @@ claude-code run.
 `ak learn setup wire` registers three hooks in `$CODEX_HOME` when it exists, and skips this host
 with a message when it does not: `ak learn hook session-start --source codex` on `SessionStart`,
 whose roster names human-only commands as `$ak:<id>` (ADR-0011),
-`ak learn hook prompt` on `UserPromptSubmit`, which captures user corrections, and
-`ak learn hook stop --source codex` on `Stop`. As on claude-code
+`ak learn hook prompt --source codex` on `UserPromptSubmit`, which captures user corrections under the
+Codex platform label and, as on claude-code, machine corrections without their text, and
+`ak learn hook stop --source codex` on `Stop`. A captured correction keeps a fingerprint of the
+prompt and the detector's metadata, never its text, and a prompt in a client lane records nothing.
+Client lanes default to empty and are configured via `<runtime>/client-lanes` and
+`AK_LEARN_CLIENT_LANES` (which combine additively). They are matched against the repository's
+directory, project and remote names.
+`docs/learn-correction-bodies.md` says how to purge text an older version stored. As on claude-code
 ([`adapters/claude-code/CONTRACT.md`](../claude-code/CONTRACT.md) §7), no skill requires a hook, the bundle ships none of them, and the
 runtime's ledgers never live inside a project repository (ruling
 `learning-runtime-is-host-adapter`).
@@ -306,7 +312,7 @@ What the host does with those hooks, verified (receipt) at `codex-cli 0.153.4`:
 4. **Context over about 10,000 bytes is spilled to disk.** Codex limits each model-visible hook
    output to 2,500 tokens, estimated as bytes divided by four, per handler. Longer text is saved in
    full under `<temp_dir>/hook_outputs/` and the model receives a head-and-tail preview with that
-   path (`research/host-facts/2026-10-03/codex-8-context-cap.md`). The session-start block's own cap,
-   `AK_LEARN_MEMORY_TOKENS` (default 2,500 at four characters per token), covers the guardrails and
-   the memory but not the status line or the skill roster, and counts characters rather than bytes,
-   so a block at the default cap can cross the host's threshold and reach the model as a preview.
+   path (`research/host-facts/2026-10-03/codex-8-context-cap.md`). So the Codex session-start block
+   is fitted whole to `AK_LEARN_CODEX_CHARS` (default 9,000; 0 turns it off), with non-ASCII
+   counted escaped: lesson rows first, guardrails kept ahead of them, then memory, the status line
+   and a roster that shrinks to a count. One closing line names what was dropped.

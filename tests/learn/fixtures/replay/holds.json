@@ -1,0 +1,257 @@
+{
+  "v": 1,
+  "kind": "synthetic",
+  "note": "one binding: an auth outage across one prompt, a later success on another prompt, and a repeated schema rejection",
+  "attempts": [
+    {
+      "at": "2026-12-01T00:00:00.000Z",
+      "chain": "a0",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T00:15:00.000Z",
+      "chain": "a1",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T00:30:00.000Z",
+      "chain": "a2",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T00:45:00.000Z",
+      "chain": "a3",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T01:00:00.000Z",
+      "chain": "a4",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T01:15:00.000Z",
+      "chain": "a5",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T01:30:00.000Z",
+      "chain": "a6",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T01:45:00.000Z",
+      "chain": "a7",
+      "loop": "memory",
+      "role": "reflector",
+      "project": "p1",
+      "prompt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "judge_index": 0,
+      "outcome": "error",
+      "cause": "auth",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T05:00:00.000Z",
+      "chain": "b0",
+      "loop": "memory",
+      "role": "consolidator",
+      "project": "p1",
+      "prompt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "judge_index": 0,
+      "outcome": "ok",
+      "cause": null,
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": 2,
+        "models": [
+          {
+            "reported_as": "r",
+            "input_uncached": {
+              "state": "known",
+              "value": 100,
+              "method": null
+            },
+            "cache_read": {
+              "state": "known",
+              "value": 0,
+              "method": null
+            },
+            "cache_write": {
+              "state": "known",
+              "value": 0,
+              "method": null
+            },
+            "output": {
+              "state": "known",
+              "value": 10,
+              "method": null
+            },
+            "reasoning_subset_of_output": {
+              "state": "unknown",
+              "value": null,
+              "method": null
+            },
+            "reported_cost_usd": {
+              "state": "known",
+              "value": 0.01,
+              "method": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-01T05:10:00.000Z",
+      "chain": "c0",
+      "loop": "memory",
+      "role": "lesson-merger",
+      "project": "p1",
+      "prompt_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "judge_index": 0,
+      "outcome": "unparseable",
+      "cause": "invalid-output",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T05:25:00.000Z",
+      "chain": "c1",
+      "loop": "memory",
+      "role": "lesson-merger",
+      "project": "p1",
+      "prompt_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "judge_index": 0,
+      "outcome": "unparseable",
+      "cause": "invalid-output",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    },
+    {
+      "at": "2026-12-01T05:40:00.000Z",
+      "chain": "c2",
+      "loop": "memory",
+      "role": "lesson-merger",
+      "project": "p1",
+      "prompt_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "judge_index": 0,
+      "outcome": "unparseable",
+      "cause": "invalid-output",
+      "hint": "",
+      "timed_out": false,
+      "usage": {
+        "scope": "process_aggregate",
+        "provider_requests": null,
+        "models": []
+      }
+    }
+  ]
+}

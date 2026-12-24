@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
 import { loopDir, projectFolderName } from "../../src/learn/core/paths.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { skillsArea } from "../../src/learn/skills/cli.ts";
@@ -23,7 +24,16 @@ import {
   type SkillRegistry,
   skillsLedger,
 } from "../../src/learn/skills/learn.ts";
-import { gitRepo, inOutsideRepo, MemFixture, scratch, type TestContext, testContext } from "./helpers.ts";
+import {
+  claimsTakenOver,
+  gitRepo,
+  inOutsideRepo,
+  ledgerBytes,
+  MemFixture,
+  scratch,
+  type TestContext,
+  testContext,
+} from "./helpers.ts";
 
 const CAND: ProposedCandidate = {
   name: "Bot Re-Review",
@@ -238,6 +248,16 @@ describe("discover", () => {
     expect(repoClean(root)).toBe(true);
   });
 
+  test("a pass whose claim was taken over writes and commits nothing, and leaves the sessions unmarked", () => {
+    const { ctx, root, packageRoot } = fixture([{ candidates: [CAND] }]);
+    const ledger = skillsLedger(ctx, root);
+    const before = ledgerBytes(ledger);
+    expect(discover(claimsTakenOver(ctx), root, { packageRoot })).toBe(
+      "stale result: a newer claim owns this request, nothing applied (sessions left unmarked)",
+    );
+    expect(ledgerBytes(ledger)).toEqual(before);
+  });
+
   test("a dry run prints the prompt and writes nothing", () => {
     const { ctx, root, packageRoot } = fixture();
     const dry: TestContext = { ...ctx, config: { ...ctx.config, dryRun: true } };
@@ -262,6 +282,15 @@ describe("discover", () => {
     expect(discover(ctx, root, { packageRoot })).toContain("1 new candidates");
   });
 
+  test("parseable JSON without a candidates list is rejected and leaves the sessions unmarked", () => {
+    const { ctx, root, packageRoot } = fixture([{ skills: [CAND] }, { candidates: [CAND] }]);
+    expect(discover(ctx, root, { packageRoot })).toBe(
+      "judge reply rejected: no candidates list (sessions left unmarked)",
+    );
+    expect(loadRegistry(skillsLedger(ctx, root)).seen_sessions).toEqual({});
+    expect(discover(ctx, root, { packageRoot })).toContain("1 new candidates");
+  });
+
   test("fewer than three new sessions calls no judge and marks nothing", () => {
     const ctx = testContext();
     const root = gitRepo(join(scratch(), "repo"));
@@ -280,6 +309,26 @@ describe("discover", () => {
     expect(discover(ctx, root, { packageRoot, force: true })).toContain("0 new candidates");
     expect(ctx.prompts[1]).toContain("## Rejected names (never propose again)\n\nbot-re-review");
     expect(loadRegistry(ledger).rejected).toEqual(["bot-re-review"]);
+  });
+
+  test("a reject settles a pass left prepared before its commit stages the ledger", () => {
+    const { ctx, root, packageRoot } = fixture([{ candidates: [CAND] }]);
+    discover(ctx, root, { packageRoot });
+    const ledger = skillsLedger(ctx, root);
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed pass",
+      { loop: "skills", role: "skill-scout", project: "repo", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "skill-scout@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(ledger.path("candidates", "sk-999.md"), "effect of a pass that died\n");
+    expect(rejectCandidate(ctx, root, "sk-001")).toBe(true);
+    expect(ledger.git(["log", "-1", "--format=%s"]).stdout).toStartWith("reject sk-001");
+    expect(ledger.git(["ls-tree", "-r", "--name-only", "HEAD"]).stdout).not.toContain("sk-999.md");
+    expect(existsSync(ledger.path("candidates", "sk-999.md"))).toBe(false);
   });
 });
 
@@ -310,6 +359,39 @@ describe("uses and promotion", () => {
     expect(registry.candidates["sk-001"]!.uses).toBe(2);
     expect(runSkillLearn(withMem, root)).toBe("1 candidates pending (bot-re-review=2)");
     expect(loadRegistry(ledger).candidates["sk-001"]!.uses).toBe(2);
+  });
+
+  test("the uses pass settles a pass left prepared before its commit stages the ledger", () => {
+    const { ctx, root, packageRoot } = fixture([{ candidates: [CAND] }]);
+    discover(ctx, root, { packageRoot });
+    const ledger = skillsLedger(ctx, root);
+    const memDb = join(scratch(), "mem.db");
+    const mem = new MemFixture(memDb);
+    const at = Date.now();
+    mem.observation({
+      sid: "s1",
+      project: "repo",
+      type: "discovery",
+      filesRead: [ledger.path("candidates", "sk-001.md")],
+      at,
+    });
+    mem.close();
+    const withMem: TestContext = { ...ctx, config: { ...ctx.config, memDb } };
+    const crashed = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ crashed: true })),
+    ).begin(
+      "crashed pass",
+      { loop: "skills", role: "skill-scout", project: "repo", runId: null },
+      { ledgerScope: ledger.dir, gateVersion: "skill-scout@1", preHead: ledger.head() },
+    );
+    expect(crashed.accept("change")).not.toBeNull();
+    writeFileSync(ledger.path("candidates", "sk-999.md"), "effect of a pass that died\n");
+    // Discovery is debounced, so the uses pass is the only step that takes the lock and commits.
+    expect(runSkillLearn(withMem, root)).toBe("1 candidates pending (bot-re-review=1)");
+    expect(ledger.git(["log", "-1", "--format=%s"]).stdout).toStartWith("uses: 1 candidates measured");
+    expect(ledger.git(["log", "--all", "--format=%H", "--", "candidates/sk-999.md"]).stdout.trim()).toBe("");
+    expect(existsSync(ledger.path("candidates", "sk-999.md"))).toBe(false);
   });
 
   test("skills run discovers at most once a day, so fresh sessions on the next stop make no judge call", () => {

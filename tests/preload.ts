@@ -7,7 +7,8 @@
  * HOME is left alone: Bun reads it once at startup, so `homedir()` and a config
  * built from an env without `CLAUDE_CONFIG_DIR` (`loadConfig({})`) still name
  * the operator's real directories, so a test that writes a judge call or a span
- * passes a config built from the environment, never `loadConfig({})`.
+ * passes a config built from the environment, never `loadConfig({})`
+ * (enforced by `tests/preload-isolation.test.ts`).
  * It also makes every test that reaches no assertion fail (see the end of this file).
  * The git-spawn import is first so its retry wraps `spawnSync` before a test file binds it.
  */
@@ -25,6 +26,8 @@ installGitSpawnRetry();
 afterAll(removeProcessDir, 60_000);
 
 for (const key of Object.keys(process.env)) if (key.startsWith("AK_LEARN_")) Reflect.deleteProperty(process.env, key);
+// A Firstmate worker runs this suite under its own task id, which would be every test session's holdout unit.
+Reflect.deleteProperty(process.env, "FM_TASK_ID");
 // A runner opted into the unattended lifecycle policy runs this suite as gate evidence; its opt-in is not the tests'.
 for (const key of ["AK_LIFECYCLE_POLICY", "AK_LIFECYCLE_SUPERVISOR", "AK_LIFECYCLE_SUPERVISOR_DECLARATION"])
   Reflect.deleteProperty(process.env, key);

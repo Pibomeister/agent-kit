@@ -39,7 +39,8 @@
     "tools/budget/*.ts",
     "tools/learn/*.ts",
     "tools/hooks/*.ts",
-    "tools/ci/*.ts"
+    "tools/ci/*.ts",
+    "tools/arch/*.ts"
   ],
   // `tests/fixtures/**` is test *input*, not this project's source. A fixture
   // repository exists to be broken -- the checkpoint fixture ships a failing

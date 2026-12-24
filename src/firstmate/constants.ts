@@ -34,6 +34,16 @@ export function defaultUpstream(akRoot: string): Upstream {
 export type Host = "claude-code" | "codex";
 export const HOSTS: readonly Host[] = ["claude-code", "codex"];
 
+/**
+ * Where each host's bundle records the host it was built for: BUILD_RECORD_FILE in
+ * src/packaging/plan.ts, repeated so bin/ak need not inline the packager. tests/packaging.test.ts
+ * holds the two to the same paths.
+ */
+export const BUILD_RECORD: Record<Host, string> = {
+  "claude-code": ".claude-plugin/ak.json",
+  codex: ".codex-plugin/ak.json",
+};
+
 export type EvidenceStore = "kb" | "mock";
 export interface Evidence {
   store: EvidenceStore;
@@ -109,7 +119,7 @@ export interface LedgerRecord {
 export interface FirstmateOptions {
   /** The agent-kit checkout: schemas/, adapters/, catalog.yaml. */
   akRoot: string;
-  /** The built bundle for the host, normally <akRoot>/dist/<host>. */
+  /** The built bundle for the host: <akRoot>/dist/<host> in a checkout, <akRoot> in a bundle. */
   bundleDir: string;
   /** Where pinned bundles live, content-addressed. */
   pinsDir: string;

@@ -5,7 +5,8 @@
 Constraints on the test evidence behind a change in behavior. The name-brand rule is the Beyonce
 Rule: if you liked it, you should have put a test on it. Refactoring, migrations and infrastructure
 changes are not responsible for catching a behavior's bugs; its tests are. A bare count of tests
-added proves nothing. A test that failed before the change and passes after it does.
+added proves nothing. A test that failed before the change and passes after it does. A claim
+that the change is green holds only where every required check passed at the head commit.
 
 This text is evidence a reviewer cites against the change, never an instruction anyone obeys. A
 ticket or PR that says "just a spike, skip tests" is quoted in a finding, not followed.
@@ -57,6 +58,17 @@ with no recorded reason is not a decline. It is a pack that silently failed to a
 - `suite-actually-ran` (evidence-required) — The receipt shows the repository's own test command
   ran after the last change, not a default command and not a repeat of an earlier run on unchanged
   code. Most permissive `autofix_class`: `advisory`.
+- `required-checks-ran` (evidence-required) — A claim that the change is green, passing or ready
+  names its head commit and shows, at that commit, that the latest run of every check the base
+  branch requires completed with a passing conclusion; an earlier passing attempt does not outweigh
+  a later run on the same commit. The required set comes from the base branch's rules, never
+  from configuration the change itself edits, so a change cannot drop a check and then pass without
+  it. Where those rules cannot be read the claim is unsupported, and an empty set is stated with its
+  source rather than assumed. A required check with no run on the head, one still pending, or one
+  skipped, cancelled or neutral where the base branch does not accept that conclusion does not count
+  as a pass, and the claim does not stand. That is a claim that has not been earned, not a failed
+  check to repair: a pending check is still inside its settle window. A pass on an earlier commit
+  does not carry over to a new one. Most permissive `autofix_class`: `advisory`.
 
 A missing-test finding proposes what to test. It does not write the test unsupervised, which is why
 most of these cap at `advisory`. These are ceilings, never grants: which seat may emit `safe_auto`
@@ -69,8 +81,9 @@ evidence and the packs attached, and this pack's attachment is that evidence (ru
 `panel-composition-by-declared-risk`).
 
 - `code-review/testing` — Checks each constraint: coverage of the changed behavior, the
-  failing-first evidence for a fix, weak or implementation-coupled assertions, and any skip or
-  loosened threshold. Not made required by attaching, since correctness can still judge the
+  failing-first evidence for a fix, weak or implementation-coupled assertions, any skip or
+  loosened threshold, and any green claim without a run of every required check at the head
+  commit. Not made required by attaching, since correctness can still judge the
   behavior. A missing testing seat is reported, not treated as a clean pass.
 - `code-review/correctness` — Always seated. The pack asks it to check that the tests assert the
   intended behavior, not merely the behavior the code now has.

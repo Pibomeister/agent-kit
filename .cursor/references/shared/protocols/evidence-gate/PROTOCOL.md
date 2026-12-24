@@ -61,13 +61,15 @@ was called with (ruling `entrypoint-phase-operation-split`; protocol [`phase-ope
    against a page is not counted again on replay.
 4. **Set status in the runtime.**
    - A pattern is `active` when its count reaches the active threshold and its events include
-     a direct user correction; two distinct reviewers across at least two distinct pull requests
-     or two distinct source families; or sightings from at least two distinct sessions.
+     two distinct reviewers across at least two distinct pull requests or two distinct source
+     families, or sightings from at least two distinct sessions. A page that already records a
+     user correction (`correction`) stays trusted, and that correction still counts as a family;
+     no new correction reaches a page.
      Otherwise it is `candidate`. Bots and the runtime's own author labels do not count as
      reviewers. One account repeating a comment on several pull requests is one reviewer.
-     The three primary families are review threads (`github`, including replies and reports),
-     user corrections (`correction`) and committed knowledgebase findings (`kb-finding`). Other
-     sources add no family, pull request or reviewer. Session witnesses come only from
+     The primary families are review threads (`github`, including replies and reports) and
+     committed knowledgebase findings (`kb-finding`). A textless user correction backs no
+     pattern. Other sources add no family, pull request or reviewer. Session witnesses come only from
      `claude-mem`, `learn-memory` and `kb-finding`; two collectors of the same session still
      supply one witness. Nightly findings carry their evidence's native session ids, split into
      one event per session; a knowledgebase finding uses its review run id. Missing session ids

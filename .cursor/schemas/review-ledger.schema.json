@@ -11,6 +11,7 @@
     { "$ref": "#/$defs/verdict" },
     { "$ref": "#/$defs/round-close" },
     { "$ref": "#/$defs/carry" },
+    { "$ref": "#/$defs/trunk-sync" },
     { "$ref": "#/$defs/finding" },
     { "$ref": "#/$defs/seat" },
     { "$ref": "#/$defs/repeat" },
@@ -183,6 +184,19 @@
         "head": { "$ref": "#/$defs/head" }
       }
     },
+    "trunk-sync": {
+      "description": "A merge brought only allowlisted trunk changes into the pull request. The earlier review carries to `head`, whose comparison base is now `base`. No round, scope or extension is spent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "seq", "kind", "head", "base"],
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "kind": { "const": "trunk-sync" },
+        "head": { "$ref": "#/$defs/head" },
+        "base": { "$ref": "#/$defs/head" }
+      }
+    },
     "finding": {
       "description": "A finding seen for the first time. `fingerprint` is sha256 over category, file, symbol and cause key, and `theme` is sha256 over category, file and symbol. Neither has a line number, so moved code neither duplicates nor hides a finding. `in_scope` says whether the finding sits inside the delta scope of its round; it is true in a full round. `rule` cites the project rule a `convention` finding rests on. `candidates` lists earlier rows with the same theme and a different fingerprint. `status` and `disposition` are set only on an imported pipeline finding.",
       "type": "object",
@@ -334,6 +348,9 @@
         "id": { "$ref": "#/$defs/finding_id" },
         "seat": { "$ref": "#/$defs/seat_id" },
         "vote": { "enum": ["addressed", "not-addressed"] },
+        "basis": {
+          "allOf": [{ "$ref": "#/$defs/evidence_item" }, { "properties": { "kind": { "const": "reading" } } }]
+        },
         "location": {
           "description": "The file and line in the delta the seat points at.",
           "$ref": "common.schema.json#/$defs/nonempty_string"
@@ -389,7 +406,17 @@
         "kind": { "const": "owner" },
         "order": { "$ref": "common.schema.json#/$defs/nonempty_string" },
         "id": { "$ref": "#/$defs/finding_id" },
-        "status": { "enum": ["closed", "deferred", "dropped"] }
+        "status": { "enum": ["closed", "deferred", "dropped"] },
+        "exception": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["head", "sha256", "reason"],
+          "properties": {
+            "head": { "$ref": "#/$defs/head" },
+            "sha256": { "$ref": "common.schema.json#/$defs/hash" },
+            "reason": { "$ref": "common.schema.json#/$defs/nonempty_string" }
+          }
+        }
       }
     },
     "extension": {

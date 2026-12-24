@@ -193,7 +193,7 @@ adaptations:
     rationale: "Rulings-not-stalls and the ledgered adjudication pattern. The donor's five-round fix loop was deliberately NOT imported: policies/limits.yaml sets fix_cycles = 2 for this protocol, and the donor's five rounds are a task-review loop at a different granularity."
   - path: protocols/attach-pack/PROTOCOL.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-code-review/scripts/packs-resolve.py
-    rationale: "Pack resolution and loading only: resolving a declared pack source to a usable pack root, selection by pack id, and warn-and-continue on an unavailable pack. The semantic matching that decides WHICH pack is relevant has no donor source and is recorded under the `conversation_origin_fragments` key of provenance/adaptations.d/protocols.yaml, which the merge into provenance/adaptations.yaml does not carry."
+    rationale: "Pack resolution and loading only: resolving a declared pack source to a usable pack root, selection by pack id, and warn-and-continue on an unavailable pack. The semantic matching and ambiguity tie-break that decide WHICH pack is relevant have no donor source and are recorded under destination protocols/attach-pack in provenance/conversation-map.yaml."
   - path: protocols/consensus-plan-gate/PROTOCOL.md
     source: omc@5281b19e0d64f8e6dc6767f2130299a88af2dc71:skills/plan/SKILL.md
     rationale: Same mechanics under the consensus flag; confirms the two donor skills describe one gate. Interview/direct/review modes excluded as out of scope.
@@ -1402,7 +1402,7 @@ adaptations:
     rationale: The grade bands from A+ at 0.97 down to F below 0.6 are ported unchanged.
   - path: src/learn/doctor/score.ts
     source: common-skills@8792394ff1b655e0af451b8fabb68ef0cfcbd208:.agents/skills/skill-doctor/SKILL.md
-    rationale: "Step 3's aggregation is ported: label scores, the 0.5 + 0.5 x score curve, the rubric weights, skill coverage as the share of sessions that used an installed skill, a session failing below 0.5 on any rubric, and code quality's insufficient-evidence sessions left out of its mean. Changed: the judge returns labels only and the runtime maps them to scores; a reply missing a valid label leaves the session unscored rather than scored zero."
+    rationale: "Step 3's aggregation is ported: label scores, the 0.5 + 0.5 x score curve, the rubric weights, skill coverage as the share of sessions that used an installed skill, a session failing below 0.5 on a rubric, and code quality's insufficient-evidence sessions left out of its mean. Changed: the judge returns labels only and the runtime maps them to scores; a reply missing a valid label leaves the session unscored rather than scored zero; verbosity is scored but never fails a session (Issue #253)."
   - path: src/learn/doctor/suggest.ts
     source: common-skills@8792394ff1b655e0af451b8fabb68ef0cfcbd208:.agents/skills/skill-doctor/references/skill-improvements.md
     rationale: "The filing bar for a skill edit becomes deterministic gates on the judge's reply: evidence must cite a failed session, an edit must name an installed skill and replace text that occurs in it exactly once, and a rule a human rejected is not proposed again. Changed: proposals are drafts recorded with their accept or reject outcome in the skills ledger; no skill file is written (ruling learning-drafts-not-publishes)."

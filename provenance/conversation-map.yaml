@@ -1720,7 +1720,7 @@ capabilities:
       adapters/observation-source; it has no reflection step of this shape.
 
   - id: learning-offline-worker-capture
-    capability: Read public Codex, Droid, Grok and Kimi session records offline and fold linked-worktree sessions into the registered repository's memory by the placement rule in the contract's section 3
+    capability: Read public Claude Code (only where claude-mem is absent), Codex, Droid, Grok and Kimi session records offline and fold linked-worktree sessions into the registered repository's memory by the placement rule in the contract's section 3
     disposition: retained
     destination: adapters/observation-source
     locator: plan §8

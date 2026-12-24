@@ -72,11 +72,25 @@ const STOP_HOOK_COMMANDS: Partial<Record<HostId, string>> = {
   codex: '"${PLUGIN_ROOT}/bin/ak" semantic-lint hook --host codex',
 };
 
-function maintenanceBody(root: string): MaintenanceBody | null {
-  const cached = maintenanceBodies.get(root);
+/**
+ * What a program carrying the gate compiles in: the adapter list and the verification schemas. Both
+ * caches key on it, so `bin/ak` and `bin/ak-gate.mjs` are rebuilt together when either changes.
+ */
+function gateInputs(root: string, adapterIds: readonly string[]): unknown[] {
+  return [
+    root,
+    adapterIds,
+    readTextIfPresent(join(root, "schemas/common.schema.json")),
+    readTextIfPresent(join(root, "schemas/verification.schema.json")),
+  ];
+}
+
+function maintenanceBody(root: string, adapterIds: readonly string[]): MaintenanceBody | null {
+  const key = JSON.stringify(gateInputs(root, adapterIds));
+  const cached = maintenanceBodies.get(key);
   if (cached !== undefined) return cached;
-  const built = buildMaintenanceScript(root);
-  maintenanceBodies.set(root, built);
+  const built = buildMaintenanceScript(root, adapterIds);
+  maintenanceBodies.set(key, built);
   return built;
 }
 
@@ -107,7 +121,10 @@ export function inlinedSetFromMetafile(text: string): string[] | null {
   return [...names].toSorted();
 }
 
-function buildMaintenanceScript(root: string): MaintenanceBody | null {
+/** Builds `bin/ak` and `bin/ak-gate.mjs`, which both carry the lifecycle gate. */
+const GATE_BUILDER = join(import.meta.dir, "../lifecycle/build-gate.ts");
+
+function buildMaintenanceScript(root: string, adapterIds: readonly string[]): MaintenanceBody | null {
   const source = join(root, "src/maintenance/cli.ts");
   if (!existsSync(source)) return null;
   const scratch = join(root, ".work");
@@ -115,14 +132,13 @@ function buildMaintenanceScript(root: string): MaintenanceBody | null {
   const dir = mkdtempSync(join(scratch, "ak-maintenance-"));
   try {
     const outfile = join(dir, "ak.mjs");
-    const metafile = join(dir, "meta.json");
     const result = spawnSync(
       process.execPath,
-      ["build", source, "--target=bun", `--outfile=${outfile}`, `--metafile=${metafile}`],
+      [GATE_BUILDER, source, outfile, JSON.stringify(adapterIds), "maintenance"],
       { cwd: root, encoding: "utf8" },
     );
     if (result.status !== 0) throw new Error(result.stderr || "bun build failed");
-    const metadata = readFileSync(metafile, "utf8");
+    const metadata = readFileSync(`${outfile}.meta.json`, "utf8");
     const inputs = parsePackageJson(JSON.stringify(parsePackageJson(metadata)?.["inputs"] ?? null));
     if (inputs !== null) {
       // The bundler resolves symlinks before naming inputs. A schema excluded from the loose
@@ -262,13 +278,7 @@ const gateScripts = new Map<string, GateBuild>();
 
 /** Bundle the schema-derived validator and its runtime helpers for ordinary Node. */
 function gateScript(root: string, source: string, adapterIds: readonly string[]): GateBuild {
-  const key = JSON.stringify([
-    root,
-    source,
-    adapterIds,
-    readTextIfPresent(join(root, "schemas/common.schema.json")),
-    readTextIfPresent(join(root, "schemas/verification.schema.json")),
-  ]);
+  const key = JSON.stringify([source, ...gateInputs(root, adapterIds)]);
   const cached = gateScripts.get(key);
   if (cached !== undefined) return cached;
   const scratch = join(root, ".work");
@@ -278,12 +288,7 @@ function gateScript(root: string, source: string, adapterIds: readonly string[])
     const outfile = join(dir, "ak-gate.mjs");
     const built = spawnSync(
       process.execPath,
-      [
-        join(import.meta.dir, "../lifecycle/build-gate.ts"),
-        join(root, GATE_SOURCE_FILE),
-        outfile,
-        JSON.stringify(adapterIds),
-      ],
+      [GATE_BUILDER, join(root, GATE_SOURCE_FILE), outfile, JSON.stringify(adapterIds)],
       { cwd: root, encoding: "utf8" },
     );
     if (built.status !== 0) throw new Error(built.stderr || "gate build failed");
@@ -539,6 +544,9 @@ function detachedReason(ceiling: Ceiling): string {
   }
   return parts.join(" ");
 }
+
+/** What `runner serve` and an autopilot runner read from the bundle they run from. */
+const INVOCATION_POLICY_FILE = "policies/invocation.yaml";
 
 export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions): BundlePlan {
   const { root, catalog } = ctx;
@@ -845,10 +853,10 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
 
   // Authored roles, the catalog, and schemas stay at the paths consumers already write.
   // A declared source or template that leaves its tree through a symlink is not copied.
-  const shipDeclared = (source: string) => {
-    if (!insideOwnTree(resolve(root), source)) return;
+  const shipDeclared = (source: string): boolean => {
+    if (!insideOwnTree(resolve(root), source)) return false;
     const text = readTextIfPresent(join(root, source));
-    if (text === null) return;
+    if (text === null) return false;
     const published = relocateForHost(host, source);
     const contents =
       source.startsWith("schemas/") && source.endsWith(".schema.json") ? rewriteSkillCommands(text, source) : text;
@@ -866,12 +874,26 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
         files.set(publishedDep, { path: publishedDep, contents: depText, source: dep, verbatim: true });
       }
     }
+    return true;
+  };
+  // The policy is a required run-time asset for both of its readers, so a copy that skips it (absent,
+  // or a link out of policies/ that validation follows) refuses the build instead of dropping it.
+  const shipPolicy = (reader: string) => {
+    if (shipDeclared(INVOCATION_POLICY_FILE)) return;
+    issues.push(
+      error(
+        "packaging.invocation-policy-unshipped",
+        INVOCATION_POLICY_FILE,
+        `${reader} reads ${INVOCATION_POLICY_FILE} from the bundle, but it is absent or leaves the source tree, so the bundle would ship without it. The build refuses.`,
+      ),
+    );
   };
   for (const entry of catalog.bySection("roles")) {
     if (entry.status === "authored") shipDeclared(entryBodyPath("roles", entry.id));
   }
   shipDeclared("catalog.yaml");
-  if (emitted.includes("autopilot")) shipDeclared("policies/invocation.yaml");
+  // An autopilot runner reads the policy from the bundle it is pointed at, with or without bin/ak.
+  if (emitted.includes("autopilot")) shipPolicy("An autopilot runner");
   for (const schema of walkFiles(root, "schemas")) {
     if (schema.endsWith(".schema.json")) shipDeclared(schema);
   }
@@ -957,9 +979,11 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
     files.set(memPath, { path: memPath, contents: memMode, source: CLAUDE_MEM_MODE_FILE });
   }
 
+  // One adapter list per plan, so bin/ak and bin/ak-gate.mjs cannot embed different ones.
+  const adapterIds = listDirs(join(root, "adapters"));
   let maintenance: MaintenanceBody | null = null;
   try {
-    maintenance = maintenanceBody(root);
+    maintenance = maintenanceBody(root, adapterIds);
   } catch (cause) {
     issues.push(
       error(
@@ -987,7 +1011,7 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
       );
     } else {
       try {
-        gateBuilt = gateScript(root, gateText, listDirs(join(root, "adapters")));
+        gateBuilt = gateScript(root, gateText, adapterIds);
         if (gateBuilt.inlined === null) {
           issues.push(
             error(
@@ -1021,6 +1045,22 @@ export function planBundle(ctx: CheckContext, host: HostId, options: PlanOptions
     files.set(path, { path, contents: duty.text, source: duty.source });
   }
   if (maintenance !== null) {
+    // What bin/ak reads from the bundle at run time: `runner serve` reads the policy, and
+    // `firstmate preflight` reads the host capability table.
+    shipPolicy("bin/ak");
+    const table = readTextIfPresent(join(root, CAPABILITY_TABLE_FILE));
+    if (table !== null && insideOwnTree(resolve(root), CAPABILITY_TABLE_FILE)) {
+      const path = relocateForHost(host, CAPABILITY_TABLE_FILE);
+      files.set(path, { path, contents: table, source: CAPABILITY_TABLE_FILE, verbatim: true });
+    } else {
+      issues.push(
+        error(
+          "packaging.capability-table-unshipped",
+          CAPABILITY_TABLE_FILE,
+          `bin/ak ships, but ${CAPABILITY_TABLE_FILE} is absent or leaves the source tree, so the bundle cannot carry the host capability table that \`ak firstmate preflight\` reads. The build refuses.`,
+        ),
+      );
+    }
     const akPath = relocateForHost(host, "bin/ak");
     const body = `${licenceBanner(closure.duties)}${maintenance.body}`;
     if (host === "cursor") {

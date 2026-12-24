@@ -58,6 +58,12 @@ A full batch or a source failure retains the mark. Explicit selection never adva
   for the pattern maintainer to classify, and nothing in it instructs the runtime or a judge
   (protocol `evidence-gate`).
 
+- **Repeats.** A finding that says on the same file what an earlier round said is also recorded as a
+  `correction` event of class `C6`, with no text and `repeats` naming the first finding. The round is
+  the commit an inline comment was written against, or a knowledgebase finding's `run_id`. Line
+  numbers and commit ids are ignored when the wording is compared; a reworded finding is not matched.
+  The event reaches no pattern, because the finding it repeats is already counted.
+
 Corrections enter the same raw log from the host side rather than from this adapter; see
 `adapters/claude-code/CONTRACT.md` §7 and `adapters/codex/CONTRACT.md` §6. Pattern activation and
 witness independence are defined in `protocols/evidence-gate/PROTOCOL.md`, step 4.
@@ -94,4 +100,4 @@ the hash, and severity only where the text states it.
 
 `tests/learn/review-ingest.test.ts` replays recorded `gh` output through an injected runner: the
 finding and resolution split, author attribution of replies, severity parsing, noise filtering, and
-re-ingestion appending nothing.
+re-ingestion appending nothing. `tests/learn/review-machine.test.ts` covers repeats.

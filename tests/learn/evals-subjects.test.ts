@@ -430,9 +430,18 @@ describe("grok", () => {
       ['ls /maybe; SESSION=/scratch/s1 && find "$SESSION" -type d', "ls '/maybe' ; find '/scratch/s1' '-type' 'd'"],
       ["ROOT=/scratch; SESSION=$ROOT/s1; git -C . status; ls ${SESSION}", null],
       ["ROOT=/scratch; SESSION=$ROOT/s1 && git status -sb | head -5", "git 'status' '-sb' | head '-5'"],
-      ["NAME='$HOME'; echo \"$NAME\"", "echo '$HOME'"],
     ] as const)
       expect([command, rewriteAssignmentReadChain(command)]).toEqual([command, rewritten]);
+  });
+
+  test("the mediator preserves literal $HOME and refuses to drop an exported NAME assignment", () => {
+    const command = "NAME='$HOME'; echo \"$NAME\"";
+    withCallerEnv({ NAME: undefined }, () => {
+      expect(rewriteAssignmentReadChain(command)).toBe("echo '$HOME'");
+    });
+    withCallerEnv({ NAME: "wsl-probe" }, () => {
+      expect(rewriteAssignmentReadChain(command)).toBeNull();
+    });
   });
 
   test("the mediator leaves writes and everything it cannot read as literal words to dontAsk and the denies", () => {

@@ -183,9 +183,10 @@
 #              A kind listed here asserts "every entry of this kind, including ones not yet
 #              written". `binds` still enumerates them, so the forward check keeps working
 #              today; the enumeration is the machine's copy of the claim, not the claim.
-#              `ak validate` should enforce the pair: for each kind in `universal`, the
-#              matching `binds` group set-equals that section in catalog.yaml. A role added
-#              in a later batch then fails validation until it is covered, rather than
+#              `ak validate` enforces the pair (`rulings.universal-binds-mismatch`,
+#              `rulings.unknown-universal-kind` in `src/validation/rulings.ts`): for each kind in
+#              `universal`, the matching `binds` group set-equals that section in catalog.yaml. A
+#              role added in a later batch then fails validation until it is covered, rather than
 #              silently falling outside a ruling that governs it.
 #   scenario   the numbered release scenario from plan §10 that tests it
 #   coverage   `direct` when that scenario tests this ruling head-on, `indirect` when it

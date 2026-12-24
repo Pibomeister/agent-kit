@@ -56,6 +56,16 @@ function noCandidate(ctx: LearnContext, verb: string, root: string, id: string):
   return 1;
 }
 
+/** A hand-run verb's result, or undefined with the reason on stderr when it could not run. */
+function handLocked<T>(ctx: LearnContext, body: () => T): T | undefined {
+  try {
+    return body();
+  } catch (error) {
+    ctx.io.err(`ak learn skills: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
 function needId(args: LearnArgs, ctx: LearnContext): string | null {
   const id = flag(args, "id") ?? args.positional[0];
   if (id === undefined) ctx.io.err("ak learn skills: --id is required");
@@ -132,7 +142,8 @@ export const skillsArea: LearnArea = {
         const root = needRoot(args, ctx);
         const id = needId(args, ctx);
         if (root === null || id === null) return 2;
-        const text = promoteCandidate(ctx, root, id);
+        const text = handLocked(ctx, () => promoteCandidate(ctx, root, id));
+        if (text === undefined) return 1;
         if (text === null) return noCandidate(ctx, "promote", root, id);
         ctx.io.out(text);
         return 0;
@@ -144,7 +155,9 @@ export const skillsArea: LearnArea = {
         const root = needRoot(args, ctx);
         const id = needId(args, ctx);
         if (root === null || id === null) return 2;
-        if (!rejectCandidate(ctx, root, id)) return noCandidate(ctx, "reject", root, id);
+        const rejected = handLocked(ctx, () => rejectCandidate(ctx, root, id));
+        if (rejected === undefined) return 1;
+        if (!rejected) return noCandidate(ctx, "reject", root, id);
         ctx.io.out(`rejected ${id}`);
         return 0;
       },

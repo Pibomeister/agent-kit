@@ -34,6 +34,7 @@ ignore_patterns:
   - ".cursor/bin/**"
   - ".cursor/catalog.yaml"
   - ".cursor/licenses/**"
+  - ".cursor/policies/**"
   - ".cursor/references/**"
   - ".cursor/roles/**"
   - ".cursor/rules/**"

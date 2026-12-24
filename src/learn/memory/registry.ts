@@ -17,6 +17,13 @@
  * rule, are settled in favour of the one named after the project, then the
  * newest.
  *
+ * A session in a second checkout of a registered repository (another clone, or
+ * a no-mistakes gate worktree of a bare repository) is not refused: matched by
+ * repository identity (`core/identity.ts`), never by folder name, it uses the
+ * registered root's ledgers and is recorded in `worktrees.json` against that
+ * root, which discovery then skips without a warning. A root already
+ * registered under its own path keeps its own ledgers.
+ *
  * Known limit: claude-mem names a project after its folder, so two unrelated
  * repositories with the same basename share one claude-mem project. Only one
  * of them can be registered; the other is refused with the same warning.
@@ -24,6 +31,7 @@
 import { mkdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { LearnConfig } from "../core/config.ts";
+import { type RepoIdentity, repoIdentity, sameRepository } from "../core/identity.ts";
 import { projectFolderName, registryPath, rootOf, tickLogPath, worktreeRoot, worktreesPath } from "../core/paths.ts";
 import { appendGated, nowIso, nowMs, readJson, writeJson } from "../core/store.ts";
 import { unknownSelector } from "../../util/suggest.ts";
@@ -33,11 +41,14 @@ export interface RegistryEntry {
   root: string;
   mem_project: string;
   last_seen: number;
+  /** `RepoIdentity.id`, recorded by a foreground session; absent on entries discovery wrote. */
+  identity?: string;
+  root_commit?: string | null;
 }
 
 export type Registry = Record<string, RegistryEntry>;
 
-/** Linked worktree path -> the registered root it belongs to, as its own sessions recorded it. */
+/** Linked worktree or second checkout path -> the registered root it belongs to, as its own sessions recorded it. */
 export type Worktrees = Record<string, string>;
 
 /** Working directories never worth a ledger: plugin caches and scratch space. */
@@ -83,6 +94,13 @@ export function recordResolvedWorktree(config: LearnConfig, worktree: string, ro
   const worktrees = readWorktrees(config);
   if (worktrees[worktree] === root) return;
   writeJson(worktreesPath(config), { ...worktrees, [worktree]: root });
+}
+
+function forgetWorktree(config: LearnConfig, worktree: string): void {
+  if (config.dryRun) return;
+  const worktrees = readWorktrees(config);
+  if (worktrees[worktree] === undefined) return;
+  writeJson(worktreesPath(config), Object.fromEntries(Object.entries(worktrees).filter(([path]) => path !== worktree)));
 }
 
 /** Why a root may never hold a ledger, or null. Stat only, and a root that cannot be read is not judged. */
@@ -185,7 +203,8 @@ function admit({ held, warnings }: Held, entry: RegistryEntry): string | null {
       `registry warning: ${root} no longer exists; claude-mem project '${entry.mem_project}' now belongs to ${entry.root}`,
     );
   }
-  held.set(folder, entry);
+  // A refresh without identity fields keeps the identity an earlier foreground session recorded.
+  held.set(folder, { ...held.get(folder), ...entry });
   return null;
 }
 
@@ -200,19 +219,94 @@ export interface Registration extends RegistryHygiene {
   refusal: string | null;
 }
 
-/** Record a main repo root; its claude-mem project is the folder basename. */
-export function registerRoot(config: LearnConfig, root: string, at = nowMs()): Registration {
+function identityFields(identity: RepoIdentity): Pick<RegistryEntry, "identity" | "root_commit"> {
+  return { identity: identity.id, root_commit: identity.rootCommit };
+}
+
+/**
+ * Record a main repo root; its claude-mem project is the folder basename. An `identity` of
+ * undefined keeps the one recorded; null records that the root has none.
+ */
+export function registerRoot(
+  config: LearnConfig,
+  root: string,
+  at = nowMs(),
+  identity?: RepoIdentity | null,
+): Registration {
   const current = readRegistry(config);
   const cleaned = clean(current);
   const resolved = resolve(root);
   const reason = ineligible(resolved);
-  const refusal =
-    reason === null
-      ? admit(cleaned, { root: resolved, mem_project: basename(resolved), last_seen: at })
-      : ineligibleWarning(resolved, reason);
+  const entry: RegistryEntry = { root: resolved, mem_project: basename(resolved), last_seen: at };
+  if (identity === null) Object.assign(entry, { identity: undefined, root_commit: undefined });
+  else if (identity !== undefined) Object.assign(entry, identityFields(identity));
+  const refusal = reason === null ? admit(cleaned, entry) : ineligibleWarning(resolved, reason);
   const { held, warnings } = cleaned;
   if (refusal !== null && !warnings.includes(refusal)) warnings.push(refusal);
   return { registry: save(config, JSON.stringify(current), held), warnings, refusal };
+}
+
+interface SessionPlace extends Registration {
+  /** The root whose ledgers the session uses: its own, or the registered root of the same repository. */
+  ledgerRoot: string;
+}
+
+/**
+ * The registered root of the repository `identity` names, other than `self`: an existing, eligible
+ * entry, by the ownership order. An entry with no recorded identity is identified now and the
+ * result kept on it, so each entry is identified once.
+ */
+function primaryFor(
+  held: Map<string, RegistryEntry>,
+  self: string,
+  identity: RepoIdentity,
+  identify: (dir: string) => RepoIdentity | null,
+): RegistryEntry | null {
+  const matches: RegistryEntry[] = [];
+  for (const [folder, entry] of held) {
+    if (entry.root === self || absent(entry.root) || ineligible(entry.root) !== null) continue;
+    let known: RepoIdentity | null =
+      entry.identity === undefined ? null : { id: entry.identity, rootCommit: entry.root_commit ?? null };
+    if (known === null) {
+      known = identify(entry.root);
+      if (known !== null) held.set(folder, { ...entry, ...identityFields(known) });
+    }
+    if (known !== null && sameRepository(known, identity)) matches.push(entry);
+  }
+  return matches.toSorted(byClaim)[0] ?? null;
+}
+
+/**
+ * Register the repository a foreground session runs in and decide whose ledgers it uses. A root
+ * registered under its own path keeps them. Otherwise a registered root of the same repository,
+ * by identity, takes the session, and the session's root is recorded against it instead of being
+ * refused. A root no registered repository matches is registered as before. Spawns git.
+ */
+export function registerSession(
+  config: LearnConfig,
+  root: string,
+  at = nowMs(),
+  identify: (dir: string) => RepoIdentity | null = repoIdentity,
+): SessionPlace {
+  const resolved = resolve(root);
+  const current = readRegistry(config);
+  const own = current[projectFolderName(resolved)];
+  if (own?.root === resolved)
+    return {
+      ...registerRoot(config, resolved, at, identify(resolved)),
+      ledgerRoot: resolved,
+    };
+  const identity = identify(resolved);
+  const cleaned = clean(current);
+  const primary = identity === null ? null : primaryFor(cleaned.held, resolved, identity, identify);
+  const registry = save(config, JSON.stringify(current), cleaned.held);
+  if (primary !== null) {
+    recordResolvedWorktree(config, resolved, primary.root);
+    return { registry, warnings: cleaned.warnings, refusal: null, ledgerRoot: primary.root };
+  }
+  forgetWorktree(config, resolved);
+  const registered = registerRoot(config, resolved, at, identity);
+  return { ...registered, warnings: [...new Set([...cleaned.warnings, ...registered.warnings])], ledgerRoot: resolved };
 }
 
 /** Append registry warnings raised outside a tick to the tick log, leaving the caller's own output alone. */
@@ -240,11 +334,14 @@ export function discoverProjects(
   const cleaned = clean(current);
   const { held, warnings } = cleaned;
   const found: Registry = {};
+  const placed = readWorktrees(config);
   for (const row of rows) {
     if (SKIP_CWD.some((skip) => `${row.cwd}/`.includes(skip))) continue;
     if (ineligible(resolve(row.cwd)) !== null) continue;
     const root = rootOf(row.cwd);
     if (root === null || !allow(root)) continue;
+    // A second checkout a foreground session already placed belongs to its registered root.
+    if (!held.has(projectFolderName(root)) && placed[root] !== undefined) continue;
     found[projectFolderName(root)] = { root, mem_project: row.project.split("/")[0]!, last_seen: row.last_seen };
   }
   for (const entry of Object.values(found).toSorted(byClaim)) {

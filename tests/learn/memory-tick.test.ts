@@ -3,10 +3,11 @@
  * exits without opening claude-mem, forcing without a job runs every job, and
  * a scheduled tick that discovers a project and never writes inside it.
  */
-import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { afterAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acquireLock, type Ledger } from "../../src/learn/core/ledger.ts";
+import { judgeFnSend, workRuntime } from "../../src/learn/core/executor.ts";
+import * as ledgerModule from "../../src/learn/core/ledger.ts";
 import { commandJudge } from "../../src/learn/core/judge.ts";
 import { tickLogPath } from "../../src/learn/core/paths.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
@@ -20,6 +21,7 @@ import {
   saveState,
   type MemoryState,
 } from "../../src/learn/memory/ledger.ts";
+import { readHealth } from "../../src/learn/memory/health.ts";
 import { readRegistry, registerRoot } from "../../src/learn/memory/registry.ts";
 import { decide, type DecideInput, runProject, tick } from "../../src/learn/memory/tick.ts";
 import {
@@ -174,7 +176,7 @@ function fixtureProject(ageDays = 1) {
 }
 
 /** Seed one exact accepted reflect range alongside its scheduler state. */
-function seedReflected(ledger: Ledger, reflected: number, state: MemoryState = {}): void {
+function seedReflected(ledger: ledgerModule.Ledger, reflected: number, state: MemoryState = {}): void {
   saveState(ledger, { ...state, last_obs_id_reflected: reflected });
   appendRun(ledger, { job: "reflect", status: "ok", min_obs_id: reflected, max_obs_id: reflected });
 }
@@ -582,7 +584,7 @@ describe("tick", () => {
   test("a held lock exits 0 without opening claude-mem", () => {
     const ctx = testContext();
     mkdirSync(ctx.config.runtimeDir, { recursive: true });
-    const release = acquireLock(join(ctx.config.runtimeDir, ".tick.lock"))!;
+    const release = ledgerModule.acquireLock(join(ctx.config.runtimeDir, ".tick.lock"))!;
     try {
       expect(tick(ctx)).toBe(0);
     } finally {
@@ -659,5 +661,66 @@ describe("tick", () => {
     const dry = { ...ctx, config: { ...ctx.config, dryRun: true } };
     expect(tick(dry, { force: true })).toBe(0);
     expect(existsSync(memoryDir(ctx.config, root))).toBe(false);
+  });
+});
+
+describe("tick health", () => {
+  test("a tick that throws is recorded as a failed tick before the error propagates", () => {
+    const ctx = testContext({ env: { AK_LEARN_MEM_DB: join(scratch(), "missing.db") } });
+    // A filesystem without hard links refuses the lock's link with EPERM, which the lock rethrows.
+    const spy = spyOn(ledgerModule, "acquireLock").mockImplementation(() => {
+      throw new Error("injected: EPERM, link");
+    });
+    try {
+      expect(() => tick(ctx)).toThrow("injected");
+      expect(() => tick(ctx)).toThrow("injected");
+    } finally {
+      spy.mockRestore();
+    }
+    // Oracle: health.json counts consecutive failed scheduled ticks (memory/health.ts recordTick).
+    expect(readHealth(ctx.config)).toMatchObject({ last_status: "failed", consecutive_failures: 2 });
+  });
+});
+
+describe("tick ordering (re-review round 2)", () => {
+  test("a prepared application is reconciled before the episodes commit can stage its effects", () => {
+    const dir = scratch();
+    const root = gitRepo(join(dir, "shop"));
+    const dbPath = join(dir, "mem.db");
+    const mem = new MemFixture(dbPath);
+    mem.session({ sid: "fresh", project: "shop", started: Date.now() - 90_000, completed: Date.now() - 89_000 });
+    mem.observation({
+      sid: "fresh",
+      project: "shop",
+      type: "discovery",
+      title: "a new test result",
+      at: Date.now() - 89_500,
+    });
+    mem.close();
+    const ctx = testContext({ cwd: root, replies: [] });
+    const book = ensureMemoryLedger(memoryDir(ctx.config, root));
+    const runtime = workRuntime(
+      ctx.config,
+      judgeFnSend(() => ({ memory: "judge effect" })),
+    );
+    ctx.work = runtime;
+    const judgment = runtime.begin(
+      "prompt",
+      { loop: "memory", role: "reflector", project: "shop", runId: null },
+      { ledgerScope: book.dir, gateVersion: "reflector@1", preHead: book.head() },
+    );
+    expect(judgment.accept("change")).not.toBeNull();
+    writeFileSync(book.path("failed-effect.md"), "prepared but interrupted\n");
+    judgment.prepare();
+    const source = ClaudeMemSource.open(dbPath);
+    if (source === null) throw new Error("fixture memory database did not open");
+    try {
+      expect(runProject(ctx, source, root, "shop", { job: "reflect" })).toContain("episodes +1");
+      // The episode landed; the interrupted effect did not ride along and is gone from the tree.
+      expect(book.git(["show", "HEAD:failed-effect.md"]).code).not.toBe(0);
+      expect(existsSync(book.path("failed-effect.md"))).toBe(false);
+    } finally {
+      source.close();
+    }
   });
 });

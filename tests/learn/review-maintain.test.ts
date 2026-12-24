@@ -15,7 +15,7 @@ import {
 import { addEvidence, loadPatterns, sourceFamily, statusFor, str } from "../../src/learn/review/patterns.ts";
 import { propose } from "../../src/learn/review/propose.ts";
 import { buildReviewEvents } from "../../src/learn/memory/consolidate.ts";
-import { scratch, testContext } from "./helpers.ts";
+import { claimsTakenOver, ledgerBytes, scratch, testContext } from "./helpers.ts";
 
 const PAGE = `---
 id: rp-001
@@ -432,18 +432,47 @@ describe("independence gate", () => {
     expect(readFileSync(ledger.path("guardrails.md"), "utf8")).toBe("");
   });
 
-  test("two distinct human reviewers, or one direct human correction, activate it", () => {
+  test("two distinct human reviewers activate it, as does a direct correction a page already records", () => {
     const twoPrs = run([
       ...THREAD,
       ev("g4", { source: "github", pr: 8, author: "bob", url: "https://x.test/8", text: "same again" }),
       ev("g6", { source: "github", pr: 9, author: "carol", url: "https://x.test/9", text: "same again" }),
     ]).page;
     expect([twoPrs.meta.status, twoPrs.meta.count]).toEqual(["active", 4]);
-    const twoFamilies = run([
-      ...THREAD,
-      ev("g5", { source: "correction", pr: null, author: "alice", url: null, text: "no, derive it" }),
-    ]).page;
-    expect([twoFamilies.meta.status, twoFamilies.meta.count]).toEqual(["active", 3]);
+    const recorded = {
+      count: 3,
+      sources: ["correction", "github", "review-report"],
+      prs: ["7"],
+      reviewers: ["review-bot"],
+    };
+    expect(statusFor({ status: "candidate", ...recorded }, 2)).toBe("active");
+  });
+
+  test("a stored correction, with or without its old text, never reaches the judge nor counts toward a pattern", () => {
+    const legacy = ev("g5", {
+      source: "correction",
+      kind: "correction",
+      pr: null,
+      author: "user",
+      text: "no, derive it",
+    });
+    const current = ev("g7", { source: "correction", kind: "correction", pr: null, author: "user", text: "" });
+    const { ctx, ledger, page } = run([...THREAD, legacy, current]);
+    expect([page.meta.status, page.meta.count]).toEqual(["candidate", 2]);
+    expect(ctx.prompts).toHaveLength(1);
+    expect(ctx.prompts[0]).not.toContain("no, derive it");
+    expect(ctx.prompts[0]).not.toContain("hash=g5");
+    expect(ctx.prompts[0]).not.toContain("hash=g7");
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8"))).toSorted()).toEqual([
+      "g1",
+      "g2",
+      "g3",
+    ]);
+    const only = testContext();
+    const alone = reviewLedger(only.config, scratch());
+    appendEvents(alone, [current]);
+    expect(maintain(only, alone, "shop")).toBe("no new events");
+    expect(only.prompts).toEqual([]);
   });
 
   test("one drive-by reviewer across three PRs and bot-only reviewers never activate a pattern", () => {
@@ -662,6 +691,17 @@ describe("independence gate", () => {
 });
 
 describe("maintain", () => {
+  test("a batch whose claim was taken over writes and commits nothing, and its events stay pending", () => {
+    const { ledger } = seeded();
+    appendEvents(ledger, [E1, E2, E3, E4]);
+    const ctx = testContext({ replies: [REPLY] });
+    const before = ledgerBytes(ledger);
+    expect(maintain(claimsTakenOver(ctx), ledger, "shop")).toBe(
+      "stale result: a newer claim owns 1 batch(es), nothing applied",
+    );
+    expect(ledgerBytes(ledger)).toEqual(before);
+  });
+
   test("classifies pending events with the scripted judge, writes pages, index, log and processed map in one commit", () => {
     const { ledger } = seeded();
     appendEvents(ledger, [E1, E2, E3, E4]);
@@ -743,5 +783,33 @@ describe("maintain", () => {
     expect(ctx.prompts).toHaveLength(0);
     expect(ledger.head()).toBe(head);
     expect(ledger.git(["status", "--porcelain"]).stdout.trim()).toBe("");
+  });
+});
+
+/** A pattern-maintainer reply that classifies one event and matches no pattern. */
+function matchedNone(hash: string) {
+  return { event_matches: [{ hash, pattern_ids: [] }] };
+}
+
+describe("maintainer judgments", () => {
+  const events = [ev("b1", { text: "first finding" }), ev("b2", { text: "second finding", pr: 1874 })];
+
+  test("two accepted batches land in one commit that carries both apply ids", () => {
+    const ctx = testContext({ env: { AK_LEARN_BATCH: "1" }, replies: [matchedNone("b1"), matchedNone("b2")] });
+    const ledger = reviewLedger(ctx.config, scratch());
+    appendEvents(ledger, events);
+    maintain(ctx, ledger, "shop");
+    const body = ledger.git(["log", "-1", "--format=%B"]).stdout;
+    expect(body.match(/^Ak-Apply-Id: [0-9a-f]{32}$/gm)).toHaveLength(2);
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8")))).toEqual(["b1", "b2"]);
+  });
+
+  test("parseable JSON without event_matches is rejected and its events stay unprocessed", () => {
+    const ctx = testContext({ env: { AK_LEARN_BATCH: "1" }, replies: [{ matches: [] }, matchedNone("b2")] });
+    const ledger = reviewLedger(ctx.config, scratch());
+    appendEvents(ledger, events);
+    maintain(ctx, ledger, "shop");
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8")))).toEqual(["b2"]);
+    expect(ledger.git(["log", "-1", "--format=%B"]).stdout.match(/^Ak-Apply-Id: /gm)).toHaveLength(1);
   });
 });

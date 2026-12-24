@@ -1,5 +1,187 @@
 # Changelog
 
+## Unreleased
+
+Protected lifecycle commands run in read-only Bubblewrap exports under a
+verified Linux worker-account boundary. A supervisor-held version-3 oracle
+checks tracked readbacks. Runner delivery follows the authorized unattended
+child. Existing evidence requires replay under the new boundary.
+
+## 0.1.193
+
+`ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
+reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
+raised again in a later round. Each is a review-ledger event with a class, a task when known and a
+fingerprint, never the text, and none reaches the pattern maintainer. `ak learn setup wire` now
+gives Claude a prompt hook, `ak learn hook prompt --machine-only`, which records only these machine
+corrections and never a person's prompt. Claude needs `ak learn setup wire` again, and
+`ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
+a person's corrections, as a fingerprint without their text; it now records machine corrections as
+well. The prompt hook's span names machine classes in `machine`, apart from a person's `detection`,
+and `captured` means a person's correction only, so `ak learn stats tasks` counts each machine
+correction once, under its class. A `--machine-only` span says no person's correction was looked for,
+so Claude's tasks report corrections as missing rather than as C1 0. The detectors are scored on a
+synthetic labeled set; measuring them on real traffic is a follow-up.
+
+## 0.1.192
+
+Four fleet lessons are now runnable checks rather than prose (issue #196). Two are enforced and two
+are opt-in. `ak lifecycle stop-verify` reports a stop as verified only when every named pid is gone
+and every named branch is still at the sha it had at the stop. A running pid, a moved or deleted
+branch, or an unreadable remote exits 1. A lesson's `check` may now name the gate checks
+`strict-final-verdict` and `exact-head-receipts`, which a gate calls, so those lessons are
+enforced. It may also name the available checks `verified-stop` and `unpublished-commit-age`.
+Nothing requires their commands yet, so `ak doctor` reports those lessons as available, not
+enforced; wiring them into a gate is follow-up ak-lessons-wire-opt-in-checks. `ak doctor` probes
+all four on every run against a synthetic failure case, which it must refuse, and a normal case,
+which it must pass. `src/learn/fleet-lessons.json` records the four lessons for
+`ak learn memory triage`.
+
+## 0.1.190
+
+Added cohort activation, verified rollback and Codex plugin cache drift reports.
+See [ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md) for scope and recovery rules.
+
+## 0.1.188
+
+`ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
+corrections by class, its tokens with cache reads apart, and its outcome. It also reports the share
+of a week's tasks whose row is complete. A session start records the salted key of its task, from
+`AK_LEARN_TASK_ID` or Firstmate's `FM_TASK_ID`. The prompt hook's span names its session. An
+episode row keeps its session key, which gives `Episode.shown` a reader. Captured worker sessions
+keep a `token_split` when the host reports its cache counters, and the report gives tokens as ieq
+too (null without a cache-write counter). Corrections from detectors other than the prompt hook are
+counted by the `class` (C1-C7) of a review-ledger `correction` event. Outcomes are read in place from the Firstmate fleet ledger
+that `AK_LEARN_FLEET_LEDGER` names. Without it, every outcome is reported as missing. A Claude Code
+session reports tokens as missing until a Claude transcript source lands (agent-kit PR 336).
+Corrections are measured only where the host has a prompt hook wired: Codex now, Claude Code once
+PR 337 lands its hook, not yet Droid, Grok or Kimi, whose tasks report corrections as missing. The
+holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
+task can read `mixed`; making the task the holdout unit is a follow-up decision.
+
+## 0.1.185
+
+A user correction recorded in the review ledger keeps a fingerprint of its text and the detector's
+pattern names and confidence, never the text, whether it comes from the Codex prompt hook or
+claude-reflect's queue. A prompt in a client-lane repository records nothing: no correction and no span. Client
+lanes default to empty and are configured additively via `AK_LEARN_CLIENT_LANES` and
+`<runtime>/client-lanes`. The pattern maintainer no longer sends corrections to its judge, so a correction no
+longer creates or backs a pattern. Ledgers keep the text they already hold;
+`docs/learn-correction-bodies.md` describes how to purge it.
+
+## 0.1.184
+
+The `ak learn` holdout arm is drawn per task when Firstmate names one: without
+`AK_LEARN_TASK_ID`, `FM_TASK_ID` is the unit, so every session of one
+Firstmate task shares an arm. A session already recorded under its own
+session unit keeps that arm. `AK_LEARN_TASK_ID` still wins. The session-start
+span and outcome row carry `unit_basis` (`task` or `session`).
+
+## 0.1.177
+
+`ak learn memory tick` captures Claude Code sessions from `~/.claude/projects` where claude-mem is absent.
+`AK_LEARN_CLAUDE_HOMES` names several homes, such as the WSL and Windows ones. File lists now use relative paths
+for Windows files inside the session's working directory. The secret gate redacts Windows home directories and the
+folder names Claude Code makes from a home path too, and the next tick redacts them in the worker
+turns already held by each project it runs, including turns from sessions whose host record is gone. A
+distilled turn keeps its distilled text.
+
+## 0.1.176
+
+`ak learn setup wire` wires the Codex `UserPromptSubmit` hook as `ak learn hook prompt --source codex`,
+so a correction typed in Codex is recorded as Codex's, not Claude's. `ak learn setup verify` fails a
+Codex prompt hook wired without `--source codex`. An existing install needs `ak learn setup wire`, then
+an operator re-trust of the changed hook in Codex `/hooks`. Rows already recorded keep their label.
+
+## 0.1.175
+
+Ship-preflight's command-evidence check and supervisor-name check now select
+the review-delta that covers the head through one shared function, so the two
+checks cannot read different records. A full review that is itself current at
+the head does not consult a delta.
+
+## 0.1.173
+
+A partial amend of a terminal commit is counted by the lines that changed,
+not as a rewrite of the whole commit. Range-diff pairs the reviewed work,
+and a move still counts.
+
+## 0.1.170
+
+`ak learn doctor` no longer fails a session on writing style. Verbosity is still scored, but
+only efficiency, code quality and procedure compliance can fail a session (Issue #253).
+
+## 0.1.169
+
+Learning-judge work has an explicit identity. A repeated trigger is one logical request, a held
+request carries a typed reason, and an accepted decision counts as done only after its application
+is confirmed (`docs/decisions/0019-judge-work-identity-and-application.md`).
+`AK_LEARN_JUDGE_POLICY` defaults to `legacy`, so the judge executor is unchanged until an operator
+opts in; reuse and coalescing are opt-in and off by default. A failed or refused application rolls
+its effects back rather than leaving them for a later commit; reuse is keyed to the ledger HEAD; and
+a recorded holdout arm survives every share, 0 included.
+
+Other learning-runtime changes take effect on upgrade, without an opt-in:
+
+- A memory holdout is on. `AK_LEARN_HOLDOUT_PERCENT` (default 20) of sessions are drawn into the
+  control arm and start with no working memory or lessons. Set it to 0 to assign no new session to
+  control; a session already drawn keeps its arm until `AK_LEARN_HOLDOUT_VERSION` names a new
+  experiment.
+- A per-prompt judge breaker is on. A role and prompt whose last call failed are not sent again for
+  `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6); 0 turns it off.
+- Memory ledgers resolve under one memory home shared across config directories, and a second clone
+  of the same repository, matched by repository identity, shares the registered root's ledgers.
+- The Codex session-start block is fitted to `AK_LEARN_CODEX_CHARS` (default 9,000 characters);
+  0 turns the fit off.
+- `ak learn doctor` with no verb runs `health`.
+- A nightly or weekly run whose accepted result cannot be committed backs off like a failed judge
+  call, instead of judging again on every tick.
+- Under `legacy` and `shadow`, a failed, suppressed or unavailable `memory tidy` or doctor judge call
+  closes its request, so it no longer raises a judge-work-pending alert that never clears.
+
+## 0.1.168
+
+On macOS, lifecycle runs in shadow mode can open without OS isolation.
+They record a `darwin-unisolated` observation. Enforced mode still requires isolation.
+
+## 0.1.166
+
+The review ledger records a merge-only trunk-sync event. An allowlisted trunk merge
+advances `covered_head` and the base without a review round or an extension.
+
+## 0.1.165
+
+Nightly OrcaBot memory and goals upkeep (`ak learn memory tidy`) proposes
+validated merge, retire and demote ops, writes one undoable history row, and
+can post a Board message when the CLI and URL are set.
+
+## 0.1.164
+
+Runner wire responses, council rule outcomes, and review decisions are discriminated unions. A state that mixes success with an error, or a verdict with a seat it cannot carry, fails closed at runtime.
+
+## 0.1.163
+
+`ak learn` maps a Windows-spelled path onto the WSL mount, reads a Windows-made linked worktree when git cannot follow it, and records each tick in a health file.
+
+## 0.1.162
+
+Final ship refuses when the commits-after list cannot be read. A `git log` that exits non-zero is a refusal. An empty log is also a refusal when `git rev-list --count` fails or prints anything other than `0`.
+
+## 0.1.160
+
+`ak council run` reads quota-axi before it seats anyone. If it cannot assign three distinct families with spare quota to the three seats, it refuses before launch and names the missing seats.
+
+## 0.1.158
+
+At the review round cap, `ak review decide` approves when no row blocks and every deferred
+row carries a follow-up reference. It no longer parks such a review for a captain hold.
+
+## 0.1.157
+
+Verification case playbooks E01 through E30 ship in `references/verification-evidence/`.
+They cover product and interfaces, code and developer tooling, data and integrations,
+delivery and operations, performance and reliability, and security and durable knowledge.
+
 ## 0.1.114
 
 The semantic-lint Stop hook is opt-in. It no longer POSTs changed files just because

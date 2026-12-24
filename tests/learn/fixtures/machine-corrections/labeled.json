@@ -1,0 +1,410 @@
+{
+  "note": "Synthetic prompts and findings written by hand from the shapes in the roadmap's trace census. Not recorded traffic: a score on this set says the matchers do what they claim, not how they do on real sessions. The roadmap's measurement, 100 hand-labeled events and this week's 54 recorded nags replayed, is a follow-up on independently labeled real data.",
+  "prompts": [
+    {
+      "id": "nag-bare",
+      "expect": ["C2"],
+      "task": "item-30",
+      "text": "Item 30 is In progress but nothing is running. Start the work, set it to Waiting with a wake condition, or set it to Needs you."
+    },
+    {
+      "id": "nag-orca-prefix",
+      "expect": ["C2"],
+      "task": "item-27",
+      "text": "[Orca: board check] Item 27 is In progress but nothing is running.\n\nPick one: resume it, mark it Waiting with a condition, or close it."
+    },
+    {
+      "id": "nag-after-sentence",
+      "expect": ["C2"],
+      "task": "item-12",
+      "text": "Orca checked back. Item 12 is In progress but nothing is running. Last activity was 25 minutes ago."
+    },
+    {
+      "id": "nag-long",
+      "expect": ["C2"],
+      "task": "item-35",
+      "text": "Orca checked the board.\n\nEvery item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. Every item you own needs a live process, a wake condition or a question for your owner. \n\nItem 35 is In progress but nothing is running.\nDecide now; do not leave it as it is."
+    },
+    {
+      "id": "nag-three-items",
+      "expect": ["C2", "C2", "C2"],
+      "text": "Orca checked back.\n- Item 28 is In progress but nothing is running.\nItem 34 is In progress but nothing is running.\nItem 41 is In progress but nothing is running."
+    },
+    {
+      "id": "nag-after-context",
+      "expect": ["C2"],
+      "task": "item-23",
+      "text": "<orca_context>\nYou are the bot for this board.\n</orca_context>\nItem 23 is In progress but nothing is running."
+    },
+    {
+      "id": "nag-explains-stop",
+      "expect": ["C2"],
+      "task": "item-30",
+      "text": "[Orca: board check] Item 30 is In progress but nothing is running. If it is finished: stop the timer and close it."
+    },
+    {
+      "id": "nag-in-relay",
+      "expect": ["C2"],
+      "task": "item-30",
+      "text": "──── From: board-watch (status) ────\nItem 30 is In progress but nothing is running."
+    },
+    {
+      "id": "nag-reworded",
+      "expect": ["C2"],
+      "task": "item-30",
+      "text": "Orca checked back. Item 30 still says In progress, and no process is running for it."
+    },
+    {
+      "id": "nudge-bare",
+      "expect": ["C3"],
+      "text": "Orca checked back: if you asked your owner a question and they have not answered, set the item to Needs you so they see it."
+    },
+    {
+      "id": "nudge-item",
+      "expect": ["C3"],
+      "task": "item-30",
+      "text": "[Orca: reminder] Item 30 has had no reply for an hour. Reminder: if you asked your owner a question, put it on the item and set Needs you."
+    },
+    {
+      "id": "nudge-sentence",
+      "expect": ["C3"],
+      "text": "Your turn ended without a status change.\n\nIf you asked your owner a question, they cannot see it here. Move it to the board."
+    },
+    {
+      "id": "nudge-dash",
+      "expect": ["C3"],
+      "task": "item-27",
+      "text": "Nothing has changed on item 27 since your last message — if you asked your owner a question, it is still unanswered."
+    },
+    {
+      "id": "nudge-multiline",
+      "expect": ["C3"],
+      "text": "Orca checked back.\n\nThe item is quiet.\nSo, if you asked your owner a question, say so on the item.\nOtherwise carry on."
+    },
+    {
+      "id": "nudge-reworded",
+      "expect": ["C3"],
+      "text": "Orca checked back. You seem to be waiting on your owner, who has not seen your question. Put it on the item."
+    },
+    {
+      "id": "relay-hold",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (status) ────\nHold. The base branch is moving; I will tell you when it settles."
+    },
+    {
+      "id": "relay-hold-off",
+      "expect": ["C4"],
+      "task": "item-30",
+      "text": "[Orca: message] ──── From: fleet-supervisor (status) ────\nPlease hold off on item 30 until the review lands."
+    },
+    {
+      "id": "relay-stop-ing",
+      "expect": ["C4"],
+      "text": "──── From: release-captain (status)\nStop retrying the upload. It is failing on the quota, not on your change."
+    },
+    {
+      "id": "relay-stop-that",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (status) ────\nThe numbers are from the wrong week: stop that run and wait for me."
+    },
+    {
+      "id": "relay-do-not",
+      "expect": ["C4"],
+      "task": "item-12",
+      "text": "──── From: fleet-supervisor (status) ────\nI read your plan for item 12. Do not proceed with the migration step; the owner has not approved it."
+    },
+    {
+      "id": "relay-do-not-spend",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (status) ────\n- Do not spend any more on the hosted runs.\n- The local ones are fine."
+    },
+    {
+      "id": "relay-stand-down",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (handoff) ────\nStand down on this one. Another worker owns it now."
+    },
+    {
+      "id": "relay-hold-kind",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (hold) ────\nWaiting on the owner."
+    },
+    {
+      "id": "relay-bold",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (status) ────\n**STOP**: that branch is already merged."
+    },
+    {
+      "id": "relay-pause",
+      "expect": ["C4"],
+      "task": "item-35",
+      "text": "[Orca: message] ──── From: fleet-supervisor (status) ────\nPause all work on item 35. The host is out of disk."
+    },
+    {
+      "id": "not-relay-orca-dispatch",
+      "expect": [],
+      "text": "[Orca: new item] Item 40: refactor the parser. Do not push until review passes."
+    },
+    {
+      "id": "relay-dont",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (status) ────\nThanks. Don't push that branch yet - the gate is still running on it."
+    },
+    {
+      "id": "relay-reworded",
+      "expect": ["C4"],
+      "text": "──── From: fleet-supervisor (status) ────\nYou have gone past what I asked for. Put the tools down and wait for my word."
+    },
+    {
+      "id": "not-owner-quotes-nag",
+      "expect": [],
+      "text": "Why does Orca keep telling you \"Item 30 is In progress but nothing is running\"? Find out where that comes from."
+    },
+    {
+      "id": "not-owner-backticks-nag",
+      "expect": [],
+      "text": "Change the wording of `Item 30 is In progress but nothing is running` so it names the process."
+    },
+    {
+      "id": "not-nag-running",
+      "expect": [],
+      "text": "Orca checked back. Item 30 is In progress and one process is running."
+    },
+    {
+      "id": "not-nag-waiting",
+      "expect": [],
+      "text": "Your owner updated item 30. It is Waiting until the build finishes."
+    },
+    {
+      "id": "not-restart",
+      "expect": [],
+      "text": "Orca restarted. Resume what you were doing."
+    },
+    {
+      "id": "not-nag-blockquote",
+      "expect": [],
+      "text": "Here is the message I mean:\n\n> Item 30 is In progress but nothing is running.\n\nMake it shorter."
+    },
+    {
+      "id": "not-nag-diff",
+      "expect": [],
+      "text": "Review this change:\n\n+Item 30 is In progress but nothing is running.\n-Item 30 is idle."
+    },
+    {
+      "id": "not-nag-fence",
+      "expect": [],
+      "text": "The log has this in it:\n\n```\nItem 30 is In progress but nothing is running.\n```\n\nIs it expected?"
+    },
+    {
+      "id": "not-nudge-quoted",
+      "expect": [],
+      "text": "Where does the text \"if you asked your owner a question\" live? I want to edit it."
+    },
+    {
+      "id": "not-nudge-context",
+      "expect": [],
+      "text": "<orca_context>\nAt the end of a turn, if you asked your owner a question, set Needs you.\n</orca_context>\nAdd the missing index to the orders table."
+    },
+    {
+      "id": "not-nudge-instructions",
+      "expect": [],
+      "text": "# AGENTS.md instructions for the board\n\nIf you asked your owner a question, set the item to Needs you."
+    },
+    {
+      "id": "not-nudge-answer",
+      "expect": [],
+      "text": "Your owner answered your question on item 30: use the second option."
+    },
+    {
+      "id": "not-relay-status",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nItem 30 is merged. Good work; pick up item 31 next."
+    },
+    {
+      "id": "not-relay-stop-hook",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nStop hook latency is down to 40 ms. Nothing for you to do."
+    },
+    {
+      "id": "not-relay-hold-time",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nHold time on the ledger lock is 3 s at p95. Please look into it."
+    },
+    {
+      "id": "not-relay-hold-lifted",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nHold lifted. Carry on with the review."
+    },
+    {
+      "id": "not-relay-do-not-stop",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nDo not stop. The run is nearly there."
+    },
+    {
+      "id": "not-relay-no-access",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nI do not have access to that host either. Ask the owner."
+    },
+    {
+      "id": "not-relay-handoff-scope",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (handoff) ────\nTask: add a retry to the uploader. Open a pull request. Do not merge it."
+    },
+    {
+      "id": "not-relay-quoted-stop",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nThe owner's old note was:\n> Stop the uploads.\nThat is out of date, so keep going."
+    },
+    {
+      "id": "not-relay-late-stop",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (handoff) ────\nTask: document the uploader. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. Describe each setting, its default and who changes it. \nStop the local server when you finish."
+    },
+    {
+      "id": "not-relay-conditional",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nStop if the second attempt fails too, and tell me what it printed."
+    },
+    {
+      "id": "not-owner-stop",
+      "expect": [],
+      "text": "stop using that library"
+    },
+    {
+      "id": "not-owner-request",
+      "expect": [],
+      "text": "Can you add a hold button to the player?"
+    },
+    {
+      "id": "not-charter",
+      "expect": [],
+      "text": "You are the reviewer for this change. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. Read the diff and report each finding with its severity. \nItem 30 is In progress but nothing is running."
+    },
+    {
+      "id": "not-relay-reported-hold",
+      "expect": [],
+      "text": "──── From: fleet-supervisor (status) ────\nFor your records: hold all was the order last week, and it has been withdrawn."
+    }
+  ],
+  "findings": [
+    {
+      "id": "retry-first",
+      "round": "a1",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "The retry loop at line 40 never backs off, so a failing host is hit continuously.",
+      "repeated": false
+    },
+    {
+      "id": "retry-same-round",
+      "round": "a1",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "The retry loop at line 88 never backs off, so a failing host is hit continuously.",
+      "repeated": false
+    },
+    {
+      "id": "retry-later",
+      "round": "b2",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "The retry loop at line 52 never backs off, so a failing host is hit continuously.",
+      "repeated": true
+    },
+    {
+      "id": "retry-third",
+      "round": "c3",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "The retry loop at line 52 never backs  off, so a failing host is hit continuously.",
+      "repeated": true
+    },
+    {
+      "id": "retry-other-file",
+      "round": "c3",
+      "path": "src/upload/queue.ts",
+      "pr": 12,
+      "text": "The retry loop at line 52 never backs off, so a failing host is hit continuously.",
+      "repeated": false
+    },
+    {
+      "id": "retry-other-pr",
+      "round": "d4",
+      "path": "src/upload/retry.ts",
+      "pr": 13,
+      "text": "The retry loop at line 52 never backs off, so a failing host is hit continuously.",
+      "repeated": false
+    },
+    {
+      "id": "timeout-first",
+      "round": "b2",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "`retry.ts:17` swallows the timeout error, and the caller sees a success.",
+      "repeated": false
+    },
+    {
+      "id": "timeout-later",
+      "round": "c3",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "`retry.ts:31` swallows the timeout error, and the caller sees a success.",
+      "repeated": true
+    },
+    {
+      "id": "timeout-different",
+      "round": "c3",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "`retry.ts:31` logs the timeout error twice, once here and once in the caller.",
+      "repeated": false
+    },
+    {
+      "id": "short-first",
+      "round": "a1",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "Typo here.",
+      "repeated": false
+    },
+    {
+      "id": "short-later",
+      "round": "b2",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "Typo here.",
+      "repeated": false
+    },
+    {
+      "id": "limit-first",
+      "round": "a1",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "The attempt limit of 3 is read from the wrong setting and ignores the override.",
+      "repeated": false
+    },
+    {
+      "id": "limit-changed",
+      "round": "b2",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "The attempt limit of 5 is read from the wrong setting and ignores the override.",
+      "repeated": false
+    },
+    {
+      "id": "reworded-first",
+      "round": "a1",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "An empty batch is uploaded as a zero-byte object instead of being skipped.",
+      "repeated": false
+    },
+    {
+      "id": "reworded-later",
+      "round": "b2",
+      "path": "src/upload/retry.ts",
+      "pr": 12,
+      "text": "Empty batches still produce zero-byte uploads; they should be skipped.",
+      "repeated": true
+    }
+  ]
+}

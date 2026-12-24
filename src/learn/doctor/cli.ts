@@ -1,6 +1,7 @@
 /**
- * `ak learn doctor` — score recent local sessions against four rubrics, propose
- * gated skill edits from the failed ones, and render one HTML report.
+ * `ak learn doctor` — report the runtime's health (`health.ts`, the default verb), score
+ * recent local sessions against four rubrics, propose gated skill edits from the failed
+ * ones, and render one HTML report.
  *
  * Transcripts never leave the machine through this command: they are read from
  * the hosts' own stores, condensed into a directory the caller names, which may
@@ -16,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { flag, type LearnArea, type LearnArgs, type LearnCommand, type LearnContext } from "../core/context.ts";
+import { workOf } from "../core/executor.ts";
 import { Ledger } from "../core/ledger.ts";
 import { loopDir, mainRepoRoot } from "../core/paths.ts";
 import { run as runProcess } from "../core/proc.ts";
@@ -37,6 +39,7 @@ import {
   type DoctorHost,
   renderTranscript,
 } from "./collect.ts";
+import { HEALTH_USAGE, healthCommand } from "./health.ts";
 import { renderReport, repoArgument } from "./render.ts";
 import { LOOP_USAGE, runLoop, scheduleLoop, SCHEDULE_USAGE } from "./loop.ts";
 import { aggregate, scoreSessions, type Aggregate, type SessionScore } from "./score.ts";
@@ -387,7 +390,7 @@ function runCommand(args: LearnArgs, ctx: LearnContext): number {
   let decideRepo: string | null = null;
   if (record && ledgerRoot !== undefined) {
     const recorded = skillsLedger(ctx, ledgerRoot);
-    const sha = recordRun(recorded, runId, scores, summary, advice);
+    const sha = recordRun(recorded, runId, scores, summary, advice, workOf(ctx));
     if (sha === null)
       ctx.io.err(`ak learn doctor run: run ${runId} was not recorded: ${recorded.dir} is locked or its commit failed`);
     else {
@@ -465,7 +468,7 @@ function decideCommand(status: "accepted" | "rejected") {
       ctx.io.out(`dry run: ${id} was not ${status}; the skills ledger was not written`);
       return 0;
     }
-    const result = decide(ledger, id, status, flag(args, "reason"));
+    const result = decide(ledger, id, status, flag(args, "reason"), workOf(ctx));
     if (result === "unknown") ctx.io.err(`ak learn doctor ${verb}: no proposal ${id}`);
     else if (result === "decided") ctx.io.err(`ak learn doctor ${verb}: ${id} was already decided`);
     else if (result === "locked") ctx.io.err(`ak learn doctor ${verb}: ${ledger.dir} is locked; try again`);
@@ -512,9 +515,20 @@ function checkedVerb(usage: string, command: LearnCommand): LearnArea["verbs"][s
   };
 }
 
+/** `ak learn doctor --help`: the default verb takes the flag, so the help names every verb. */
+function doctorHelp(ctx: LearnContext): number {
+  ctx.io.out(`ak learn doctor — ${doctorArea.summary}`);
+  for (const entry of Object.values(doctorArea.verbs)) ctx.io.out(`  ${entry.usage}`);
+  return 0;
+}
+
 export const doctorArea: LearnArea = {
-  summary: "score recent sessions, propose gated skill edits, render a local report",
+  summary: "report runtime health, score recent sessions, propose gated skill edits, render a local report",
+  default: "health",
   verbs: {
+    health: checkedVerb(HEALTH_USAGE, (args, ctx) =>
+      args.flags.has("help") ? doctorHelp(ctx) : healthCommand(args, ctx),
+    ),
     run: checkedVerb(`ak learn doctor run ${COLLECT_FLAGS} [--report FILE] [--title T] [--record]`, runCommand),
     collect: checkedVerb(`ak learn doctor collect ${COLLECT_FLAGS}`, collectCommand),
     render: checkedVerb("ak learn doctor render --out DIR [--report FILE]", renderCommand),

@@ -198,6 +198,11 @@ export class Script {
     return this.line({ kind: "carry", head: this.at });
   }
 
+  trunkSync(n: number, base: number): this {
+    this.at = head(n);
+    return this.line({ kind: "trunk-sync", head: this.at, base: head(base) });
+  }
+
   newScope(n: number, trigger: ScopeTrigger = "scope-growth"): this {
     this.scope += 1;
     this.round = 0;

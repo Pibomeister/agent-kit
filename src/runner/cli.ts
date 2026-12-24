@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { unknownSelector } from "../util/suggest.ts";
 import { sha256Hex } from "../util/hash.ts";
@@ -13,6 +13,8 @@ import { checkOutbound, describeRefusals } from "../council/outbound.ts";
 import { workerVeto } from "../council/rule.ts";
 import { chainFailures, collectDetached, killGroup, launchSeat, UNSPECIFIED, UNVERIFIED } from "../council/seat.ts";
 import { workerControlledPath, workerFreePath } from "./path.ts";
+import { protectedStateProblem } from "../lifecycle/protected-command.ts";
+import { isolatedEvidenceStore } from "../lifecycle/gate.ts";
 import { lifecycleConfigProblems, runLifecycleVerify } from "./lifecycle-verify.ts";
 import { readAdminToken } from "./token.ts";
 import {
@@ -308,6 +310,7 @@ async function execute(
   autonomousAvailable: boolean,
   auditRetryOpen: boolean,
   deliveryRetryOpen: boolean,
+  protectedEndpoint: boolean,
 ) {
   const admin = equal(request.token, adminToken);
   if (!admin && !equal(request.token, workerToken)) throw new Error("unauthorized runner request");
@@ -393,6 +396,13 @@ async function execute(
     case "run-verify": {
       if (verifyConfig === null) throw new Error("runner verification command is unconfigured");
       const runId = str(a, "run");
+      const protectedStore = isolatedEvidenceStore(join(runner.stateDir, "evidence"));
+      if (protectedStore) {
+        if (!protectedEndpoint) throw new Error("restart the verifier endpoint inside the protected state");
+        if (!admin) throw new Error("protected verification is restricted to the supervisor endpoint");
+        const problem = protectedStateProblem(runner.stateDir, runner.workerRoot);
+        if (problem !== undefined) throw new Error(problem);
+      }
       if ("lifecycle" in verifyConfig)
         return runLifecycleVerify({
           stateDir: runner.stateDir,
@@ -409,6 +419,8 @@ async function execute(
       const before = runner.syncRevision(runId);
       if (before.next_permitted_action !== "verify.record")
         throw new Error("verification is not the next permitted action");
+      if (protectedStore)
+        throw new Error("protected verification requires lifecycle checks executed on isolated exports");
       const result = await spawnPiped(verifyCommand, runner.workerRoot, undefined, childEnv(), activeChildren);
       const after = runner.syncRevision(runId);
       if (before.revision !== after.revision || before.diff_hash !== after.diff_hash)
@@ -561,6 +573,28 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
   runner.assertPrivatePath(socketPath);
   runner.assertPrivatePath(adminTokenFile);
   if (clockPath !== undefined) runner.assertPrivatePath(resolve(clockPath));
+  const protectedStore = isolatedEvidenceStore(join(state, "evidence"));
+  if (protectedStore) {
+    const problem = protectedStateProblem(runner.stateDir, workerRoot);
+    if (problem !== undefined) throw new Error(problem);
+    for (const path of [
+      socketParent,
+      realpathSync(adminTokenFile),
+      ...[
+        verifyConfigPath,
+        seatConfigPath,
+        councilConfigPath,
+        effectConfigPath,
+        eventConfigPath,
+        loopConfigPath,
+        clockPath,
+      ].flatMap((configPath) => (configPath === undefined ? [] : [realpathSync(configPath)])),
+    ]) {
+      const rel = relative(runner.stateDir, path);
+      if (isAbsolute(rel) || rel === ".." || rel.startsWith("../"))
+        throw new Error("protected adapter configurations, admin token and socket must be inside private runner state");
+    }
+  }
   const adminToken = readAdminToken(adminTokenFile, workerRoot);
   if (adminToken === workerToken) throw new Error("admin and worker tokens must differ");
   let launchers: SeatLauncher[] = [];
@@ -1124,6 +1158,7 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
           adaptersReady && !deliveryRetryOpen && auditBlock === "ok",
           auditRetryOpen,
           deliveryRetryOpen,
+          protectedStore,
         );
         // Only status presents autonomy, and a lifecycle-verify endpoint serves a run with no autopilot state.
         const missing = (

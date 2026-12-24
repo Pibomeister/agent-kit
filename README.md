@@ -42,6 +42,25 @@ ak doctor
 ak update
 ```
 
+To switch `ak` for selected homes, close their host sessions and use the maintenance command
+installed above. Register existing home directories with disjoint paths and no symlinked parents.
+Omit `--runtime` unless you want rollback to manage that symlink.
+
+```bash
+ak activation cohort add canary --claude ~/.claude --codex ~/.codex --runtime ~/.local/share/ak-learn/runtime
+ak activation off canary           # on and off each save a generation first
+ak activation drift canary         # Codex plugin cache drift; exit 1 on drift
+ak rollback canary --list          # inspect generations without restoring
+ak rollback canary                 # restore and verify the newest unrestored generation
+```
+
+Before a separate `ak update` or runtime switch, run `ak activation snapshot canary`.
+The snapshot covers only the cohort. It does not limit which hosts `ak update` refreshes.
+
+`on` and `off` write only the `ak@agent-kit` record in each member home. A session started with
+`AK_COHORT=canary` runs no learning hook while `canary` is off. Activation records no Codex hook
+trust ([ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md)).
+
 `ak doctor` prints PASS, WARN or FAIL with a remedy for each host and project check, and exits
 nonzero on FAIL. Where the project has review-isolation probe notes under `research/host-facts/`,
 it warns, without a model call or network access, when an installed host's `--version` differs
@@ -49,12 +68,27 @@ from the last probed version. A missing host, missing note, or project without t
 no extra finding and does not spawn `--version`. Use `ak doctor --json` for
 machine-readable findings. `ak doctor` also reads the project's canonical
 learnings file — the memory ledger's lesson pages, or `--lessons <dir>` for
-another ledger — and reports, per live lesson, whether it is enforced or
-prose-only (superseded and conflicting lessons are history and are skipped): a lesson is enforced only when its `check` field names a check
-`ak doctor` itself runs (tracker token, tracker binding, plugin enabled and
-the rest of the registry in `src/learn/lessons.ts`), and an enforced lesson
-whose check currently FAILs fails that lesson's finding too. Prose-only
-lessons warn; they never fail the run on their own. That report is the AFK
+another ledger — and reports, per live lesson, whether it is enforced,
+available or prose-only (superseded and conflicting lessons are history and
+are skipped). A lesson is enforced only when its `check` field names a
+doctor or gate check in the registry in `src/learn/lessons.ts`. A doctor
+check is one `ak doctor` itself runs (tracker token, tracker binding, plugin
+enabled and the rest). Gate checks include the council's requirement for
+one final verdict field and the exact head match that `ak lifecycle check`
+requires for verify and review-readiness records. See [the lifecycle gate](src/lifecycle/gate.ts)
+for when ship-preflight applies the same check. Available checks run
+on demand. Use `ak lifecycle stop-verify --pid <pid> --head <branch>=<sha>`
+to check that the process has exited and the remote branch still points
+to the full commit SHA recorded at the stop. For multiple processes or
+branches, supply comma-separated lists. The remote defaults to `origin`.
+Run `git fetch origin` before `ak lifecycle lanes unpublished` for a current
+answer. The check reads local remote-tracking refs for `origin` and never fetches.
+
+On every run, `ak doctor` probes gate and available checks with synthetic
+cases. Each check must refuse a failure case and pass a normal one. A failed
+check or probe gives every lesson naming it a FAIL. Otherwise, enforced
+lessons pass and available lessons warn. Lessons with a missing or unknown
+check are prose-only and always warn. That report is the AFK
 preflight surface for lessons: captains and workers already get the
 confirmed lessons at session start through the learning runtime's
 session-start block, and running `ak doctor` before dispatch shows which of
@@ -66,7 +100,9 @@ confirms them from evidence), keeps a duplicate's check and issue link in
 its run record and printed line without touching the lesson page, and
 records failures with no issue link as
 issue candidates in the ledger's `raw/triage-issues.jsonl`. It makes no
-judge call and files no issue. `ak update` refreshes each installed host and reports old and new
+judge call and files no issue. `src/learn/fleet-lessons.json` is such a
+failures file: the four fleet lessons converted to checks, two enforced and
+two available, each with its check and issue. `ak update` refreshes each installed host and reports old and new
 versions; it is safe to rerun. If the curl-installed
 `bin/ak` differs from the published command, update warns and gives the download remedy. Add
 `$HOME/.local/bin` to `PATH` if it is not already there. The same command carries
@@ -89,6 +125,10 @@ the commands above. Later bundle changes require a new matching version in `cata
 `tools/publish/version-gate.sh` refuses changed bundles at the old version, in pull-request CI and
 again before publishing, so host caches cannot hide an update.
 
+For registered projects, `ak learn memory tick` can learn from local Claude Code sessions when the
+claude-mem database is absent. See [offline session capture](adapters/observation-source/CONTRACT.md#4-offline-worker-session-binding)
+for transcript locations and how to include both WSL and Windows sessions.
+
 Use `ak learn skills list [--repo P]` to inspect skill candidates, their status, use counts and
 evidence. If the skills ledger is absent, the command reports zero counts without creating it.
 
@@ -103,6 +143,51 @@ failure keeps that same retry, and a timeout still returns at once. A role's `un
 ends the call. Exhaustion returns no judgement and writes no learned content. `judge-calls.jsonl` records each attempt's outcome, `judge_index` (primary 0)
 and `judge_command_sha256` (SHA256 of the configured argv as JSON), identifying the answering binding
 without storing its arguments. No alternatives run unless configured.
+A failed attempt also records `error_class` (`timeout`, `auth`, `service`, `reported` or `unknown`)
+and the first 300 characters of the host's reason and subtype, redacted. A role and prompt whose last
+call failed is not sent again for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6; 0 turns it off): the
+call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` records the
+suppression. The breaker never switches to another judge command.
+
+A session start draws a holdout arm from the install salt and the host's session id. A share of
+sessions, `AK_LEARN_HOLDOUT_PERCENT` (default 20; 0 assigns no new session to control, while a
+session already drawn keeps its arm until `AK_LEARN_HOLDOUT_VERSION` names a new experiment), is the control arm:
+it gets the guardrails and the skill roster, with no working memory and no lessons. A resume or a
+compaction keeps the session's arm. When a task is named, the task is the unit instead: every
+session with the same `AK_LEARN_TASK_ID`, or without one the same Firstmate `FM_TASK_ID`, shares
+one arm. A session already recorded under its own session unit keeps that arm when only
+`FM_TASK_ID` names the task, so a session in flight across the upgrade is not moved. The row's `unit_basis` says whether a task or a session was the unit. Each start appends one row of ids and counts to the memory
+ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
+
+`ak learn stats tasks [--days N] [--json]` prints one row per task started in the last N days
+(default 7). Each row holds the task's arm, the guardrail and lesson ids its sessions were shown,
+its corrections by class, its tokens with cache reads apart, and its outcome. The report also gives
+the share of rows that are complete. C1 counts from the prompt hook; review-ledger `correction`
+events from other detectors count under their `class` (C1-C7), and an event with no class is not
+counted. Tokens are
+also given as ieq, in + 0.1 x cache read + 1.25 x cache write + 5 x out, which is null when the host
+reports no cache writes, as Codex does not. A Claude Code session has no captured token record yet,
+so its task reports tokens as missing until a Claude transcript source lands. Corrections are
+measured only for sessions whose host has a prompt hook wired: Codex today, Claude Code once PR 337
+lands its prompt hook, not yet Droid, Grok or Kimi. A task with a session on another host reports
+corrections as missing. A session start names
+its task from `AK_LEARN_TASK_ID`, else from the `FM_TASK_ID` that Firstmate gives each worker. Only
+`AK_LEARN_TASK_ID` makes the task the holdout unit: without it the arm is drawn per session, so a
+Firstmate task with several sessions can read `mixed`. Outcomes come from Firstmate's fleet ledger, named by `AK_LEARN_FLEET_LEDGER`
+(`<firstmate home>/state/fleet-ledger.jsonl`, which the home's `config/fleet-ledger` flag turns on).
+The report reads that file in place and copies nothing from it. A worker's `done` counts as a claim
+until Firstmate verifies it. Without the ledger every outcome is reported as missing. A field is
+filled only when every session of the task has its evidence; otherwise it is reported as missing.
+The report carries salted keys, ids and counts. It holds no task id, project, prompt or path.
+
+`ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
+the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly and
+weekly runs per ledger, pending judge work, and alerts. The alert fires on consecutive failed ticks,
+on a judge ok rate under 90% over at least 20 calls in 24 hours, on a ledger whose nightly or weekly
+merge pass failed 3 runs in a row, on judge work pending longer than `AK_LEARN_PENDING_ALERT_HOURS`
+(default 24; 0 turns it off), or on an accepted judge result left unapplied for over an hour; the
+scheduled tick writes the same assessment to `health.json` and `ALERT`. `--strict` exits 1 on an alert, a
+missing claude-mem database or an empty registry, and 0 when healthy or idle.
 
 Bind only adapters verified against this contract, with comparable reasoning capability. Each
 adapter wrapper must check current quota and remaining capacity at call time and decline when
@@ -268,11 +353,31 @@ CI needs Firstmate installed.
 
 **The council is optional.** `ak council run --card <card.json> --council-config <roster> [--context <file>]... [--out <record.json>]`
 asks two primary seats one question outside a runner, and asks a blind veto seat the same question only when both
-primary seats choose `approve`. `isCouncilCard` and `runCouncil` in `src/council/cli.ts` define the card and the
-exit status; `isCouncilConfig`, `rosterProblems` and `isCouncilAnswer` in `src/council/config.ts` define the
-owner-only roster and a launcher's answer. The record grants no authority.
+primary seats choose the card's approving option. The record grants no authority.
+
+Make `quota-axi` available on `PATH`. Set `runner` and `family` for every launcher in the owner-only
+roster, including substitutes. Match `runner` to a quota-axi `provider`. Use one `family` ID per model family.
+If the quota read fails or the three seats cannot use distinct families with spare quota, the command
+names the missing seats on stderr and exits 2 without launching seats or writing a council record.
+
+`isCouncilCard` and `runCouncil` in `src/council/cli.ts` define the card and the exit status.
+`isCouncilConfig`, `rosterProblems` and `isCouncilAnswer`
+in `src/council/config.ts` define the shared roster format and a launcher's answer.
 [ADR-0015](docs/decisions/0015-council-blind-veto.md) owns the rule and the outbound gate;
 [`adapters/runner-contract/CLI.md`](adapters/runner-contract/CLI.md) owns the runner's `--council-config`.
+
+Supervisor-owned lifecycle verification checks can set `required_results` to a
+list of required outcome IDs. The command writes a JSON array to stdout with
+one `{ "id": "smoke", "status": "passed" }` entry per outcome. The runner keeps
+stdout as a report and checks the named outcomes alongside the exit status.
+See the [evidence readiness plan](docs/evidence-readiness-plan.md) for enforcement
+and reviewer package work.
+
+Export a local reviewer package with
+`ak lifecycle check --run <run-id> --reviewer-evidence <new-directory>`.
+The package includes an HTML report, Markdown summary, JSON evidence index,
+and native receipts and artifacts. The [runnable demo](docs/evidence-readiness-plan.md#local-reviewer-package)
+generates both an allowed and a refused ship decision.
 
 **Every review keeps a convergence ledger.** super-review runs the loop in
 [`skills/super-review/references/convergence.md`](skills/super-review/references/convergence.md). `ak review ledger add --ledger <ledger.jsonl> --event <file|->` appends what
@@ -353,7 +458,10 @@ bun run ak build          # validates, then writes dist/ for every host
 bun run ak attach <path>  # show which packs attach, and why
 bun run ak tracker check <project-dir>  # a project's tracker binding, and that its secret stays out of git
 bun run ak kb check <project-dir>       # a project's knowledgebase binding, and whether this machine can reach it
+bun run ak cleanup                      # dry-run leftovers this package created; delete only with --apply --receipt <path> from a human tty
 ```
+
+`ak cleanup` prints a plan of leftover temp dirs, gitignored `.work/` entries and git worktrees this package created. Dry-run is the default and writes nothing. `--apply --receipt <file>` deletes only from a human tty on stdin and stdout after a live re-check. It never removes live workers, unmerged work, unmarked Firstmate worktrees, Orca, herdr, tmux sessions or Chrome caches. A `/proc/<pid>/cwd` this user owns and cannot read makes liveness unsure for paths that do not match a readable cwd. Other users' pids that cannot be read are skipped. `lesson.capture` stays inside super-ship. Cleanup runs after that capture, not instead of it.
 
 `bun run test` runs every test file once. The ordinary lane uses four parallel workers
 when the one-minute load average per CPU is below 2, two workers from 2 up to 4, and one

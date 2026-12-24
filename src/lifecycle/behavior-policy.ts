@@ -6,6 +6,7 @@
  * project after an enabled open cannot turn the run off. A worker field named
  * legacy is ignored.
  */
+import { isAbsolute } from "node:path";
 import { artifactHash, canonicalJson, sha256Hex } from "../util/hash.ts";
 
 export const RUN_SCHEMA_VERSION = 2;
@@ -32,6 +33,11 @@ export interface FrozenBehaviorCheck {
   evidence_required?: string[];
   recipe?: { id: string; hash: string };
   surfaces: { [criterion: string]: string };
+  structured_command?: {
+    argv: string[];
+    required_results: string[];
+    regression?: { baseline: string; reproduction: string; setup: string; neighbor: string };
+  };
 }
 
 export interface BehaviorBinding {
@@ -111,11 +117,33 @@ export function ticketProjectId(ticket: JsonObject): string | undefined {
 
 export type ProjectLookup = "unbound" | "resolved" | "unavailable" | "absent";
 
-export function reviewMode(project: JsonObject | undefined): BehaviorMode | "invalid" {
-  if (project === undefined) return "off";
+export function reviewMode(project: JsonObject | undefined, fallback: BehaviorMode = "off"): BehaviorMode | "invalid" {
+  if (project === undefined) return fallback;
   const review = isObject(project.review) ? project.review : undefined;
-  if (review === undefined || review.behavior === undefined || review.behavior === null) return "off";
+  if (review === undefined || review.behavior === undefined || review.behavior === null) return fallback;
   return asMode(review.behavior) ?? "invalid";
+}
+
+function structuredCommand(value: Json | undefined): FrozenBehaviorCheck["structured_command"] {
+  if (!isObject(value)) return undefined;
+  const argv = strings(value.argv);
+  const required = strings(value.required_results);
+  if (argv === undefined || argv.length === 0 || !argv.every(nonempty)) return undefined;
+  if (required === undefined || required.length === 0 || !required.every(nonempty)) return undefined;
+  if (new Set(required).size !== required.length) return undefined;
+  const definition: NonNullable<FrozenBehaviorCheck["structured_command"]> = { argv, required_results: required };
+  if (value.regression !== undefined) {
+    if (argv.length !== 3 || argv[1] !== "-e" || !isAbsolute(argv[0] ?? "")) return undefined;
+    const pair = value.regression;
+    if (!isObject(pair)) return undefined;
+    const { baseline, reproduction, setup, neighbor } = pair;
+    if (!nonempty(baseline) || !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(baseline)) return undefined;
+    if (!nonempty(reproduction) || !nonempty(setup) || !nonempty(neighbor)) return undefined;
+    if (new Set([reproduction, setup, neighbor]).size !== 3) return undefined;
+    if (![reproduction, setup, neighbor].every((id) => required.includes(id))) return undefined;
+    definition.regression = { baseline, reproduction, setup, neighbor };
+  }
+  return definition;
 }
 
 function freezeCheck(
@@ -152,6 +180,18 @@ function freezeCheck(
   };
   const checkKind = asCheckKind(check.kind);
   if (checkKind !== undefined) frozen.kind = checkKind;
+  if (behavior.structured_command !== undefined) {
+    const command = structuredCommand(behavior.structured_command);
+    if (
+      command === undefined ||
+      checkKind !== "command" ||
+      layer !== "implementation" ||
+      supports.length === 0 ||
+      !supports.every((id) => surfaces.has(id))
+    )
+      return { reason: `check ${check.id} has an invalid structured command obligation` };
+    frozen.structured_command = command;
+  }
   const required = strings(check.evidence_required);
   if (required !== undefined) frozen.evidence_required = required;
   const recipe = isObject(check.recipe) ? check.recipe : undefined;
@@ -227,6 +267,7 @@ export function bindBehaviorPolicy(args: {
   callerProjectHash?: string;
   capturedAt: string;
   ticketResolution?: "unresolved";
+  defaultStructured?: boolean;
 }): BindResult {
   const checks = behaviorChecks(args.ticket, ticketSurfaces(args.ticket));
   if ("reason" in checks) return { ok: false, reason: checks.reason };
@@ -270,7 +311,11 @@ export function bindBehaviorPolicy(args: {
     )
       return { ok: false, reason: "review.behavior is not off, shadow or on" };
   }
-  const mode = args.lookup === "absent" ? "off" : reviewMode(args.project);
+  const defaultsOn =
+    args.defaultStructured === true &&
+    args.lookup === "resolved" &&
+    checks.some((check) => check.structured_command !== undefined);
+  const mode = args.lookup === "absent" ? "off" : reviewMode(args.project, defaultsOn ? "on" : "off");
   if (mode === "invalid") return { ok: false, reason: "review.behavior is not off, shadow or on" };
   if (args.lookup === "unbound" && ticketWantsBehavior)
     return {
@@ -283,7 +328,7 @@ export function bindBehaviorPolicy(args: {
       reason:
         "review.behavior is off while the ticket names mandatory behavior checks; modes cannot cancel those checks",
     };
-  if (mode === "shadow" && ticketWantsBehavior)
+  if (mode === "shadow" && checks.some((check) => check.structured_command === undefined))
     return {
       ok: false,
       reason:
@@ -298,7 +343,7 @@ export function bindBehaviorPolicy(args: {
     mode,
     policy_id: policyId,
     policy_hash: args.projectHash ?? null,
-    required_checks: mode === "on" ? checks : [],
+    required_checks: mode === "off" ? [] : checks,
     captured_at: args.capturedAt,
     ticket_resolution: args.ticketResolution,
   };
@@ -335,6 +380,11 @@ function parseCheck(value: Json): FrozenBehaviorCheck | undefined {
   };
   const checkKind = asCheckKind(value.kind);
   if (checkKind !== undefined) frozen.kind = checkKind;
+  if (value.structured_command !== undefined) {
+    const command = structuredCommand(value.structured_command);
+    if (command === undefined || checkKind !== "command" || layer !== "implementation") return undefined;
+    frozen.structured_command = command;
+  }
   const required = strings(value.evidence_required);
   if (required !== undefined) frozen.evidence_required = required;
   const recipe = isObject(value.recipe) ? value.recipe : undefined;
@@ -416,7 +466,11 @@ export function classifyRun(record: JsonObject, runId: string, ticket?: JsonObje
       kind: "incomplete",
       reason: `run ${runId} ticket was unresolved at Runner.start; snapshot is not frozen-clean`,
     };
-  if (ticketWants && binding.mode !== "on")
+  if (
+    ticketWants &&
+    (binding.mode === "off" ||
+      (binding.mode === "shadow" && binding.required_checks.some((check) => check.structured_command === undefined)))
+  )
     return {
       kind: "incomplete",
       reason: `run ${runId} ticket names mandatory behavior checks; snapshot mode ${binding.mode} cannot cancel them`,

@@ -15,9 +15,15 @@ import Ajv from "ajv";
 import type { LearnConfig } from "./config.ts";
 import type { Loop } from "./paths.ts";
 import { run } from "./proc.ts";
+import { BREAKER_FILE, breakerKey, openFailure, recordBreaker } from "./breaker.ts";
 import { gateJsonText, gateText, readText } from "./store.ts";
 import type { LearnRole } from "./roles.ts";
 import { carrierOf, recordJudgeAttempt } from "./trace.ts";
+import { bindingDescriptor } from "./binding.ts";
+import { workRuntime, type WorkRuntime } from "./executor.ts";
+import { classifyAttempt } from "./policy.ts";
+import { normalizeUsage } from "./usage.ts";
+import type { AttemptUsage, BindingDescriptor, FailureCause } from "./work.ts";
 
 /** Variables that make a nested CLI believe it is running inside the parent session. */
 const NESTED_SESSION_VARS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"];
@@ -195,7 +201,46 @@ export interface JudgeTraceRow {
   total_cost_usd: number | null;
   session_id: string | null;
   is_error: boolean | null;
+  /** Null unless `outcome` is `error`; `unknown` when the attempt failed and said nothing about why. */
+  error_class: JudgeErrorClass | null;
+  /** The envelope's `result` text, else the stderr tail, first `ERROR_TEXT_CHARS` characters. */
+  error_reason: string | null;
+  error_subtype: string | null;
+  /**
+   * Work-contract fields (ADR-0019), additive: older readers ignore them. `cause` is the policy's
+   * classification of a failed attempt (`policy.ts`); null for a usable or declared-unavailable reply.
+   */
+  logical_request_id?: string | null;
+  invocation_id?: string | null;
+  binding?: BindingDescriptor;
+  usage_v1?: AttemptUsage;
+  cause?: FailureCause | null;
 }
+
+/** Which logical request and trigger an attempt serves; absent for a call made outside the executor. */
+export interface AttemptLink {
+  logicalRequestId: string;
+  invocationId: string;
+}
+
+/** One dispatched process, as the executor sees it. */
+export interface AttemptRecord {
+  call_id: string;
+  index: number;
+  binding: BindingDescriptor;
+  outcome: JudgeOutcome;
+  /** Null for `ok` and for a role's declared unavailable. */
+  cause: FailureCause | null;
+  /** The redacted failure text the cause was read from. */
+  text: string;
+  timed_out: boolean;
+}
+
+/** Why an attempt failed: `reported` carries the host's own words in `error_reason`. */
+type JudgeErrorClass = "timeout" | "auth" | "service" | "reported" | "unknown";
+
+const ERROR_TEXT_CHARS = 300;
+const AUTH_FAILURE = /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in)\b/i;
 
 const STDERR_TAIL_BYTES = 2 * 1024;
 const TRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -268,6 +313,15 @@ function hostEnvelope(stdout: string): HostEnvelope {
   } catch {
     return {};
   }
+}
+
+/** An auth failure named in stderr or in the host's own words, never in a JSON reply's other fields. */
+function authFailure(result: ReturnType<typeof run>): boolean {
+  const envelope = hostEnvelope(result.stdout);
+  const reported = result.stdout.trim().startsWith("{")
+    ? `${stringField(envelope.subtype) ?? ""}\n${stringField(envelope.result) ?? ""}`
+    : result.stdout;
+  return AUTH_FAILURE.test(`${result.stderr}\n${reported}`);
 }
 
 function stringField(value: JsonValue | undefined): string | null {
@@ -389,8 +443,11 @@ function traceAttempt(
   startedAt: number,
   result: ReturnType<typeof run>,
   outcome: JudgeOutcome,
-  binding: { index: number; command: readonly string[] },
-): void {
+  binding: { index: number; command: readonly string[]; descriptor: BindingDescriptor },
+  link: AttemptLink | undefined,
+  cause: FailureCause | null,
+): string {
+  const callId = randomUUID();
   try {
     const envelope = hostEnvelope(result.stdout);
     // The span's totals come first, so a trace file that cannot be written does not drop the attempt from them.
@@ -400,8 +457,8 @@ function traceAttempt(
       inputTokens: usageCount(envelope.usage, "input_tokens"),
       outputTokens: usageCount(envelope.usage, "output_tokens"),
     });
-    const callId = randomUUID();
     mkdirSync(config.runtimeDir, { recursive: true });
+    const trace = join(config.runtimeDir, TRACE_GENERATIONS[1]);
     const row: JudgeTraceRow = {
       at: new Date(startedAt).toISOString(),
       call_id: callId,
@@ -428,16 +485,22 @@ function traceAttempt(
       total_cost_usd: numberField(envelope.total_cost_usd),
       session_id: stringField(envelope.session_id),
       is_error: booleanField(envelope.is_error),
+      ...judgeError(result, outcome, (text) => gateText(config.runtimeDir, trace, text)),
+      logical_request_id: link?.logicalRequestId ?? null,
+      invocation_id: link?.invocationId ?? null,
+      binding: binding.descriptor,
+      usage_v1: normalizeUsage(envelope),
+      cause,
     };
-    const trace = join(config.runtimeDir, TRACE_GENERATIONS[1]);
     const line = gateJsonText(config.runtimeDir, trace, `${JSON.stringify(row)}\n`);
     if (existsSync(trace) && statSync(trace).size + Buffer.byteLength(line) > config.traceMaxBytes)
       rotateTrace(config, trace);
     appendFileSync(trace, line);
     if (config.traceFull) writeBodies(config, callId, prompt, stringField(envelope.result) ?? result.stdout);
   } catch {
-    return;
+    return callId;
   }
+  return callId;
 }
 
 /** Every retained judge row, oldest generation first, reduced to the fields usage metrics read. */
@@ -538,71 +601,203 @@ function serviceUnavailable(result: ReturnType<typeof run>, outcome: JudgeOutcom
   );
 }
 
+/** Redacted before clipping, so a credential cut at the limit cannot slip past the pattern that would match it whole. */
+function clipped(text: string | null, scrub: (text: string) => string): string | null {
+  const flat = scrub(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat === "" ? null : flat.slice(0, ERROR_TEXT_CHARS);
+}
+
+/**
+ * The class and the host's own words for a failed attempt. A host that exits 1 with `is_error`
+ * and an empty stderr still puts its reason in the envelope's `result`; an attempt with neither
+ * is `unknown`, never a success.
+ */
+function judgeError(
+  result: ReturnType<typeof run>,
+  outcome: JudgeOutcome,
+  scrub: (text: string) => string,
+): Pick<JudgeTraceRow, "error_class" | "error_reason" | "error_subtype"> {
+  if (outcome !== "error") return { error_class: null, error_reason: null, error_subtype: null };
+  const envelope = hostEnvelope(result.stdout);
+  const subtype = clipped(stringField(envelope.subtype), scrub);
+  const reason = clipped(stringField(envelope.result), scrub) ?? clipped(stderrTail(result.stderr), scrub);
+  const error_class: JudgeErrorClass = result.timedOut
+    ? "timeout"
+    : authFailure(result)
+      ? "auth"
+      : serviceUnavailable(result, outcome)
+        ? "service"
+        : reason !== null || subtype !== null
+          ? "reported"
+          : "unknown";
+  return { error_class, error_reason: reason, error_subtype: subtype };
+}
+
 /**
  * One retry on ordinary failures. A quota or service availability failure advances to the
  * next configured binding without retrying the binding that failed. When no fallback is
  * configured, that failure keeps the one retry a single command had before fallbacks
  * existed. A timeout still returns at once in that case. The command runs from the runtime
- * directory, so it discovers no project instructions from its working directory.
+ * directory, so it discovers no project instructions from its working directory. A role and
+ * prompt whose last call failed inside the breaker window is not sent at all (`breaker.ts`).
  */
 export function commandJudge(config: LearnConfig, options: CommandJudgeOptions = {}): JudgeFn {
-  return (prompt: string, context: JudgeCallContext) => {
-    mkdirSync(config.runtimeDir, { recursive: true });
-    const env: NodeJS.ProcessEnv = {};
-    const parent = options.subscriptionOnly === true ? subscriptionEnv(process.env) : process.env;
-    for (const [key, value] of Object.entries(parent)) {
-      if (!NESTED_SESSION_VARS.includes(key) && !TRACE_CONTEXT_VARS.includes(key)) env[key] = value;
+  return commandRuntime(config, options).judgeFn;
+}
+
+/**
+ * The executor over the configured judge commands. `legacy` and `shadow` dispatch through the PR #330
+ * per-prompt breaker exactly as before; `enforce` replaces it with the executor's holds.
+ */
+export function commandRuntime(config: LearnConfig, options: CommandJudgeOptions = {}): WorkRuntime {
+  const send: SendFn = (prompt, context, sendOptions) => sendJudge(config, options, prompt, context, sendOptions);
+  return workRuntime(config, send, (prompt, context, link) => {
+    // `legacy` and `shadow`: the PR #330 per-prompt breaker decides, exactly as before.
+    const key = breakerKey(context.role, prompt);
+    const open = openFailure(config, key);
+    if (open !== null) {
+      recordBreaker(config, key, context.role, "suppressed", `repeats the failure at ${open.at}: ${open.reason}`);
+      return { suppressed: `repeats the failure at ${open.at}: ${open.reason ?? "unknown"}` };
     }
-    const traceId = context.traceId ?? randomBytes(16).toString("hex");
-    let attempt = 0;
-    for (const [index, configured] of [config.judgeCommand, ...config.judgeFallbackCommands].entries()) {
-      const command =
-        options.subscriptionOnly === true
-          ? subscriptionCommand(configured, config.configDir, config.runtimeDir)
-          : configured;
-      if (command === null)
-        return {
-          unavailable: `a subscription-only judge must be the claude command, not ${configured[0] ?? "nothing"}`,
-        };
-      let advance = false;
-      for (let retry = 0; retry < 2; retry += 1) {
-        const carrier = { traceId, spanId: randomBytes(8).toString("hex") };
-        const startedAt = Date.now();
-        const result = run(command, {
-          cwd: config.runtimeDir,
-          input: prompt,
-          env: { ...env, TRACEPARENT: carrierOf(carrier) },
-          timeoutMs: config.judgeTimeoutMs,
-        });
-        const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
-        const outcome = judgeOutcome(result, parsed);
-        const failure = result.timedOut
-          ? "timeout"
-          : outcome === "error" &&
-              /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in)\b/i.test(
-                `${result.stderr}\n${result.stdout}`,
-              )
-            ? "auth"
-            : null;
-        context.onProcessResult?.(failure);
-        attempt += 1;
-        traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, {
-          index,
-          command: configured,
-        });
-        if (outcome === "unavailable") return null;
-        if (outcome === "ok") return parsed;
-        if (serviceUnavailable(result, outcome)) {
-          if (config.judgeFallbackCommands.length > 0) {
-            advance = true;
-            break;
-          }
-          // A timeout has no second try when no fallback is configured. Other availability failures do.
-          if (result.timedOut) return null;
+    const sent = send(prompt, context, { link });
+    if (sent.failure !== null) recordBreaker(config, key, context.role, "failed", sent.failure);
+    else if (sent.reply !== null && declaredUnavailable(sent.reply) === null)
+      recordBreaker(config, key, context.role, "ok", null);
+    return { sent };
+  });
+}
+
+/** What one dispatch chain did: its reply, its attempts, and the last failure. */
+export interface SentJudge {
+  reply: ReturnType<JudgeFn>;
+  /** The last failed attempt's class and reason; null for a usable or a declared-unavailable reply. */
+  failure: string | null;
+  /** The last failed attempt's policy cause; null when the chain ended without a failure. */
+  cause: FailureCause | null;
+  attempts: AttemptRecord[];
+  /** The role's own `unavailable` words, or the policy's, when the chain ended that way. */
+  declared: { why: string; source: "role" | "policy" } | null;
+}
+
+interface SendOptions {
+  /** Whether the binding at an index may be dispatched now; absent, every binding may. */
+  eligible?: (index: number, descriptor: BindingDescriptor) => boolean;
+  link?: AttemptLink;
+}
+
+export type SendFn = (prompt: string, context: JudgeCallContext, options?: SendOptions) => SentJudge;
+
+function sendJudge(
+  config: LearnConfig,
+  options: CommandJudgeOptions,
+  prompt: string,
+  context: JudgeCallContext,
+  sendOptions: SendOptions = {},
+): SentJudge {
+  mkdirSync(config.runtimeDir, { recursive: true });
+  const env: NodeJS.ProcessEnv = {};
+  const parent = options.subscriptionOnly === true ? subscriptionEnv(process.env) : process.env;
+  for (const [key, value] of Object.entries(parent)) {
+    if (!NESTED_SESSION_VARS.includes(key) && !TRACE_CONTEXT_VARS.includes(key)) env[key] = value;
+  }
+
+  const traceId = context.traceId ?? randomBytes(16).toString("hex");
+  const attempts: AttemptRecord[] = [];
+  let attempt = 0;
+  let lastFailure = "unknown: no attempt ran";
+  let lastCause: FailureCause | null = null;
+  const done = (
+    reply: ReturnType<JudgeFn>,
+    failure: string | null,
+    declared: SentJudge["declared"] = null,
+  ): SentJudge => ({
+    reply,
+    failure,
+    cause: failure === null ? null : lastCause,
+    attempts,
+    declared,
+  });
+  for (const [index, configured] of [config.judgeCommand, ...config.judgeFallbackCommands].entries()) {
+    const descriptor = bindingDescriptor(configured, index, config.judgeBindings);
+    // A binding the executor holds is passed over as if it had failed with an availability error.
+    if (sendOptions.eligible !== undefined && !sendOptions.eligible(index, descriptor)) continue;
+    const command =
+      options.subscriptionOnly === true
+        ? subscriptionCommand(configured, config.configDir, config.runtimeDir)
+        : configured;
+    if (command === null) {
+      const why = `a subscription-only judge must be the claude command, not ${configured[0] ?? "nothing"}`;
+      return done({ unavailable: why }, null, { why, source: "policy" });
+    }
+    let advance = false;
+    for (let retry = 0; retry < 2; retry += 1) {
+      const carrier = { traceId, spanId: randomBytes(8).toString("hex") };
+      const startedAt = Date.now();
+      const result = run(command, {
+        cwd: config.runtimeDir,
+        input: prompt,
+        env: { ...env, TRACEPARENT: carrierOf(carrier) },
+        timeoutMs: config.judgeTimeoutMs,
+      });
+      const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
+      const outcome = judgeOutcome(result, parsed);
+      const failure = result.timedOut ? "timeout" : outcome === "error" && authFailure(result) ? "auth" : null;
+      context.onProcessResult?.(failure);
+      attempt += 1;
+      const error = judgeError(result, outcome, (text) =>
+        gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), text),
+      );
+      const text = `${error.error_subtype ?? ""} ${error.error_reason ?? ""}`;
+      const cause =
+        outcome === "ok" || outcome === "unavailable"
+          ? null
+          : classifyAttempt({
+              code: result.code,
+              timedOut: result.timedOut,
+              spawnError: result.code === 127 && !result.timedOut,
+              text: `${text} ${stderrTail(result.stderr)}`,
+              outcome,
+            });
+      const callId = traceAttempt(
+        config,
+        prompt,
+        context,
+        carrier,
+        attempt,
+        startedAt,
+        result,
+        outcome,
+        { index, command: configured, descriptor },
+        sendOptions.link,
+        cause,
+      );
+      attempts.push({
+        call_id: callId,
+        index,
+        binding: descriptor,
+        outcome,
+        cause,
+        text: text.trim(),
+        timed_out: result.timedOut,
+      });
+      if (outcome === "unavailable")
+        return done(null, null, { why: declaredUnavailable(parsed) ?? "unavailable", source: "role" });
+      if (outcome === "ok") return done(parsed, null);
+      lastCause = cause;
+      lastFailure =
+        outcome === "error" ? `${error.error_class ?? "unknown"}: ${error.error_reason ?? "no diagnostics"}` : outcome;
+      if (serviceUnavailable(result, outcome)) {
+        if (config.judgeFallbackCommands.length > 0) {
+          advance = true;
+          break;
         }
+        // A timeout has no second try when no fallback is configured. Other availability failures do.
+        if (result.timedOut) return done(null, lastFailure);
       }
-      if (!advance) return null;
     }
-    return null;
-  };
+    if (!advance) return done(null, lastFailure);
+  }
+  return done(null, attempts.length === 0 && lastCause === null ? null : lastFailure);
 }
