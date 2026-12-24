@@ -1,6 +1,6 @@
 # agent-kit
 
-One engineering lifecycle, amalgamated from twelve donors (ten MIT-licensed, two Apache-2.0) into a single installable
+One engineering lifecycle, amalgamated from nineteen donors (fifteen MIT-licensed, four Apache-2.0) into a single installable
 catalog — rather than four plugins competing over activation descriptions.
 
 **36 public skills · 8 domain packs · 9 protocols · 39 role prompts · 11 reference packs · 36 schemas**,
@@ -547,12 +547,17 @@ is used, by `ak learn doctor`) and `thedotmack/claude-mem`, which is **Apache-2.
 `provenance/licenses/`, the root `NOTICE` carries its NOTICE, and each file adapted from it records
 what was changed.
 <!-- ak-egm-begin -->
-`google/elephant-goldfish-model` (Apache-2.0, Google LLC, pinned at its 2026-10-30 commit) is the second
+`google/elephant-goldfish-model` (Apache-2.0, Google LLC, pinned at its 2026-10-30 commit) is an
 Apache-2.0 catalog donor. It feeds the comprehension seat, the ticket cold read, and the
 review-isolation probe. It ships no NOTICE file. The licence text is in `provenance/licenses/`,
 the root `NOTICE` carries an attribution entry, and each adapted file records what was changed.
 See `research/dossiers/egm.md`.
 <!-- ak-egm-end -->
+Frontend taste on `pack-frontend` adapts seven more catalog donors: `emilkowalski/skills`,
+`LeoStehlik/no-slop-ui`, `Nutlope/hallmark`, `agshinrajabov/no-slop-design` and
+`Leonxlnx/taste-skill` (MIT); `pbakaus/impeccable` and `anthropics/skills` `frontend-design`
+(Apache-2.0; that skill's LICENSE.txt names no copyright holder). See
+`packs/pack-frontend/references/anti-generic.md`.
 
 Every adapted file records its `donor@commit:path` in `provenance/adaptations.yaml`, and that path is
 verified to exist at the pin. For report-derived material, follow the

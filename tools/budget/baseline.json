@@ -3,8 +3,8 @@
   "surfaces": {
     "bundle/claude-code:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 22069,
-      "tokens": 5489
+      "bytes": 22076,
+      "tokens": 5490
     },
     "bundle/claude-code:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
@@ -75,6 +75,11 @@
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
       "tokens": 1869
+    },
+    "bundle/claude-code:references/shared/packs/pack-frontend/references/anti-generic.md": {
+      "file": "packs/pack-frontend/references/anti-generic.md",
+      "bytes": 3057,
+      "tokens": 765
     },
     "bundle/claude-code:references/shared/policies/authority-defaults.yaml": {
       "file": "policies/authority-defaults.yaml",
@@ -738,8 +743,8 @@
     },
     "bundle/claude-code:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3761,
-      "tokens": 941
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/claude-code:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -813,8 +818,8 @@
     },
     "bundle/claude-code:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26071,
-      "tokens": 6511
+      "bytes": 26201,
+      "tokens": 6544
     },
     "bundle/claude-code:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
@@ -903,8 +908,8 @@
     },
     "bundle/claude-code:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10227,
-      "tokens": 2557
+      "bytes": 10359,
+      "tokens": 2590
     },
     "bundle/claude-code:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -938,8 +943,8 @@
     },
     "bundle/codex:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 22069,
-      "tokens": 5489
+      "bytes": 22076,
+      "tokens": 5490
     },
     "bundle/codex:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
@@ -1010,6 +1015,11 @@
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
       "tokens": 1869
+    },
+    "bundle/codex:references/shared/packs/pack-frontend/references/anti-generic.md": {
+      "file": "packs/pack-frontend/references/anti-generic.md",
+      "bytes": 3057,
+      "tokens": 765
     },
     "bundle/codex:references/shared/policies/authority-defaults.yaml": {
       "file": "policies/authority-defaults.yaml",
@@ -1673,8 +1683,8 @@
     },
     "bundle/codex:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3761,
-      "tokens": 941
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/codex:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -1748,8 +1758,8 @@
     },
     "bundle/codex:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26071,
-      "tokens": 6511
+      "bytes": 26201,
+      "tokens": 6544
     },
     "bundle/codex:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
@@ -1838,8 +1848,8 @@
     },
     "bundle/codex:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10317,
-      "tokens": 2580
+      "bytes": 10449,
+      "tokens": 2613
     },
     "bundle/codex:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -1873,8 +1883,8 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 22069,
-      "tokens": 5489
+      "bytes": 22076,
+      "tokens": 5490
     },
     "bundle/cursor:.cursor/references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
@@ -1945,6 +1955,11 @@
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
       "tokens": 1869
+    },
+    "bundle/cursor:.cursor/references/shared/packs/pack-frontend/references/anti-generic.md": {
+      "file": "packs/pack-frontend/references/anti-generic.md",
+      "bytes": 3057,
+      "tokens": 765
     },
     "bundle/cursor:.cursor/references/shared/policies/authority-defaults.yaml": {
       "file": "policies/authority-defaults.yaml",
@@ -2603,8 +2618,8 @@
     },
     "bundle/cursor:.cursor/skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3761,
-      "tokens": 941
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/cursor:.cursor/skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -2678,8 +2693,8 @@
     },
     "bundle/cursor:.cursor/skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26095,
-      "tokens": 6517
+      "bytes": 26225,
+      "tokens": 6550
     },
     "bundle/cursor:.cursor/skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
@@ -2768,8 +2783,8 @@
     },
     "bundle/cursor:.cursor/skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10218,
-      "tokens": 2555
+      "bytes": 10350,
+      "tokens": 2588
     },
     "bundle/cursor:.cursor/skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -2808,8 +2823,8 @@
     },
     "bundle/droid:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 22069,
-      "tokens": 5489
+      "bytes": 22076,
+      "tokens": 5490
     },
     "bundle/droid:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
@@ -2880,6 +2895,11 @@
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
       "tokens": 1869
+    },
+    "bundle/droid:references/shared/packs/pack-frontend/references/anti-generic.md": {
+      "file": "packs/pack-frontend/references/anti-generic.md",
+      "bytes": 3057,
+      "tokens": 765
     },
     "bundle/droid:references/shared/policies/authority-defaults.yaml": {
       "file": "policies/authority-defaults.yaml",
@@ -3543,8 +3563,8 @@
     },
     "bundle/droid:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3761,
-      "tokens": 941
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/droid:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -3618,8 +3638,8 @@
     },
     "bundle/droid:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26067,
-      "tokens": 6510
+      "bytes": 26197,
+      "tokens": 6543
     },
     "bundle/droid:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
@@ -3708,8 +3728,8 @@
     },
     "bundle/droid:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10308,
-      "tokens": 2577
+      "bytes": 10440,
+      "tokens": 2610
     },
     "bundle/droid:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -3743,8 +3763,8 @@
     },
     "bundle/grok:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 22069,
-      "tokens": 5489
+      "bytes": 22076,
+      "tokens": 5490
     },
     "bundle/grok:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
@@ -3815,6 +3835,11 @@
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
       "tokens": 1869
+    },
+    "bundle/grok:references/shared/packs/pack-frontend/references/anti-generic.md": {
+      "file": "packs/pack-frontend/references/anti-generic.md",
+      "bytes": 3057,
+      "tokens": 765
     },
     "bundle/grok:references/shared/policies/authority-defaults.yaml": {
       "file": "policies/authority-defaults.yaml",
@@ -4478,8 +4503,8 @@
     },
     "bundle/grok:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3761,
-      "tokens": 941
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/grok:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -4553,8 +4578,8 @@
     },
     "bundle/grok:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26071,
-      "tokens": 6511
+      "bytes": 26201,
+      "tokens": 6544
     },
     "bundle/grok:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
@@ -4643,8 +4668,8 @@
     },
     "bundle/grok:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10218,
-      "tokens": 2555
+      "bytes": 10350,
+      "tokens": 2588
     },
     "bundle/grok:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -4678,8 +4703,8 @@
     },
     "bundle/kimi:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 22069,
-      "tokens": 5489
+      "bytes": 22076,
+      "tokens": 5490
     },
     "bundle/kimi:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
@@ -4750,6 +4775,11 @@
       "file": "packs/pack-delete/PACK.md",
       "bytes": 7495,
       "tokens": 1869
+    },
+    "bundle/kimi:references/shared/packs/pack-frontend/references/anti-generic.md": {
+      "file": "packs/pack-frontend/references/anti-generic.md",
+      "bytes": 3057,
+      "tokens": 765
     },
     "bundle/kimi:references/shared/policies/authority-defaults.yaml": {
       "file": "policies/authority-defaults.yaml",
@@ -5413,8 +5443,8 @@
     },
     "bundle/kimi:skills/prototype/references/ui.md": {
       "file": "skills/prototype/references/ui.md",
-      "bytes": 3761,
-      "tokens": 941
+      "bytes": 3894,
+      "tokens": 974
     },
     "bundle/kimi:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -5488,8 +5518,8 @@
     },
     "bundle/kimi:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26071,
-      "tokens": 6511
+      "bytes": 26201,
+      "tokens": 6544
     },
     "bundle/kimi:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
@@ -5578,8 +5608,8 @@
     },
     "bundle/kimi:skills/visual-edit/SKILL.md": {
       "file": "skills/visual-edit/SKILL.md",
-      "bytes": 10326,
-      "tokens": 2582
+      "bytes": 10458,
+      "tokens": 2615
     },
     "bundle/kimi:skills/visual-edit/assets/receipt.example.json": {
       "file": "skills/visual-edit/assets/receipt.example.json",
@@ -5693,8 +5723,8 @@
     },
     "repo:AGENTS.md": {
       "file": "AGENTS.md",
-      "bytes": 24598,
-      "tokens": 6136
+      "bytes": 24607,
+      "tokens": 6138
     },
     "repo:CLAUDE.md": {
       "file": "CLAUDE.md",

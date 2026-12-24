@@ -37,7 +37,7 @@ discovery:
 {
   "name": "ak",
   "version": "0.1.0",
-  "description": "One engineering lifecycle, amalgamated from twelve donors: ten MIT, two Apache-2.0.",
+  "description": "One engineering lifecycle, amalgamated from nineteen donors: fifteen MIT, four Apache-2.0.",
   "author": { "name": "agent-kit maintainers" },
   "license": "MIT",
   "skills": ["./skills/super-align", "./skills/super-bound"],
