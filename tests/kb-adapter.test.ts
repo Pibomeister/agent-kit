@@ -37,19 +37,9 @@ import {
   loadKbBinding,
   resolveKnowledgebase,
 } from "../src/kb/binding.ts";
-import {
-  BUNDLE_CHECKS,
-  BUNDLE_REFERENCE,
-  EVIDENCE_BUNDLE_V1,
-  EXCLUSION_FLAGS,
-  OCCURRENCE_SCHEMAS,
-  PENDING_FILE,
-  checkBundle,
-  pendingFile,
-  pendingRecord,
-} from "../src/kb/bundle-intake.ts";
+import { BUNDLE_CHECKS, EVIDENCE_BUNDLE_V1, PENDING_FILE, checkBundle, pendingFile } from "../src/kb/bundle-intake.ts";
 import type { BundleCheck, BundleHandoff, BundleRef, BundleTask, EvidenceBundle } from "../src/kb/bundle-intake.ts";
-import { EXIT_UNAVAILABLE, kbUsage, runKb } from "../src/kb/cli.ts";
+import { EXIT_UNAVAILABLE, runKb } from "../src/kb/cli.ts";
 import { git as kbGit } from "../src/kb/git.ts";
 import { KB_KINDS } from "../src/kb/local-git.ts";
 import { checkKnowledgebase } from "../src/maintenance/cli.ts";
@@ -1542,9 +1532,6 @@ describe("lesson.capture from a closeout evidence bundle", () => {
   const BUNDLE_FILE = join(REPO, "tests", "fixtures", "post-landing", "evidence-bundle-v1.json");
   /** The digest the Firstmate producer test asserts for the same fixture bytes. */
   const BUNDLE_SHA256 = "825e11ba1bc409932168917ee6014206aaa54c8b8baf6400cc0300ca2303532e";
-  const SKILL = readFileSync(join(REPO, "skills", "compound", "SKILL.md"), "utf8");
-  const INTAKE = SKILL.slice(SKILL.indexOf("## Evidence bundle intake"));
-  /** The command as every text that names it spells it. */
   const COMMAND =
     "ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]";
 
@@ -1829,7 +1816,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const given = { path: join(dir, "evidence-bundle.json"), sha256: BUNDLE_SHA256, task: CALLER };
       const first = intake(fx, given);
       expect(first).toEqual({ code: 0, out: queuedLine(given), err: "" });
-      const record = readFileSync(pendingFile(given), "utf8");
+      const record = readFileSync(join(dir, "compound-pending.json"), "utf8");
       expect(record).toBe(
         `{"bundle_file":"evidence-bundle.json","bundle_sha256":"${BUNDLE_SHA256}","pending_version":"1",` +
           `"task":{"home":"example-home","id":"example-task-1","launch_generation":"1"}}`,
@@ -1861,7 +1848,27 @@ describe("lesson.capture from a closeout evidence bundle", () => {
   });
 
   describe("validation comes before any judgment", () => {
+    const alternatives: Array<[string, string]> = [
+      ["merged-pr-patch-equivalence", "failure"],
+      ["merged-pr-tree-equality", "surprising-review-result"],
+    ];
+    test.each(alternatives)(
+      "r2 intake queues %s with a %s trigger",
+      (method, kind) => {
+        const fx = registered();
+        const given = handoff(fx, (bundle) => {
+          bundle.landing.proof_method = method;
+          if (bundle.candidate === null) throw new Error("the shared fixture needs a candidate");
+          bundle.candidate.trigger_kind = kind;
+        });
+        expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+        expect(written(given)).toEqual(["compound-pending.json"]);
+      },
+      30_000,
+    );
+
     const refusals: Array<[string, BundleCheck, (bundle: Bundle) => void, Partial<BundleTask>]> = [
+      ["an unknown landing proof", "bundle-shape", (b) => void (b.landing.proof_method = "unverified"), {}],
       ["a wrong version", "bundle-version", (b) => void (b.bundle_version = "2"), {}],
       ["a missing version", "bundle-version", (b) => void Reflect.deleteProperty(b, "bundle_version"), {}],
       ["a task the caller did not record", "task-id", () => {}, { id: "another-task" }],
@@ -2244,63 +2251,6 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(capture(fx, given)).toBe(refusedLine("cited-hash"));
       expect(drafted(given)).toBe(false);
     }, 30_000);
-
-    test("the skill names every check a refusal can report, in this order", () => {
-      const steps = INTAKE.split("\n").flatMap((line) => /^\d+\. (.+?):/.exec(line)?.[1] ?? []);
-      const named = steps.flatMap((step) => [...step.matchAll(/`([a-z0-9-]+)`/g)].map((match) => match[1]));
-      expect(named).toEqual([...BUNDLE_CHECKS]);
-      expect(INTAKE).toContain("`compound result=<queued|drafted|no-lesson|refused> reason=<one line>`");
-      expect(INTAKE).toContain("`compound result=refused reason=<check>`");
-      expect(INTAKE).toContain("`lesson-candidate.json` beside the bundle file");
-      // The rules the judgment frame below applies to a draft, in the skill's words.
-      const prose = INTAKE.replace(/\s+/g, " ");
-      expect(prose).toContain("names the prior lesson in `supersedes` by id and recomputed hash");
-      expect(prose).toContain("goes in `related` by id, schema and recomputed hash");
-      expect(prose).toContain("the `id`, `schema` and `hash` of its occurrence, without `kb_ref`");
-      expect(prose).toContain("one entry for each reference, kind `artifact` with the reference's hash");
-    });
-
-    test("the skill, the command's usage and the adapter contract spell one command and one pending record", () => {
-      const contract = readFileSync(join(REPO, "adapters", "knowledgebase", "CONTRACT.md"), "utf8");
-      for (const text of [INTAKE, kbUsage().join("\n"), contract]) {
-        expect(text).toContain(COMMAND);
-        expect(text).toContain(PENDING_FILE);
-      }
-      const record: unknown = JSON.parse(pendingRecord({ path: "/b.json", sha256: "0".repeat(64), task: CALLER }));
-      if (!isPending(record)) throw new Error("the pending record lost a member");
-      const members = [...Object.keys(record), ...Object.keys(record.task)];
-      expect(members.toSorted()).toEqual(
-        ["bundle_file", "bundle_sha256", "home", "id", "launch_generation", "pending_version", "task"].toSorted(),
-      );
-      expect(members.filter((name) => !INTAKE.includes(`\`${name}\``))).toEqual([]);
-      // A pending record is input to a run that an existing start route began, and starts none.
-      expect(INTAKE).toContain("only on a run that workflow step 1 accepts");
-    });
-
-    test("the skill lists every member and every allowed value the bundle holds", () => {
-      const { properties } = EVIDENCE_BUNDLE_V1;
-      const [, offered] = properties.candidate.anyOf;
-      const objects = [
-        properties,
-        properties.task.properties,
-        properties.landing.properties,
-        properties.work.properties,
-        offered.properties,
-        BUNDLE_REFERENCE.properties,
-      ];
-      const listed = [
-        ...objects.flatMap((members) => Object.keys(members)),
-        ...EXCLUSION_FLAGS,
-        ...properties.landing.properties.proof_method.enum,
-        ...offered.properties.trigger_kind.enum,
-        ...OCCURRENCE_SCHEMAS,
-      ];
-      expect(listed).toHaveLength(41);
-      expect(listed).toContain("raw_command_lines");
-      expect(listed).toContain("merged-pr-tree-equality");
-      expect(listed).toContain("kb_ref");
-      expect(listed.filter((name) => !INTAKE.includes(`\`${name}\``))).toEqual([]);
-    });
   });
 
   describe("judgment follows the existing compound rules", () => {

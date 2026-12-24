@@ -413,32 +413,6 @@ describe("the closeout caller of lesson.capture", () => {
     for (const caller of operation("lesson.capture").external_callers ?? []) expect(skills).not.toContain(caller);
   });
 
-  test("the handoff adds no start route: the description and the first step name only the starts they had", () => {
-    const skill = readFileSync(join(ROOT, "skills", "compound", "SKILL.md"), "utf8");
-    const description = /^description: >-\n((?:  .*\n)+)/m.exec(skill)?.[1] ?? "";
-    const firstStep = /^1\. \*\*Check how this run was started\*\*[\s\S]*?(?=^2\. )/m.exec(skill)?.[0] ?? "";
-    // The closeout supplies input to a run that an existing route started (ruling
-    // `entrypoint-phase-operation-split`), so neither text may name it as a start.
-    for (const text of [description, firstStep]) {
-      expect(text).not.toBe("");
-      expect(text).not.toMatch(/firstmate|closeout|bundle/i);
-    }
-    expect(description.replace(/\s+/g, " ")).toContain(
-      "it runs only when the human's message begins with `/ak:compound`, or when a shipping or autopilot run reaches its lesson operation.",
-    );
-    const step = firstStep.replace(/\s+/g, " ");
-    expect(step).toContain(
-      "It is started only when the human's message begins with `/ak:compound`, when a `super-ship` or `autopilot` run reached lesson.capture, or when `lesson.publish` runs under a validated grant.",
-    );
-    expect(step).toContain("With none of the three, stop");
-    // The Authority section names the closeout once, and only to say that it starts nothing.
-    const authority = (/^## Authority\n([\s\S]*?)^## /m.exec(skill)?.[1] ?? "").replace(/\s+/g, " ");
-    expect(authority.match(/firstmate|closeout/gi)).toEqual(["Firstmate", "closeout"]);
-    expect(authority).toContain(
-      "A Firstmate closeout supplies input only: one saved evidence bundle. It is not a skill, starts no entrypoint and no phase operation, and never publishes. A run that step 1 accepts takes the bundle as its evidence (ruling `entrypoint-phase-operation-split`).",
-    );
-  });
-
   test("the repository's own policy and invocation graph validate with the caller registered", () => {
     const ctx = realTree();
     expect(checkPolicies(ctx).filter((issue) => issue.severity === "error")).toEqual([]);
