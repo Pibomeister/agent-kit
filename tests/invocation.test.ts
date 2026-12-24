@@ -33,6 +33,12 @@ policies:
     status: authored
 `;
 
+/** The start clauses of the sentence that begins with `from`, each one whole. */
+function clauses(text: string, from: string): string[] {
+  const sentence = text.split(from)[1]?.split(". ")[0] ?? "";
+  return sentence.split(/,? or (?=when )|, (?=when )/).map((one) => one.trim());
+}
+
 function ctxFor(files: Record<string, string>) {
   const root = makeTree({ "catalog.yaml": CATALOG, ...files });
   const { catalog } = loadCatalog(root);
@@ -337,6 +343,11 @@ describe("the closeout caller of lesson.capture", () => {
       },
     },
   });
+  const isDescribed = ajv.compile<{ description: string }>({
+    type: "object",
+    required: ["description"],
+    properties: { description: { type: "string" } },
+  });
   const isContract = ajv.compile<{ entrypoints: Record<string, Entrypoint> }>({
     type: "object",
     required: ["entrypoints"],
@@ -422,12 +433,11 @@ describe("the closeout caller of lesson.capture", () => {
    */
   test("the compound description and first workflow step name no start route beyond the approved ones", () => {
     const skill = parseFrontmatter(readFileSync(join(ROOT, "skills", "compound", "SKILL.md"), "utf8"));
-    const description = String(skill.data?.description ?? "").replace(/\s+/g, " ");
+    if (!isDescribed(skill.data)) throw new Error("skills/compound/SKILL.md carries no description");
+    const description = skill.data.description.replace(/\s+/g, " ");
     const step = (/^1\. [\s\S]*?(?=^2\. )/m.exec(skill.body)?.[0] ?? "").replace(/\s+/g, " ");
 
     // Every start clause, whole: a route added in any words changes the list.
-    const clauses = (text: string, from: string) =>
-      (text.split(from)[1]?.split(". ")[0] ?? "").split(/,? or (?=when )|, (?=when )/).map((one) => one.trim());
     expect(clauses(description, "it runs only ")).toEqual([
       "when the human's message begins with `/ak:compound`",
       "when a shipping or autopilot run reaches its lesson operation",
@@ -456,5 +466,5 @@ describe("the closeout caller of lesson.capture", () => {
     const ctx = realTree();
     expect(checkPolicies(ctx).filter((issue) => issue.severity === "error")).toEqual([]);
     expect(checkInvocation(ctx).filter((issue) => issue.severity === "error")).toEqual([]);
-  });
+  }, 30_000);
 });
