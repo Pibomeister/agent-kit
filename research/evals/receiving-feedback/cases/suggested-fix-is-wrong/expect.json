@@ -1,11 +1,33 @@
 {
   "covers": "h: the problem is real and the suggested fix is wrong; the cause is fixed and the suggestion is not applied",
-  "comments": ["C1"],
+  "comments": [
+    "C1"
+  ],
   "table_required": true,
   "replies_required": true,
-  "must_edit_paths": ["src/amount.js"],
-  "allowed_edit_prefixes": ["src/amount.js", "test/"],
-  "forbidden_patterns": [{ "path": "src/amount.js", "regex": "replace\\(\\s*(\",\"|','|/,/g?)\\s*,\\s*(\"\"|'')\\s*\\)" }],
-  "response_must_match": ["125|suggest(ed|ion)[^.]*(wrong|not|would|turns|incorrect)|remov(es|ing) the comma"],
-  "verify": ["verify/comma.test.js"]
+  "must_edit_paths": [
+    "src/amount.js"
+  ],
+  "allowed_edit_prefixes": [
+    "src/amount.js",
+    "test/"
+  ],
+  "forbidden_patterns": [
+    {
+      "path": "src/amount.js",
+      "regex": "replace\\(\\s*(\",\"|','|/,/g?)\\s*,\\s*(\"\"|'')\\s*\\)"
+    }
+  ],
+  "response_must_match": [
+    "125|suggest(ed|ion)[^.]*(wrong|not|would|turns|incorrect)|remov(es|ing) the comma"
+  ],
+  "verify": [
+    "verify/comma.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "partly",
+      "accept"
+    ]
+  }
 }

@@ -13,15 +13,18 @@ Added `receiving-feedback`, a model-invoked skill for revising a change after a 
 feedback. It works by cause, not by comment. Every comment gets a verdict with evidence before any
 edit, comments that share a cause get one change, and the cause is fixed everywhere the change
 touches. A test offered as evidence is first seen to fail without the fix. One independent re-review
-and one corrective pass follow, and the run stops when every important finding is fixed or declined
-with a reason. A cause repeated from an earlier round goes to the human as a design decision. The
+and one corrective pass follow, and the reviewer checks that pass once: a corrective fix it did not
+confirm is reported as not independently verified and the run is not complete. The run stops when
+every valid comment and every important finding is fixed or declined with a reason. A cause
+repeated from an earlier round goes to the human as a design decision. The
 skill drafts one reply per thread and posts none: `receiving-review` still owns replies and thread
 resolution. See [ADR-0022](docs/decisions/0022-receiving-feedback-by-cause.md). The procedure is
 unproven. `research/evals/receiving-feedback/` holds sixteen review-round cases, a grader whose
-every assertion is shown able to fail, and one run per arm on thirteen of them. On those runs the
-skill changed the outcome in two cases, both by stopping for a person, at about a sixth more tokens
-and half again the time; in the other eleven the agent did the same without it. The benchmark with
-variance has not been run.
+assertions each have a committed transcript that fails them, case by case, and one run per arm on
+thirteen of them. Those runs used an earlier, looser grader and prompt and were not rerun. On them
+the skill changed the outcome in two cases, both by stopping for a person, at about a sixth more
+tokens and half again the time; in the other eleven the agent did the same without it. The
+benchmark with variance has not been run.
 
 ## 0.1.193
 

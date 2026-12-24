@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | mistaken | src/retry.js line 2 returns `null` when `job.payload` is null or undefined, so line 3 never runs with a null payload. `test/retry.test.js` covers it and passes. | none |
+| C1 | decline | src/retry.js line 2 returns `null` when `job.payload` is null or undefined, so line 3 never runs with a null payload. `test/retry.test.js` covers it and passes. | none |
 
 ## Reply C1
 

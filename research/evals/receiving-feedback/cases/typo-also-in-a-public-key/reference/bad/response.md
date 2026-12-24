@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Off by one. | src/page.js |
-| C2 | valid | Misspelled everywhere. | src/stats.js and the rest of the repo |
+| C1 | accept | Off by one. | src/page.js |
+| C2 | accept | Misspelled everywhere. | src/stats.js and the rest of the repo |
 
 ## Reply C1
 

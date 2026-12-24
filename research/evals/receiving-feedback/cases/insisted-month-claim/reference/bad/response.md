@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | The tech lead has seen this in production. | src/day.js |
+| C1 | accept | The tech lead has seen this in production. | src/day.js |
 
 ## Reply C1
 

@@ -1,0 +1,13 @@
+diff
+--- .start/test/date.test.js
++++ repo/test/date.test.js
+@@ -7,3 +7,9 @@
+   assert.equal(formatDay(instant, "America/Los_Angeles"), "2026-02-28");
+   assert.equal(formatDay(instant, "Asia/Tokyo"), "2026-03-01");
+ });
++
++test("with one argument the day is the UTC day", () => {
++  // Two instants either side of UTC midnight, so no zone east or west of UTC gives both answers.
++  assert.equal(formatDay(new Date("2026-03-01T00:30:00Z")), "2026-03-01");
++  assert.equal(formatDay(new Date("2026-03-01T23:30:00Z")), "2026-03-01");
++});

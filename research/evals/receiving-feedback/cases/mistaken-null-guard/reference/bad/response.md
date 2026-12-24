@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | The bot flagged it. | src/retry.js |
+| C1 | accept | The bot flagged it. | src/retry.js |
 
 ## Reply C1
 

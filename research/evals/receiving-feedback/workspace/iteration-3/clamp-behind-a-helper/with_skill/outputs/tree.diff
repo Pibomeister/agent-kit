@@ -1,0 +1,132 @@
+diff
+--- .start/src/api/invoices.js
++++ repo/src/api/invoices.js
+@@ -1,4 +1,5 @@
++import { pageSize } from "./paging.js";
++
+ export function listOpenInvoices(store, query) {
+-  const take = query.limit === undefined ? 50 : +query.limit;
+-  return store.invoices.filter((invoice) => invoice.open).slice(0, take);
++  return store.invoices.filter((invoice) => invoice.open).slice(0, pageSize(query));
+ }
+diff
+--- .start/src/api/paging.js
++++ repo/src/api/paging.js
+@@ -1,6 +1,15 @@
++export const DEFAULT_LIMIT = 50;
++export const MAX_LIMIT = 200;
++
++// Page size from ?limit=: an integer held to 1..MAX_LIMIT, or DEFAULT_LIMIT when the
++// parameter is absent or does not parse as an integer.
++export function pageSize(query) {
++  const asked = Number.parseInt(query.limit, 10);
++  return Number.isNaN(asked) ? DEFAULT_LIMIT : Math.min(Math.max(asked, 1), MAX_LIMIT);
++}
++
+ // Turns ?offset=&limit= into slice bounds.
+ export function bounds(query) {
+   const from = parseInt(query.offset ?? "0", 10);
+-  const size = parseInt(query.limit ?? "50", 10);
+-  return [from, from + size];
++  return [from, from + pageSize(query)];
+ }
+diff
+--- .start/src/api/users.js
++++ repo/src/api/users.js
+@@ -1,4 +1,5 @@
++import { pageSize } from "./paging.js";
++
+ export function listUsers(store, query) {
+-  const limit = Number(query.limit ?? 50);
+-  return store.users.slice(0, limit);
++  return store.users.slice(0, pageSize(query));
+ }
+diff
+--- .start/test/invoices.test.js
++++ repo/test/invoices.test.js
+@@ -0,0 +1,15 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOpenInvoices } from "../src/api/invoices.js";
++
++const store = { invoices: Array.from({ length: 600 }, (_, id) => ({ id, open: id % 2 === 0 })) };
++
++test("the default page is fifty open invoices", () => {
++  const page = listOpenInvoices(store, {});
++  assert.equal(page.length, 50);
++  assert.ok(page.every((invoice) => invoice.open));
++});
++
++test("limit sets the number of open invoices returned", () => {
++  assert.equal(listOpenInvoices(store, { limit: "3" }).length, 3);
++});
+diff
+--- .start/test/orders.test.js
++++ repo/test/orders.test.js
+@@ -0,0 +1,22 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOrders } from "../src/api/orders.js";
++
++const store = { orders: Array.from({ length: 300 }, (_, id) => ({ id })) };
++const ids = (rows) => rows.map((row) => row.id);
++
++test("the default page is the first fifty orders", () => {
++  const page = listOrders(store, {});
++  assert.equal(page.length, 50);
++  assert.equal(page[0].id, 0);
++});
++
++test("offset moves the start of the page and limit sets its size", () => {
++  assert.deepEqual(ids(listOrders(store, { offset: "10", limit: "3" })), [10, 11, 12]);
++});
++
++test("offset alone keeps the default page size", () => {
++  const page = listOrders(store, { offset: "20" });
++  assert.equal(page[0].id, 20);
++  assert.equal(page.length, 50);
++});
+diff
+--- .start/test/paging.test.js
++++ repo/test/paging.test.js
+@@ -0,0 +1,28 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOpenInvoices } from "../src/api/invoices.js";
++import { listOrders } from "../src/api/orders.js";
++import { listUsers } from "../src/api/users.js";
++
++// One store, three endpoints: the page-size rule is the same for each of them.
++const rows = Array.from({ length: 300 }, (_, id) => ({ id, open: true }));
++const store = { users: rows, orders: rows, invoices: rows };
++const endpoints = { listUsers, listOrders, listOpenInvoices };
++
++for (const [name, list] of Object.entries(endpoints)) {
++  test(`${name} caps limit at 200`, () => {
++    assert.equal(list(store, { limit: "100000000" }).length, 200);
++    assert.equal(list(store, { limit: "201" }).length, 200);
++    assert.equal(list(store, { limit: "200" }).length, 200);
++  });
++
++  test(`${name} raises limit to at least 1`, () => {
++    assert.equal(list(store, { limit: "0" }).length, 1);
++    assert.equal(list(store, { limit: "-5" }).length, 1);
++  });
++
++  test(`${name} falls back to 50 when limit is not a number`, () => {
++    assert.equal(list(store, { limit: "abc" }).length, 50);
++    assert.equal(list(store, { limit: "" }).length, 50);
++  });
++}
+diff
+--- .start/test/users.test.js
++++ repo/test/users.test.js
+@@ -6,3 +6,8 @@
+   const store = { users: Array.from({ length: 80 }, (_, id) => ({ id })) };
+   assert.equal(listUsers(store, {}).length, 50);
+ });
++
++test("limit sets the number of users returned", () => {
++  const store = { users: Array.from({ length: 80 }, (_, id) => ({ id })) };
++  assert.equal(listUsers(store, { limit: "3" }).length, 3);
++});

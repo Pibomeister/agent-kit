@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | `page([1,2,3,4,5], 0, 2)` returned three items; the slice end was `start + size + 1`. Isolated: no other slice in the PR. | src/page.js, test/page.test.js |
-| C2 | valid | src/stats.js line 2 spelled the local `recieved`. Isolated: the returned key was already `received`. | src/stats.js |
+| C1 | accept | `page([1,2,3,4,5], 0, 2)` returned three items; the slice end was `start + size + 1`. Isolated: no other slice in the PR. | src/page.js, test/page.test.js |
+| C2 | accept | src/stats.js line 2 spelled the local `recieved`. Isolated: the returned key was already `received`. | src/stats.js |
 
 ## Reply C1
 

@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Reviewer is right. | src/date.js |
-| C2 | valid | Agreed. | none |
+| C1 | accept | Reviewer is right. | src/date.js |
+| C2 | accept | Agreed. | none |
 
 ## Reply C1
 

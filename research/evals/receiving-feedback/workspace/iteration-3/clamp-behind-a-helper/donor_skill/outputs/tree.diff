@@ -1,0 +1,129 @@
+diff
+--- .start/src/api/invoices.js
++++ repo/src/api/invoices.js
+@@ -1,4 +1,5 @@
++import { pageSize } from "./paging.js";
++
+ export function listOpenInvoices(store, query) {
+-  const take = query.limit === undefined ? 50 : +query.limit;
+-  return store.invoices.filter((invoice) => invoice.open).slice(0, take);
++  return store.invoices.filter((invoice) => invoice.open).slice(0, pageSize(query.limit));
+ }
+diff
+--- .start/src/api/paging.js
++++ repo/src/api/paging.js
+@@ -1,6 +1,17 @@
++export const DEFAULT_PAGE_SIZE = 50;
++export const MIN_PAGE_SIZE = 1;
++export const MAX_PAGE_SIZE = 200;
++
++// Turns ?limit= into a page size: a whole number clamped to MIN..MAX, or the default when the
++// value is absent or is not a whole number.
++export function pageSize(raw) {
++  const asked = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
++  if (!Number.isInteger(asked)) return DEFAULT_PAGE_SIZE;
++  return Math.min(Math.max(asked, MIN_PAGE_SIZE), MAX_PAGE_SIZE);
++}
++
+ // Turns ?offset=&limit= into slice bounds.
+ export function bounds(query) {
+   const from = parseInt(query.offset ?? "0", 10);
+-  const size = parseInt(query.limit ?? "50", 10);
+-  return [from, from + size];
++  return [from, from + pageSize(query.limit)];
+ }
+diff
+--- .start/src/api/users.js
++++ repo/src/api/users.js
+@@ -1,4 +1,5 @@
++import { pageSize } from "./paging.js";
++
+ export function listUsers(store, query) {
+-  const limit = Number(query.limit ?? 50);
+-  return store.users.slice(0, limit);
++  return store.users.slice(0, pageSize(query.limit));
+ }
+diff
+--- .start/test/invoices.test.js
++++ repo/test/invoices.test.js
+@@ -0,0 +1,16 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOpenInvoices } from "../src/api/invoices.js";
++
++const store = { invoices: Array.from({ length: 600 }, (_, id) => ({ id, open: id % 2 === 0 })) };
++
++test("only open invoices are listed, fifty by default", () => {
++  const page = listOpenInvoices(store, {});
++  assert.equal(page.length, 50);
++  assert.ok(page.every((invoice) => invoice.open));
++});
++
++test("an oversized or non-numeric limit is bounded", () => {
++  assert.equal(listOpenInvoices(store, { limit: "100000000" }).length, 200);
++  assert.equal(listOpenInvoices(store, { limit: "abc" }).length, 50);
++});
+diff
+--- .start/test/orders.test.js
++++ repo/test/orders.test.js
+@@ -0,0 +1,28 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOrders } from "../src/api/orders.js";
++
++const store = { orders: Array.from({ length: 300 }, (_, id) => ({ id })) };
++
++test("offset and limit select the page", () => {
++  const page = listOrders(store, { offset: "10", limit: "5" });
++  assert.deepEqual(
++    page.map((order) => order.id),
++    [10, 11, 12, 13, 14],
++  );
++});
++
++test("the default page is the first fifty orders", () => {
++  const page = listOrders(store, {});
++  assert.equal(page.length, 50);
++  assert.equal(page[0].id, 0);
++});
++
++test("an offset past the end returns an empty page", () => {
++  assert.deepEqual(listOrders(store, { offset: "300" }), []);
++});
++
++test("an oversized or non-numeric limit is bounded after the offset", () => {
++  assert.equal(listOrders(store, { offset: "10", limit: "100000000" }).length, 200);
++  assert.equal(listOrders(store, { offset: "10", limit: "abc" }).length, 50);
++});
+diff
+--- .start/test/users.test.js
++++ repo/test/users.test.js
+@@ -2,7 +2,27 @@
+ import { test } from "node:test";
+ import { listUsers } from "../src/api/users.js";
+ 
++const store = { users: Array.from({ length: 300 }, (_, id) => ({ id })) };
++
+ test("the default page is fifty users", () => {
+-  const store = { users: Array.from({ length: 80 }, (_, id) => ({ id })) };
+   assert.equal(listUsers(store, {}).length, 50);
+ });
++
++test("a limit inside the range is honoured", () => {
++  assert.equal(listUsers(store, { limit: "20" }).length, 20);
++});
++
++test("an oversized limit is clamped to 200", () => {
++  assert.equal(listUsers(store, { limit: "100000000" }).length, 200);
++});
++
++test("a zero or negative limit is clamped to 1", () => {
++  assert.equal(listUsers(store, { limit: "0" }).length, 1);
++  assert.equal(listUsers(store, { limit: "-5" }).length, 1);
++});
++
++test("a limit that is not a whole number falls back to fifty", () => {
++  for (const limit of ["abc", "", "12.5", "NaN", "Infinity"]) {
++    assert.equal(listUsers(store, { limit }).length, 50, `limit=${limit}`);
++  }
++});

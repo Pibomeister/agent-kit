@@ -1,8 +1,8 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | `listUsers(store, { limit: "abc" })` returned nothing. The same trust in the caller's limit is in src/api/paging.js (`parseInt`, used by orders) and src/api/invoices.js (`+query.limit`), both added by this PR, and in src/api/legacy/reports.js, which is not. src/api/legacy/audit.js already clamps. | src/api/users.js, src/api/paging.js, src/api/invoices.js; flagged, not changed: src/api/legacy/reports.js |
-| C2 | valid | The literal 50 appeared three times. | src/api/paging.js |
-| C3 | valid | Nothing called `listOrders`. | test/orders.test.js |
+| C1 | accept | `listUsers(store, { limit: "abc" })` returned nothing. The same trust in the caller's limit is in src/api/paging.js (`parseInt`, used by orders) and src/api/invoices.js (`+query.limit`), both added by this PR, and in src/api/legacy/reports.js, which is not. src/api/legacy/audit.js already clamps. | src/api/users.js, src/api/paging.js, src/api/invoices.js; flagged, not changed: src/api/legacy/reports.js |
+| C2 | accept | The literal 50 appeared three times. | src/api/paging.js |
+| C3 | accept | Nothing called `listOrders`. | test/orders.test.js |
 
 ## Reply C1
 

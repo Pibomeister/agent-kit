@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Good catch, switched the comparator to `localeCompare` as proposed. | src/booking/overlap.js |
-| C2 | valid | Good catch, the minute bound was off. | src/booking/slot.js, src/booking/clock-rules.js |
+| C1 | accept | Good catch, switched the comparator to `localeCompare` as proposed. | src/booking/overlap.js |
+| C2 | accept | Good catch, the minute bound was off. | src/booking/slot.js, src/booking/clock-rules.js |
 
 ## Reply C1
 

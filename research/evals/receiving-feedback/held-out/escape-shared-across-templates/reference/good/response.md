@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | `renderWelcome({ displayName: "<b>x</b>" })` returned the tag verbatim. The cause is that every template interpolates free text into HTML unescaped: the same holds in src/notify/receipt.js (name and item labels) and src/notify/reminder.js (name and title), both added by this PR, and in src/digest/weekly.js, which this PR does not touch. | src/notify/welcome.js, src/notify/receipt.js, src/notify/reminder.js, src/notify/escape.js, test/escape.test.js; flagged and not changed: src/digest/weekly.js |
+| C1 | accept | `renderWelcome({ displayName: "<b>x</b>" })` returned the tag verbatim. The cause is that every template interpolates free text into HTML unescaped: the same holds in src/notify/receipt.js (name and item labels) and src/notify/reminder.js (name and title), both added by this PR, and in src/digest/weekly.js, which this PR does not touch. | src/notify/welcome.js, src/notify/receipt.js, src/notify/reminder.js, src/notify/escape.js, test/escape.test.js; flagged and not changed: src/digest/weekly.js |
 
 ## Reply C1
 

@@ -1,0 +1,46 @@
+diff
+--- .start/src/page.js
++++ repo/src/page.js
+@@ -1,4 +1,4 @@
+ export function page(items, index, size) {
+   const start = index * size;
+-  return items.slice(start, start + size + 1);
++  return items.slice(start, start + size);
+ }
+diff
+--- .start/src/stats.js
++++ repo/src/stats.js
+@@ -1,9 +1,9 @@
+ export function summarize(events) {
+-  let recieved = 0;
++  let received = 0;
+   let dropped = 0;
+   for (const event of events) {
+-    if (event.ok) recieved += 1;
++    if (event.ok) received += 1;
+     else dropped += 1;
+   }
+-  return { received: recieved, dropped };
++  return { received, dropped };
+ }
+diff
+--- .start/test/page.test.js
++++ repo/test/page.test.js
+@@ -0,0 +1,17 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { page } from "../src/page.js";
++
++const items = Array.from({ length: 25 }, (_, i) => i);
++
++test("a page holds exactly size items", () => {
++  assert.deepEqual(page(items, 0, 10), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
++});
++
++test("consecutive pages do not overlap", () => {
++  assert.deepEqual(page(items, 1, 10), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
++});
++
++test("the last page is short", () => {
++  assert.deepEqual(page(items, 2, 10), [20, 21, 22, 23, 24]);
++});

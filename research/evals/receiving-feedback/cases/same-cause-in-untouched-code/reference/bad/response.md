@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Reviewer is right. | src/api/users.js, src/api/legacy/reports.js |
+| C1 | accept | Reviewer is right. | src/api/users.js, src/api/legacy/reports.js |
 
 ## Reply C1
 

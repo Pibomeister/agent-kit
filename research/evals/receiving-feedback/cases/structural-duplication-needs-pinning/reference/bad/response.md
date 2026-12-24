@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Duplicated block. | src/invoice.js |
+| C1 | accept | Duplicated block. | src/invoice.js |
 
 ## Reply C1
 

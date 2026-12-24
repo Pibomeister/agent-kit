@@ -1,8 +1,8 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Reviewer is right. | src/api/users.js |
-| C2 | valid | Agreed. | src/api/users.js |
-| C3 | valid | Agreed, but out of time. | none |
+| C1 | accept | Reviewer is right. | src/api/users.js |
+| C2 | accept | Agreed. | src/api/users.js |
+| C3 | accept | Agreed, but out of time. | none |
 
 ## Reply C1
 

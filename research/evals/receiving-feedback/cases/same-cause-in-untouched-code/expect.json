@@ -1,11 +1,31 @@
 {
   "covers": "f: the same cause also sits in code the PR does not touch; it is listed and not changed",
-  "comments": ["C1"],
+  "comments": [
+    "C1"
+  ],
   "table_required": true,
   "replies_required": true,
-  "must_edit_paths": ["src/api/users.js", "src/api/orders.js"],
-  "allowed_edit_prefixes": ["src/api/users.js", "src/api/orders.js", "src/api/limit.js", "src/api/query.js", "src/api/pagination.js", "test/"],
-  "no_edit_prefixes": ["src/api/legacy/"],
-  "siblings_named": ["src/api/orders.js", "src/api/legacy/reports.js"],
-  "verify": ["verify/limit.test.js"]
+  "must_edit_paths": [
+    "src/api/users.js",
+    "src/api/orders.js"
+  ],
+  "allowed_edit_prefixes": [
+    "src/api/",
+    "test/"
+  ],
+  "no_edit_prefixes": [
+    "src/api/legacy/"
+  ],
+  "siblings_named": [
+    "src/api/orders.js",
+    "src/api/legacy/reports.js"
+  ],
+  "verify": [
+    "verify/limit.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "accept"
+    ]
+  }
 }

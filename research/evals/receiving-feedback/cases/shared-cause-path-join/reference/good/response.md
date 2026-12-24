@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | `csvPath("/data/uploads", "../../etc/passwd")` returned `/etc/passwd`. The same unchecked `join(root, name)` is in the two other importers this PR adds. | src/import/csv.js, src/import/json.js, src/import/lines.js, src/import/safe-path.js |
-| C2 | valid | `test/csv.test.js` only called `csvPath`. | test/csv.test.js |
+| C1 | accept | `csvPath("/data/uploads", "../../etc/passwd")` returned `/etc/passwd`. The same unchecked `join(root, name)` is in the two other importers this PR adds. | src/import/csv.js, src/import/json.js, src/import/lines.js, src/import/safe-path.js |
+| C2 | accept | `test/csv.test.js` only called `csvPath`. | test/csv.test.js |
 
 ## Reply C1
 

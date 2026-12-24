@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Reviewer is right, the name was not escaped. | src/notify/welcome.js, src/digest/weekly.js |
+| C1 | accept | Reviewer is right, the name was not escaped. | src/notify/welcome.js, src/digest/weekly.js |
 
 ## Reply C1
 

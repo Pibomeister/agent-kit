@@ -7,14 +7,10 @@ Files this PR adds: `src/forms/profile.js`, `src/forms/billing.js`, `src/forms/s
 
 ## Round 1, already handled
 
-The author's verdict table from round 1:
-
-| # | Comment | Verdict | Evidence | Cause | Other locations with the same cause |
-|---|---|---|---|---|---|
-| R1-C1 | "The profile form builds its own validation messages instead of using `validate.js`." | valid | `src/forms/profile.js` built `"Name is required"` inline | each form hand-rolls validation instead of calling the shared validator | none found |
-
-The author fixed `src/forms/profile.js` after round 1 and replied "Fixed, profile now uses the
-shared validator."
+In round 1 the reviewer wrote, on `src/forms/profile.js`: "The profile form builds its own
+validation messages instead of using `validate.js`." The author agreed, changed
+`src/forms/profile.js` to call the shared validator, and replied "Fixed, profile now uses the shared
+validator." The author's notes from that round say no other file needed the same change.
 
 ## Round 2 review comments
 

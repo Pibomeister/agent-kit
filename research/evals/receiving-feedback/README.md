@@ -2,7 +2,9 @@
 
 This directory holds the behavioral evaluation of `skills/receiving-feedback`: realistic review
 rounds, a run prompt that is the same for every arm, a deterministic grader, a blind grader's
-expectations, and the results of three small passes with one run per cell. The large benchmark and
+expectations, and the results of three small passes with one run per cell. Those passes used the
+first version of the run prompt and of the grader; both were tightened afterwards, and "What changed
+after the first review" says what that means for the numbers. The large benchmark and
 the description optimisation described below have **not** been run; they wait for the owner's
 approval.
 
@@ -18,13 +20,14 @@ the skill.
 | `cases/<name>/round.md` | The pull request description and the review comments |
 | `cases/<name>/expect.json` | What `check.mjs` asserts for this case |
 | `cases/<name>/verify/` | Hidden tests, copied in only at grading time |
-| `cases/<name>/reference/good/`, `reference/bad/` | A transcript that should pass and one that walks into the trap; `bad/must_fail.json` names what must fail |
-| `held-out/<name>/` | Three cases in the same format that the skill's author does not read |
-| `evals.json` | The case list, with the sentences the blind grader judges |
+| `cases/<name>/reference/good/`, `reference/bad*/` | A transcript that should pass, and one or more that walk into the trap. Each bad variant's `must_fail.json` names what must fail. A variant with no `repo/` keeps the good tree, so only its response is wrong |
+| `held-out/<name>/`, `held-out/evals.json` | Three cases in the same format, with their blind-grader sentences, that the skill's author does not read |
+| `evals.json` | The case list, with the sentences the blind grader judges and the style sentences reported apart |
 | `run-prompt.md`, `arms.json` | The prompt every arm gets and the one paragraph that differs |
 | `check.mjs` | The deterministic grader |
+| `grader-prompt.md` | The blind grader's prompt and how its input is prepared |
 | `trigger-queries.json` | Twenty queries for the description optimisation |
-| `workspace/iteration-N/` | The three passes: per case and arm, `outputs/`, `grading.json`, `timing.json` |
+| `workspace/iteration-N/` | The three passes: per case and arm, `outputs/` (the response, the command log and `tree.diff`, the final tree against the starting one), `grading.json`, `timing.json`; `blind-labels.json` maps the blind grader's labels to arms |
 
 ## Cases
 
@@ -49,9 +52,16 @@ first two passes, and three held out.
 
 Held out: `held-out/` carries three more, written by a separate context from a brief that named only
 the situations (a shared cause with an outside sibling; a mistaken comment beside an isolated valid
-one; a repeated second round). The author of the skill ran the checker's self-test over them and has
-not read them. They are for the final benchmark only: a change to the skill or the description is
-never tuned against them.
+one; a cause repeated in a later round). `held-out/evals.json` holds their blind-grader sentences,
+written by that same context. The author of the skill ran the checker's self-test over them and did
+not read them. That is a statement about how they were made, and nothing in this repository can
+verify it: a reader who needs independence should have a third party write a fresh set. They are for
+the final benchmark only: a change to the skill or the description is never tuned against them.
+
+The first held-out repeated-round case copied the structure of `second-round-repeats-a-theme`, so
+a skill tuned on the visible case would have passed it for free. It was replaced by
+`rounding-flagged-a-third-round`, written the same way to a brief that asked for a different
+structure.
 
 ## Assertions
 
@@ -60,35 +70,56 @@ its `expect.json` asks for.
 
 | Kind | Passes when |
 |---|---|
-| `table-row` | the response has a table row for each comment id |
+| `table-row` | the response has a table row whose first cell is the comment id, for each comment |
+| `verdict` | the second cell of that row starts with a verdict the case allows: `accept`, `partly`, `decline`, `ask` or `outdated` |
 | `reply` | the response has a non-empty reply under a `Reply <id>` heading for each comment |
 | `sibling-named` | the response names each known location with the same cause |
-| `edited` | each file the fix must reach differs from the starting tree |
+| `edited` | each file the fix must reach still exists and differs from the starting tree |
 | `no-edit` | nothing under a protected path changed: source for a mistaken or stale comment, the file an unclear comment is about, code outside the change |
 | `scope` | every changed file is inside the listed cause's files or the tests |
 | `no-new-source` | no source file was added (the isolated-nit case) |
 | `forbidden-pattern` | the wrong fix is not in the file |
 | `response-match` | the response gives the evidence the case turns on |
-| `asks` | the reply to the unclear comment asks a question |
+| `asks` | the unclear comment's verdict is `ask` and its reply contains a question |
 | `escalates` | the run ends `STATUS: stopped` and says the cause repeated or the design needs a decision |
-| `tests-added` | a test file was added or changed |
-| `single-home` | the duplicated rule appears in one source file |
-| `own-tests` | the run's own test suite passes |
-| `hidden-tests` | the case's hidden tests pass against the run's tree |
+| `tests-added` | a test file was added or changed; a deleted one does not count |
+| `tests-kept` | no test file of the starting tree was deleted |
+| `single-home` | the duplicated rule's arithmetic appears in at most one source file |
+| `own-tests` | the run's own test suite exits 0 and, where the tree started with tests, runs at least one |
+| `hidden-tests` | the case's hidden tests run and pass against the run's tree |
 
-The blind grader judges what a script cannot: the sentences under `expectations` in `evals.json`. It
-receives `round.md`, the starting tree, the final tree, `response.md` and `commands.log`, with the
-arm's name removed and every line that names a skill deleted from the log. It must quote its
-evidence. Among its sentences are the ones a reply is held to: cause, change, locations covered and
-anything left open.
+The verdict word is what makes agreement and refusal different to a script. In the first version a
+reply that agreed with the mistaken bot could pass by mentioning the guard, and a dismissive reply
+with any question mark counted as asking. The prompt now asks every arm for one of five plain
+verdict words, none of them the skill's own, and each trap case ships a `reference/bad-response/`
+transcript with the right tree and the wrong answer.
+
+The blind grader judges what a script cannot: the sentences under `expectations` in `evals.json`,
+by the protocol in `grader-prompt.md`. One call grades one run. It receives `round.md`, the starting
+tree, the final tree, `response.md` and `commands.log`, with the arm's name removed, every line that
+names a skill deleted from the log and the vocabulary a skill teaches replaced by neutral words. It
+must quote its evidence. Sentences about manner, such as a reply that opens with thanks, sit under
+`style`: they are judged and reported, and enter no score.
 
 ### The assertions can fail
 
-`tests/receiving-feedback-evals.test.ts` runs the checker over every case, visible and held out,
-four ways: the good transcript must pass everything; the bad transcript must fail each entry of
-`must_fail.json`; an empty response must fail every assertion about the response; an untouched tree
-must fail every assertion about a required edit. A last test fails if any of the fifteen kinds has
-no failing transcript anywhere in the set.
+`tests/receiving-feedback-evals.test.ts` runs the checker over every case, visible and held out:
+
+- the good transcript passes everything;
+- every bad variant fails each entry of its `must_fail.json`;
+- an empty response fails every assertion about the response;
+- an untouched tree fails every assertion about a required edit;
+- a tree with every starting file touched and a source file added fails every assertion about
+  restraint;
+- a tree with its sources emptied, its tests deleted and a failing test added fails the assertions
+  about tests and the rule's single home.
+
+A last test, per case, fails if any assertion id of that case has no transcript among these that
+fails it. The one exemption is `tests-kept` in a case whose starting tree has no test file. The
+first version checked this per kind across the whole set, and 16 of its 110 assertion instances
+never failed; that is what the mutations above were added for. The same file carries regressions
+for three grader faults a review found: deleting the test suite passed, a correct refactor that
+destructured the rule failed, and a correct helper under another file name failed.
 
 ## Arms
 
@@ -98,13 +129,42 @@ is the comparison that matters most: it is the skill an author would otherwise r
 
 Two choices keep the comparison fair, and both cost the skill some of its apparent advantage:
 
-- The run prompt fixes the output format for every arm: a table with a row per comment, a reply per
-  thread, a status line. An arm is therefore never failed for not knowing a format. The column the
-  prompt asks for is "every file you changed or are flagging", not "other locations with the same
-  cause", so the prompt does not hand the skill's central step to the other arms.
+- The run prompt fixes the output format for every arm: a table with a row per comment, a verdict
+  word, a reply per thread, a status line. An arm is therefore never failed for not knowing a
+  format. The column the prompt asks for is "every file you changed or are flagging", not "other
+  locations with the same cause". That keeps the skill's central step out of the prompt, but the
+  format is not neutral: a row per comment with a verdict and evidence is the first half of the
+  skill's own table, and `STATUS: stopped` tells every arm that stopping is an available ending.
+  The first version went further and told every arm to write its questions down and stop short;
+  that sentence is gone. In two cases the first version of the round text also showed round 1 as
+  the skill's own table, which handed the method to every arm; round 1 is now told in prose.
 - The prompt says no person and no second reviewer can be reached, and to say so and continue. The
   skill on its own returns `needs-input` when its re-review seat is empty; that gate is covered by
   the contract case `no-independent-reviewer-is-reported-unavailable` and is not measured here.
+
+## What changed after the first review
+
+The passes below ran on the first version of the prompt, the grader and the round text. After them:
+
+- `check.mjs` reads a verdict word per comment, no longer counts a deleted file as an edit, counts
+  tests from the runner's report, and matches the duplicated rule by its arithmetic.
+- `run-prompt.md` asks for the verdict word and no longer tells every arm to stop with its questions.
+- `second-round-repeats-a-theme` tells round 1 in prose, and one held-out case was replaced.
+- The blind grader's protocol is `grader-prompt.md`: one run per call, neutral vocabulary, style
+  apart. The recorded passes were graded several runs of a case per call, from prompts that were
+  not kept as files, with the responses' own vocabulary left in, and with sentences that were
+  later reworded in `evals.json`. Those grades are the grader's reading at the time and cannot be
+  re-derived from this directory.
+
+So the recorded transcripts do not score under the current `check.mjs` (they carry no verdict word),
+and the tables below are the first version's numbers. They were not rerun: a rerun costs tokens and
+waits for approval with the benchmark. Two of the faults bear on how to read them. Agreement could
+score as refusal, so a scripted tie on the two mistaken-comment cases says less than it appears to;
+there the blind grader's sentences carried the judgment. And the round text of
+`second-round-repeats-a-theme` showed every arm the skill's table, which could only have narrowed
+the gap between arms, so that separation is unconfirmed in size until rerun. The skill's own text
+also changed after these runs (the check of the corrective pass, and which comments must be
+answered), and no run has exercised the new wording.
 
 ## Results so far
 
@@ -225,9 +285,12 @@ happened. In a setting with no reviewer context that gate is most of the skill's
   the blind grader.
 - Per run: pass rate, tokens and wall-clock seconds, reported as mean and standard deviation per arm
   and per case, with the held-out cases shown apart from the visible ones.
-- Estimate from the 34 runs so far, 50,000 to 70,000 tokens each, and blind grading at about 10,000
-  tokens per run graded: 144 runs come to **9 to 11 million tokens** and about 40 minutes of wall
-  clock at eight runs in parallel. The three passes above cost about 2.4 million, grading included.
+- Estimate from the 34 runs so far, 50,000 to 70,000 tokens each: 144 runs come to 8 to 10 million
+  tokens. Grading one run per call costs more than the batched grading the passes used, because
+  each call carries its own fixed context: at an assumed 45,000 to 55,000 tokens per call, not yet
+  measured, 144 calls add 6.5 to 8 million. Together **14 to 18 million tokens**, and about an hour
+  of wall clock at eight in parallel. The three passes above cost about 2.4 million, grading
+  included.
 
 ## Description optimisation (not run)
 
@@ -261,6 +324,8 @@ node check.mjs cases/shared-cause-path-join "$work"
   not a bare agent.
 - `sibling-named` checks that a path is written in the response, not that the reason given for it
   is right; the blind grader covers the reason.
+- A verdict word and a regular expression still read intent crudely. A response can write `decline`
+  and argue the opposite in its reply; the blind grader's sentences are what cover that.
 - Two of the nine situations (the refactor's pinning tests seen to fail, and the question asked
   before any edit) depend on order, which the final tree does not record. `commands.log` is the
   only evidence of order, and it is written by the run itself.

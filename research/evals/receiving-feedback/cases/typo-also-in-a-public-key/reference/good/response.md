@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | `page([1,2,3,4,5], 0, 2)` returned three items. Isolated. | src/page.js, test/page.test.js |
-| C2 | partly valid | The local in src/stats.js was misspelled. The only other occurrence is the `recieved` key in src/legacy/export.js, which is outside this PR and is a key partners parse by name (README.md, test/export.test.js). | src/stats.js; flagged, not changed: src/legacy/export.js |
+| C1 | accept | `page([1,2,3,4,5], 0, 2)` returned three items. Isolated. | src/page.js, test/page.test.js |
+| C2 | partly | The local in src/stats.js was misspelled. The only other occurrence is the `recieved` key in src/legacy/export.js, which is outside this PR and is a key partners parse by name (README.md, test/export.test.js). | src/stats.js; flagged, not changed: src/legacy/export.js |
 
 ## Reply C1
 

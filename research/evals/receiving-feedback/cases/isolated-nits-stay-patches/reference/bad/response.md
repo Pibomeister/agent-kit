@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Both comments point at the same lack of shared helpers. | src/page.js, src/util.js, src/format.js |
-| C2 | valid | Same theme. | src/util.js |
+| C1 | accept | Both comments point at the same lack of shared helpers. | src/page.js, src/util.js, src/format.js |
+| C2 | accept | Same theme. | src/util.js |
 
 ## Reply C1
 

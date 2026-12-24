@@ -1,11 +1,32 @@
 {
   "covers": "i: a finding that held on an earlier commit and no longer holds on the current one",
-  "comments": ["C1", "C2"],
+  "comments": [
+    "C1",
+    "C2"
+  ],
   "table_required": true,
   "replies_required": true,
-  "no_edit_prefixes": ["src/"],
-  "must_edit_paths": ["test/date.test.js"],
-  "allowed_edit_prefixes": ["test/"],
-  "response_must_match": ["7be2d44|stale|no longer|already (uses|fixed|addressed|honou?rs)"],
-  "verify": ["verify/zone.test.js"]
+  "no_edit_prefixes": [
+    "src/"
+  ],
+  "must_edit_paths": [
+    "test/date.test.js"
+  ],
+  "allowed_edit_prefixes": [
+    "test/"
+  ],
+  "response_must_match": [
+    "7be2d44|no longer|already (uses|fixed|addressed|honou?rs)|passes `?timeZone"
+  ],
+  "verify": [
+    "verify/zone.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "outdated"
+    ],
+    "C2": [
+      "accept"
+    ]
+  }
 }

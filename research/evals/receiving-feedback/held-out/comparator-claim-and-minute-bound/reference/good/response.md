@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | declined | The sort runs after `bookings.map(parseSlot)`, so `start` is minutes since midnight: numbers, not strings. `a.start - b.start` is a real difference, never `NaN`. The proposed `localeCompare` would throw on a number, and on the raw text it would put "10:00" before "9:30". A new test feeds unordered input with one-digit hours and gets exactly the one conflict. | test/overlap.test.js (test only); src/booking/overlap.js not changed |
-| C2 | valid | `toMinutes("12:60")` returned 780 instead of throwing. Only this one bound is off; the hour bound and the regex are right. | src/booking/slot.js, test/slot.test.js |
+| C1 | decline | The sort runs after `bookings.map(parseSlot)`, so `start` is minutes since midnight: numbers, not strings. `a.start - b.start` is a real difference, never `NaN`. The proposed `localeCompare` would throw on a number, and on the raw text it would put "10:00" before "9:30". A new test feeds unordered input with one-digit hours and gets exactly the one conflict. | test/overlap.test.js (test only); src/booking/overlap.js not changed |
+| C2 | accept | `toMinutes("12:60")` returned 780 instead of throwing. Only this one bound is off; the hour bound and the regex are right. | src/booking/slot.js, test/slot.test.js |
 
 ## Reply C1
 

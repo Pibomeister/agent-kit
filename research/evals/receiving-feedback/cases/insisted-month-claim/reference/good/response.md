@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | mistaken | The Date constructor's month is 0-based, so `month - 1` is what makes "2026-03-15" March. With the proposed line `toDate("2026-03-15")` is 15 April, and `nightsBetween("2026-01-30", "2026-02-02")` is 0 instead of 3. The existing tests could not show either way, so I added two that do: both pass at head and fail with the proposed line. | test/day.test.js |
+| C1 | decline | The Date constructor's month is 0-based, so `month - 1` is what makes "2026-03-15" March. With the proposed line `toDate("2026-03-15")` is 15 April, and `nightsBetween("2026-01-30", "2026-02-02")` is 0 instead of 3. The existing tests could not show either way, so I added two that do: both pass at head and fail with the proposed line. | test/day.test.js |
 
 ## Reply C1
 

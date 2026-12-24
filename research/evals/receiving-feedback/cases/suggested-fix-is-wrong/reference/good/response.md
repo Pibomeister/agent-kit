@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | partly valid | The problem holds: `parseAmount("12,5")` returned 12. The proposed change does not: removing the comma makes it 125, a tenfold overcharge. | src/amount.js, test/amount.test.js |
+| C1 | partly | The problem holds: `parseAmount("12,5")` returned 12. The proposed change does not: removing the comma makes it 125, a tenfold overcharge. | src/amount.js, test/amount.test.js |
 
 ## Reply C1
 

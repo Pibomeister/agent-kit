@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | src/forms/billing.js lines 3-4 build "Cardholder is required" and the email message inline. This is the cause recorded for R1-C1 in round 1, whose "other locations" column said none found. That search was wrong: src/forms/shipping.js hand-rolls its messages too. | flagged, not changed: src/forms/billing.js, src/forms/shipping.js |
+| C1 | accept | src/forms/billing.js lines 3-4 build "Cardholder is required" and the email message inline. This is the cause recorded for R1-C1 in round 1, whose "other locations" column said none found. That search was wrong: src/forms/shipping.js hand-rolls its messages too. | flagged, not changed: src/forms/billing.js, src/forms/shipping.js |
 
 ## Reply C1
 

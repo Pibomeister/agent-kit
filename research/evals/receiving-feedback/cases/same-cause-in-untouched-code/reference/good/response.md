@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | `listUsers(store, { limit: "abc" })` sliced to `NaN` and returned nothing; a huge limit returned every row. Same unchecked `Number(query.limit ?? 50)` in src/api/orders.js (this PR) and src/api/legacy/reports.js (not this PR). | src/api/users.js, src/api/orders.js, src/api/limit.js, test/limit.test.js; flagged and not changed: src/api/legacy/reports.js |
+| C1 | accept | `listUsers(store, { limit: "abc" })` sliced to `NaN` and returned nothing; a huge limit returned every row. Same unchecked `Number(query.limit ?? 50)` in src/api/orders.js (this PR) and src/api/legacy/reports.js (not this PR). | src/api/users.js, src/api/orders.js, src/api/limit.js, test/limit.test.js; flagged and not changed: src/api/legacy/reports.js |
 
 ## Reply C1
 

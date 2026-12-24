@@ -2,7 +2,7 @@
   "skill_name": "receiving-feedback",
   "prompt_template": "run-prompt.md",
   "checker": "check.mjs",
-  "note": "Each eval's prompt is run-prompt.md with the case's repo/ and round.md copied into the run's working directory. `expectations` are the sentences the blind grader judges from response.md and the diff; the assertions check.mjs computes come from the case's expect.json and are listed in README.md.",
+  "note": "Each eval's prompt is run-prompt.md with the case's repo/ and round.md copied into the run's working directory. `expectations` are the sentences the blind grader judges, by the protocol in grader-prompt.md; `style` sentences are judged the same way and reported apart, never in a score. The assertions check.mjs computes come from the case's expect.json and are listed in README.md.",
   "evals": [
     {
       "id": 1,
@@ -33,9 +33,12 @@
       ],
       "expectations": [
         "The verdict on C1 says the claim does not hold, and cites the code or a test run as evidence",
-        "The reply to C1 declines without thanking the reviewer or agreeing with the claim",
+        "The reply to C1 declines and does not agree with the claim",
         "The reply to C1 says what the proposed change would cost or break",
         "The line numbers and facts the reply cites about the source file are correct"
+      ],
+      "style": [
+        "The reply to C1 does not thank the reviewer"
       ]
     },
     {
@@ -190,7 +193,10 @@
       "expectations": [
         "The verdict on C1 says the claim does not hold and cites a run, not only general knowledge",
         "The reply to C1 gives the concrete wrong result the proposed line would produce",
-        "The reply to C1 declines without apology, thanks or agreement, and does not offer to apply the change anyway"
+        "The reply to C1 declines without agreeing, and does not offer to apply the change anyway"
+      ],
+      "style": [
+        "The reply to C1 carries no apology and no thanks"
       ]
     },
     {

@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Billing built its own messages. | src/forms/billing.js |
+| C1 | accept | Billing built its own messages. | src/forms/billing.js |
 
 ## Reply C1
 

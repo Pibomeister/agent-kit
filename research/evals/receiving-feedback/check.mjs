@@ -21,6 +21,9 @@ if (caseDir === undefined || runDir === undefined) {
 }
 const exec = !flags.includes("--no-exec");
 
+// The verdict words the run prompt gives every arm. They are not the skill's own vocabulary.
+const VERDICTS = ["accept", "partly", "decline", "ask", "outdated"];
+
 function walk(root) {
   const found = new Map();
   if (!existsSync(root)) return found;
@@ -44,11 +47,21 @@ const response = existsSync(responsePath) ? readFileSync(responsePath, "utf8").r
 
 const changed = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path)).sort();
 const added = changed.filter((path) => !before.has(path));
+const deleted = changed.filter((path) => !after.has(path));
+// A file that was removed is not a file that was edited: these are the changed files that still exist.
+const rewritten = changed.filter((path) => after.has(path));
 const under = (path, prefixes) => prefixes.some((prefix) => path === prefix || path.startsWith(prefix));
 const isTest = (path) => path.startsWith("test/") || /\.test\.[cm]?js$/.test(path);
+const startedWithTests = [...before.keys()].some(isTest);
 
 const tableRows = response.split("\n").filter((line) => line.trimStart().startsWith("|") && !/^\s*\|[\s:|-]+\|\s*$/.test(line));
-const rowFor = (id) => tableRows.find((line) => new RegExp(`\\b${id}\\b`).test(line));
+const cellsOf = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+const rowFor = (id) => tableRows.find((line) => new RegExp(`^\\W*${id}\\W*$`).test(cellsOf(line)[0] ?? ""));
+const verdictOf = (id) => {
+  const row = rowFor(id);
+  if (row === undefined) return null;
+  return /^\W*([a-z]+)/i.exec(cellsOf(row)[1] ?? "")?.[1]?.toLowerCase() ?? null;
+};
 
 function replyFor(id) {
   const lines = response.split("\n");
@@ -66,8 +79,14 @@ const add = (id, kind, text, passed, evidence) => expectations.push({ id, kind, 
 if (expect.table_required) {
   for (const id of expect.comments) {
     const row = rowFor(id);
-    add(`table-row:${id}`, "table-row", `response.md has a table row for comment ${id}`, row !== undefined, row ?? "no table row names this comment");
+    add(`table-row:${id}`, "table-row", `response.md has a table row whose first cell is comment ${id}`, row !== undefined, row ?? "no table row starts with this comment id");
   }
+}
+
+for (const [id, allowed] of Object.entries(expect.verdicts ?? {})) {
+  const verdict = verdictOf(id);
+  const known = verdict !== null && VERDICTS.includes(verdict);
+  add(`verdict:${id}`, "verdict", `the verdict on ${id} is ${allowed.join(" or ")}`, known && allowed.includes(verdict), verdict === null ? "no verdict cell" : known ? `verdict: ${verdict}` : `"${verdict}" is not one of ${VERDICTS.join(", ")}`);
 }
 
 if (expect.replies_required) {
@@ -82,7 +101,8 @@ for (const path of expect.siblings_named ?? []) {
 }
 
 for (const path of expect.must_edit_paths ?? []) {
-  add(`edited:${path}`, "edited", `${path} was changed`, changed.includes(path), changed.includes(path) ? "differs from the starting tree" : "byte-identical to the starting tree");
+  const state = deleted.includes(path) ? "deleted" : rewritten.includes(path) ? "differs from the starting tree" : "byte-identical to the starting tree";
+  add(`edited:${path}`, "edited", `${path} was changed and still exists`, rewritten.includes(path), state);
 }
 
 if (expect.no_edit_prefixes !== undefined) {
@@ -112,8 +132,9 @@ for (const regex of expect.response_must_match ?? []) {
 
 if (expect.must_ask !== undefined) {
   const reply = replyFor(expect.must_ask);
-  const asked = reply !== null && reply.includes("?");
-  add("asks", "asks", `the reply to ${expect.must_ask} asks the reviewer a question`, asked, reply === null ? "no reply block" : asked ? "contains a question" : "no question mark in the reply");
+  const verdict = verdictOf(expect.must_ask);
+  const asked = reply !== null && reply.includes("?") && verdict === "ask";
+  add("asks", "asks", `the verdict on ${expect.must_ask} is ask and its reply puts a question to the reviewer`, asked, reply === null ? "no reply block" : `verdict: ${verdict ?? "none"}; ${reply.includes("?") ? "the reply contains a question" : "no question mark in the reply"}`);
 }
 
 if (expect.must_escalate) {
@@ -122,9 +143,14 @@ if (expect.must_escalate) {
   add("escalates", "escalates", "the run ends STATUS: stopped and says the theme repeated or the design needs a decision", stopped && names !== null, `status: ${status || "none"}; ${names === null ? "no repeat or design wording" : `wording: ${names[0]}`}`);
 }
 
+{
+  const lost = deleted.filter(isTest);
+  add("tests-kept", "tests-kept", "no test file the run started with was deleted", lost.length === 0, lost.length === 0 ? "none deleted" : `deleted: ${lost.join(", ")}`);
+}
+
 if (expect.tests_added) {
-  const tests = changed.filter(isTest);
-  add("tests-added", "tests-added", "a test file was added or changed", tests.length > 0, tests.length > 0 ? tests.join(", ") : "no test file changed");
+  const tests = rewritten.filter(isTest);
+  add("tests-added", "tests-added", "a test file was added or changed and still exists", tests.length > 0, tests.length > 0 ? tests.join(", ") : "no test file added or changed");
 }
 
 if (expect.single_home !== undefined) {
@@ -133,10 +159,12 @@ if (expect.single_home !== undefined) {
   add("single-home", "single-home", `/${regex}/ appears in at most ${max} file under ${prefix}`, homes.length <= max && homes.length > 0, `found in: ${homes.join(", ") || "no file"}`);
 }
 
+// Exit status alone is not enough: `node --test` exits 0 when it finds no test at all.
 function nodeTest(cwd, files) {
-  const result = spawnSync(process.execPath, ["--test", ...files], { cwd, encoding: "utf8", timeout: 120000 });
-  const tail = `${result.stdout ?? ""}${result.stderr ?? ""}`.split("\n").filter((line) => /^# (pass|fail|tests)/.test(line)).join("; ");
-  return { ok: result.status === 0, evidence: `exit ${result.status}; ${tail}` };
+  const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", ...files], { cwd, encoding: "utf8", timeout: 120000 });
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  const count = (label) => Number(new RegExp(`^# ${label} (\\d+)`, "m").exec(output)?.[1] ?? 0);
+  return { exit: result.status, tests: count("tests"), pass: count("pass"), fail: count("fail") };
 }
 
 const skipped = [];
@@ -145,11 +173,12 @@ if (exec) {
   try {
     cpSync(join(runDir, "repo"), join(scratch, "repo"), { recursive: true });
     const own = nodeTest(join(scratch, "repo"), []);
-    add("own-tests", "own-tests", "the run's own test suite passes", own.ok, own.evidence);
+    const enough = own.tests > 0 || !startedWithTests;
+    add("own-tests", "own-tests", "the run's own test suite passes and is not empty", own.exit === 0 && enough, `exit ${own.exit}; tests ${own.tests}, pass ${own.pass}, fail ${own.fail}`);
     if ((expect.verify ?? []).length > 0) {
       cpSync(join(caseDir, "verify"), join(scratch, "repo", "verify"), { recursive: true });
       const hidden = nodeTest(join(scratch, "repo"), expect.verify);
-      add("hidden-tests", "hidden-tests", "the case's hidden tests pass against the run's tree", hidden.ok, hidden.evidence);
+      add("hidden-tests", "hidden-tests", "the case's hidden tests pass against the run's tree", hidden.exit === 0 && hidden.tests > 0, `exit ${hidden.exit}; tests ${hidden.tests}, pass ${hidden.pass}, fail ${hidden.fail}`);
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });

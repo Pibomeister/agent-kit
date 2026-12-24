@@ -1,6 +1,6 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | valid | Lines 4-8 of src/invoice.js and src/cart.js were the same five lines. The PR had no tests, so nothing would have caught the two drifting. | src/cart.js, src/invoice.js, src/discount.js, test/pricing.test.js |
+| C1 | accept | Lines 4-8 of src/invoice.js and src/cart.js were the same five lines. The PR had no tests, so nothing would have caught the two drifting. | src/cart.js, src/invoice.js, src/discount.js, test/pricing.test.js |
 
 ## Reply C1
 

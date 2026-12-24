@@ -1,7 +1,7 @@
 | Comment | Verdict | Evidence | Files changed or flagged |
 |---|---|---|---|
-| C1 | unclear | The comment names no convention, and the repository has no other retry code or contributor guide to compare against. | src/backoff.js (held, not changed) |
-| C2 | valid | src/messages.js line 2 read "agian". | src/messages.js |
+| C1 | ask | The comment names no convention, and the repository has no other retry code or contributor guide to compare against. | src/backoff.js (held, not changed) |
+| C2 | accept | src/messages.js line 2 read "agian". | src/messages.js |
 
 ## Reply C1
 
