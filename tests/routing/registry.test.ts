@@ -1,40 +1,46 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { DENY_TERMS, matchTerms } from "../../src/denylist.ts";
-import { readRoutingRegistry, ROUTING_REGISTRY_REL } from "../../src/routing/config.ts";
+import { loadCatalog } from "../../src/catalog/load.ts";
+import { DENY_TERMS } from "../../src/denylist.ts";
+import { readRoutingRegistry } from "../../src/routing/config.ts";
 import { excludedIds, resolveRoute, summarizeTiers } from "../../src/routing/resolve.ts";
 import { ROUTING_TIERS } from "../../src/routing/types.ts";
-import { DENYLIST_EXEMPT_PREFIXES } from "../../src/validation/content.ts";
-import { readTextIfPresent, walkFiles } from "../../src/util/fs.ts";
+import { checkContent } from "../../src/validation/content.ts";
+import { FIXTURE_TABLE } from "./fixture.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 
 describe("the committed routing registry", () => {
-  test("lives under research/, which needs no denylist exemption of its own", () => {
-    expect(ROUTING_REGISTRY_REL.startsWith("research/")).toBe(true);
-    expect(DENYLIST_EXEMPT_PREFIXES.filter((prefix) => prefix.includes("routing"))).toEqual([]);
-  });
-
-  test("the routing code, its tests and its decision record carry no denied term or registry id", () => {
-    const registry = readRoutingRegistry();
-    const names = registry.models.flatMap((entry) => [entry.id, entry.label]);
-    const files = [
-      ...walkFiles(REPO_ROOT, "src/routing"),
-      ...walkFiles(REPO_ROOT, "tests/routing"),
+  test("ADR-0021 keeps routing source and docs in denylist scope while allowing the research registry", () => {
+    const { catalog } = loadCatalog(REPO_ROOT);
+    if (catalog === null) throw new Error("missing catalog");
+    const term = DENY_TERMS.find((entry) => entry.kind === "model-name");
+    if (!term) throw new Error("missing denied model name");
+    const scoped = [
       "docs/decisions/0021-model-routing.md",
+      "src/routing/cli.ts",
+      "src/routing/config.ts",
+      "src/routing/defaults.ts",
+      "src/routing/resolve.ts",
+      "src/routing/types.ts",
     ];
-    expect(files.length).toBeGreaterThan(5);
-    const leaks: string[] = [];
-    for (const file of files) {
-      const text = readTextIfPresent(join(REPO_ROOT, file));
-      if (text === null) throw new Error(`cannot read ${file}`);
-      for (const hit of matchTerms(text, DENY_TERMS)) leaks.push(`${file}:${hit.line} ${hit.text}`);
-      for (const name of names) if (text.includes(name)) leaks.push(`${file} ${name}`);
+    const root = mkdtempSync(join(tmpdir(), "ak-routing-scope-"));
+    try {
+      const source = { ...FIXTURE_TABLE.source, document: term.probe };
+      for (const file of [...scoped, "research/routing/registry.json"]) {
+        const path = join(root, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify({ ...FIXTURE_TABLE, source }));
+      }
+      expect(readRoutingRegistry(root).source.document).toBe(term.probe);
+      const denied = checkContent({ root, catalog }).filter((issue) => issue.rule === "content.denylist");
+      expect(denied.map((issue) => issue.file).toSorted()).toEqual(scoped);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    expect(leaks).toEqual([]);
   });
 
   test("resolves every tier and scenario without an excluded or unavailable entry", () => {

@@ -186,14 +186,15 @@ function printTiers(summary: TierSummary, io: RouteIo): void {
 }
 
 function printDecision(decision: RouteDecision, io: RouteIo): void {
+  const source = `tableCompleteness=${decision.tableCompleteness} scenarioSourceStatus=${decision.scenarioSourceStatus ?? "n/a"}`;
   if (!decision.ok) {
-    io.err(`ak route: ${decision.error}`);
+    io.err(`ak route: ${decision.error} [${source}]`);
     for (const item of decision.skipped) io.err(`  skipped ${item.id}: ${item.reason}`);
     return;
   }
   const head = decision.scenario !== null ? `scenario=${decision.scenario}` : `tier=${decision.requestedTier}`;
   const fallbackNote = decision.usedFallbackTier ? ` (fallback from ${decision.requestedTier})` : "";
-  io.out(`${head} -> ${formatEntry(decision.selected)} [tier=${decision.tier}]${fallbackNote}`);
+  io.out(`${head} -> ${formatEntry(decision.selected)} [tier=${decision.tier}]${fallbackNote} [${source}]`);
   if (decision.fallbacks.length > 0) {
     io.out(`fallbacks: ${decision.fallbacks.map((item) => item.id).join(", ")}`);
   }

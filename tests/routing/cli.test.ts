@@ -96,6 +96,26 @@ describe("ak route CLI", () => {
     expect(scenarioNames).toEqual(FIXTURE_TABLE.scenarios.map((route) => route.scenario));
   });
 
+  test("select shows ADR-0021 provenance separately from placement on success and failure", async () => {
+    const args = ["select", ...fixtureFlags(), "--scenario", "review"];
+    const success = capture();
+    expect(await runRoute(args, success.io)).toBe(0);
+    expect(success.out[0]).toContain("placement=confirmed");
+    expect(success.out[0]).toContain("tableCompleteness=partial");
+    expect(success.out[0]).toContain("scenarioSourceStatus=provisional");
+
+    const failure = capture();
+    const blocked = [...args, "--exclude-family", "family-c", "--exclude-family", "family-d"];
+    expect(await runRoute(blocked, failure.io)).toBe(1);
+    expect(failure.err[0]).toContain("tableCompleteness=partial");
+    expect(failure.err[0]).toContain("scenarioSourceStatus=provisional");
+
+    const tier = capture();
+    expect(await runRoute(["select", ...fixtureFlags(), "--tier", "small"], tier.io)).toBe(0);
+    expect(tier.out[0]).toContain("tableCompleteness=partial");
+    expect(tier.out[0]).toContain("scenarioSourceStatus=n/a");
+  });
+
   test("select fails closed on unknown --exclude-family and --exclude-model", async () => {
     const c1 = capture();
     expect(
