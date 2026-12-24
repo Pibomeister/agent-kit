@@ -7,13 +7,9 @@
  * happened, and a caller needs to tell them apart: 0 the operation completed,
  * 1 it failed or was refused, 2 the command line was wrong, 3 no knowledgebase
  * is configured for this checkout on this machine.
- *
- * `bundle-intake` prints one result line, or none when the intake did not
- * finish, and never exits 3: its caller is a closeout script that records the
- * line as it is (`./bundle-intake.ts`).
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { unknownSelector } from "../util/suggest.ts";
 import { formatIssue, sortIssues } from "../validation/types.ts";
@@ -95,7 +91,6 @@ const USAGE = [
   "  ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]",
   "      checks a closeout's evidence bundle and prints one line: compound result=<queued|no-lesson|refused> reason=<one line>",
   "      queued writes compound-pending.json beside the bundle; exit 0 queued or no-lesson, 1 refused",
-  "      exit 1 with no line: the intake did not finish, and compound-pending.json was not written or replaced",
   "",
   `  kinds: ${KB_KINDS.join(", ")}`,
   "  scope: a component as kebab-case words joined by '/', or 'project' for the whole project",
@@ -112,21 +107,8 @@ const NOT_CARRIED = new Map([
   ["propose-lesson", "proposeLesson"],
 ]);
 
-const VALUE_FLAGS = new Set([
-  "kind",
-  "scope",
-  "id",
-  "title",
-  "file",
-  "run",
-  "dir",
-  "trail-attempts",
-  "bundle",
-  "sha256",
-  "task",
-  "home",
-  "generation",
-]);
+const VALUE_FLAGS = new Set(["kind", "scope", "id", "title", "file", "run", "dir", "trail-attempts", "link"]);
+const INTAKE_FLAGS = new Set(["bundle", "sha256", "task", "home", "generation", "dir"]);
 
 interface KbArgs {
   positional: string[];
@@ -138,6 +120,8 @@ interface KbArgs {
 
 function parseArgs(argv: readonly string[]): KbArgs {
   const args: KbArgs = { positional: [], values: new Map(), links: [], bad: null };
+  const intake = argv[0] === "bundle-intake";
+  const flags = intake ? INTAKE_FLAGS : VALUE_FLAGS;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i] ?? "";
     if (!token.startsWith("--")) {
@@ -147,7 +131,8 @@ function parseArgs(argv: readonly string[]): KbArgs {
     const name = token.slice(2);
     const value = argv[i + 1];
     if (
-      (!VALUE_FLAGS.has(name) && name !== "link") ||
+      !flags.has(name) ||
+      (intake && (args.values.has(name) || value?.startsWith("--"))) ||
       value === undefined ||
       (name === "trail-attempts" && value === "")
     ) {
@@ -349,6 +334,7 @@ function bundleIntake(options: KbOptions, args: KbArgs): number {
   const home = args.values.get("home");
   const generation = args.values.get("generation");
   if (
+    args.positional.length !== 1 ||
     bundle === undefined ||
     sha256 === undefined ||
     task === undefined ||
@@ -361,20 +347,14 @@ function bundleIntake(options: KbOptions, args: KbArgs): number {
   const root = projectDir(options, args.values.get("dir"));
   if (root === null) return usage(options.io, "--dir is not a directory");
   const given = {
-    path: isAbsolute(bundle) ? bundle : join(options.cwd, bundle),
+    path: resolve(options.cwd, bundle),
     sha256,
     task: { id: task, home, launch_generation: generation },
   };
   const knowledgebase = () => resolveKnowledgebase(root, options.registry ?? registryPath()).resolved;
-  try {
-    const outcome = intakeBundle(given, knowledgebase);
-    options.io.out(resultLine(outcome));
-    return outcome.result === "refused" ? 1 : 0;
-  } catch (cause) {
-    // No result line: a pending record that was not written is not `queued`, and the caller records its own failure.
-    options.io.err(`ak kb bundle-intake: no result, the intake did not finish: ${String(cause)}`);
-    return 1;
-  }
+  const outcome = intakeBundle(given, knowledgebase);
+  options.io.out(resultLine(outcome));
+  return outcome.result === "refused" ? 1 : 0;
 }
 
 export function kbUsage(): readonly string[] {

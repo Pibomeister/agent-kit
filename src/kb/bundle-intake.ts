@@ -13,19 +13,28 @@
  * run that an existing start route began (ruling
  * `entrypoint-phase-operation-split`).
  *
- * It reads the bundle, the JSON files beside it and, for a reference that
+ * It reads the bundle, its cited JSON files and, for a reference that
  * names a published artifact, the knowledgebase's committed run records. It
  * writes the pending record and nothing else.
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import commonSchema from "../../schemas/common.schema.json" with { type: "json" };
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { lookupCommittedArtifact } from "./local-git.ts";
+import { git } from "./git.ts";
 
 /** The checks a refusal names, in the order they run. The first that fails ends the run. */
 export const BUNDLE_CHECKS = [
@@ -46,16 +55,10 @@ export type BundleCheck = (typeof BUNDLE_CHECKS)[number];
 export const PENDING_FILE = "compound-pending.json";
 
 /** Every exclusion a bundle declares. Each one is present and `true`. */
-export const EXCLUSION_FLAGS = [
-  "transcripts",
-  "prompts",
-  "credentials",
-  "raw_command_lines",
-  "profile_contents",
-] as const;
+const EXCLUSION_FLAGS = ["transcripts", "prompts", "credentials", "raw_command_lines", "profile_contents"] as const;
 
 /** The schemas an occurrence may name: the list in `schemas/lesson.schema.json`, `trigger.occurrence`. */
-export const OCCURRENCE_SCHEMAS = ["finding", "verification", "review", "event", "ticket"] as const;
+const OCCURRENCE_SCHEMAS = ["finding", "verification", "review", "event", "ticket"] as const;
 
 const COMMON = "https://agent-kit.local/schemas/common.schema.json#/$defs";
 /** One part of a record ref: the artifact-id pattern of `schemas/common.schema.json`, less its anchors. */
@@ -66,7 +69,7 @@ const ID = commonSchema.$defs.artifact_id.pattern.slice(1, -1);
  * knowledgebase record ref it was published under, or `null` when it travels
  * beside the bundle. `kb_ref` is always present.
  */
-export const BUNDLE_REFERENCE = {
+const BUNDLE_REFERENCE = {
   type: "object",
   additionalProperties: false,
   required: ["id", "schema", "hash", "kb_ref"],
@@ -238,65 +241,79 @@ const isArtifact = ajv.compile<{ id: string; schema: string }>({
 });
 
 /** Every reference the bundle carries: its work lists, then the candidate's occurrence. */
-export function bundleReferences(bundle: EvidenceBundle): BundleRef[] {
+function bundleReferences(bundle: EvidenceBundle): BundleRef[] {
   const { ticket_refs, finding_refs, verification_refs } = bundle.work;
   const cited = [...ticket_refs, ...finding_refs, ...verification_refs];
   return bundle.candidate === null ? cited : [...cited, bundle.candidate.occurrence];
 }
 
-/** The run a published reference names, or `null` when its record ref names another schema or id. */
-function publishedRun(reference: BundleRef, recordRef: string): string | null {
-  const [run, schema, id] = recordRef.slice("run:".length).split("/");
-  return run !== undefined && schema === reference.schema && id === reference.id ? run : null;
+function readRegular(path: string): Buffer {
+  const info = lstatSync(path);
+  if (!info.isFile() || info.nlink !== 1) throw new Error("expected a regular handoff file");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
-/** The artifacts that travel beside the bundle: every JSON file in its directory that carries an id and a schema. */
-function travellingArtifacts(dir: string): Array<{ id: string; schema: string }> {
-  const found = [];
-  for (const name of readdirSync(dir).toSorted()) {
-    if (!name.endsWith(".json")) continue;
+const isStored = ajv.compile<{ record: { ref: string }; artifact: unknown }>({
+  type: "object",
+  required: ["record", "artifact"],
+  properties: {
+    record: {
+      type: "object",
+      required: ["ref", "content_hash", "idempotency_key", "links"],
+      properties: {
+        ref: { type: "string" },
+        content_hash: { type: "string" },
+        idempotency_key: { type: "string" },
+        links: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+});
+
+function committedRecords(kb: ResolvedKb | null): Map<string, unknown> {
+  const records = new Map<string, unknown>();
+  if (kb === null) return records;
+  const revision = kb.inRepo?.revision ?? "HEAD";
+  const file = git(kb.root, ["show", `${revision}:projects/${kb.binding.project}/runs/artifacts.jsonl`]);
+  if (file.status !== 0) return records;
+  for (const line of file.stdout.split("\n")) {
+    if (!line) continue;
     let value: unknown;
     try {
-      value = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      value = JSON.parse(line);
     } catch {
       continue;
     }
-    if (isArtifact(value)) found.push(value);
+    if (isStored(value)) records.set(value.record.ref, value.artifact);
   }
-  return found;
-}
-
-/**
- * Whether a published reference resolves: a committed run artifact with its
- * id, schema and hash. The lookup matches the artifact, not its record ref, so
- * the run is held only to the artifact's own `run_id`, where it carries one.
- */
-function resolvesPublished(reference: BundleRef, run: string, kb: ResolvedKb | null): boolean {
-  if (kb === null) return false;
-  const looked = lookupCommittedArtifact(kb, reference.id, { schema: reference.schema, hash: reference.hash });
-  if (looked.status !== "found") return false;
-  const own = looked.artifact.run_id;
-  return own === undefined || own === null || own === run;
+  return records;
 }
 
 function everyCitedResolves(bundle: EvidenceBundle, dir: string, knowledgebase: KbLocator): boolean {
-  let beside: Array<{ id: string; schema: string }> | undefined;
-  let kb: ResolvedKb | null | undefined;
-  for (const reference of bundleReferences(bundle)) {
-    if (reference.kb_ref === null) {
-      beside ??= travellingArtifacts(dir);
-      const resolved = beside.some(
-        (doc) => doc.id === reference.id && doc.schema === reference.schema && artifactHash(doc) === reference.hash,
-      );
-      if (!resolved) return false;
-      continue;
+  let records: Map<string, unknown> | undefined;
+  try {
+    for (const ref of bundleReferences(bundle)) {
+      let doc: unknown;
+      if (ref.kb_ref === null) {
+        const name = `${ref.id}.json`;
+        if (name.toLowerCase() === PENDING_FILE || (process.platform === "win32" && name.includes(":"))) return false;
+        doc = JSON.parse(readRegular(join(dir, name)).toString("utf8"));
+      } else {
+        records ??= committedRecords(knowledgebase());
+        doc = records.get(ref.kb_ref);
+      }
+      if (!isArtifact(doc) || doc.id !== ref.id || doc.schema !== ref.schema || artifactHash(doc) !== ref.hash)
+        return false;
     }
-    const run = publishedRun(reference, reference.kb_ref);
-    if (run === null) return false;
-    if (kb === undefined) kb = knowledgebase();
-    if (!resolvesPublished(reference, run, kb)) return false;
+    return true;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 /**
@@ -307,7 +324,7 @@ function everyCitedResolves(bundle: EvidenceBundle, dir: string, knowledgebase: 
 export function checkBundle(given: BundleHandoff, knowledgebase: KbLocator): BundleVerdict {
   let bytes: Buffer;
   try {
-    bytes = readFileSync(given.path);
+    bytes = readRegular(given.path);
   } catch {
     return { check: "bundle-sha256" };
   }
@@ -315,15 +332,15 @@ export function checkBundle(given: BundleHandoff, knowledgebase: KbLocator): Bun
   let value: unknown;
   try {
     value = JSON.parse(bytes.toString("utf8"));
+    if (!Buffer.from(canonicalJson(value), "utf8").equals(bytes)) return { check: "canonical-form" };
   } catch {
     return { check: "canonical-form" };
   }
-  if (!Buffer.from(canonicalJson(value), "utf8").equals(bytes)) return { check: "canonical-form" };
   if (!hasVersionOne(value)) return { check: "bundle-version" };
   if (!isBundle(value)) return { check: "bundle-shape" };
   // A record ref that names another artifact is a malformed reference, whatever the knowledgebase holds.
   for (const reference of bundleReferences(value)) {
-    if (reference.kb_ref !== null && publishedRun(reference, reference.kb_ref) === null) {
+    if (reference.kb_ref !== null && !reference.kb_ref.endsWith(`/${reference.schema}/${reference.id}`)) {
       return { check: "bundle-shape" };
     }
   }
@@ -346,7 +363,7 @@ export function pendingFile(given: BundleHandoff): string {
  * and the task it belongs to, in canonical form. It holds no candidate text
  * and no judgment, so the bundle stays the only evidence.
  */
-export function pendingRecord(given: BundleHandoff): string {
+function pendingRecord(given: BundleHandoff): string {
   const { id, home, launch_generation } = given.task;
   return canonicalJson({
     pending_version: "1",
@@ -356,16 +373,46 @@ export function pendingRecord(given: BundleHandoff): string {
   });
 }
 
-/**
- * The deterministic intake. A refused bundle and a bundle with no candidate
- * write nothing. A bundle that passes and offers a candidate gets its pending
- * record, the same bytes on every run, and waits for a judgment run. The one
- * write only creates the file, so it never replaces other bytes and never
- * writes through a link. Where that name already holds anything but this
- * record's bytes, read through a link when it is one, it stays: another
- * bundle's record, a bundle file that carries the record's name, a link that
- * leads nowhere. The intake then throws, which its caller reports as no result.
- */
+function outsideWorktree(path: string): boolean {
+  try {
+    let dir = realpathSync(dirname(path));
+    for (;;) {
+      if (lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return false;
+      const parent = dirname(dir);
+      if (dir === parent) return true;
+      dir = parent;
+    }
+  } catch {
+    return false;
+  }
+}
+
+function queue(file: string, record: string): void {
+  let fd: number;
+  try {
+    fd = openSync(file, "wx");
+  } catch (cause) {
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      cause.code === "EEXIST" &&
+      readRegular(file).equals(Buffer.from(record))
+    )
+      return;
+    throw cause;
+  }
+  try {
+    try {
+      writeFileSync(fd, record);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (cause) {
+    unlinkSync(file);
+    throw cause;
+  }
+}
+
 export function intakeBundle(given: BundleHandoff, knowledgebase: KbLocator): IntakeOutcome {
   const verdict = checkBundle(given, knowledgebase);
   if (verdict.check !== null) return { result: "refused", reason: verdict.check };
@@ -373,19 +420,16 @@ export function intakeBundle(given: BundleHandoff, knowledgebase: KbLocator): In
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
   const file = pendingFile(given);
-  const record = pendingRecord(given);
+  if (!outsideWorktree(file)) return { result: "refused", reason: "bundle-location" };
   try {
-    writeFileSync(file, record, { flag: "wx" });
-  } catch (cause) {
-    if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
-    if (!readFileSync(file).equals(Buffer.from(record, "utf8"))) {
-      throw new Error(`${file} holds other bytes and is not replaced: one directory queues one bundle`, { cause });
-    }
+    queue(file, pendingRecord(given));
+  } catch {
+    return { result: "refused", reason: "pending-record" };
   }
   return { result: "queued", reason: `pending record at ${file}` };
 }
 
 /** The one line a closeout records: `compound-capture-result-v1`. */
 export function resultLine(outcome: IntakeOutcome): string {
-  return `compound result=${outcome.result} reason=${outcome.reason}`;
+  return `compound result=${outcome.result} reason=${outcome.reason.replace(/[\r\n\u2028\u2029]+/g, " ")}`;
 }

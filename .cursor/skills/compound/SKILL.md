@@ -39,7 +39,8 @@ Authority: `explicit` at the public entrypoint, `model` at the phase operation l
 `super-ship` and `autopilot` reach this skill only through lesson.capture, which drafts a candidate
 from evidence already in the run and never publishes. A Firstmate closeout supplies input only:
 one saved evidence bundle. It is not a skill, starts no entrypoint and no phase operation, and never
-publishes. A run that step 1 accepts takes the bundle as its evidence (ruling
+publishes. Only capture takes the bundle as evidence. A `lesson.publish` grant cannot
+consume it (ruling
 `entrypoint-phase-operation-split`). Publishing runs through
 `lesson.publish`: a human's explicit say-so in the session, or a runner-validated grant covering
 `publish-lesson`. Where the host cannot validate that grant, publishing stops for explicit
@@ -49,10 +50,11 @@ invocation and the candidate stays a draft (ruling `entrypoint-phase-operation-s
 
 - The run's evidence: the failure, the correction or the review finding, referenced by artifact id
   and hash. Absent: `complete` with no lesson, and the report says there was no trigger.
-- The knowledgebase adapter's `readContext`, to find an existing lesson on the same subject.
+- Committed gotcha and pattern pages through `readContext` and committed lesson records from
+  the project's run artifacts. Compare subject, applicability and evidence.
   Unavailable: `needs-input`.
-- An evidence bundle that a Firstmate closeout saved, on a run that step 1 accepts: its pending
-  record, which names the bundle file, its sha256, and the closeout's own record of the task id,
+- An evidence bundle that a Firstmate closeout saved, for `/compound` or lesson.capture
+  under `super-ship` or `autopilot`. Its pending record names the bundle file, its sha256, and the closeout's own record of the task id,
   home and launch generation (Evidence bundle intake, below). The bundle and the artifacts it cites
   are then the run's whole evidence: no transcript, prompt, credential, profile content, work tree
   or host state is read or stored. Absent: the run uses its own evidence, as above. A bundle with
@@ -80,8 +82,9 @@ invocation and the candidate stays a draft (ruling `entrypoint-phase-operation-s
    final implementation still be likely to repeat the mistake or redo substantial investigation? If
    not, write nothing and report why. An explicit invocation asks for the judgment now; it does not
    lower the bar.
-4. **Look for the lesson already written.** Search the knowledgebase for the subject, and the
-   runtime's ledgers when the profile is installed. A matching lesson that is still right means
+4. **Look for the lesson already written.** Search committed gotchas, patterns and lesson records by
+   subject, applicability and evidence. For ordinary runs also search the runtime's ledgers when the
+   profile is installed. A matching lesson that is still right means
    nothing to capture. A matching lesson made wrong or incomplete by this work is superseded: the
    new candidate names it in `supersedes`.
 5. **Draft one lesson.** A statement that applies to future work, its trigger bound to the
@@ -169,13 +172,12 @@ bundle that fails a check is `refused`. A bundle that passes with a `null` candi
 `no-lesson`. A bundle that passes with a candidate is `queued`: the command writes
 `compound-pending.json` beside the bundle file, holding `pending_version` (`"1"`), `bundle_file`,
 `bundle_sha256` and `task` (`id`, `home`, `launch_generation`), and the lesson waits for a run.
-It never replaces a file of that name that holds other bytes, such as another bundle's record: it
-prints no line and exits 1, so one directory queues one bundle.
-
-A pending record is input and starts nothing. It is taken only on a run that workflow step 1 accepts.
-That run runs the same command again with the record's values, where `--bundle` is `bundle_file`
-beside the record, and goes on only when the line says `queued`. Any other line is the run's
-result. The bundle and what it cites are then the run's whole evidence.
+A pending record starts nothing. Accept it only after the human types `/compound` or
+`super-ship` or `autopilot` reaches lesson.capture. Never read it for `lesson.publish`.
+Require a regular unlinked pending file and a bundle basename in the same directory. Otherwise
+return `compound result=refused reason=pending-record`. Repeat the command with the record's
+values and the same project binding before judgment. Continue only on `queued`. Return any other
+result unchanged. Use only the bundle and its cited artifacts as evidence.
 
 The bundle is a JSON object with these members and no others.
 
@@ -212,17 +214,26 @@ bundle, and never look for its evidence anywhere else.
 6. `landed-result`: `proof_result` is `"landed"`.
 7. `cited-hash`: every reference under `work`, and the candidate's `occurrence`, resolves to an
    artifact with its `id` and `schema`, and its `hash` recomputes over that artifact. A `null`
-   `kb_ref` resolves beside the bundle file. Any other resolves in the knowledgebase's committed
-   run records, read through the binding of `--dir` or of the working directory. A binding that
-   cannot be read fails the check.
+   `kb_ref` resolves only to a regular, unlinked `<id>.json` beside the bundle. Never scan
+   neighboring files or use `compound-pending.json` as evidence. A published reference must
+   match the complete committed record ref, including the run. Use the binding of `--dir` or
+   the working directory. An unreadable binding fails the check.
 8. `exclusions`: every exclusion flag is present and `true`, and there is no other.
 
-The run then judges the queued bundle by steps 2 to 5, unchanged:
+For a non-null candidate the command refuses a directory inside a work tree
+(`bundle-location`). A pending record must be new or an identical regular unlinked file.
+On conflict or write failure, preserve any existing record and refuse with `pending-record`.
 
-- A bundle that cites no verification has no verified trigger: return `no-lesson`. Routine
-  completion is not a lesson.
-- Otherwise the candidate is the trigger. Return `no-lesson` with the reason when the counterfactual
-  fails, when an equivalent current lesson exists and is reused, or when the statement restates
+Judge the queued bundle by steps 2 to 5.
+
+- Check whether the cited artifacts establish the stated failure, correction or surprising
+  review result at the cited occurrence. A verification list alone proves nothing. Other
+  evidence can verify the trigger. Return `no-lesson` for routine completion or an unverified trigger.
+- Search committed gotcha and pattern pages through `readContext` at applicable scopes.
+  Separately inspect committed lesson records in the bound project's run artifacts.
+  Compare subject, applicability and evidence in both sources.
+- Return `no-lesson` with the reason when the counterfactual fails, when an equivalent
+  current lesson exists and is reused, or when the statement restates
   checked-in code, rests on a weak inference or suggests what the evidence does not authorize.
 - A material correction names the prior lesson in `supersedes` by id and recomputed hash, and
   leaves that lesson's record as it is. A predecessor that is not a committed, current lesson at
@@ -233,9 +244,8 @@ The run then judges the queued bundle by steps 2 to 5, unchanged:
   `id`, `schema` and `hash` of its occurrence, without `kb_ref`. Its evidence cites only
   what the bundle cites under `work`: one entry for each reference, kind `artifact` with the
   reference's hash, and its ref is the `kb_ref`, or the `id` where the `kb_ref` is `null`.
-- Write it as `lesson-candidate.json` beside the bundle file, in the closeout's task data. Where
-  the bundle sits in the working repository, write it to the runner's scratch space instead. Steps
-  6 and 7 do not run: nothing is proposed or published.
+- Write it as `lesson-candidate.json` beside the bundle file, outside every work tree.
+  Never write through a link or overwrite another file. Skip steps 6 and 7: nothing is proposed or published.
 
 Each result is one line, and nothing else:
 `compound result=<queued|drafted|no-lesson|refused> reason=<one line>`. The command prints

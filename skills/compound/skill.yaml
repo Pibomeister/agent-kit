@@ -83,13 +83,15 @@ inputs:
   - id: existing-lessons
     required: true
     summary: >-
-      The knowledgebase's lessons on the same subject, through readContext. Unavailable, the run
-      stops with needs-input.
+      Committed gotcha and pattern pages through readContext and committed lesson records from
+      the bound project's run artifacts. Compare subject, applicability and evidence.
+      If unavailable, stop with needs-input.
   - id: evidence-bundle
     required: false
     summary: >-
-      An evidence bundle that a Firstmate closeout saved and `ak kb bundle-intake` queued, on a run
-      that workflow step 1 accepts: its pending record, which names the bundle file, its sha256 and
+      An evidence bundle that a Firstmate closeout saved and `ak kb bundle-intake` queued, only for
+      typed `/ak:compound` or lesson.capture under super-ship or autopilot. A lesson.publish
+      grant cannot consume it. The pending record names the bundle file, its sha256 and
       the closeout's record of the task id, home and launch generation. Absent, the run uses its own
       evidence. Present, the bundle and what it cites are the whole evidence, the run repeats the
       command's checks before it judges, and a bundle that fails one is refused. A bundle with no
@@ -114,7 +116,8 @@ outputs:
     summary: >-
       For a closeout's evidence bundle, in place of the report: the one line `compound
       result=<queued|drafted|no-lesson|refused> reason=<one line>`. The command prints queued,
-      no-lesson or refused, and queued leaves compound-pending.json beside the bundle file. The run
+      no-lesson or refused, and queued leaves compound-pending.json beside the bundle outside every
+      work tree. A location or pending file failure returns a named refusal. The run
       returns drafted, no-lesson or refused, and when drafted the one candidate written as
       lesson-candidate.json beside the bundle file, never proposed or published.
 

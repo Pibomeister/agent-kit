@@ -431,8 +431,8 @@ machine has not been told where the knowledgebase is.
 The [local-git binding](backends/local-git.md#5-publishartifact) owns the additional publication
 options and requirements for trail records.
 `read`, `publish` and the five refusing commands print one JSON result; `check` and `register` print
-lines for a person, and `bundle-intake` prints one result line for a program, or none when it did
-not finish. Every command exits 0 when the operation completed, 1 when it failed or was refused and
+lines for a person, and `bundle-intake` prints one result line for a program.
+Every command exits 0 when the operation completed, 1 when it failed or was refused and
 2 on a usage error. Every command but `bundle-intake` exits 3 when no knowledgebase is configured,
 so a caller can tell an empty knowledgebase (0, an empty list) from an absent one (3).
 
@@ -443,15 +443,18 @@ intake", in that order, and prints one plain line, `compound result=<queued|no-l
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
 a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. Only `queued`
 writes a file: `compound-pending.json`, in canonical JSON, beside the bundle file, the same bytes on
-every run. It only creates that file, so it never replaces other bytes and never writes through a
-link: where a file of that name is another bundle's record, or is the bundle itself, the command
-prints no result line and exits 1. The caller keeps one bundle to a directory, in its task data,
-outside every work tree, since the record is written wherever the bundle is. A reference whose
-`kb_ref` is `null` resolves beside the bundle file. Any other is read from the committed run records
-of the knowledgebase that `--dir`, or the working directory, binds, and a knowledgebase that cannot
-be read fails that reference's check and never exits 3. A usage error prints no result line. A
+every run. The command refuses a queue destination inside any work tree (`bundle-location`).
+It accepts an existing pending file only if it is regular, unlinked and byte-identical.
+A conflict or write failure preserves existing records and returns
+`compound result=refused reason=pending-record` with exit 1.
+A null `kb_ref` resolves only to a regular, unlinked `<id>.json` beside the bundle.
+Never scan the directory or use `compound-pending.json` as evidence. Check the artifact's
+id, schema and recomputed hash for every reference. A published reference must also match
+the entire committed record ref, including its run. Use the knowledgebase bound to `--dir`
+or the working directory. An unreadable binding fails the cited-hash check and never exits 3. A usage error prints no result line. A
 caller treats exit 0 or 1 with exactly one line as the result, and anything else as its own failure
-to reach the command. The lesson is judged later, on a run that an existing start route began
+to reach the command. The lesson is judged later, only on typed `/compound` or when
+`super-ship` or `autopilot` reaches lesson.capture
 (ruling `entrypoint-phase-operation-split`).
 
 A decision card is a run artifact, so until a backend carries `recordDecision` it travels as a
