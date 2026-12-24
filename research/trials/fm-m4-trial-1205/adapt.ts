@@ -106,6 +106,7 @@ type Internal =
       councilAt: string | null;
       recommended: string;
       humanAskedAt: string | undefined;
+      ownAskedAt: string | undefined;
       answeredAt: string | undefined;
       latencyS: number | undefined;
       answer: string | undefined;
@@ -508,6 +509,18 @@ function adaptDecision(
     }
   }
   if (askedAt === undefined || (pairAnswers && humanAnswer)) {
+    // The row's own endpoints, completed by its latency. Pairing must not
+    // recompute them from whichever ask it joins.
+    let ownAskedAt = askedAt;
+    if (latency.value !== undefined && (ownAskedAt === undefined) !== (answeredAt === undefined)) {
+      const derived =
+        ownAskedAt !== undefined
+          ? addSeconds(ownAskedAt, latency.value)
+          : addSeconds(String(answeredAt), -latency.value);
+      if (!derived.ok) return { kind: "diag", reason: derived.reason };
+      if (ownAskedAt === undefined) ownAskedAt = derived.value;
+      else answeredAt = derived.value;
+    }
     const reason =
       `decision ${decisionId}: missing asked_at and cannot derive it ` +
       "(need asked_at/owner_asked_at, or answered_at with latency_s)";
@@ -518,6 +531,7 @@ function adaptDecision(
         decisionId,
         machine,
         humanAskedAt: explicitHumanAskedAt(raw),
+        ownAskedAt,
         answeredAt,
         latencyS: latency.value,
         answer: answerPresent ? answerText : undefined,
@@ -768,7 +782,8 @@ export function adaptRow(raw: Record<string, unknown>, ctx: AdaptContext): Adapt
  * Adapts one ledger file. A human answer or an answer without `asked_at` joins the pending
  * ask row with the same (machine, decision_id) — the pending rewrite with
  * the latest `ts`, ties by later import order, whose `asked_at` is at or before
- * the answer's time (`answered_at`, or `ts` for a `latency_s`-only answer) —
+ * the answer's time (`answered_at`, else its own ask time plus `latency_s`,
+ * else `ts`); rewrites asked at the answer's own ask time go first —
  * regardless of line order. An answer with no such ask adapts on its own when
  * it is self-contained, and is otherwise a diagnostic, never a negative wait.
  * Earlier pending rewrites
@@ -804,13 +819,16 @@ export function adaptRows(raws: Record<string, unknown>[], ctx: AdaptContext): A
       else diagnostics.push({ index, reason: standalone.reason });
       return;
     }
-    // The answer time bounds which asks can join: the explicit `answered_at`,
-    // or `ts` when only `latency_s` is carried (`answered_at` is then derived
-    // from the joined ask, but the answer was still logged at `ts`, so an ask
-    // first asked after `ts` cannot be the one it answers).
+    // The answer time bounds which asks can join: the row's own `answered_at`
+    // (stated, or its ask time plus `latency_s`), or `ts` when it carries only
+    // `latency_s` (`answered_at` is then derived from the joined ask, but the
+    // answer was still logged at `ts`, so an ask first asked after `ts` cannot
+    // be the one it answers). A pending ask at the row's own ask time wins.
     const answerAt = internal.answeredAt ?? internal.ts;
+    const own = internal.ownAskedAt;
+    const exact = own === undefined ? [] : candidates.filter((c) => compareTime(String(c.row.asked_at), own) === 0);
     let ask: { index: number; row: Record<string, unknown> } | undefined;
-    for (const candidate of candidates) {
+    for (const candidate of exact.length > 0 ? exact : candidates) {
       if (answerAt !== undefined && compareTime(String(candidate.row.asked_at), answerAt) > 0) continue;
       if (!ask || compareTime(String(candidate.row.ts), String(ask.row.ts)) >= 0) ask = candidate;
     }

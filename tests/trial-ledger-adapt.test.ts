@@ -29,6 +29,16 @@ function diag(raw: RawRow, ctx: AdaptContext = CTX): string {
   return result.reason;
 }
 
+function at(time: string): string {
+  return `2026-12-07T${time}:00Z`;
+}
+
+function expectOwnTimes(row: AdaptedRow | undefined): void {
+  expect(row?.answer).toBe("now");
+  expect(Date.parse(String(row?.asked_at))).toBe(Date.parse(at("10:00")));
+  expect(Date.parse(String(row?.answered_at))).toBe(Date.parse(at("11:00")));
+}
+
 const baseDecision = {
   asked_at: "2026-12-07T10:00:00Z",
   answered_at: "2026-12-07T12:00:00Z",
@@ -591,6 +601,60 @@ describe("trial settlement and readout ordering", () => {
       answer: "now",
     });
     expect(batch.rows[1]).toMatchObject({ asked_at: "2026-12-07T14:00:00Z", answered_at: null, answer: null });
+  });
+
+  describe("an answer that states its own ask time keeps it beside a re-ask", () => {
+    const askAt = (time: string) => ({ ...ask, asked_at: at(time), ts: at(time) });
+    const own = { id: "pair", latency_s: 3600, owner_answer: "now", recommended: "now" };
+    const named = { ...own, type: "human_ask", owner_asked_at: at("10:00") };
+    const generic = { ...own, type: "owner_answer", asked_at: at("10:00") };
+
+    test.each([
+      ["named ask time and latency, no log time", named],
+      ["named ask time and latency, logged after the re-ask", { ...named, ts: at("12:30") }],
+      ["generic ask time and latency, no log time", generic],
+      ["generic ask time and latency, logged after the re-ask", { ...generic, ts: at("12:30") }],
+    ])("%s", (_name, settled) => {
+      for (const batch of [adaptRows([settled, askAt("12:00")], CTX), adaptRows([askAt("12:00"), settled], CTX)]) {
+        expect(batch.diagnostics).toEqual([]);
+        expect(batch.rows).toHaveLength(2);
+        expectOwnTimes(batch.rows.find((row) => row.answered_at !== null));
+        expect(batch.rows.find((row) => row.answered_at === null)).toMatchObject({ asked_at: at("12:00") });
+      }
+    });
+
+    test("a named ask time pairs with the pending ask at that instant, not a later one", () => {
+      const settled = {
+        type: "owner_answer",
+        id: "pair",
+        owner_asked_at: "2026-12-07T04:00:00-06:00",
+        owner_answered_at: at("11:00"),
+        owner_answer: "now",
+      };
+      const batch = adaptRows([askAt("10:00"), askAt("10:30"), settled], CTX);
+      expect(batch.diagnostics).toEqual([]);
+      expect(batch.rowIndexes).toEqual([1, 2]);
+      expect(batch.rows[0]).toMatchObject({ asked_at: at("10:30"), answered_at: null });
+      expectOwnTimes(batch.rows[1]);
+    });
+
+    test.each([
+      ["generic ask time and latency", generic],
+      ["answer time and latency", { ...own, type: "owner_answer", answered_at: at("11:00") }],
+    ])("%s pairs with the pending ask at the stated instant", (_name, settled) => {
+      const batch = adaptRows([askAt("10:00"), askAt("10:30"), settled], CTX);
+      expect(batch.diagnostics).toEqual([]);
+      expect(batch.rowIndexes).toEqual([1, 2]);
+      expect(batch.rows[0]).toMatchObject({ asked_at: at("10:30"), answered_at: null });
+      expectOwnTimes(batch.rows[1]);
+    });
+
+    test("pairing with an ask at another instant does not move the stated answer time", () => {
+      const batch = adaptRows([askAt("09:00"), generic], CTX);
+      expect(batch.diagnostics).toEqual([]);
+      expect(batch.rows).toHaveLength(1);
+      expect(Date.parse(String(batch.rows[0]?.answered_at))).toBe(Date.parse(at("11:00")));
+    });
   });
 
   test("UTC conversion and latency retain fractional seconds across a second boundary", () => {
