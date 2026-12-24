@@ -1,0 +1,180 @@
+/**
+ * skills/receiving-feedback: the shipped body passes the body-shape check, and stops passing when
+ * a part of it is removed.
+ *
+ * Two layers. The ten required sections and the anti-rationalization table are the validator's
+ * own rules, so each removal is run through `runValidation` on a copy of the shipped file and has
+ * to come back as a `body.*` error. The parts that are this skill's own (the verdict vocabulary,
+ * the table's columns, the stop rule, the template shapes) are not known to the validator, so they
+ * are pinned here by `missingParts`, and each pin is shown to fail by deleting its text.
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { ANTI_RATIONALIZATION_HEADER, SKILL_SECTIONS } from "../src/validation/bodies.ts";
+import { runValidation } from "../src/validation/run.ts";
+import type { Issue } from "../src/validation/types.ts";
+import { makeTree } from "./helpers/tree.ts";
+
+const REPO = join(import.meta.dir, "..");
+const SKILL_FILE = "skills/receiving-feedback/SKILL.md";
+const TEMPLATES_FILE = "skills/receiving-feedback/references/templates.md";
+
+const read = (file: string): string => readFileSync(join(REPO, file), "utf8").replaceAll("\r\n", "\n");
+const SKILL = read(SKILL_FILE);
+const TEMPLATES = read(TEMPLATES_FILE);
+
+const CATALOG = `schema_version: 1
+package:
+  id: ak
+  name: agent-kit
+  version: 0.1.0
+  namespace: "/ak:"
+  default_profile: core
+skills:
+  - id: receiving-feedback
+    status: authored
+    invocation: M
+`;
+
+/** The `body.*` errors the validator's body check raises on `skill` as this skill's canonical body. */
+function bodyErrors(skill: string): Issue[] {
+  const root = makeTree({ "catalog.yaml": CATALOG, [SKILL_FILE]: skill });
+  return runValidation(root, { only: ["body-shapes"] }).issues.filter(
+    (issue) => issue.severity === "error" && issue.file === SKILL_FILE && issue.rule.startsWith("body."),
+  );
+}
+
+/** `text` without the `## heading` section: the heading line through the line before the next `## `. */
+function withoutSection(text: string, heading: string): string {
+  const lines = text.split("\n");
+  const start = lines.indexOf(heading);
+  if (start === -1) throw new Error(`no section ${heading}`);
+  let end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
+  if (end === -1) end = lines.length;
+  return [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+}
+
+/** A part the skill must carry: the file it lives in and the exact text that states it. */
+interface Part {
+  name: string;
+  file: "skill" | "templates";
+  text: string;
+}
+
+const PARTS: ReadonlyArray<Part> = [
+  { name: "the cause is the unit of work", file: "skill", text: "The unit of work is the cause, not the comment." },
+  {
+    name: "every comment is read before any edit",
+    file: "skill",
+    text: "Read every comment in the round before editing anything.",
+  },
+  { name: "the five verdicts", file: "skill", text: "`valid`, `partly valid`,\n   `mistaken`, `unclear` or `stale`" },
+  { name: "the other-locations column", file: "skill", text: "the other locations\n   with the same cause" },
+  {
+    name: "a suggested fix is evidence",
+    file: "skill",
+    text: "A suggested fix is evidence about the\n   problem, not the change to make.",
+  },
+  {
+    name: "unclear comments are asked about first",
+    file: "skill",
+    text: "Ask about every `unclear` row, and edit nothing that row could affect until it is answered.",
+  },
+  { name: "one change per cause", file: "skill", text: "state one change per cause" },
+  { name: "the three kinds of change", file: "skill", text: "`restart from base`: the approach is wrong" },
+  { name: "pinning tests before a refactor", file: "skill", text: "first add tests that pin current behavior" },
+  {
+    name: "the cause is fixed everywhere inside the change",
+    file: "skill",
+    text: "Fix the cause at every location in code this change adds or modifies.",
+  },
+  {
+    name: "locations outside the change are listed, not edited",
+    file: "skill",
+    text: "The same cause outside\nit is listed for the human and not edited.",
+  },
+  { name: "evidence must be able to fail", file: "skill", text: "Gate: a check that cannot fail is not evidence." },
+  { name: "the independent re-review", file: "skill", text: "Gate: the re-review is independent of the author." },
+  { name: "one corrective pass", file: "skill", text: "Gate: one corrective pass." },
+  {
+    name: "a repeated cause goes to the human",
+    file: "skill",
+    text: "Gate: a cause repeated from an earlier round is a design decision, not another patch",
+  },
+  {
+    name: "findings are re-checked at the current head",
+    file: "skill",
+    text: "Re-check each returned finding against the current head",
+  },
+  {
+    name: "one reply per thread",
+    file: "skill",
+    text: "Draft one reply per thread: cause, change, locations covered and anything left open.",
+  },
+  { name: "the stop is not zero findings", file: "skill", text: "Zero findings is not the condition." },
+  {
+    name: "the verdict table template",
+    file: "templates",
+    text: "| # | Comment | Verdict | Evidence | Cause | Other locations with the same cause |",
+  },
+  { name: "the change plan template", file: "templates", text: "## Change plan" },
+  { name: "the reply templates", file: "templates", text: "## Replies" },
+  {
+    name: "the declined reply carries evidence and tradeoff",
+    file: "templates",
+    text: "> Not changing this. Evidence:",
+  },
+  { name: "isolated is an allowed cause", file: "templates", text: "`isolated` is a real answer." },
+];
+
+/** The names of the parts whose text is absent from the file that should carry it. */
+function missingParts(skill: string, templates: string): string[] {
+  return PARTS.flatMap((part) => ((part.file === "skill" ? skill : templates).includes(part.text) ? [] : [part.name]));
+}
+
+describe("receiving-feedback: the validator's required sections", () => {
+  test("the shipped body raises no body error", () => {
+    expect(bodyErrors(SKILL)).toEqual([]);
+  });
+
+  test.each([...SKILL_SECTIONS])("removing %s fails validation as a missing section", (heading) => {
+    const issues = bodyErrors(withoutSection(SKILL, heading));
+    expect(issues.some((issue) => issue.rule === "body.missing-section" && issue.message.includes(heading))).toBe(true);
+  });
+
+  test("removing the anti-rationalization table fails validation", () => {
+    const lines = SKILL.split("\n");
+    const start = lines.indexOf(ANTI_RATIONALIZATION_HEADER);
+    expect(start).toBeGreaterThan(-1);
+    let end = start;
+    while (end < lines.length && lines[end]?.startsWith("|")) end += 1;
+    const withoutTable = [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+    expect(bodyErrors(withoutTable).map((issue) => issue.rule)).toContain("body.missing-anti-rationalization-table");
+  });
+
+  test("moving a required section out of order fails validation", () => {
+    const limits = "## Limits";
+    const start = SKILL.indexOf(`\n${limits}\n`);
+    expect(start).toBeGreaterThan(-1);
+    const moved = SKILL.slice(0, start).replace("\n## Workflow\n", `${SKILL.slice(start)}\n## Workflow\n`);
+    expect(bodyErrors(moved).length).toBeGreaterThan(0);
+  });
+});
+
+describe("receiving-feedback: the parts of the procedure", () => {
+  test("the shipped skill and templates carry every part", () => {
+    expect(missingParts(SKILL, TEMPLATES)).toEqual([]);
+  });
+
+  test.each(PARTS.map((part) => [part.name, part] as const))("deleting the text for %s is reported", (name, part) => {
+    const skill = part.file === "skill" ? SKILL.replace(part.text, "") : SKILL;
+    const templates = part.file === "templates" ? TEMPLATES.replace(part.text, "") : TEMPLATES;
+    expect(missingParts(skill, templates)).toEqual([name]);
+  });
+
+  test("the templates file is the one the body links to", () => {
+    expect(SKILL).toContain("(references/templates.md)");
+  });
+});

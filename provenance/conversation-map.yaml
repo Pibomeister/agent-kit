@@ -484,6 +484,29 @@ capabilities:
       replying and resolving a thread require authorization, and an acknowledgement reaction is not
       a finding.
 
+  - id: receiving-feedback
+    capability: >-
+      Revise an authored change after review feedback by cause rather than by comment, with a
+      verdict table, one change per cause and one bounded corrective pass
+    disposition: retained
+    destination: skills/receiving-feedback
+    locator: G:L435-437
+    origin: donor
+    acceptance_test: >-
+      Given comments that share a cause, the run records a verdict with evidence for each before
+      any edit and makes one change for the cause at every location the change touches; a mistaken
+      comment changes no code; a cause repeated from an earlier round stops the run for a design
+      decision; and the run posts no reply and resolves no thread.
+    note: >-
+      The locator is where the transcript specifies the fixing half of feedback handling: accepted
+      items only, a bounded number of fix-verify cycles, and a recurring theme handed to the human
+      as a pattern. `receiving-review` carries the judging and replying half and writes no code.
+      Exposing the fixing half as its own model-invoked skill is a later human decision that
+      neither source makes: the 2026-12-23 request, whose design is
+      research/sources/receiving-feedback-research.md and whose record is
+      docs/decisions/0022-receiving-feedback-by-cause.md. The reason is recorded with the catalog
+      expansion in research/probes/catalog-expansions.yaml.
+
   - id: diagnose
     capability: Reproduce, minimize, hypothesize, instrument, fix and regression-test, with the hypothesis stated before the edit
     disposition: retained

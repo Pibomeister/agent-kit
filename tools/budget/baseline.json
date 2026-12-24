@@ -83,8 +83,8 @@
     },
     "bundle/claude-code:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 25372,
+      "tokens": 6341
     },
     "bundle/claude-code:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -583,8 +583,8 @@
     },
     "bundle/claude-code:skill-listing": {
       "file": "skills/*/SKILL.md (description)",
-      "bytes": 20263,
-      "tokens": 5064
+      "bytes": 20773,
+      "tokens": 5192
     },
     "bundle/claude-code:skills/autopilot/SKILL.md": {
       "file": "skills/autopilot/SKILL.md",
@@ -740,6 +740,16 @@
       "file": "skills/prototype/references/ui.md",
       "bytes": 3761,
       "tokens": 941
+    },
+    "bundle/claude-code:skills/receiving-feedback/SKILL.md": {
+      "file": "skills/receiving-feedback/SKILL.md",
+      "bytes": 12020,
+      "tokens": 3005
+    },
+    "bundle/claude-code:skills/receiving-feedback/references/templates.md": {
+      "file": "skills/receiving-feedback/references/templates.md",
+      "bytes": 3222,
+      "tokens": 806
     },
     "bundle/claude-code:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -1018,8 +1028,8 @@
     },
     "bundle/codex:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 25372,
+      "tokens": 6341
     },
     "bundle/codex:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -1518,8 +1528,8 @@
     },
     "bundle/codex:skill-listing": {
       "file": "skills/*/SKILL.md (description)",
-      "bytes": 20263,
-      "tokens": 5064
+      "bytes": 20773,
+      "tokens": 5192
     },
     "bundle/codex:skills/autopilot/SKILL.md": {
       "file": "skills/autopilot/SKILL.md",
@@ -1675,6 +1685,16 @@
       "file": "skills/prototype/references/ui.md",
       "bytes": 3761,
       "tokens": 941
+    },
+    "bundle/codex:skills/receiving-feedback/SKILL.md": {
+      "file": "skills/receiving-feedback/SKILL.md",
+      "bytes": 12020,
+      "tokens": 3005
+    },
+    "bundle/codex:skills/receiving-feedback/references/templates.md": {
+      "file": "skills/receiving-feedback/references/templates.md",
+      "bytes": 3222,
+      "tokens": 806
     },
     "bundle/codex:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -1953,8 +1973,8 @@
     },
     "bundle/cursor:.cursor/references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 25372,
+      "tokens": 6341
     },
     "bundle/cursor:.cursor/references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -2606,6 +2626,16 @@
       "bytes": 3761,
       "tokens": 941
     },
+    "bundle/cursor:.cursor/skills/receiving-feedback/SKILL.md": {
+      "file": "skills/receiving-feedback/SKILL.md",
+      "bytes": 12020,
+      "tokens": 3005
+    },
+    "bundle/cursor:.cursor/skills/receiving-feedback/references/templates.md": {
+      "file": "skills/receiving-feedback/references/templates.md",
+      "bytes": 3222,
+      "tokens": 806
+    },
     "bundle/cursor:.cursor/skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
       "bytes": 14799,
@@ -2803,8 +2833,8 @@
     },
     "bundle/cursor:skill-listing": {
       "file": "skills/*/SKILL.md (description)",
-      "bytes": 20170,
-      "tokens": 5041
+      "bytes": 20680,
+      "tokens": 5168
     },
     "bundle/droid:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
@@ -2888,8 +2918,8 @@
     },
     "bundle/droid:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 25372,
+      "tokens": 6341
     },
     "bundle/droid:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -3388,8 +3418,8 @@
     },
     "bundle/droid:skill-listing": {
       "file": "skills/*/SKILL.md (description)",
-      "bytes": 20170,
-      "tokens": 5041
+      "bytes": 20680,
+      "tokens": 5168
     },
     "bundle/droid:skills/autopilot/SKILL.md": {
       "file": "skills/autopilot/SKILL.md",
@@ -3545,6 +3575,16 @@
       "file": "skills/prototype/references/ui.md",
       "bytes": 3761,
       "tokens": 941
+    },
+    "bundle/droid:skills/receiving-feedback/SKILL.md": {
+      "file": "skills/receiving-feedback/SKILL.md",
+      "bytes": 12020,
+      "tokens": 3005
+    },
+    "bundle/droid:skills/receiving-feedback/references/templates.md": {
+      "file": "skills/receiving-feedback/references/templates.md",
+      "bytes": 3222,
+      "tokens": 806
     },
     "bundle/droid:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -3823,8 +3863,8 @@
     },
     "bundle/grok:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 25372,
+      "tokens": 6341
     },
     "bundle/grok:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -4323,8 +4363,8 @@
     },
     "bundle/grok:skill-listing": {
       "file": "skills/*/SKILL.md (description)",
-      "bytes": 20170,
-      "tokens": 5041
+      "bytes": 20680,
+      "tokens": 5168
     },
     "bundle/grok:skills/autopilot/SKILL.md": {
       "file": "skills/autopilot/SKILL.md",
@@ -4480,6 +4520,16 @@
       "file": "skills/prototype/references/ui.md",
       "bytes": 3761,
       "tokens": 941
+    },
+    "bundle/grok:skills/receiving-feedback/SKILL.md": {
+      "file": "skills/receiving-feedback/SKILL.md",
+      "bytes": 12020,
+      "tokens": 3005
+    },
+    "bundle/grok:skills/receiving-feedback/references/templates.md": {
+      "file": "skills/receiving-feedback/references/templates.md",
+      "bytes": 3222,
+      "tokens": 806
     },
     "bundle/grok:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -4758,8 +4808,8 @@
     },
     "bundle/kimi:references/shared/policies/invocation.yaml": {
       "file": "policies/invocation.yaml",
-      "bytes": 25345,
-      "tokens": 6334
+      "bytes": 25372,
+      "tokens": 6341
     },
     "bundle/kimi:references/shared/policies/limits.yaml": {
       "file": "policies/limits.yaml",
@@ -5258,8 +5308,8 @@
     },
     "bundle/kimi:skill-listing": {
       "file": "skills/*/SKILL.md (description)",
-      "bytes": 20356,
-      "tokens": 5087
+      "bytes": 20866,
+      "tokens": 5215
     },
     "bundle/kimi:skills/autopilot/SKILL.md": {
       "file": "skills/autopilot/SKILL.md",
@@ -5415,6 +5465,16 @@
       "file": "skills/prototype/references/ui.md",
       "bytes": 3761,
       "tokens": 941
+    },
+    "bundle/kimi:skills/receiving-feedback/SKILL.md": {
+      "file": "skills/receiving-feedback/SKILL.md",
+      "bytes": 12020,
+      "tokens": 3005
+    },
+    "bundle/kimi:skills/receiving-feedback/references/templates.md": {
+      "file": "skills/receiving-feedback/references/templates.md",
+      "bytes": 3222,
+      "tokens": 806
     },
     "bundle/kimi:skills/receiving-review/SKILL.md": {
       "file": "skills/receiving-review/SKILL.md",
@@ -5643,13 +5703,13 @@
     },
     "hook:session-start (invented project)": {
       "file": "src/learn/memory/session-context.ts",
-      "bytes": 2473,
-      "tokens": 617
+      "bytes": 2576,
+      "tokens": 643
     },
     "hook:session-start (no repository)": {
       "file": "src/learn/skills/roster.ts",
-      "bytes": 1752,
-      "tokens": 438
+      "bytes": 1855,
+      "tokens": 464
     },
     "judge:consolidator": {
       "file": "src/learn/memory/consolidate.ts",

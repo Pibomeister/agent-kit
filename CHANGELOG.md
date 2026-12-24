@@ -7,6 +7,18 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.194
+
+Added `receiving-feedback`, a model-invoked skill for revising a change after a round of review
+feedback. It works by cause, not by comment. Every comment gets a verdict with evidence before any
+edit, comments that share a cause get one change, and the cause is fixed everywhere the change
+touches. A test offered as evidence is first seen to fail without the fix. One independent re-review
+and one corrective pass follow, and the run stops when every important finding is fixed or declined
+with a reason. A cause repeated from an earlier round goes to the human as a design decision. The
+skill drafts one reply per thread and posts none: `receiving-review` still owns replies and thread
+resolution. See [ADR-0022](docs/decisions/0022-receiving-feedback-by-cause.md). The procedure is
+untested as a whole; its eval cases are declared and have not been scored on a live run.
+
 ## 0.1.193
 
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
