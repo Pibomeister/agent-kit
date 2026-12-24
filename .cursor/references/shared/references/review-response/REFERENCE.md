@@ -72,7 +72,9 @@ human would.
   structure objections a human reviewer goes on to raise.
 
 Review themes are the causes of earlier human comments on this project, one phrase each, with the
-pull request and round they came from. They are read from the verdict tables of earlier rounds and
+pull request and round they came from. Only that phrase and its source pass to the reviewer. The
+author's verdicts, evidence and reasons do not: a seat never receives the author's judgment of a
+comment ([`policies/review.yaml`](../../policies/review.yaml) `seat_context`). They are read from the verdict tables of earlier rounds and
 from the knowledgebase where the project keeps one. Absent, the packet says so; a theme is never
 invented.
 

@@ -211,3 +211,127 @@ describe("receiving-feedback: the parts of the procedure", () => {
     expect(SKILL).toContain("(references/templates.md)");
   });
 });
+
+/**
+ * The same research changed four texts outside the skill. Each rule below is pinned by its words,
+ * with whitespace collapsed, in the file that carries it: dropping one changes what a review loop
+ * does and no schema would notice.
+ */
+describe("review response outside the skill: the rules the harness carries", () => {
+  const root = join(import.meta.dir, "..");
+  const collapsed = (path: string): string => readFileSync(join(root, path), "utf8").replaceAll(/\s+/g, " ");
+  const pinned: [string, string, string][] = [
+    [
+      "apply-findings checks a finding against the current head",
+      "protocols/apply-findings/PROTOCOL.md",
+      "Check each eligible finding against the current head.",
+    ],
+    [
+      "apply-findings applies a reopened finding",
+      "protocols/apply-findings/PROTOCOL.md",
+      "A finding the delta pass reopened is applied like any other",
+    ],
+    [
+      "apply-findings escalates only what both cycles reopened",
+      "protocols/apply-findings/PROTOCOL.md",
+      "A cause other than `isolated` that both cycles reopened is named there as the design question; a cause reopened once is fixed in the second cycle, not escalated.",
+    ],
+    [
+      "apply-findings makes one change per cause inside the change",
+      "protocols/apply-findings/PROTOCOL.md",
+      "apply it at every location inside code the change under review adds or modifies, and nothing else.",
+    ],
+    [
+      "authorization covers same-cause locations inside the change only",
+      "protocols/apply-findings/PROTOCOL.md",
+      "A finding's authorization covers those locations and none outside the change.",
+    ],
+    [
+      "the receipt lists the locations edited",
+      "protocols/apply-findings/PROTOCOL.md",
+      "The receipt lists every location the change edited for that finding's cause, and its checks cover them.",
+    ],
+    [
+      "outside locations are listed without blocking",
+      "protocols/apply-findings/PROTOCOL.md",
+      "are not edited; listing them does not block the run.",
+    ],
+    [
+      "the earlier cause table is an input",
+      "protocols/apply-findings/PROTOCOL.md",
+      "The cause table the earlier cycle returned, when this is not the first cycle.",
+    ],
+    [
+      "the pull request description carries the record after the disclosure",
+      "skills/super-ship/SKILL.md",
+      "written once (after the disclosure where one is required)",
+    ],
+    [
+      "the reviewer packet carries review themes",
+      "skills/super-review/references/panel.md",
+      "also carries the project's recorded review themes as requirements",
+    ],
+    [
+      "themes pass without the author's verdict",
+      "skills/super-review/references/panel.md",
+      "without the author's verdict on any of them",
+    ],
+    ["a theme is never invented", "skills/super-review/references/panel.md", "a theme is never invented"],
+    [
+      "the stop is resolved findings",
+      "references/review-response/REFERENCE.md",
+      "The condition is every important finding fixed or declined with a stated reason. It is not zero findings",
+    ],
+    [
+      "the full diff is reviewed once",
+      "references/review-response/REFERENCE.md",
+      "The full diff is reviewed once. Every later pass reads only the changes made in response",
+    ],
+    [
+      "findings are checked against the current commit",
+      "references/review-response/REFERENCE.md",
+      "A finding is checked against the current commit before it is acted on.",
+    ],
+    [
+      "a review run escalates on two consecutive cycles",
+      "references/review-response/REFERENCE.md",
+      "In a review run that is two consecutive cycles reopening the same theme",
+    ],
+    [
+      "human review steps back at the second round",
+      "references/review-response/REFERENCE.md",
+      "In human review it is the second round on the same cause",
+    ],
+    [
+      "the pre-review record is written once",
+      "references/review-response/REFERENCE.md",
+      "Written once, before the first review is requested",
+    ],
+    [
+      "a proposed check is never added by the run that noticed",
+      "references/review-response/REFERENCE.md",
+      "is never added by the run that noticed the repeat",
+    ],
+    [
+      "comment resolution rate is not a measure",
+      "references/review-response/REFERENCE.md",
+      "Comment resolution rate is not a measure.",
+    ],
+    [
+      "only the theme phrase passes to a reviewer",
+      "references/review-response/REFERENCE.md",
+      "Only that phrase and its source pass to the reviewer.",
+    ],
+  ];
+  for (const [name, path, text] of pinned) {
+    test(name, () => {
+      expect(collapsed(path)).toContain(text);
+    });
+  }
+
+  test("apply-findings no longer escalates a cause at its first repeat", () => {
+    const protocol = collapsed("protocols/apply-findings/PROTOCOL.md");
+    expect(protocol).not.toContain("is not applied again");
+    expect(protocol).not.toContain("a cause repeats an earlier cycle's");
+  });
+});

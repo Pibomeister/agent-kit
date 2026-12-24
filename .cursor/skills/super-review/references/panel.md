@@ -67,7 +67,8 @@ command, a loop or a multi-line script. Leaving scratch files for cleanup is alw
 A packet for a change bound for human review also carries the project's recorded review themes as
 requirements, beside the requirements of the change
 ([review response](../../../references/shared/references/review-response/REFERENCE.md)). They are the causes of
-earlier human comments on this project. Where the project records none, the packet says so; a
+earlier human comments on this project, one phrase each, without the author's verdict on any of
+them. Where the project records none, the packet says so; a
 theme is never invented.
 
 Every packet also carries the working budget. A seat resends its whole context on every turn, so a

@@ -34,7 +34,7 @@ The same research changes the rest of the review-response path. A new reference,
 `references/review-response/`, states the pre-review record, the verdict table by cause, when a
 review loop stops, what a reviewer before submission is given, how a repeated mechanical comment
 becomes a proposed check, and two measures: human review rounds per merged pull request and the
-repeat-theme rate. `super-ship` opens the pull request description with the pre-review record.
+repeat-theme rate. The pull request description `super-ship` writes carries the pre-review record.
 The `super-review` panel reference gives a change bound for human review the project's recorded
 review themes as requirements. The apply-findings protocol now checks each finding against the current head, records
 its cause and other locations, and makes one change per cause inside the change under review;

@@ -3,7 +3,8 @@ name: receiving-feedback
 description: >-
   Revises a change you authored after a round of review feedback, working by cause and not by
   comment: a verdict with evidence for every comment, one planned change per cause, the cause fixed
-  everywhere the change touches, one independent re-review and one corrective pass. Use when review
+  everywhere the change touches, and one independent re-review with one corrective pass where a
+  reviewer context exists. Use when review
   comments or findings have arrived on your own change. Not for assessing or answering a pull
   request under a grant, not for findings inside an open review run, and not for a defect no
   reviewer raised.
@@ -169,4 +170,4 @@ reply and a reviewer can name it. No push, no comment and no thread resolution: 
 - Corrective passes: 1 (gate), inside the `fix_cycles` cap of `policies/limits.yaml`.
 - Full-diff re-reviews per round, where a reviewer context exists: 1 (gate). Checks of the corrective delta: 1, no edit after (gate).
 - Changes per cause: 1 (gate). Rounds a cause may recur before the design goes to the human: 1 (gate).
-- Change record: written once per change, not once per round (guidance).
+- Pre-review record: written once per change, not once per round (guidance).

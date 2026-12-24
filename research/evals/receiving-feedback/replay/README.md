@@ -2,6 +2,8 @@
 
 Nothing here has been run against a model. This directory holds the design, three scripts that
 need no model, and the tests that pin them (`tests/receiving-feedback-replay.test.ts`).
+`mutations.json` lists weakened copies of the scripts, one changed line each. The test file reruns
+every one and fails unless some check notices it, so the list can be rerun and added to.
 
 ## The question
 
@@ -27,7 +29,16 @@ answers.
 comments. It is not given the later comments, the later commits or the merged commit, and the
 checkout must not contain them: a clone carries the later history, so the workspace is an export of
 the tree at that head with no object store behind it. The script refuses to write a case in which
-any hidden id, text or commit can be read out of the visible file.
+the visible file holds:
+
+- a later commit or the merged commit, in full or by its first seven characters;
+- a later comment's id, where the id has six characters or more;
+- eight words in a row from a later comment, or the whole of one that has four to seven words,
+  whatever the case, spacing or punctuation.
+
+It cannot see everything. A later comment of fewer than four words is not compared, and the output
+counts those. A paraphrase passes. The merged diff is not in the record, so a quoted piece of it
+passes too. A person reads each visible file before it is used.
 
 ## The arms
 
@@ -41,18 +52,22 @@ the same budget. One run of each tells nothing about a procedure whose runs diff
 
 ## Scoring
 
-Two readings per run, neither of them the merged diff.
+Two readings per run, neither of them the merged diff. The judge's reading has three parts.
 
 1. **The repository's own tests at the run's tree.** A revision that breaks them has not saved a
    round.
-2. **A blind judge.** For each later human comment, the judge is shown the run's revision and that
-   comment and answers one question: does this revision already answer it? The judge sees runs
-   under labels assigned per case, never the arm, and is given the same neutral vocabulary as the
-   grader in the parent directory.
+2. **A blind judge.** The judge sees runs under labels assigned per case, never the arm, and is
+   given the same neutral vocabulary as the grader in the parent directory. It answers, per run:
+   - for each comment of the given round, whether the revision resolves it;
+   - for each of those it resolves, whether the other locations with the same cause, inside the
+     change, are resolved too. This is the direct measure of the cause search;
+   - for each later human comment, whether the revision already answers it.
 
-`score.mjs` joins the judge's answers to the labels and prints, per arm, the share of later
-comments answered ahead of time and the runs whose tests passed. It refuses a judgement that
-credits a run with a comment the case does not hide.
+`score.mjs` joins the judge's answers to the labels and prints, per arm, the share of given
+comments resolved, the share resolved with their sibling locations, the share of later comments
+answered ahead of time, and the runs whose tests passed. A run that ignores the round it was given
+scores nothing on the first two. The script refuses a judgement that credits a run with a comment
+the case does not hold in that place, and one it cannot read: a missing list is not a zero.
 
 The merged diff is not the answer key. It is one acceptable outcome among several, and a run that
 solves the reviewer's later objection another way is as good. It may be shown to the judge as

@@ -272,8 +272,8 @@ skills:
     status: authored
     summary: >-
       Revise an authored change after review feedback by cause, not by comment: a verdict with
-      evidence for every comment, one change per cause, one independent re-review and one
-      corrective pass. Drafts replies and posts none.
+      evidence for every comment, one change per cause, and one independent re-review with one
+      corrective pass where a reviewer context exists. Drafts replies and posts none.
 
   - id: diagnose
     kind: standalone

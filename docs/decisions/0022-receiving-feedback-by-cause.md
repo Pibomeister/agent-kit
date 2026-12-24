@@ -69,8 +69,8 @@ knows the cause is the unit. The shared text is one reference, `references/revie
 reference link.
 
 1. **A pre-review record, written once.** Requirements, what was checked and how, and design
-   choices with reasons. It opens the pull request description that `super-ship` writes, which is
-   where an agent requests human review, and `receiving-feedback` writes it only where it is
+   choices with reasons. The pull request description that `super-ship` writes carries it, after the disclosure
+   where the unattended policy requires one; that is where an agent requests human review, and `receiving-feedback` writes it only where it is
    absent. It is not rewritten every turn.
 2. **The stop rule.** The reference states it for every review loop: every important finding fixed
    or declined with a stated reason, the full diff reviewed once and deltas after, findings checked
@@ -80,9 +80,12 @@ reference link.
    inside the review loop, and `apply-findings` now makes it.
 3. **`apply-findings` groups by cause.** It records a cause and the other locations for each
    eligible finding, merges findings that share a cause, makes one change per cause inside code the
-   change under review adds or modifies, and lists the locations outside it for the human. A cause
-   an earlier cycle's table already holds is escalated as a design decision. Authorization, one
-   verification receipt per finding and independent closure are unchanged.
+   change under review adds or modifies, and lists the locations outside it for the human. A
+   finding's authorization covers its cause's locations inside the change, and its receipt lists
+   them. The cap is unchanged: a cause reopened once is fixed in the second cycle, and one that
+   both cycles reopened is named at the cap as the design question (ruling
+   `two-fix-cycles-then-stop`). One verification receipt per finding and independent closure are
+   unchanged.
 4. **The reviewer before submission is given the project's recorded review themes as
    requirements.** `super-review` already convenes fresh contexts that read the repository and
    whose findings need a location and a consequence. Its panel reference now says that the packet
@@ -99,7 +102,9 @@ reference link.
 7. **A replay evaluation, designed and not run.** `research/evals/receiving-feedback/replay/`
    holds the design for replaying 20 to 30 past pull requests with later comments hidden, the old
    procedure against the new and a blind judge, and the scripts that prepare a blinded case and
-   score a judgement. Their tests are mutation-checked. No replay has been paid for.
+   score a judgement. The score reads the given round, its sibling locations and the later comments.
+   The scripts' tests rerun a committed list of 70 weakened copies and require each to be noticed.
+   No replay has been paid for.
 
 ## What does not change
 
@@ -122,7 +127,8 @@ reference link.
   cause. Closure stays per finding, so the review loop's rules are untouched.
 - **Shorten the skill to its stop rules and drop cause grouping.** Considered after the variance
   check below, because the skill costs tokens on cases it does not change. Withdrawn by the owner:
-  grouping is the part that separated the arms.
+  grouping is kept by the owner's decision. It has shown no measured benefit yet: both
+  separations came from stopping for a person, and the one case built around grouping tied.
 - **Require the re-review and return `needs-input` without it.** This was the first form of
   decision 4. Replaced: a host with no second context would never complete a round, and saying
   plainly that no re-review happened loses nothing a blocked run would have kept.
@@ -151,8 +157,8 @@ reference link.
   them, and it has not been run.
 - No source measures how accurately an agent groups comments by cause. `isolated` is an allowed
   cause so that an agent is not pushed to invent a shared one.
-- On hosts that cannot attest an independent context the re-review is host-unattested, and where no
-  such context exists the report says that no re-review happened.
+- Where no independent reviewer context exists the report says that no re-review happened. The
+  skill does not say how a host attests the context it does supply.
 - No `ak` command computes the two measures, and nothing validates a round record. A project that
   wants the figures keeps its round records and runs the script.
 - Nothing in the catalog writes the project's review themes. The reviewer is given them where the
