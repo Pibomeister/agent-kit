@@ -6,6 +6,8 @@
  *
  * With a repo scope set, a session whose root is out of it is a strict no-op:
  * the check runs before the hook's span opens, so it leaves no row either.
+ * A prompt from a client lane (`review/client-lanes.ts`) is the same strict
+ * no-op, checked at the same point.
  *
  * A session start draws the session's holdout arm first (`memory/holdout.ts`): a control session
  * is shown guardrails and the roster only. The arm goes on the span, and one row per start goes to
@@ -20,16 +22,17 @@ import { tokens } from "./core/store.ts";
 import { sessionKey, span } from "./core/trace.ts";
 import { codexBudget, type FitReport, serializedChars } from "./memory/capped-block.ts";
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
-import { type Arm, type UnitAssignment, assignUnit, fallbackKey } from "./memory/holdout.ts";
+import { type Arm, type UnitAssignment, assignUnit, fallbackKey, unitTask } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
-import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
+import { ledgerId, pathId, recordOutcome, taskKey } from "./memory/outcomes.ts";
 import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
-import { payloadCwd, promptHook, stopHook } from "./review/hooks.ts";
+import { payloadCwd, promptHook, promptLane, stopHook } from "./review/hooks.ts";
 
 export interface HookPayload {
   cwd?: string;
   prompt?: string;
   user_prompt?: string;
+  session_id?: string;
   stop_hook_active?: boolean;
   [key: string]: unknown;
 }
@@ -46,24 +49,23 @@ export function parsePayload(stdin: string | undefined): HookPayload {
 
 type HookLabel = "session-start" | "stop" | "prompt";
 
-/** The root each verb acts on, resolved the way that verb resolves it. */
-const HOOK_ROOT: Record<HookLabel, (cwd: string) => string | null> = {
+/** The root each verb acts on, resolved the way that verb resolves it; the prompt entry resolves its own. */
+const HOOK_ROOT: Record<Exclude<HookLabel, "prompt">, (cwd: string) => string | null> = {
   "session-start": sessionRoot,
   stop: mainRepoRoot,
-  prompt: mainRepoRoot,
 };
 
 /** Whether the session's root is in the repo scope. Unscoped, nothing is resolved. */
-function inScope(label: HookLabel, ctx: LearnContext): boolean {
+function inScope(label: Exclude<HookLabel, "prompt">, ctx: LearnContext): boolean {
   if (ctx.config.repos === null) return true;
   const payload = parsePayload(ctx.stdin);
   return repoAllowed(ctx.config, HOOK_ROOT[label](payloadCwd(payload, ctx.cwd)));
 }
 
-/** Runs `body` when the session is in scope; a throw is reported on stderr and the hook still exits 0. */
-function reported(label: HookLabel, ctx: LearnContext, body: () => void): number {
+/** Runs `body` when `admitted` holds; a throw is reported on stderr and the hook still exits 0. */
+function reported(label: HookLabel, ctx: LearnContext, admitted: () => boolean, body: () => void): number {
   try {
-    if (!inScope(label, ctx)) return 0;
+    if (!admitted()) return 0;
     body();
   } catch (error) {
     ctx.io.err(`ak learn ${label}: ${(error as Error).message}`);
@@ -71,9 +73,41 @@ function reported(label: HookLabel, ctx: LearnContext, body: () => void): number
   return 0;
 }
 
-/** Runs `body` as the hook's span, reported as above. */
-function guarded(label: HookLabel, ctx: LearnContext, body: (ctx: LearnContext) => void): number {
-  return reported(label, ctx, () => span(ctx, `hook.${label}`, "hook", body));
+/** Runs `body` as the hook's span when the session is in scope, reported as above. */
+function guarded(label: Exclude<HookLabel, "prompt">, ctx: LearnContext, body: (ctx: LearnContext) => void): number {
+  return reported(
+    label,
+    ctx,
+    () => inScope(label, ctx),
+    () => span(ctx, `hook.${label}`, "hook", body),
+  );
+}
+
+/**
+ * The prompt hook's entry. The root is resolved at most once, for the scope, the client lane and
+ * the capture, and only when one of them needs it: with no scope and no client lanes a prompt that
+ * is not a correction costs no git call. An out-of-scope root or a client lane is left out before
+ * the span opens, so it leaves no row.
+ */
+function promptEntry(args: LearnArgs, ctx: LearnContext): number {
+  const payload = parsePayload(ctx.stdin);
+  let root: string | null | undefined;
+  const rootOf = (): string | null => (root === undefined ? (root = mainRepoRoot(payloadCwd(payload, ctx.cwd))) : root);
+  return reported(
+    "prompt",
+    ctx,
+    () => {
+      if (ctx.config.repos === null && ctx.config.clientLanes.length === 0) return true;
+      const resolved = rootOf();
+      return repoAllowed(ctx.config, resolved) && (resolved === null || promptLane(ctx, resolved) === null);
+    },
+    () =>
+      span(ctx, "hook.prompt", "hook", (hook) => {
+        const { session_id, sessionId } = parseSessionPayload(ctx.stdin);
+        recordSession(hook, session_id ?? sessionId);
+        promptHook(hook, payload, args, rootOf);
+      }),
+  );
 }
 
 interface ShownIds {
@@ -94,6 +128,12 @@ function blockLedger(ctx: LearnContext, root: string | null): string | null {
   return root === null ? null : ledgerId(memoryDir(ctx.config, root));
 }
 
+/** The session's salted key on the hook's span, when the host named the session. */
+function recordSession(ctx: LearnContext, hostSessionId: string | undefined): void {
+  const session = sessionKey(ctx.config, hostSessionId ?? "");
+  if (session !== null) ctx.span?.attr("session", session);
+}
+
 /**
  * What the session was shown, read back from the printed block. Lesson ids are
  * qualified by the memory ledger they came from (`<ledger_id>:ls-N`), so the
@@ -109,8 +149,7 @@ function recordExposure(
   fit: FitReport | null = null,
   capped = 0,
 ): void {
-  const session = sessionKey(ctx.config, hostSessionId ?? "");
-  if (session !== null) ctx.span?.attr("session", session);
+  recordSession(ctx, hostSessionId);
   const { guardrails, lessons } = shownIds(block);
   const qualified = ledger === null ? lessons : lessons.map((lesson) => `${ledger}:${lesson}`);
   ctx.span?.attr("shown", [...guardrails, ...qualified]);
@@ -164,11 +203,23 @@ function recordDelivery(
 
 /**
  * The session's holdout arm, drawn before the block is built: the arm its unit already holds, or a
- * new draw recorded for it (`memory/holdout.ts`). A runner names the unit with `AK_LEARN_TASK_ID`.
+ * new draw recorded for it (`memory/holdout.ts`). A runner names the unit with `AK_LEARN_TASK_ID`;
+ * without it, Firstmate's `FM_TASK_ID` does (`unitTask`), save for a session that already holds
+ * its own session unit's arm, which keeps it.
  */
 function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefined): UnitAssignment {
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
-  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, ctx.env.AK_LEARN_TASK_ID);
+  const task = unitTask(ctx.env);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "firstmate");
+}
+
+/**
+ * The task this session works on, for the task ledger (`task-ledger.ts`): the runner's
+ * `AK_LEARN_TASK_ID`, else the `FM_TASK_ID` Firstmate gives every worker it launches. Only the first
+ * one is also the holdout unit (`drawArm`), so reading the second moves no session's arm.
+ */
+function sessionTask(ctx: LearnContext): string | null {
+  return taskKey(ctx.config, ctx.env.AK_LEARN_TASK_ID) ?? taskKey(ctx.config, ctx.env.FM_TASK_ID);
 }
 
 /** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
@@ -180,6 +231,7 @@ function recordArm(
 ): void {
   ctx.span?.attr("arm", assignment.arm);
   ctx.span?.attr("arm_basis", assignment.basis);
+  if (assignment.unit_basis !== null) ctx.span?.attr("unit_basis", assignment.unit_basis);
   if (built.root === null) return;
   const ledger = memoryDir(ctx.config, built.root);
   const id = ledgerId(ledger);
@@ -190,6 +242,8 @@ function recordArm(
     sid_basis: assignment.basis,
     experiment: assignment.experiment,
     unit: assignment.unit,
+    task: sessionTask(ctx),
+    unit_basis: assignment.unit_basis,
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),
     ledger_id: id,
@@ -332,15 +386,22 @@ export const hookArea: LearnArea = {
     "session-start": {
       usage:
         "hook session-start [--source codex|droid] [--host grok|kimi [--arm]]  print the merged context block (guardrails, memory, lessons, roster); --source codex|droid: name human-only commands in that host's form (codex: fitted to AK_LEARN_CODEX_CHARS, default 9000, 0 uncapped), --host: once per session, --arm: allow it again; AK_LEARN_HOLDOUT_PERCENT (default 20) of sessions get guardrails and roster only",
-      run: (args, ctx) => reported("session-start", ctx, () => sessionStartHook(args, ctx)),
+      run: (args, ctx) =>
+        reported(
+          "session-start",
+          ctx,
+          () => inScope("session-start", ctx),
+          () => sessionStartHook(args, ctx),
+        ),
     },
     stop: {
       usage: "hook stop [--source codex]    debounced: detach the review pipeline for this project",
       run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args)),
     },
     prompt: {
-      usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
-      run: (args, ctx) => guarded("prompt", ctx, (hook) => promptHook(hook, parsePayload(hook.stdin), args)),
+      usage:
+        "hook prompt [--source codex] [--machine-only]  capture a correction from a submitted prompt by fingerprint, never its text: a person's unless --machine-only, a machine's with its class",
+      run: promptEntry,
     },
   },
 };

@@ -3,13 +3,13 @@
   "surfaces": {
     "bundle/claude-code:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 21575,
-      "tokens": 5365
+      "bytes": 22069,
+      "tokens": 5489
     },
     "bundle/claude-code:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22588,
-      "tokens": 5623
+      "bytes": 23094,
+      "tokens": 5749
     },
     "bundle/claude-code:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -118,8 +118,8 @@
     },
     "bundle/claude-code:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/claude-code:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -938,13 +938,13 @@
     },
     "bundle/codex:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 21575,
-      "tokens": 5365
+      "bytes": 22069,
+      "tokens": 5489
     },
     "bundle/codex:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22588,
-      "tokens": 5623
+      "bytes": 23094,
+      "tokens": 5749
     },
     "bundle/codex:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -1053,8 +1053,8 @@
     },
     "bundle/codex:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/codex:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -1873,13 +1873,13 @@
     },
     "bundle/cursor:.cursor/references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 21575,
-      "tokens": 5365
+      "bytes": 22069,
+      "tokens": 5489
     },
     "bundle/cursor:.cursor/references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22588,
-      "tokens": 5623
+      "bytes": 23094,
+      "tokens": 5749
     },
     "bundle/cursor:.cursor/references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -1988,8 +1988,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11704,
-      "tokens": 2926
+      "bytes": 11850,
+      "tokens": 2963
     },
     "bundle/cursor:.cursor/references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -2808,13 +2808,13 @@
     },
     "bundle/droid:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 21575,
-      "tokens": 5365
+      "bytes": 22069,
+      "tokens": 5489
     },
     "bundle/droid:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22588,
-      "tokens": 5623
+      "bytes": 23094,
+      "tokens": 5749
     },
     "bundle/droid:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -2923,8 +2923,8 @@
     },
     "bundle/droid:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/droid:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -3743,13 +3743,13 @@
     },
     "bundle/grok:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 21575,
-      "tokens": 5365
+      "bytes": 22069,
+      "tokens": 5489
     },
     "bundle/grok:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22588,
-      "tokens": 5623
+      "bytes": 23094,
+      "tokens": 5749
     },
     "bundle/grok:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -3858,8 +3858,8 @@
     },
     "bundle/grok:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/grok:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -4678,13 +4678,13 @@
     },
     "bundle/kimi:references/shared/adapters/claude-code/CONTRACT.md": {
       "file": "adapters/claude-code/CONTRACT.md",
-      "bytes": 21575,
-      "tokens": 5365
+      "bytes": 22069,
+      "tokens": 5489
     },
     "bundle/kimi:references/shared/adapters/codex/CONTRACT.md": {
       "file": "adapters/codex/CONTRACT.md",
-      "bytes": 22588,
-      "tokens": 5623
+      "bytes": 23094,
+      "tokens": 5749
     },
     "bundle/kimi:references/shared/adapters/firstmate/CONTRACT.md": {
       "file": "adapters/firstmate/CONTRACT.md",
@@ -4793,8 +4793,8 @@
     },
     "bundle/kimi:references/shared/protocols/evidence-gate/PROTOCOL.md": {
       "file": "protocols/evidence-gate/PROTOCOL.md",
-      "bytes": 11680,
-      "tokens": 2920
+      "bytes": 11826,
+      "tokens": 2957
     },
     "bundle/kimi:references/shared/protocols/invocation-authority.md": {
       "file": "protocols/invocation-authority.md",
@@ -5663,8 +5663,8 @@
     },
     "judge:pattern-maintainer": {
       "file": "src/learn/review/maintain.ts",
-      "bytes": 7127,
-      "tokens": 1782
+      "bytes": 7101,
+      "tokens": 1776
     },
     "judge:reflector": {
       "file": "src/learn/memory/reflect.ts",
@@ -5838,8 +5838,8 @@
     },
     "role:learn/pattern-maintainer": {
       "file": "roles/learn/pattern-maintainer/ROLE.md",
-      "bytes": 5807,
-      "tokens": 1452
+      "bytes": 5781,
+      "tokens": 1446
     },
     "role:learn/reflector": {
       "file": "roles/learn/reflector/ROLE.md",

@@ -19,6 +19,7 @@ import { sessionKey, span } from "../../src/learn/core/trace.ts";
 import { shownLookup } from "../../src/learn/memory/exposure.ts";
 import { ensureMemoryLedger } from "../../src/learn/memory/ledger.ts";
 import { ClaudeMemSource } from "../../src/learn/sources/claude-mem.ts";
+import { compileSchemas } from "../../src/validation/schemas.ts";
 import { MemFixture, scratch, testContext } from "./helpers.ts";
 
 const NOW = 1_800_000_000_000; // 2027-01-15T08:00:00Z
@@ -370,6 +371,28 @@ describe("what a session was shown", () => {
       ["c", undefined],
     ]);
     expect(rows[2]).not.toHaveProperty("shown");
+  });
+
+  test("a row keyed by its salted session key keeps to the episode schema, and a malformed key does not", () => {
+    const dir = scratch();
+    const dbPath = join(dir, "mem.db");
+    shownFixture(dbPath).close();
+    const ledger = ensureMemoryLedger(join(dir, "memory"));
+    const ctx = testContext();
+    const source = opened(dbPath);
+    try {
+      buildEpisodes(source, ledger, "app", EVENTS, { now: NOW, key: (id) => sessionKey(ctx.config, id) });
+    } finally {
+      source.close();
+    }
+    const validate = compileSchemas(join(import.meta.dir, "..", ".."), ["common", "episode"]).validatorFor("episode");
+    if (validate === undefined) throw new Error("the episode schema compiles");
+    const rows = loadEpisodes(ledger);
+    const keys = ["a", "b", "c"].map((sid) => sessionKey(ctx.config, `host-${sid}`));
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{16}$/);
+    expect(rows.map((row) => row.session ?? null)).toEqual(keys);
+    for (const row of rows) expect(validate(row), JSON.stringify(validate.errors)).toBe(true);
+    expect(validate({ ...rows[0], session: "host-a" })).toBe(false);
   });
 
   test("a refreshed row keeps what its earlier revision recorded and adds what the spans now say", () => {

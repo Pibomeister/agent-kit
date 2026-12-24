@@ -1,8 +1,8 @@
 /**
  * Offline capture for worker hosts that already persist their own sessions.
- * The parser never calls a host or a model: it reads Codex rollouts, Droid
- * session records, Grok session folders and Kimi wire logs, then condenses
- * their public transcript into one observation per turn, in the
+ * The parser never calls a host or a model: it reads Claude Code transcripts,
+ * Codex rollouts, Droid session records, Grok session folders and Kimi wire
+ * logs, then condenses their public transcript into one observation per turn, in the
  * observation-source shape used by the memory loop. Captured text is scrubbed
  * of credentials and home directories and cut to short excerpts before it is
  * stored; full tool output never is. Each turn also carries its scrubbed calls
@@ -17,6 +17,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { normalizeOrigin } from "../core/identity.ts";
 import type { Ledger } from "../core/ledger.ts";
 import { hostPath, inProtectedFolder, linkedWorktree } from "../core/paths.ts";
+import { redactionMarker } from "../core/secrets.ts";
 import { sid8 } from "../memory/ledger.ts";
 import { RawStore } from "../memory/raw-store.ts";
 import { scrubCaptured } from "../memory/redact.ts";
@@ -25,12 +26,31 @@ import { recordResolvedWorktree, type Registry, type Worktrees } from "../memory
 import type { MemoryObservationSource, ObservationRow, SessionRow, SummaryRow } from "./claude-mem.ts";
 import { ClaudeMemSource } from "./claude-mem.ts";
 
-export type WorkerHost = "codex" | "droid" | "grok" | "kimi";
+export type WorkerHost = "claude" | "codex" | "droid" | "grok" | "kimi";
 
 /** How a stored token count was obtained: a host-reported session total, a host-reported per-turn increment, or no host counter at all. */
 export type UsageBasis = "raw_total" | "incremental" | "estimated";
 
+/**
+ * A host's token counters as disjoint buckets, so a cached read is never summed as fresh input.
+ * Present only where the host itself reports what it read from the cache.
+ */
+export interface TokenSplit {
+  input_uncached: number;
+  cache_read: number;
+  /** Null when the host reports no cache-write counter, as Codex does not. */
+  cache_write: number | null;
+  output: number;
+}
+
+interface NativeUsage {
+  tokensIn: number;
+  tokensOut: number;
+  split: TokenSplit | null;
+}
+
 export interface WorkerHomes {
+  claude: string[];
   codex: string[];
   droid: string[];
   grok: string[];
@@ -80,7 +100,7 @@ export interface CapturedSession {
   completed_at_epoch: number | null;
   /** When the host last wrote the record. */
   modified_at_epoch: number;
-  /** A Droid record's size, set when it was read whole with no end recorded in it. */
+  /** A Claude Code or Droid record's size, set when it was read whole with no end recorded in it. */
   quiet_bytes?: number;
   prompt_count: number;
   request: string | null;
@@ -93,9 +113,11 @@ export interface CapturedSession {
   tokens_in?: number | null;
   tokens_out?: number | null;
   usage_basis?: UsageBasis;
+  /** The same counters with cache reads apart; absent when any counted record did not report them. */
+  token_split?: TokenSplit;
 }
 
-interface StoredSession extends SessionRow {
+export interface StoredSession extends SessionRow {
   capture_version?: number;
   native_id: string;
   modified_at_epoch: number;
@@ -105,6 +127,7 @@ interface StoredSession extends SessionRow {
   completed: string | null;
   next_steps: string | null;
   files_modified: string[];
+  token_split?: TokenSplit;
 }
 
 export interface StoredObservation extends ObservationRow {
@@ -142,6 +165,7 @@ interface ToolOutput {
 
 /** One user prompt and everything the worker did until the next one. */
 interface Turn {
+  closed?: boolean;
   prompt: string;
   reply: string;
   calls: CapturedCall[];
@@ -149,6 +173,7 @@ interface Turn {
   at: number;
   tokensIn: number;
   tokensOut: number;
+  split: TokenSplit | null;
   tokenBasis: UsageBasis | null;
 }
 
@@ -156,7 +181,7 @@ export const CAPTURE_ID_BASE = 4_000_000_000_000_000;
 /** How far back the scan reads host records, and how long the ledger keeps a session its host stopped writing. */
 export const CAPTURE_WINDOW_MS = 30 * 86_400_000;
 export const MAX_OBSERVATIONS = 999;
-const CAPTURE_VERSION = 3;
+const CAPTURE_VERSION = 5;
 /** A turn nobody ended counts as over once its record has been quiet this long. */
 const IDLE_MS = 3_600_000;
 const READ_TEXT = 8_000;
@@ -186,6 +211,19 @@ const CODEX_INJECTED = /^\s*(?:# AGENTS\.md instructions\b|<environment_context>
 const WRITE_TOOLS = /(?:apply[_-]?patch|write|edit|replace|search_replace|notebookedit)/i;
 /** The blocks Droid injects into a user message. */
 const DROID_INJECTED = /<(system-reminder|system-notification)>[\s\S]*?<\/\1>/g;
+/** The blocks Claude Code and its IDE extensions inject into a user message. */
+const CLAUDE_INJECTED = /<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+/** The block Claude Code injects into a tool result. */
+const CLAUDE_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+/** A user row that holds no prompt: a finished background task, or a `!` shell command and what it printed. */
+const CLAUDE_NOTICE = /^\s*<(?:task-notification|bash-input|bash-stdout|bash-stderr)>/;
+/** The notice that the user stopped the turn. */
+const CLAUDE_INTERRUPT = /^\s*\[Request interrupted by user/;
+const CLAUDE_COMMAND =
+  /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
+const CLAUDE_COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+/** What a command the host answered itself printed, such as `/model`: no turn follows it. */
+const CLAUDE_COMMAND_OUTPUT = /^\s*<local-command-(?:stdout|stderr)>/;
 const DROID_EXIT = /\[Process exited with code (-?\d+)\]\s*$/;
 const jsonValidator = new Ajv({ strict: false });
 const validateJsonValue = jsonValidator.compile<JsonValue>({
@@ -206,6 +244,7 @@ const validateJsonValue = jsonValidator.compile<JsonValue>({
 const validateObject = jsonValidator.compile<JsonObject>({ type: "object" });
 const validateString = jsonValidator.compile<string>({ type: "string" });
 const validateNumber = jsonValidator.compile<number>({ type: "number" });
+const validateStrings = jsonValidator.compile<string[]>({ type: "array", items: { type: "string" } });
 
 function object(value: JsonValue | undefined): JsonObject | null {
   return value !== undefined && validateObject(value) ? value : null;
@@ -244,23 +283,34 @@ function readJsonLines(path: string): JsonObject[] {
     });
 }
 
-/** The first line of a file, read without loading the rest. */
-function firstLine(path: string): string {
+/** A file's lines in order, read in chunks, so a caller that stops early leaves the rest unread. */
+function* linesOf(path: string): Generator<string> {
   const fd = openSync(path, "r");
   try {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     const buffer = Buffer.alloc(65_536);
     for (;;) {
       const read = readSync(fd, buffer, 0, buffer.length, null);
       if (read === 0) break;
-      const end = buffer.subarray(0, read).indexOf(10);
-      chunks.push(Buffer.from(buffer.subarray(0, end === -1 ? read : end)));
-      if (end !== -1) break;
+      let from = 0;
+      for (let end = buffer.indexOf(10); end !== -1 && end < read; end = buffer.indexOf(10, from)) {
+        chunks.push(Buffer.from(buffer.subarray(from, end)));
+        yield Buffer.concat(chunks).toString("utf8");
+        chunks = [];
+        from = end + 1;
+      }
+      chunks.push(Buffer.from(buffer.subarray(from, read)));
     }
-    return Buffer.concat(chunks).toString("utf8");
+    yield Buffer.concat(chunks).toString("utf8");
   } finally {
     closeSync(fd);
   }
+}
+
+/** The first line of a file, read without loading the rest. */
+function firstLine(path: string): string {
+  for (const line of linesOf(path)) return line;
+  return "";
 }
 
 function epoch(value: JsonValue | undefined, fallback: number): number {
@@ -413,8 +463,60 @@ const USAGE_OUT_KEYS = [
 ];
 const USAGE_TOTAL_KEYS = ["total_tokens", "totalTokens", "total"];
 
+const NO_TOKENS: TokenSplit = { input_uncached: 0, cache_read: 0, cache_write: 0, output: 0 };
+
+/** Both splits summed; unknown when either is. */
+export function addSplits(a: TokenSplit | null, b: TokenSplit | null): TokenSplit | null {
+  if (a === null || b === null) return null;
+  return {
+    input_uncached: a.input_uncached + b.input_uncached,
+    cache_read: a.cache_read + b.cache_read,
+    cache_write: a.cache_write === null || b.cache_write === null ? null : a.cache_write + b.cache_write,
+    output: a.output + b.output,
+  };
+}
+
+/** What a cumulative counter gained since `before`; a counter that went down started again, so all of it is new. */
+function splitSince(total: TokenSplit | null, before: TokenSplit | null): TokenSplit | null {
+  if (total === null || before === null) return null;
+  const gained: TokenSplit = {
+    input_uncached: total.input_uncached - before.input_uncached,
+    cache_read: total.cache_read - before.cache_read,
+    cache_write:
+      total.cache_write === null || before.cache_write === null ? null : total.cache_write - before.cache_write,
+    output: total.output - before.output,
+  };
+  return Object.values(gained).some((count) => count !== null && count < 0) ? total : gained;
+}
+
+/** A token counter as whole tokens, or null for anything that is not one. */
+function counter(value: JsonValue | undefined): number | null {
+  const found = number(value);
+  return found !== null && found >= 0 ? Math.round(found) : null;
+}
+
+/**
+ * The cache split of a usage record. `cache_read_input_tokens` is counted beside the input;
+ * `cached_input_tokens` and a details record's `cached_tokens` are counted inside it. A record with
+ * none of them says nothing about its cache, so its split is unknown rather than all uncached.
+ */
+function cacheSplit(record: JsonObject, tokensIn: number, output: number): TokenSplit | null {
+  const beside = counter(record.cache_read_input_tokens);
+  if (beside !== null)
+    return {
+      input_uncached: tokensIn,
+      cache_read: beside,
+      cache_write: counter(record.cache_creation_input_tokens),
+      output,
+    };
+  const details = object(record.input_tokens_details) ?? object(record.prompt_tokens_details);
+  const inside = counter(record.cached_input_tokens) ?? counter(details?.cached_tokens);
+  if (inside === null || inside > tokensIn) return null;
+  return { input_uncached: tokensIn - inside, cache_read: inside, cache_write: null, output };
+}
+
 /** Native token counters in a host usage record, keeping only the integers and never a model name. */
-export function nativeUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut: number } | null {
+export function nativeUsage(value: JsonValue | undefined): NativeUsage | null {
   const record = object(value);
   if (record === null) return null;
   const pick = (keys: readonly string[]): number | null => {
@@ -426,13 +528,18 @@ export function nativeUsage(value: JsonValue | undefined): { tokensIn: number; t
   };
   const tokensIn = pick(USAGE_IN_KEYS);
   const tokensOut = pick(USAGE_OUT_KEYS);
-  if (tokensIn !== null || tokensOut !== null) return { tokensIn: tokensIn ?? 0, tokensOut: tokensOut ?? 0 };
+  if (tokensIn !== null || tokensOut !== null)
+    return {
+      tokensIn: tokensIn ?? 0,
+      tokensOut: tokensOut ?? 0,
+      split: tokensIn === null || tokensOut === null ? null : cacheSplit(record, tokensIn, tokensOut),
+    };
   const total = pick(USAGE_TOTAL_KEYS);
-  return total === null ? null : { tokensIn: total, tokensOut: 0 };
+  return total === null ? null : { tokensIn: total, tokensOut: 0, split: null };
 }
 
 /** The first native usage record nested under the keys hosts use for one, at most three levels down. */
-export function findUsage(value: JsonValue | undefined, depth = 0): { tokensIn: number; tokensOut: number } | null {
+export function findUsage(value: JsonValue | undefined, depth = 0): NativeUsage | null {
   const direct = nativeUsage(value);
   if (direct !== null) return direct;
   if (depth >= 3) return null;
@@ -476,18 +583,19 @@ function toolOutput(value: JsonValue | undefined, envelope: JsonObject): ToolOut
 }
 
 function normalizedFile(path: string, cwd: string): string | null {
-  const clean = path.trim();
+  const original = path.trim();
+  const clean = hostPath(original);
   if (clean === "" || clean.includes("\n")) return null;
-  if (!isAbsolute(clean)) return clean.replace(/^\.\//, "");
-  const rel = relative(cwd, clean);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : scrubCaptured(clean);
+  if (!isAbsolute(clean)) return scrubCaptured(original.replace(/^\.\//, ""));
+  const rel = relative(hostPath(cwd), clean);
+  return scrubCaptured(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : original);
 }
 
 function filesFromValue(value: JsonValue | undefined, cwd: string): string[] {
   const found = new Set<string>();
   const visit = (item: JsonValue | undefined, key = "") => {
     if (item !== undefined && validateString(item)) {
-      if (/^(?:file_path|path|filename)$/i.test(key)) {
+      if (/^(?:file_path|notebook_path|path|filename)$/i.test(key)) {
         const path = normalizedFile(item, cwd);
         if (path !== null) found.add(path);
       }
@@ -523,7 +631,17 @@ function turnLog() {
   const turns: Turn[] = [];
   const named = new Map<string, CapturedCall>();
   const start = (prompt: string, at: number): Turn => {
-    const turn: Turn = { prompt, reply: "", calls: [], files: [], at, tokensIn: 0, tokensOut: 0, tokenBasis: null };
+    const turn: Turn = {
+      prompt,
+      reply: "",
+      calls: [],
+      files: [],
+      at,
+      tokensIn: 0,
+      tokensOut: 0,
+      split: NO_TOKENS,
+      tokenBasis: null,
+    };
     turns.push(turn);
     return turn;
   };
@@ -554,10 +672,11 @@ function turnLog() {
       if (host.writes === true || WRITE_TOOLS.test(name)) turn.files.push(...filesFromValue(input.parsed, cwd));
     },
     /** Record native counters the host reported, against the turn they belong to. */
-    usage(tokensIn: number, tokensOut: number, basis: UsageBasis, at: number): void {
+    usage(tokensIn: number, tokensOut: number, basis: UsageBasis, at: number, split: TokenSplit | null): void {
       const turn = turns.at(-1) ?? start("", at);
       turn.tokensIn += tokensIn;
       turn.tokensOut += tokensOut;
+      turn.split = addSplits(turn.split, split);
       turn.tokenBasis = basis;
     },
     output(output: ToolOutput, at: number, id: string | null = null): void {
@@ -631,8 +750,12 @@ function session(
   times: { started: number; ended: number | null; modified: number; now: number; bytes?: number; freshness?: number },
   log: readonly Turn[],
 ): CapturedSession | null {
-  const settled = times.ended !== null || times.now - times.modified > IDLE_MS;
-  const turns = (settled ? log : log.slice(0, -1)).filter(
+  const idle = times.now - times.modified > IDLE_MS;
+  const pending =
+    host === "claude" ? log.findIndex((turn) => !turn.closed && turn.calls.some((call) => call.output === "")) : -1;
+  const ended = pending < 0 ? times.ended : null;
+  const settled = ended !== null || idle;
+  const turns = (settled ? log : log.slice(0, pending)).filter(
     (turn) => turn.prompt !== "" || turn.reply !== "" || turn.calls.length > 0 || turn.tokenBasis !== null,
   );
   if (turns.length === 0) return null;
@@ -663,7 +786,7 @@ function session(
     platform: host,
     cwd,
     started_at_epoch: times.started,
-    completed_at_epoch: times.ended === null ? null : Math.max(times.started, times.ended),
+    completed_at_epoch: ended === null ? null : Math.max(times.started, ended),
     modified_at_epoch: times.freshness ?? times.modified,
     prompt_count: prompts.length,
     request: prompts[0]?.prompt ?? null,
@@ -681,8 +804,10 @@ function session(
     captured.tokens_in = nativeTurns.reduce((sum, turn) => sum + turn.tokensIn, 0);
     captured.tokens_out = nativeTurns.reduce((sum, turn) => sum + turn.tokensOut, 0);
     captured.usage_basis = nativeTurns.some((turn) => turn.tokenBasis === "raw_total") ? "raw_total" : "incremental";
+    const split = nativeTurns.reduce<TokenSplit | null>((sum, turn) => addSplits(sum, turn.split), NO_TOKENS);
+    if (split !== null) captured.token_split = split;
   }
-  if (times.ended === null && settled && times.bytes !== undefined) captured.quiet_bytes = times.bytes;
+  if (ended === null && settled && times.bytes !== undefined) captured.quiet_bytes = times.bytes;
   return captured;
 }
 
@@ -706,8 +831,8 @@ function droidStart(row: JsonObject | null | undefined): JsonObject | null {
   return row?.type === "session_start" ? row : null;
 }
 
-/** A Droid message's `text` parts. Its `thinking` parts are private and its tool parts are read apart. */
-function droidText(parts: readonly JsonObject[], injected?: RegExp): string {
+/** The `text` parts of a Droid or Claude Code message. Its `thinking` parts are private and its tool parts are read apart. */
+function messageText(parts: readonly JsonObject[], injected?: RegExp): string {
   const texts = parts.flatMap((part) => {
     const text = part.type === "text" ? string(part.text) : null;
     const kept = injected === undefined ? text : (text?.replace(injected, "").trim() ?? null);
@@ -727,12 +852,177 @@ function droidOutput(part: JsonObject): ToolOutput {
   return status === undefined ? output : { text: output.text, failed: Number(status) !== 0, fidelity: "inferred" };
 }
 
+function liveClaudeRow(row: JsonObject): boolean {
+  return row.isSidechain !== true && object(row.forkedFrom) === null;
+}
+
+/** The working directory of the first Claude Code row that names one; the rows before it carry host settings only. */
+function claudeCwd(path: string): string | null {
+  for (const line of linesOf(path)) {
+    const row = object(parseJson(line));
+    if (row === null || !liveClaudeRow(row)) continue;
+    const cwd = string(row.cwd);
+    if (cwd !== null) return cwd;
+  }
+  return null;
+}
+
+/** Claude Code names a transcript after the session id its hooks report. */
+function claudeNativeId(path: string): string {
+  return basename(path, ".jsonl");
+}
+
+/** The content parts of a Claude Code message, whose content is a string or a list of parts. */
+function claudeParts(content: JsonValue | undefined): JsonObject[] {
+  const text = string(content);
+  if (text !== null) return [{ type: "text", text }];
+  return (Array.isArray(content) ? content : []).flatMap((part) => {
+    const item = object(part);
+    return item === null ? [] : [item];
+  });
+}
+
+/** A message's input with what it read from and wrote to the cache, and its output. */
+function claudeUsage(value: JsonValue | undefined): NativeUsage | null {
+  const usage = object(value);
+  const direct = nativeUsage(usage ?? undefined);
+  if (direct === null) return null;
+  const cached = [usage?.cache_creation_input_tokens, usage?.cache_read_input_tokens]
+    .map((count) => number(count) ?? 0)
+    .reduce((sum, count) => sum + Math.max(0, Math.round(count)), 0);
+  return { ...direct, tokensIn: direct.tokensIn + cached };
+}
+
+/** The prompt a user sent while a turn was running, which Claude Code records as an attachment. */
+function claudeQueuedPrompt(row: JsonObject): string {
+  const queued = row.type === "attachment" ? object(row.attachment) : null;
+  if (queued?.type !== "queued_command" || queued.commandMode !== "prompt" || queued.isMeta === true) return "";
+  const origin = object(queued.origin);
+  if (origin === null ? queued.rowSource !== undefined : origin.kind !== "human") return "";
+  return messageText(claudeParts(queued.prompt), CLAUDE_INJECTED);
+}
+
 function grokNativeId(dir: string, summary: JsonObject | null): string {
   return string(object(summary?.info)?.id) ?? basename(dir);
 }
 
 function kimiNativeId(dir: string, state: JsonObject | null): string {
   return string(state?.id) ?? basename(dir);
+}
+
+/** Where a Claude Code transcript stands as its rows are read. */
+interface ClaudeProgress {
+  ended: number | null;
+  /** What ended the last turn: a message id, or "" for an end no message carries. Null while a turn is open. */
+  closedBy: string | null;
+  /** A slash command waiting for the work it starts. */
+  command: { text: string; at: number } | null;
+}
+
+/**
+ * A Claude Code transcript. One API message spans several rows that repeat its id and its usage, so
+ * usage is counted once per id, from the last row that carries it. After a turn ends, keep later
+ * rows of the same message together. Resumed work in a new message gets its own turn so a later
+ * scan does not change the stored turn.
+ * Text the host wrote in the model's place, an API error or a `<synthetic>` placeholder, is no reply
+ * and opens no turn; a tool call it wrote there is kept, and the turn goes on.
+ * Rows of a sub-agent (`isSidechain`), rows copied from a forked session, host rows (`isMeta`), the
+ * summary that opens a compacted context and messages from anyone but the user are not prompts.
+ */
+export function parseClaudeSession(path: string, now = Date.now()): CapturedSession | null {
+  const before = statSync(path, { throwIfNoEntry: false });
+  if (before === undefined) return null;
+  const rows = readJsonLines(path).filter(liveClaudeRow);
+  const cwd = string(rows.find((row) => string(row.cwd) !== null)?.cwd);
+  if (cwd === null) return null;
+  const { mtimeMs: modified, size: bytes } = statSync(path);
+  if (before.mtimeMs !== modified || before.size !== bytes) return null;
+  const started = epoch(rows.find((row) => row.timestamp !== undefined)?.timestamp, modified);
+  const usages = new Map<string, NativeUsage>();
+  for (const row of rows) {
+    const message = row.type === "assistant" ? object(row.message) : null;
+    const id = string(message?.id);
+    const usage = claudeUsage(message?.usage);
+    if (id !== null && usage !== null) usages.set(id, usage);
+  }
+  const open: ClaudeProgress = { ended: null, closedBy: null, command: null };
+  let at = started;
+  const log = turnLog();
+  const prompt = (text: string, when: number): void => {
+    log.prompt(text, when);
+    open.command = null;
+    open.closedBy = null;
+    open.ended = null;
+  };
+  const close = (by: string): void => {
+    const turn = log.turns.at(-1);
+    if (turn !== undefined) turn.closed = true;
+    open.ended = at;
+    open.closedBy = by;
+  };
+  for (const row of rows) {
+    at = epoch(row.timestamp, at);
+    const queued = claudeQueuedPrompt(row);
+    if (queued !== "") prompt(queued, at);
+    if (row.type === "system" && row.subtype === "turn_duration" && open.closedBy === null) close("");
+    const message = object(row.message);
+    if (message === null) continue;
+    const parts = claudeParts(message.content);
+    if (row.type === "user") {
+      for (const part of parts)
+        if (part.type === "tool_result")
+          // Claude Code flags a failed result; one with no flag succeeded, whatever it says.
+          log.output(
+            {
+              text: clipped(rawPublicText(part.content).replace(CLAUDE_REMINDER, "")),
+              failed: part.is_error === true,
+              fidelity: "observed",
+            },
+            at,
+            string(part.tool_use_id),
+          );
+      if (row.isMeta === true || row.isCompactSummary === true) continue;
+      const raw = rawPublicText(parts.filter((part) => part.type === "text")).replace(CLAUDE_INJECTED, "");
+      const name = CLAUDE_COMMAND.exec(raw)?.[1];
+      if (CLAUDE_INTERRUPT.test(raw)) {
+        for (const turn of log.turns) if (turn.calls.some((call) => call.output === "")) turn.closed = true;
+        close("");
+      } else if (CLAUDE_COMMAND_OUTPUT.test(raw)) open.command = null;
+      else if (name !== undefined)
+        open.command = { text: clipped(`/${name} ${CLAUDE_COMMAND_ARGS.exec(raw)?.[1] ?? ""}`), at };
+      else if (!CLAUDE_NOTICE.test(raw) && (object(row.origin)?.kind ?? "human") === "human") {
+        const text = messageText(parts, CLAUDE_INJECTED);
+        if (text !== "") prompt(text, at);
+      }
+    } else if (row.type === "assistant") {
+      const id = string(message.id) ?? "";
+      const calls = parts.filter((part) => part.type === "tool_use");
+      const hostWritten = row.isApiErrorMessage === true || message.model === "<synthetic>";
+      if (open.command !== null) prompt(open.command.text, open.command.at);
+      else if (open.closedBy !== null && (id === "" || id !== open.closedBy)) {
+        if (hostWritten && calls.length === 0) continue;
+        prompt("", at);
+      }
+      const usage = id === "" ? claudeUsage(message.usage) : usages.get(id);
+      usages.delete(id);
+      if (usage !== undefined && usage !== null && usage.tokensIn + usage.tokensOut > 0)
+        log.usage(usage.tokensIn, usage.tokensOut, "incremental", at, usage.split);
+      const text = hostWritten ? "" : messageText(parts);
+      if (text !== "") log.reply(text, at);
+      for (const part of calls)
+        log.call(string(part.name) ?? "tool", toolInput(part.input), cwd, at, { id: string(part.id) });
+      const stop = string(message.stop_reason);
+      if (
+        (hostWritten || text !== "") &&
+        calls.length === 0 &&
+        stop !== null &&
+        stop !== "tool_use" &&
+        stop !== "pause_turn"
+      )
+        close(id);
+    }
+  }
+  return session("claude", claudeNativeId(path), cwd, { started, ended: open.ended, modified, now, bytes }, log.turns);
 }
 
 export function parseCodexSession(path: string, now = Date.now()): CapturedSession | null {
@@ -752,7 +1042,7 @@ export function parseCodexSession(path: string, now = Date.now()): CapturedSessi
     return event?.type === "message" && event.role === "user" && publicText(codexUserContent(event.content)) !== "";
   });
   let offset = 0;
-  let codexTotal = { tokensIn: 0, tokensOut: 0 };
+  let codexTotal: NativeUsage = { tokensIn: 0, tokensOut: 0, split: NO_TOKENS };
   for (const row of rows) {
     const event = object(row.payload);
     if (event === null) continue;
@@ -763,15 +1053,22 @@ export function parseCodexSession(path: string, now = Date.now()): CapturedSessi
       if (total !== null) {
         const inDelta = total.tokensIn - codexTotal.tokensIn;
         const outDelta = total.tokensOut - codexTotal.tokensOut;
-        log.usage(inDelta < 0 ? total.tokensIn : inDelta, outDelta < 0 ? total.tokensOut : outDelta, "incremental", at);
+        log.usage(
+          inDelta < 0 ? total.tokensIn : inDelta,
+          outDelta < 0 ? total.tokensOut : outDelta,
+          "incremental",
+          at,
+          splitSince(total.split, codexTotal.split),
+        );
         codexTotal = total;
       } else {
         const last = nativeUsage(object(info.last_token_usage) ?? undefined) ?? findUsage(event);
         if (last !== null) {
-          log.usage(last.tokensIn, last.tokensOut, "incremental", at);
+          log.usage(last.tokensIn, last.tokensOut, "incremental", at, last.split);
           codexTotal = {
             tokensIn: codexTotal.tokensIn + last.tokensIn,
             tokensOut: codexTotal.tokensOut + last.tokensOut,
+            split: addSplits(codexTotal.split, last.split),
           };
         }
       }
@@ -836,7 +1133,7 @@ export function parseDroidSession(path: string, now = Date.now()): CapturedSessi
       continue;
     }
     const rowUsage = findUsage(row.usage ?? object(row.message)?.usage ?? row.token_usage);
-    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at);
+    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at, rowUsage.split);
     const message = row.type === "message" ? object(row.message) : null;
     if (message === null || message.visibility !== undefined) continue;
     const parts = (Array.isArray(message.content) ? message.content : []).flatMap((part) => {
@@ -845,13 +1142,13 @@ export function parseDroidSession(path: string, now = Date.now()): CapturedSessi
     });
     if (message.role === "user") {
       ended = null;
-      const text = droidText(parts, DROID_INJECTED);
+      const text = messageText(parts, DROID_INJECTED);
       if (text !== "") log.prompt(text, at);
       for (const part of parts)
         if (part.type === "tool_result") log.output(droidOutput(part), at, string(part.tool_use_id));
     } else if (message.role === "assistant") {
       ended = null;
-      const text = droidText(parts);
+      const text = messageText(parts);
       if (text !== "") log.reply(text, at);
       for (const part of parts) {
         if (part.type !== "tool_use") continue;
@@ -862,7 +1159,8 @@ export function parseDroidSession(path: string, now = Date.now()): CapturedSessi
   }
   if (!log.turns.some((turn) => turn.tokenBasis !== null)) {
     const settingsUsage = findUsage(readObject(droidSettingsPath(path)) ?? undefined);
-    if (settingsUsage !== null) log.usage(settingsUsage.tokensIn, settingsUsage.tokensOut, "raw_total", at);
+    if (settingsUsage !== null)
+      log.usage(settingsUsage.tokensIn, settingsUsage.tokensOut, "raw_total", at, settingsUsage.split);
   }
   return session(
     "droid",
@@ -899,7 +1197,7 @@ export function parseGrokSession(dir: string, now = Date.now()): CapturedSession
   for (const row of history) {
     const at = started + offset++;
     const rowUsage = findUsage(row.usage ?? row.token_usage);
-    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at);
+    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at, rowUsage.split);
     if (row.type === "user" && row.synthetic_reason === undefined) {
       const text = publicText(row.content);
       if (text !== "") log.prompt(text, at);
@@ -923,7 +1221,8 @@ export function parseGrokSession(dir: string, now = Date.now()): CapturedSession
   }
   if (!log.turns.some((turn) => turn.tokenBasis !== null)) {
     const summaryUsage = summary === null ? null : findUsage(summary);
-    if (summaryUsage !== null) log.usage(summaryUsage.tokensIn, summaryUsage.tokensOut, "raw_total", started + offset);
+    if (summaryUsage !== null)
+      log.usage(summaryUsage.tokensIn, summaryUsage.tokensOut, "raw_total", started + offset, summaryUsage.split);
   }
   const lastPublic = history.findLast(
     (row) => row.type === "user" || row.type === "assistant" || row.type === "tool_result",
@@ -943,7 +1242,7 @@ export function parseGrokSession(dir: string, now = Date.now()): CapturedSession
   );
 }
 
-function kimiUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut: number } | null {
+function kimiUsage(value: JsonValue | undefined): NativeUsage | null {
   const usage = object(value);
   const other = number(usage?.inputOther);
   const read = number(usage?.inputCacheRead);
@@ -960,7 +1259,16 @@ function kimiUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut:
     output < 0
   )
     return null;
-  return { tokensIn: Math.round(other + read + created), tokensOut: Math.round(output) };
+  return {
+    tokensIn: Math.round(other + read + created),
+    tokensOut: Math.round(output),
+    split: {
+      input_uncached: Math.round(other),
+      cache_read: Math.round(read),
+      cache_write: Math.round(created),
+      output: Math.round(output),
+    },
+  };
 }
 
 export function parseKimiSession(dir: string, now = Date.now()): CapturedSession | null {
@@ -974,7 +1282,7 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
   const started = epoch(state.createdAt, modified);
   let ended: number | null = null;
   const log = turnLog();
-  let kimiTotal: { tokensIn: number; tokensOut: number } | null = null;
+  let kimiTotal: NativeUsage | null = null;
   const rows = readJsonLines(path);
   const recordedUsage = rows.some((row) => row.type === "usage.record" && kimiUsage(row.usage) !== null);
   for (const row of rows) {
@@ -986,7 +1294,7 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
     }
     if (row.type === "usage.record") {
       const usage = kimiUsage(row.usage);
-      if (usage !== null) log.usage(usage.tokensIn, usage.tokensOut, "incremental", at);
+      if (usage !== null) log.usage(usage.tokensIn, usage.tokensOut, "incremental", at, usage.split);
       continue;
     }
     // Kimi reports counters on StatusUpdate rows beside the message flow; they are cumulative, so each turn takes the delta.
@@ -1003,6 +1311,7 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
         outDelta < 0 ? statusUsage.tokensOut : outDelta,
         "incremental",
         at,
+        splitSince(statusUsage.split, kimiTotal === null ? NO_TOKENS : kimiTotal.split),
       );
       kimiTotal = statusUsage;
       if (row.type !== "agent.message.appended") continue;
@@ -1015,7 +1324,8 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
     const origin = object(message.origin) ?? object(object(envelope?.meta)?.origin);
     if (role === "user" && origin?.kind !== "user") continue;
     const messageUsage = recordedUsage ? null : findUsage(message.usage ?? message.token_usage);
-    if (messageUsage !== null) log.usage(messageUsage.tokensIn, messageUsage.tokensOut, "incremental", at);
+    if (messageUsage !== null)
+      log.usage(messageUsage.tokensIn, messageUsage.tokensOut, "incremental", at, messageUsage.split);
     const text = publicText(message.content);
     if (role === "tool")
       log.output(
@@ -1060,6 +1370,8 @@ export function userHome(env: NodeJS.ProcessEnv = process.env): string {
 
 export function workerHomes(env: NodeJS.ProcessEnv = process.env): WorkerHomes {
   const home = userHome(env);
+  const claude =
+    env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim() !== "" ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
   const codex = env.CODEX_HOME && env.CODEX_HOME.trim() !== "" ? env.CODEX_HOME : join(home, ".codex");
   // Droid's override replaces the home directory, not the folder in it.
   const factory =
@@ -1067,6 +1379,7 @@ export function workerHomes(env: NodeJS.ProcessEnv = process.env): WorkerHomes {
   const grok = env.GROK_HOME && env.GROK_HOME.trim() !== "" ? env.GROK_HOME : join(home, ".grok");
   const kimi = env.KIMI_HOME && env.KIMI_HOME.trim() !== "" ? env.KIMI_HOME : join(home, ".kimi-code");
   return {
+    claude: splitHomes(env.AK_LEARN_CLAUDE_HOMES, claude),
     codex: splitHomes(env.AK_LEARN_CODEX_HOMES, codex),
     droid: splitHomes(env.AK_LEARN_DROID_HOMES, join(factory, ".factory")),
     grok: splitHomes(env.AK_LEARN_GROK_HOMES, grok),
@@ -1074,26 +1387,44 @@ export function workerHomes(env: NodeJS.ProcessEnv = process.env): WorkerHomes {
   };
 }
 
-function walk(dir: string, accept: (path: string) => boolean): string[] {
+/** The accepted files under `dir`, at most `depth` directories below it. */
+function walk(dir: string, accept: (path: string) => boolean, depth = Infinity): string[] {
   if (!existsSync(dir)) return [];
   const out: string[] = [];
-  const pending = [dir];
+  const pending = [{ at: dir, below: depth }];
   while (pending.length > 0) {
     const current = pending.pop();
     if (current === undefined) break;
     let entries;
     try {
-      entries = readdirSync(current, { withFileTypes: true });
+      entries = readdirSync(current.at, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const entry of entries) {
-      const path = join(current, entry.name);
-      if (entry.isDirectory()) pending.push(path);
-      else if (entry.isFile() && accept(path)) out.push(path);
+      const path = join(current.at, entry.name);
+      if (entry.isDirectory()) {
+        if (current.below > 0) pending.push({ at: path, below: current.below - 1 });
+      } else if (entry.isFile() && accept(path)) out.push(path);
     }
   }
   return out.toSorted();
+}
+
+/**
+ * The transcripts under each Claude Code home, one per session id: two homes can name one folder or a
+ * copy of it, and the copy written last is read. The learning ledgers and the sub-agent records sit
+ * deeper in the same project folders, so nothing below a folder's own files is listed.
+ */
+function claudeTranscripts(homes: readonly string[]): string[] {
+  const newest = new Map<string, string>();
+  for (const home of homes)
+    for (const path of walk(join(home, "projects"), (file) => file.endsWith(".jsonl"), 1)) {
+      const id = claudeNativeId(path);
+      const known = newest.get(id);
+      if (known === undefined || writtenAt(path) > writtenAt(known)) newest.set(id, path);
+    }
+  return [...newest.values()];
 }
 
 /** What a resolver answers for a cwd it left unplaced because placing it would open a file in a macOS protected folder. */
@@ -1238,7 +1569,7 @@ export interface WorkerScan {
  * places it, so a session of an unregistered project costs one small read. Every record is placed
  * before any is parsed: `wanted` is asked once per root with the newest time a host wrote under it,
  * and a root it refuses has none of its sessions parsed. A session the root's `stored` rows already
- * hold complete as its record stands is not parsed either, nor is a Droid session they hold whole
+ * hold complete as its record stands is not parsed either, nor is a Claude Code or Droid session they hold whole
  * with no end recorded while its record keeps its size and time. An unreadable record is skipped and
  * reported through `warn`.
  */
@@ -1297,20 +1628,28 @@ export function scanWorkerSessions(
           const sid = stableSessionId(host, nativeId ?? "");
           const held =
             stored?.completedAt(sid, modified) ??
-            (host === "droid" ? stored?.quietAt(sid, modified, size) : null) ??
+            (host === "claude" || host === "droid" ? stored?.quietAt(sid, modified, size) : null) ??
             null;
           if (held !== null) {
             active(root, held);
             return;
           }
           const parsed = parse();
-          if (parsed === null) return;
+          if (parsed === null || (parsed.cwd !== cwd && rootFor(parsed.cwd) !== root)) return;
           scan.sessions.set(root, [...(scan.sessions.get(root) ?? []), parsed]);
           active(root, parsed.completed_at_epoch ?? parsed.observations.at(-1)?.at ?? parsed.started_at_epoch);
         }),
       );
     });
   };
+  for (const path of claudeTranscripts(homes.claude))
+    collect(
+      "claude",
+      path,
+      path,
+      () => ({ cwd: claudeCwd(path), nativeId: claudeNativeId(path) }),
+      () => parseClaudeSession(path),
+    );
   for (const home of homes.codex) {
     for (const path of walk(
       join(home, "sessions"),
@@ -1390,9 +1729,105 @@ function refreshKey(title: string, text: string): string {
   return rowKey({ title, text: lines.toSorted().join("\n") });
 }
 
-function leadKey(title: string, text: string): string {
-  const lines = text.split("\n").filter((line) => /^(?:prompt:|reply:|tools:)/.test(line));
-  return rowKey({ title, text: lines.toSorted().join("\n") });
+function leadLines(text: string): string[] {
+  return text
+    .split("\n")
+    .filter((line) => /^(?:prompt:|reply:|tools:)/.test(line))
+    .map((line) => {
+      if (line.startsWith("prompt: ")) return `prompt: ${excerpt(line.slice("prompt: ".length), PROMPT_CHARS)}`;
+      if (line.startsWith("reply: ")) return `reply: ${excerpt(line.slice("reply: ".length), REPLY_CHARS)}`;
+      return line;
+    })
+    .toSorted();
+}
+
+function matchesCutLead(line: string, other: string): boolean {
+  if (line.startsWith("tools:") || !line.endsWith("…")) return false;
+  const marker = redactionMarker("home-path");
+  if (line.includes(marker) && other.startsWith(line.slice(0, -1))) return true;
+  const start = line.lastIndexOf("[");
+  if (start < 0 || line.length !== other.length || !other.endsWith("…")) return false;
+  if (!marker.startsWith(line.slice(start, -1)) || line.slice(0, start) !== other.slice(0, start)) return false;
+  const path = other
+    .slice(start, -1)
+    .toLowerCase()
+    .replace(/\\+/g, "/")
+    .replace(/^([a-z])(?=[:-]|$)/, "c")
+    .replace(/^([/-](?:mnt[/-])?)[a-z](?=[/-]|$)/, "$1c");
+  return [
+    "c:/users/",
+    "/c/users/",
+    "/mnt/c/users/",
+    "/users/",
+    "/home/",
+    "/var/home/",
+    "/root",
+    "c--users-",
+    "-c-users-",
+    "-mnt-c-users-",
+    "-users-",
+    "-home-",
+    "-var-home-",
+    "/?/c:/users/",
+  ].some((prefix) => prefix.startsWith(path));
+}
+
+function sameLead(stored: readonly string[], current: readonly string[]): boolean {
+  return (
+    stored.length > 0 &&
+    stored.length === current.length &&
+    stored.every((line, index) => {
+      const other = current[index];
+      return other !== undefined && (line === other || matchesCutLead(line, other) || matchesCutLead(other, line));
+    })
+  );
+}
+
+/** Whether a stored row holds distilled text rather than the excerpt its identity was taken from. */
+function distilled(row: StoredObservation): boolean {
+  return row.identity_key !== undefined && row.identity_key !== refreshKey(row.title ?? "", row.facts ?? "");
+}
+
+/**
+ * A stored row as today's scrub leaves it, identified by that text where the scrub changed it. A distilled
+ * row keeps its identity, since its text is not the excerpt the identity digests.
+ */
+function rescrubbed(row: StoredObservation): StoredObservation {
+  const title = scrubCaptured(row.title ?? "");
+  const facts = scrubCaptured(row.facts ?? "");
+  const files = row.files_modified === null ? null : rescrubbedFiles(row.files_modified);
+  if (title === (row.title ?? "") && facts === (row.facts ?? "") && files === row.files_modified) return row;
+  return {
+    ...row,
+    title,
+    facts,
+    files_modified: files,
+    identity_key: distilled(row) ? row.identity_key : refreshKey(title, facts),
+    discovery_tokens: Math.ceil(facts.length / 4),
+  };
+}
+
+function rescrubbedFiles(json: string): string {
+  const files = parseJson(json);
+  if (files === null || !validateStrings(files)) return json;
+  const scrubbed = JSON.stringify(files.map((file) => scrubCaptured(file)));
+  return scrubbed === JSON.stringify(files) ? json : scrubbed;
+}
+
+function scrubbedText(value: string | null): string | null {
+  return value === null ? null : scrubCaptured(value);
+}
+
+/** A stored session row as today's scrub leaves it, or the same row where the scrub changed nothing. */
+function rescrubbedSession(row: StoredSession): StoredSession {
+  const current = {
+    ...row,
+    request: scrubbedText(row.request),
+    completed: scrubbedText(row.completed),
+    next_steps: scrubbedText(row.next_steps),
+    files_modified: row.files_modified.map((file) => scrubCaptured(file)),
+  };
+  return JSON.stringify(current) === JSON.stringify(row) ? row : current;
 }
 
 function incrementalKey(row: Pick<CapturedObservation, "usage_basis" | "tokens_in" | "tokens_out">): string | null {
@@ -1455,6 +1890,7 @@ function storedSession(item: CapturedSession, observationCount: number): StoredS
     files_modified: item.files_modified,
   };
   if (item.quiet_bytes !== undefined) stored.quiet_bytes = item.quiet_bytes;
+  if (item.token_split !== undefined) stored.token_split = item.token_split;
   return stored;
 }
 
@@ -1497,11 +1933,13 @@ export class WorkerSessionSource implements MemoryObservationSource {
   /**
    * Append unseen turns and update identifiable stored turns, matching raw digests and occurrence
    * evidence rather than position, since a host may rewrite its record. Older capture versions
-   * refresh available stored turns before the excerpt cap. A stored session that is not
+   * refresh available stored turns before the excerpt cap, matching and keeping stored text as today's
+   * scrub leaves it, and the stored turns of an older-version session that is not in `sessions` are
+   * rescrubbed in place. A stored session that is not
    * in `sessions` and whose host last wrote it before `sinceMs` is dropped, so the store holds the same
    * window the scan reads; the newest row stays until a newer one is appended, which keeps ids rising.
    * A finished session whose record changed without a new row has its session row rewritten, so the
-   * scan can tell the ledger is level with the record, and so has a Droid session read whole with
+   * scan can tell the ledger is level with the record, and so has a Claude Code or Droid session read whole with
    * no end recorded. Returns observations appended and session rows
    * written; a dry run counts them and changes nothing.
    *
@@ -1529,27 +1967,54 @@ export class WorkerSessionSource implements MemoryObservationSource {
     const updates = new Map<number, StoredObservation>();
     const revisions: StoredSession[] = [];
     for (const item of sessions) {
-      const stored = this.bySession.get(item.memory_session_id) ?? [];
+      const before = this.bySession.get(item.memory_session_id) ?? [];
       const sessionRow = this.sessionRows.get(item.memory_session_id);
       const refresh = sessionRow !== undefined && sessionRow.capture_version !== CAPTURE_VERSION;
+      const stored = refresh ? before.map(rescrubbed) : before;
       const used = new Set<number>();
       const identities = new Map<number, string>(
         stored.map((entry) => [entry.id, entry.identity_key ?? refreshKey(entry.title ?? "", entry.facts ?? "")]),
       );
-      const leads = new Map(stored.map((entry) => [entry.id, leadKey(entry.title ?? "", entry.facts ?? "")]));
+      const quiet = item.platform === "claude" && sessionRow?.quiet_bytes !== undefined;
+      const byTime = Map.groupBy(refresh || quiet ? stored : [], (entry) => entry.created_at_epoch);
+      const last = quiet ? stored.findLast((entry) => entry.type !== "truncated") : undefined;
+      const matchingLeads = (row: CapturedObservation) => {
+        const entries = byTime.get(row.at);
+        if (entries === undefined && last === undefined) return [];
+        const lines = leadLines(row.text);
+        const matches =
+          entries?.filter((entry) => entry.title === row.title && sameLead(leadLines(entry.facts ?? ""), lines)) ?? [];
+        if (matches.length > 0 || last === undefined) return matches;
+        const unfinished = entries?.includes(last) ? entries : [...(entries ?? []), last];
+        const prompt = lines.find((line) => line.startsWith("prompt:"));
+        return unfinished.filter((entry) => {
+          if (entry.title !== row.title) return false;
+          const facts = entry.facts ?? "";
+          const prior = leadLines(facts);
+          if (prior.find((line) => line.startsWith("prompt:")) !== prompt) return false;
+          const calls = facts.split("\n").filter((line) => line.endsWith(" -> "));
+          if (calls.length > 0 && !distilled(entry))
+            return calls.every((call) => row.text.split("\n").some((line) => line.startsWith(call)));
+          const tools = prior.find((line) => line.startsWith("tools:"));
+          return tools === undefined ? prompt !== undefined : lines.includes(tools);
+        });
+      };
       const occurrences = new Map<string, number>();
       {
-        const known = new Set([...stored.map((entry) => entry.key), ...identities.values(), ...leads.values()]);
-        const observations = refresh ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
+        const known = new Set([...stored.map((entry) => entry.key), ...identities.values()]);
+        const observations =
+          refresh || quiet ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
         for (const observation of observations) {
           const identity = refreshKey(observation.title, observation.text);
-          const lead = leadKey(observation.title, observation.text);
-          if (!known.has(identity) && !known.has(rowKey(observation)) && !known.has(lead)) continue;
+          for (const entry of matchingLeads(observation)) {
+            const key = `lead:${entry.id}`;
+            occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
+          }
+          if (!known.has(identity) && !known.has(rowKey(observation))) continue;
           const usage = incrementalKey(observation);
           for (const key of [
             identity,
             `${identity}:${observation.at}`,
-            `lead:${lead}:${observation.at}`,
             ...(usage === null ? [] : [`${identity}:${usage}`]),
           ])
             occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
@@ -1563,7 +2028,8 @@ export class WorkerSessionSource implements MemoryObservationSource {
         const key = `${rowKey(observation)}:${observation.at}`;
         eligible.set(key, (eligible.get(key) ?? 0) + 1);
       }
-      const observations = refresh ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
+      const observations =
+        refresh || quiet ? (item.observationsForRefresh?.() ?? item.observations) : item.observations;
       for (const row of observations) {
         const key = rowKey(row);
         const eligibility = `${key}:${row.at}`;
@@ -1576,13 +2042,8 @@ export class WorkerSessionSource implements MemoryObservationSource {
         const timed = candidates.filter((entry) => entry.created_at_epoch === row.at);
         const usage = incrementalKey(row);
         const counted = !refresh && usage !== null ? candidates.filter((entry) => incrementalKey(entry) === usage) : [];
-        const lead = leadKey(row.title, row.text);
-        const rewritten =
-          refresh && candidates.length === 0
-            ? stored.filter(
-                (entry) => !used.has(entry.id) && entry.created_at_epoch === row.at && leads.get(entry.id) === lead,
-              )
-            : [];
+        const rewritten = candidates.length === 0 ? matchingLeads(row) : [];
+        const unique = rewritten.length === 1 ? rewritten[0] : undefined;
         const previous =
           (timed.length === 1 && occurrences.get(`${identity}:${row.at}`) === 1 ? timed[0] : undefined) ??
           (counted.length === 1 && occurrences.get(`${identity}:${usage}`) === 1 ? counted[0] : undefined) ??
@@ -1597,7 +2058,9 @@ export class WorkerSessionSource implements MemoryObservationSource {
                   entry.files_modified === JSON.stringify(row.files_modified),
               )
             : undefined) ??
-          (rewritten.length === 1 && occurrences.get(`lead:${lead}:${row.at}`) === 1 ? rewritten[0] : undefined);
+          (unique !== undefined && !used.has(unique.id) && occurrences.get(`lead:${unique.id}`) === 1
+            ? unique
+            : undefined);
         if (previous === undefined) {
           if (
             available > 0 &&
@@ -1609,7 +2072,7 @@ export class WorkerSessionSource implements MemoryObservationSource {
         }
         used.add(previous.id);
         const current = storedObservation(item, row, previous.id, key);
-        if (key === previous.key) {
+        if (key === previous.key || (refresh && distilled(previous))) {
           current.facts = previous.facts;
           current.discovery_tokens = previous.discovery_tokens;
           current.created_at = previous.created_at;
@@ -1643,11 +2106,10 @@ export class WorkerSessionSource implements MemoryObservationSource {
           remaining -= row[field];
         }
       }
-      for (const previous of stored) {
-        const current = matched.get(previous.id);
-        if (current !== undefined && JSON.stringify(current) !== JSON.stringify(previous))
-          updates.set(current.id, current);
-      }
+      stored.forEach((row, index) => {
+        const current = matched.get(row.id) ?? row;
+        if (JSON.stringify(current) !== JSON.stringify(before[index])) updates.set(current.id, current);
+      });
       if (
         !refresh &&
         !stored.some((entry) => updates.has(entry.id)) &&
@@ -1661,6 +2123,16 @@ export class WorkerSessionSource implements MemoryObservationSource {
         continue;
       fresh.push(...appended);
       revisions.push(storedSession(item, stored.length + appended.length));
+    }
+    for (const [sid, rows] of this.bySession) {
+      const sessionRow = this.sessionRows.get(sid);
+      if (scanned.has(sid) || sessionRow?.capture_version === CAPTURE_VERSION) continue;
+      for (const row of rows) {
+        const current = rescrubbed(row);
+        if (current !== row) updates.set(row.id, current);
+      }
+      const revised = sessionRow === undefined ? undefined : rescrubbedSession(sessionRow);
+      if (revised !== undefined && revised !== sessionRow) revisions.push(revised);
     }
     const written = { observations: fresh.length, sessions: revisions.length };
     if (options.dryRun === true) return written;
@@ -1691,7 +2163,7 @@ export class WorkerSessionSource implements MemoryObservationSource {
   }
 
   /**
-   * When the stored Droid session was last active, if the ledger holds it whole, with no end
+   * When the stored Claude Code or Droid session was last active, if the ledger holds it whole, with no end
    * recorded, as its host record stood at `modifiedMs` and `bytes`.
    */
   quietAt(memorySessionId: string, modifiedMs: number, bytes: number): number | null {

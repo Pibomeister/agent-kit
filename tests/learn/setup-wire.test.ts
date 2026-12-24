@@ -167,7 +167,7 @@ describe("hook merge", () => {
   test("every hook command points at the one ak command line", () => {
     // Spread into a literal: an interface has no index signature, so Object.values on it is any[].
     const all = Object.values({ ...hookCommands(fakeDeps()) });
-    expect(all).toHaveLength(10);
+    expect(all).toHaveLength(11);
     expect(all.every((command) => command.startsWith(`${AK} `))).toBe(true);
   });
 });
@@ -297,6 +297,20 @@ describe("setup wire", () => {
     expect(commands(readDoc(codex), "SessionStart")).toEqual([`${AK} session-start --source codex`]);
     wire(ctx, deps);
     expect(commands(readDoc(codex), "SessionStart")).toEqual([`${AK} session-start --source codex`]);
+  });
+
+  test("Claude gets one prompt hook beside another tool's, kept on a second wire and removed by uninstall", () => {
+    const deps = fakeDeps();
+    const ctx = context(deps);
+    const settings = join(ctx.config.configDir, "settings.json");
+    mkdirSync(ctx.config.configDir, { recursive: true });
+    const theirs = [{ hooks: [{ type: "command", command: "echo theirs" }] }];
+    writeFileSync(settings, JSON.stringify({ hooks: { UserPromptSubmit: theirs } }));
+    wire(ctx, deps, { host: "claude", noMem: true });
+    wire(ctx, deps, { host: "claude", noMem: true });
+    expect(commands(readDoc(settings), "UserPromptSubmit")).toEqual(["echo theirs", `${AK} prompt --machine-only`]);
+    uninstall(ctx, deps);
+    expect(commands(readDoc(settings), "UserPromptSubmit")).toEqual(["echo theirs"]);
   });
 
   test("a Codex prompt hook wired before it carried its source is updated in place", () => {

@@ -100,6 +100,7 @@ const ATTRS: Readonly<Record<SpanName, readonly string[]>> = {
     "session",
     "arm",
     "arm_basis",
+    "unit_basis",
     "payload_chars",
     "rendered",
     "shown_rev",
@@ -109,7 +110,7 @@ const ATTRS: Readonly<Record<SpanName, readonly string[]>> = {
     "required_dropped",
   ],
   "hook.stop": ["spawned"],
-  "hook.prompt": ["detection", "captured"],
+  "hook.prompt": ["detection", "captured", "human_detector", "machine", "session"],
 };
 
 export interface SpanRef {

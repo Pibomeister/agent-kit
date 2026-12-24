@@ -432,18 +432,47 @@ describe("independence gate", () => {
     expect(readFileSync(ledger.path("guardrails.md"), "utf8")).toBe("");
   });
 
-  test("two distinct human reviewers, or one direct human correction, activate it", () => {
+  test("two distinct human reviewers activate it, as does a direct correction a page already records", () => {
     const twoPrs = run([
       ...THREAD,
       ev("g4", { source: "github", pr: 8, author: "bob", url: "https://x.test/8", text: "same again" }),
       ev("g6", { source: "github", pr: 9, author: "carol", url: "https://x.test/9", text: "same again" }),
     ]).page;
     expect([twoPrs.meta.status, twoPrs.meta.count]).toEqual(["active", 4]);
-    const twoFamilies = run([
-      ...THREAD,
-      ev("g5", { source: "correction", pr: null, author: "alice", url: null, text: "no, derive it" }),
-    ]).page;
-    expect([twoFamilies.meta.status, twoFamilies.meta.count]).toEqual(["active", 3]);
+    const recorded = {
+      count: 3,
+      sources: ["correction", "github", "review-report"],
+      prs: ["7"],
+      reviewers: ["review-bot"],
+    };
+    expect(statusFor({ status: "candidate", ...recorded }, 2)).toBe("active");
+  });
+
+  test("a stored correction, with or without its old text, never reaches the judge nor counts toward a pattern", () => {
+    const legacy = ev("g5", {
+      source: "correction",
+      kind: "correction",
+      pr: null,
+      author: "user",
+      text: "no, derive it",
+    });
+    const current = ev("g7", { source: "correction", kind: "correction", pr: null, author: "user", text: "" });
+    const { ctx, ledger, page } = run([...THREAD, legacy, current]);
+    expect([page.meta.status, page.meta.count]).toEqual(["candidate", 2]);
+    expect(ctx.prompts).toHaveLength(1);
+    expect(ctx.prompts[0]).not.toContain("no, derive it");
+    expect(ctx.prompts[0]).not.toContain("hash=g5");
+    expect(ctx.prompts[0]).not.toContain("hash=g7");
+    expect(Object.keys(JSON.parse(readFileSync(ledger.path(PROCESSED_FILE), "utf8"))).toSorted()).toEqual([
+      "g1",
+      "g2",
+      "g3",
+    ]);
+    const only = testContext();
+    const alone = reviewLedger(only.config, scratch());
+    appendEvents(alone, [current]);
+    expect(maintain(only, alone, "shop")).toBe("no new events");
+    expect(only.prompts).toEqual([]);
   });
 
   test("one drive-by reviewer across three PRs and bot-only reviewers never activate a pattern", () => {

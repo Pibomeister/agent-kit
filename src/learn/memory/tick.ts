@@ -33,6 +33,7 @@ import {
   type SpanReason,
   type SpanStatus,
   type SpanTrigger,
+  sessionKey,
 } from "../core/trace.ts";
 import { loadEvents } from "../review/events.ts";
 import { deferredObservationIds } from "../review/ingest.ts";
@@ -341,6 +342,7 @@ export function runProject(
           const fresh = buildEpisodes(source, ledger, memProject, reviewEvents(ctx, root), {
             dryRun,
             shown: shownLookup(ctx.config, ledgerId(ledger.dir)),
+            key: (hostSessionId) => sessionKey(ctx.config, hostSessionId),
           });
           if ((fresh.length > 0 || captured > 0) && !dryRun) {
             appendRun(ledger, {
@@ -490,7 +492,10 @@ function tickRun(ctx: LearnContext, options: { only?: string; job?: Job | "all";
     try {
       tickLog(ctx, `== ${nowIso()} tick${ctx.config.dryRun ? " DRY RUN" : ""}`);
       if (source === null)
-        tickLog(ctx, `observer: claude-mem database not found at ${ctx.config.memDb}; worker capture continues`);
+        tickLog(
+          ctx,
+          `observer: claude-mem database not found at ${ctx.config.memDb}; worker capture continues and reads Claude Code transcripts`,
+        );
       // The repo scope gates the scheduled pass; `only` is an explicit `memory run --repo` and is not gated.
       const allowed = (root: string) => options.only !== undefined || repoAllowed(ctx.config, root);
       const registry =
@@ -522,7 +527,9 @@ function tickRun(ctx: LearnContext, options: { only?: string; job?: Job | "all";
         home: userHome(ctx.env),
         config: ctx.config,
       });
-      const scan = scanWorkerSessions(workerHomes(ctx.env), rootFor, {
+      // claude-mem already observes Claude Code, so its transcripts are read only where claude-mem is absent.
+      const homes = workerHomes(ctx.env);
+      const scan = scanWorkerSessions(source === null ? homes : { ...homes, claude: [] }, rootFor, {
         sinceMs: capturedSince,
         warn: (warning) => tickLog(ctx, warning),
         wanted: (root, newestMs) =>

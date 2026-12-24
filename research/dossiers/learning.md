@@ -157,7 +157,7 @@ every tool call in every Grok session on the machine, which after the first find
 and prints nothing. A subagent that runs `PostToolUse` under its own `sessionId` receives the full
 block once, and since no `SessionStart` runs for it, nothing re-arms its mark. Grok also loads Claude
 Code's hook entries by default (the compatibility rows of its hook-sources table), so on a machine
-wired for both, a Grok session runs Claude Code's two hooks as well: nothing in Grok reads what
+wired for both, a Grok session runs Claude Code's hooks as well: nothing in Grok reads what
 that `session-start` prints, and that `stop` queues the same debounced ingestion a Claude Code
 session would.
 

@@ -18,10 +18,15 @@
  *
  * A home path keeps everything after the user's directory, so
  * `/home/alice/src/app.ts` becomes `[redacted:home-path]/src/app.ts`: the
- * account name goes, the place in the project stays. A path counts only where
+ * account name goes, the place in the project stays. A Windows home counts in
+ * each spelling a session records: `C:\Users\alice` with its backslashes single
+ * or escaped, `C:/Users/alice`, `/mnt/c/Users/alice`, `/c/Users/alice`, and a
+ * WSL home as `\\wsl.localhost\<distro>\home\alice`. A path counts only where
  * one can start (line start, whitespace, a quote or bracket, `=`, `:`, or
  * `file://`, or an escaped `\n`, `\r` or `\t`), so `/home/` inside a URL path
- * is left alone.
+ * is left alone. Claude Code names a project's folders after its whole path with
+ * dashes for separators, in its home, in its temp directory and in listings of
+ * them. Such a name is replaced entire and what follows it stays.
  *
  * The secret value is never reported, counted per kind only, and a scrubbed
  * text scrubs to itself.
@@ -54,11 +59,45 @@ interface SecretRule {
   kind: SecretKind;
   /** Global. The match is what gets replaced; context a rule keeps sits in a lookbehind. */
   pattern: RegExp;
+  jsonPattern?: RegExp;
 }
 
 /** End of a token: the next character cannot continue it. */
 const END = String.raw`(?![A-Za-z0-9_-])`;
 const PEM_LABEL = String.raw`(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?`;
+
+/** A separator in a Windows path: a slash, or a backslash escaped any number of times. */
+const SEP = String.raw`(?:\\+|/)`;
+const NAME_CHARS = String.raw`\p{L}\p{M}\p{N}._-`;
+const ACCOUNT = `[${NAME_CHARS}]+`;
+const NOT_SHARED = `(?!Shared(?![${NAME_CHARS}]))`;
+const WINDOWS_USERS = "[Uu][Ss][Ee][Rr][Ss]";
+const WINDOWS_WORD = `[~${NAME_CHARS}]+(?:'[~${NAME_CHARS}]+)*`;
+const WSL_HOME = String.raw`(?:\\+|//)wsl(?:\.localhost|\$)${SEP}${ACCOUNT}${SEP}(?:home${SEP}${ACCOUNT}|root)`;
+/** Where a path can start in text: a line start, whitespace, punctuation, `file://` or an escaped line break or tab. */
+const PATH_START = String.raw`^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt]`;
+function homePattern(separator: string): RegExp {
+  const account = String.raw`${WINDOWS_WORD}(?:(?: (?=[\p{L}\p{N}])${WINDOWS_WORD}){1,3}(?=${separator}|["'\x60]|\\"(?=["\s;&|()<>]|\\[rn]|$)|$))?`;
+  const drive = String.raw`(?:(?:\\+\?\\+|/)?[A-Za-z]:|(?:/mnt)?/[A-Za-z])${SEP}${WINDOWS_USERS}${SEP}${NOT_SHARED}${account}`;
+  return new RegExp(
+    `(?<=${PATH_START})` +
+      String.raw`(?:/(?:var/)?home/${ACCOUNT}|/Users/${NOT_SHARED}${ACCOUNT}|/root|${drive}|${WSL_HOME})` +
+      `(?![${NAME_CHARS}])`,
+    "gmu",
+  );
+}
+const FOLDER_CHARS = String.raw`\p{L}\p{M}\p{N}_-`;
+/** Any folder under `.claude/projects/` that Claude Code named after a path. */
+const CLAUDE_PROJECT =
+  String.raw`(?=-|[A-Za-z]--)(?<=\.claude(?:${SEP}projects/|\k<same>projects(?<same>\\+)))` + `[${FOLDER_CHARS}]{2,}`;
+/**
+ * A folder named after a path in a home, such as `-home-alice-app` or `C--Users-alice-app`, wherever it
+ * stands. A lowercase drive letter that could close a JSON escape is not read as a drive.
+ */
+const ENCODED_HOME =
+  String.raw`(?<=${PATH_START}|[\\/])` +
+  String.raw`(?:-(?:var-)?home-|-Users-|(?:[A-Zac-eg-mo-qsv-z]--|-(?:mnt-)?[A-Za-z]-)${WINDOWS_USERS}-|--wsl-[A-Za-z0-9-]*?-home-)` +
+  `[${FOLDER_CHARS}]+`;
 
 /**
  * In order: a later rule never sees what an earlier one replaced, so a JWT
@@ -119,13 +158,10 @@ const RULES: readonly SecretRule[] = [
   },
   {
     kind: "home-path",
-    pattern: new RegExp(
-      String.raw`(?<=^|[\s"'\x60(\[{<=,;:|>]|file://|\\[nrt])` +
-        String.raw`(?:/(?:var/)?home/[A-Za-z0-9._-]+|/Users/(?!Shared(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+|/root)` +
-        String.raw`(?![A-Za-z0-9._-])`,
-      "gm",
-    ),
+    pattern: homePattern(String.raw`/|\\(?!")`),
+    jsonPattern: homePattern(String.raw`/|\\\\`),
   },
+  { kind: "home-path", pattern: new RegExp(`${CLAUDE_PROJECT}|${ENCODED_HOME}`, "gmu") },
 ];
 
 export const redactionMarker = (kind: SecretKind): string => `[redacted:${kind}]`;
@@ -136,11 +172,11 @@ export interface Scrubbed {
 }
 
 /** `text` with every match replaced by its kind's marker, and how many of each kind were replaced. */
-export function scrubSecrets(text: string): Scrubbed {
+export function scrubSecrets(text: string, serialized = false): Scrubbed {
   const found: SecretCounts = {};
   let out = text;
-  for (const { kind, pattern } of RULES) {
-    out = out.replace(pattern, () => {
+  for (const { kind, pattern, jsonPattern } of RULES) {
+    out = out.replace(serialized ? (jsonPattern ?? pattern) : pattern, () => {
       found[kind] = (found[kind] ?? 0) + 1;
       return redactionMarker(kind);
     });
@@ -166,7 +202,7 @@ const JSON_STRING = /"(?:[^"\\]|\\.)*"/g;
 export function scrubJsonText(json: string): Scrubbed {
   const found: SecretCounts = {};
   const text = json.replace(JSON_STRING, (literal) => {
-    const inner = scrubSecrets(literal.slice(1, -1));
+    const inner = scrubSecrets(literal.slice(1, -1), true);
     addCounts(found, inner.found);
     return `"${inner.text}"`;
   });

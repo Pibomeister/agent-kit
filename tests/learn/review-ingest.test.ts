@@ -4,6 +4,7 @@ import { join } from "node:path";
 import findingExample from "../../templates/finding.example.json" with { type: "json" };
 import { publishRunArtifact } from "../../src/kb/local-git.ts";
 import { git as kbGit } from "../../src/kb/git.ts";
+import { clientLanesFile } from "../../src/learn/core/config.ts";
 import { run as runProcess, type RunResult } from "../../src/learn/core/proc.ts";
 import { reflectFolderName } from "../../src/learn/core/paths.ts";
 import { readJson, readJsonl } from "../../src/learn/core/store.ts";
@@ -183,7 +184,24 @@ describe("raw layer", () => {
     const a = correctionEvent("no, use the fixture clock", "2026-09-16T10:00:00Z", "app", "claude");
     const b = correctionEvent("no, use the fixture clock", "2026-09-16T18:30:00Z", "app", "codex");
     expect(a.hash).toBe(b.hash);
+    expect(a.text).toBe("");
+    expect(JSON.stringify(a)).not.toContain("fixture clock");
+    expect(a.fingerprint).toBe("a3c9efb990d583e6");
+    expect(correctionEvent("No,  use the FIXTURE clock ", "2026-09-20T10:00:00Z", "app", "claude").fingerprint).toBe(
+      a.fingerprint,
+    );
+    expect(correctionEvent("no, use the wall clock", "2026-09-16T10:00:00Z", "app", "claude").fingerprint).not.toBe(
+      a.fingerprint,
+    );
     expect(correctionEvent("no, use the fixture clock", "2026-09-17T10:00:00Z", "app", "claude").hash).not.toBe(a.hash);
+  });
+
+  test("a queue entry with an offset timestamp and padded text keys to the hook's UTC day and trimmed text", () => {
+    const hook = correctionEvent("no, use the fixture clock", "2026-09-17T02:30:00.000Z", "app", "claude");
+    const queue = correctionEvent("  no, use the fixture clock\n", "2026-09-16T21:30:00-05:00", "app", "claude");
+    expect(queue.hash).toBe(hook.hash);
+    expect(queue.text).toBe("");
+    expect(queue.fingerprint).toBe(hook.fingerprint);
   });
 });
 
@@ -533,6 +551,41 @@ describe("ingest end to end", () => {
     expect(readJson(ledger.path("raw/.watermark.json"), {})).toEqual(before);
   });
 
+  test("a queue correction already logged under the untrimmed, raw-day key is not appended again", () => {
+    const repo = gitRepo(join(scratch(), "app"));
+    const ctx = testContext();
+    const queueDir = join(ctx.config.configDir, "projects", reflectFolderName(repo));
+    mkdirSync(queueDir, { recursive: true });
+    const message = " no, the fixtures live in tests/fixtures\n";
+    const timestamp = "2026-12-16T21:30:00-06:00";
+    writeFileSync(
+      join(queueDir, "learnings-queue.json"),
+      JSON.stringify([{ sentiment: "correction", message, timestamp }]),
+    );
+    const ledger = reviewLedger(ctx.config, repo);
+    const earlier = makeEvent(
+      {
+        source: "correction",
+        kind: "correction",
+        project: "app",
+        pr: null,
+        sha: null,
+        author: "user",
+        severity: null,
+        path: null,
+        line: null,
+        text: message,
+        url: null,
+        ts: timestamp,
+        platform: "claude",
+      },
+      `2026-12-16|${message}`,
+    );
+    appendEvents(ledger, [earlier]);
+    expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).fresh).toBe(0);
+    expect(loadEvents(ledger)).toHaveLength(1);
+  });
+
   test("github, reflect queue and dedup across runs; codex skips the reflect queue; dry run writes nothing", () => {
     const base = scratch();
     const repo = gitRepo(join(base, "app"));
@@ -571,6 +624,35 @@ describe("ingest end to end", () => {
     expect(ingest(ctx, ledger, repo, { repo: "acme/app", prs: [42], github, skipMem: true }).fresh).toBe(0);
     const codex = ingest(ctx, ledger, repo, { repo: "acme/app", prs: [42], github, skipMem: true, source: "codex" });
     expect(codex.events.some((event) => event.kind === "correction")).toBe(false);
+    expect(readFileSync(ledger.path("raw/review-events.jsonl"), "utf8")).not.toContain("tests/fixtures");
+  });
+
+  test("a configured client lane's reflect queue is not read; empty default skips nothing", () => {
+    const repo = gitRepo(join(scratch(), "northwind"));
+    const payload = JSON.stringify([
+      { sentiment: "correction", message: "no, use the fixture clock", timestamp: "2026-09-16T10:00:00Z" },
+    ]);
+
+    const configured = testContext({ env: { AK_LEARN_CLIENT_LANES: "northwind" } });
+    const queueDir = join(configured.config.configDir, "projects", reflectFolderName(repo));
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, "learnings-queue.json"), payload);
+    const ledger = reviewLedger(configured.config, repo);
+    expect(ingest(configured, ledger, repo, { skipGithub: true, skipMem: true }).events).toEqual([]);
+
+    mkdirSync(configured.config.runtimeDir, { recursive: true });
+    writeFileSync(clientLanesFile(configured.config.runtimeDir), "northwind\n");
+    const withBlankEnv = testContext({
+      env: { AK_LEARN_CLIENT_LANES: "", CLAUDE_CONFIG_DIR: configured.config.configDir },
+    });
+    expect(ingest(withBlankEnv, ledger, repo, { skipGithub: true, skipMem: true }).events).toEqual([]);
+
+    const unconfigured = testContext();
+    const unconfiguredQueueDir = join(unconfigured.config.configDir, "projects", reflectFolderName(repo));
+    mkdirSync(unconfiguredQueueDir, { recursive: true });
+    writeFileSync(join(unconfiguredQueueDir, "learnings-queue.json"), payload);
+    const unconfiguredLedger = reviewLedger(unconfigured.config, repo);
+    expect(ingest(unconfigured, unconfiguredLedger, repo, { skipGithub: true, skipMem: true }).events).toHaveLength(1);
   });
 
   test("with no branch PR of its own, pullRequests falls back to the newest twenty PRs", () => {
@@ -666,20 +748,32 @@ describe("ingest end to end", () => {
     const ctx = testContext({ env: { AK_KB_REGISTRY: registry } });
     const ledger = reviewLedger(ctx.config, repo);
     const first = ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true });
-    expect(first.events.map((event) => event.project)).toEqual(["bound-app", "bound-app"]);
-    expect(first.events.map((event) => [event.source, event.author, event.severity, event.session])).toEqual([
+    const findings = first.events.filter((event) => event.kind === "finding");
+    expect(findings.map((event) => event.project)).toEqual(["bound-app", "bound-app"]);
+    expect(findings.map((event) => [event.source, event.author, event.severity, event.session])).toEqual([
       ["kb-finding", "code-review/concurrency", "P2", "run-2"],
       ["kb-finding", "code-review/concurrency", "P2", "run-3"],
     ]);
-    expect(first.events.map((event) => event.path)).toEqual(["src/cart/lock.ts", "src/cart/lock.ts"]);
-    expect(first.events.map((event) => event.hash)).toEqual([
+    expect(findings.map((event) => event.path)).toEqual(["src/cart/lock.ts", "src/cart/lock.ts"]);
+    // The second run says what the first one did, so it is also a repeated finding.
+    expect(first.events.slice(2)).toMatchObject([
+      {
+        source: "repeated-finding",
+        class: "C6",
+        session: "run-3",
+        round: "run-3",
+        repeats: findings[0]?.hash,
+        text: "",
+      },
+    ]);
+    expect(findings.map((event) => event.hash)).toEqual([
       eventHash("kb-finding", "run:run-2/finding/f-101"),
       eventHash("kb-finding", "run:run-3/finding/f-101"),
     ]);
     expect(first.events[0]?.text).toBe(
       "Late lock in checkout\nCheckout reads before acquiring the lock.\nthe lock is taken after the read",
     );
-    expect(first.fresh).toBe(2);
+    expect(first.fresh).toBe(3);
     expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).fresh).toBe(0);
     expect(() => eventsFromKbFindings(join(base, "missing"), "app")).toThrow("knowledgebase findings:");
     expect(eventsFromKbFindings(gitRepo(join(base, "empty-kb")), "app")).toEqual([]);
