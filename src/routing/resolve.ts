@@ -128,42 +128,6 @@ export function resolveRoute(
       quotaChecked,
     );
   }
-  if (request.scenario === undefined && request.tier === undefined) {
-    return failClosed(table, null, null, null, "specify either scenario or tier", [], quotaChecked);
-  }
-
-  const index = buildModelIndex(table.models);
-  const families = knownFamilies(table.models);
-
-  for (const family of request.excludeFamilies ?? []) {
-    if (!families.has(family)) {
-      const valid = [...families].toSorted().join(", ");
-      return failClosed(
-        table,
-        request.scenario ?? null,
-        null,
-        request.tier ?? null,
-        `unknown exclude-family '${family}' (known families: ${valid})`,
-        [],
-        quotaChecked,
-      );
-    }
-  }
-  for (const id of request.excludeModels ?? []) {
-    if (!index.has(id)) {
-      const valid = [...index.keys()].toSorted().join(", ");
-      return failClosed(
-        table,
-        request.scenario ?? null,
-        null,
-        request.tier ?? null,
-        `unknown exclude-model '${id}' (known entries: ${valid})`,
-        [],
-        quotaChecked,
-      );
-    }
-  }
-
   let scenarioName: string | null = null;
   let scenarioSourceStatus: "confirmed" | "provisional" | null = null;
   let primaryTier: RoutingTier;
@@ -197,6 +161,38 @@ export function resolveRoute(
     }
     primaryTier = requested;
     searchTiers = [requested];
+  }
+
+  const index = buildModelIndex(table.models);
+  const families = knownFamilies(table.models);
+
+  for (const family of request.excludeFamilies ?? []) {
+    if (!families.has(family)) {
+      const valid = [...families].toSorted().join(", ");
+      return failClosed(
+        table,
+        scenarioName,
+        scenarioSourceStatus,
+        primaryTier,
+        `unknown exclude-family '${family}' (known families: ${valid})`,
+        [],
+        quotaChecked,
+      );
+    }
+  }
+  for (const id of request.excludeModels ?? []) {
+    if (!index.has(id)) {
+      const valid = [...index.keys()].toSorted().join(", ");
+      return failClosed(
+        table,
+        scenarioName,
+        scenarioSourceStatus,
+        primaryTier,
+        `unknown exclude-model '${id}' (known entries: ${valid})`,
+        [],
+        quotaChecked,
+      );
+    }
   }
 
   const excludedFamilies = new Set(request.excludeFamilies ?? []);

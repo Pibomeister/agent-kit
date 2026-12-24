@@ -22,10 +22,13 @@ enforce cross-family exclusions, respect `quota-axi` headroom and never select a
 
 1. **The registry is data under `research/routing/`.** `research/routing/registry.json` is the only
    committed file that holds the routing table. `research/routing/README.md` records what each
-   placement rests on. This record, `src/routing/` and `tests/routing/` name no model and carry no
-   price, and `tests/routing/registry.test.ts` checks that.
+   placement rests on. Keep model names and prices out of this record, `src/routing/` and `tests/routing/`.
 2. **The denylist gets no new exemption.** `DENYLIST_EXEMPT_PREFIXES` in `src/validation/content.ts`
    is unchanged. `research/` was already outside the scan, and nothing under it ships in a bundle.
+   `tests/routing/registry.test.ts` runs the content validator on a temporary tree. It checks that
+   the validator flags a denied name at the routing source paths, including the former defaults
+   path, and at this record's path. The same name passes at the research registry path.
+   The validator exempts `tests/`.
 3. **`ak route` reads the registry at run time.** `readRoutingRegistry` in `src/routing/config.ts`
    reads the file by path. No source file imports it. A checkout without a valid registry makes every
    `ak route` subcommand that needs a table fail, with or without `--config`.

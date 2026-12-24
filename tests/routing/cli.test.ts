@@ -116,24 +116,25 @@ describe("ak route CLI", () => {
     expect(tier.out[0]).toContain("scenarioSourceStatus=n/a");
   });
 
-  test("select fails closed on unknown --exclude-family and --exclude-model", async () => {
-    const c1 = capture();
-    expect(
-      await runRoute(
-        ["select", ...fixtureFlags(), "--scenario", "review", "--exclude-family", "runner-c", "--json"],
-        c1.io,
-      ),
-    ).toBe(1);
-    expect(parseJson(c1.out.join("\n"))).toMatchObject({ ok: false });
-
-    const c2 = capture();
-    expect(
-      await runRoute(
-        ["select", ...fixtureFlags(), "--scenario", "review", "--exclude-model", "mid-c", "--json"],
-        c2.io,
-      ),
-    ).toBe(1);
-    expect(parseJson(c2.out.join("\n"))).toMatchObject({ ok: false });
+  test("invalid exclusions preserve the review scenario's tier and source status", async () => {
+    for (const exclusion of [
+      ["--exclude-family", "runner-c"],
+      ["--exclude-model", "mid-c"],
+    ]) {
+      const args = ["select", ...fixtureFlags(), "--scenario", "review", ...exclusion];
+      const json = capture();
+      expect(await runRoute([...args, "--json"], json.io)).toBe(1);
+      expect(parseJson(json.out.join("\n"))).toMatchObject({
+        ok: false,
+        scenario: "review",
+        requestedTier: "mid",
+        scenarioSourceStatus: "provisional",
+        tableCompleteness: "partial",
+      });
+      const human = capture();
+      expect(await runRoute(args, human.io)).toBe(1);
+      expect(human.err[0]).toContain("scenarioSourceStatus=provisional");
+    }
   });
 
   test("select respects --quota-file fail-closed semantics shared with council", async () => {
