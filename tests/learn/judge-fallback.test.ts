@@ -121,7 +121,10 @@ describe("judge continuity", () => {
     const f = fixture(`echo '${message}' ${redirect}; exit 1`, []);
     const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
     expect(runtime.judgeFn("prompt", CONTEXT)).toBeNull();
-    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    const hold = runtime
+      .store()
+      ?.holds()
+      .find((row) => row.scope === "binding");
     if (!hold) throw new Error("missing quota hold");
     expect(hold.original_failure).toBe(`quota: ${message.slice(0, 300)}`);
     expect(hold.next_retry_at).toBe(hold.failed_at + 120_000);
@@ -171,7 +174,10 @@ describe("judge continuity", () => {
     const runtime = commandRuntime({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
     expect(runtime.judgeFn("prompt", CONTEXT)).toEqual({ memory: "kept" });
     expect(f.rows()[0]?.error_reason).toContain("retry after 120 s");
-    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    const hold = runtime
+      .store()
+      ?.holds()
+      .find((row) => row.scope === "binding");
     if (!hold) throw new Error("missing quota hold");
     expect(hold.cause).toBe("quota");
     expect(hold.next_retry_at).toBe(hold.failed_at + 120_000);
@@ -180,7 +186,8 @@ describe("judge continuity", () => {
   });
 
   test.each(["", ">&2"])("wrapper usage counts do not advance the binding: %s", (redirect) => {
-    const diagnostic = '{"error":{"message":"bad request","errors":[{"usage":{"input_tokens":429}}]},"usage":{"input_tokens":429}}';
+    const diagnostic =
+      '{"error":{"message":"bad request","errors":[{"usage":{"input_tokens":429}}]},"usage":{"input_tokens":429}}';
     const f = fixture(`echo '${diagnostic}' ${redirect}; exit 1`);
     const judge = commandJudge({ ...f.config, judgePolicy: { ...f.config.judgePolicy, mode: "enforce" } });
     expect(judge("prompt", CONTEXT)).toBeNull();
@@ -192,13 +199,17 @@ describe("judge continuity", () => {
   });
 
   test.each(["", ">&2"])("mixed diagnostic records exclude usage and retain real failures: %s", (redirect) => {
-    const bad = fixture(`{ echo warning; echo '{"error":"bad request","usage":{"input_tokens":429}}'; } ${redirect}; exit 1`);
+    const bad = fixture(
+      `{ echo warning; echo '{"error":"bad request","usage":{"input_tokens":429}}'; } ${redirect}; exit 1`,
+    );
     const judge = commandJudge({ ...bad.config, judgePolicy: { ...bad.config.judgePolicy, mode: "enforce" } });
     expect(judge("first", CONTEXT)).toBeNull();
     expect(judge("second", CONTEXT)).toBeNull();
     expect(bad.rows().map((row) => row.judge_index)).toEqual([0, 0, 0, 0]);
     expect(bad.rows()[0]).toMatchObject({ cause: "unknown", error_class: "reported" });
-    const capped = fixture(`{ echo '{"error":{"status":429},"usage":{"input_tokens":401}}'; echo warning; } ${redirect}; exit 1`);
+    const capped = fixture(
+      `{ echo '{"error":{"status":429},"usage":{"input_tokens":401}}'; echo warning; } ${redirect}; exit 1`,
+    );
     expect(capped.judge("first", CONTEXT)).toEqual({ memory: "kept" });
     expect(capped.rows().map((row) => row.judge_index)).toEqual([0, 1]);
     expect(capped.rows()[0]?.cause).toBe("quota");
@@ -262,7 +273,10 @@ exit 1`);
       judgePolicy: { ...f.config.judgePolicy, mode: "enforce" },
     });
     expect(runtime.judgeFn("enforced", CONTEXT)).toBeNull();
-    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    const hold = runtime
+      .store()
+      ?.holds()
+      .find((row) => row.scope === "binding");
     expect(hold?.cause).toBe(end === "exit 75" ? "quota" : "timeout");
     for (const rows of [legacy.rows(), f.rows()]) {
       expect(rows.length).toBeGreaterThan(0);
@@ -273,10 +287,11 @@ exit 1`);
   });
 
   test("private reply on stderr stays out of successful fallback metadata", () => {
-    const f = fixture(`echo 'warning'; echo '{"is_error":false,"result":"PRIVATE_REPLY_827"}'
-echo '{"error":"quota exhausted"}' >&2; exit 1`, [
-      `echo 'PRIVATE_REPLY_827' >&2; echo '{"memory":"kept"}'`,
-    ]);
+    const f = fixture(
+      `echo 'warning'; echo '{"is_error":false,"result":"PRIVATE_REPLY_827"}'
+echo '{"error":"quota exhausted"}' >&2; exit 1`,
+      [`echo 'PRIVATE_REPLY_827' >&2; echo '{"memory":"kept"}'`],
+    );
     expect(f.judge("first", CONTEXT)).toEqual({ memory: "kept" });
     expect(f.rows()[0]?.error_reason).toBe("quota exhausted");
     expect(JSON.stringify(f.rows())).not.toContain("PRIVATE_REPLY_827");
@@ -287,7 +302,9 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`, [
     const failed = fixture(`${body}; exit 1`, []);
     expect(failed.judge("first", CONTEXT)).toBeNull();
     expect(failed.rows()[0]?.error_reason).toBeNull();
-    expect(readFileSync(join(failed.config.runtimeDir, "judge-breaker.jsonl"), "utf8")).not.toContain("private reflection");
+    expect(readFileSync(join(failed.config.runtimeDir, "judge-breaker.jsonl"), "utf8")).not.toContain(
+      "private reflection",
+    );
     const slow = fixture(`${body}; exec sleep 10`, []);
     const runtime = commandRuntime({
       ...slow.config,
@@ -297,7 +314,10 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`, [
     expect(runtime.judgeFn("first", CONTEXT)).toBeNull();
     expect(slow.rows()[0]).toMatchObject({ error_class: "timeout", error_reason: null });
     expect(JSON.stringify(slow.rows())).not.toContain("private reflection");
-    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    const hold = runtime
+      .store()
+      ?.holds()
+      .find((row) => row.scope === "binding");
     expect(hold?.original_failure).toBe("timeout: no diagnostics");
   });
 
@@ -358,7 +378,10 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`, [
     expect(failures).toEqual([null, null]);
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
     expect(f.rows()[0]).toMatchObject({ error_class: "service", cause: "quota" });
-    const hold = runtime.store()?.holds().find((row) => row.scope === "binding");
+    const hold = runtime
+      .store()
+      ?.holds()
+      .find((row) => row.scope === "binding");
     if (!hold) throw new Error("missing quota hold");
     expect(hold.cause).toBe("quota");
     expect(hold.next_retry_at).toBe(hold.failed_at + seconds * 1000);

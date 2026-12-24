@@ -586,7 +586,7 @@ function diagnosticFields(envelope: HostEnvelope, metadata: boolean): string {
     if (metadata && (field.is_error === false || field.subtype === "success")) continue;
     const message = stringField(field.message);
     const status = field.status ?? field.status_code;
-    const failed = (typeof status === "number" || typeof status === "string") && /^[45]\d\d$/.test(String(status));
+    const failed = (validateNumber(status) || validateString(status)) && /^[45]\d\d$/.test(String(status));
     const identified =
       !metadata ||
       field.is_error === true ||
@@ -598,21 +598,21 @@ function diagnosticFields(envelope: HostEnvelope, metadata: boolean): string {
       stringField(field.error),
       identified || ERROR_LINE.test(message ?? "") ? message : null,
       identified ? stringField(field.type) : null,
-      identified ? field.code ?? null : null,
-      identified ? field.status ?? null : null,
-      identified ? field.status_code ?? null : null,
+      identified ? (field.code ?? null) : null,
+      identified ? (field.status ?? null) : null,
+      identified ? (field.status_code ?? null) : null,
     );
     if (validateHostEnvelope(field.error)) fields.push(field.error);
     if (!Array.isArray(field.errors)) continue;
     for (const entry of field.errors) {
-      if (typeof entry === "string") values.push(entry);
+      if (validateString(entry)) values.push(entry);
       else if (validateHostEnvelope(entry)) fields.push(entry);
     }
   }
-  return values.filter((value) => typeof value === "string" || typeof value === "number").join("\n");
+  return values.filter((value) => validateString(value) || validateNumber(value)).join("\n");
 }
 
-function diagnostic(output: string): { text: string; summary: string } {
+function diagnostic(output: string) {
   const records: string[] = [];
   const summaries: string[] = [];
   function plain(text: string): void {
@@ -677,7 +677,9 @@ function judgeError(
   if (outcome !== "error") return { error_class: null, error_reason: null, error_subtype: null };
   const envelope: HostEnvelope = result.timedOut ? {} : hostEnvelope(result.stdout);
   const subtype = envelope.is_error === true ? clipped(stringField(envelope.subtype), scrub) : null;
-  const reason = clipped(errorResult(envelope), scrub) ?? clipped(summary, scrub) ??
+  const reason =
+    clipped(errorResult(envelope), scrub) ??
+    clipped(summary, scrub) ??
     (text ? (result.timedOut ? "timeout" : `exit ${result.code}`) : null);
   const error_class: JudgeErrorClass = result.timedOut
     ? "timeout"
