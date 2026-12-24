@@ -154,6 +154,9 @@ references:
   - read-economy
   - unattended-lifecycle
 
+packs:
+  - pack-frontend
+
 limits:
   fix-rounds: 5
   implementers-per-worktree: 1

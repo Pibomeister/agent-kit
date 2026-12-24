@@ -1,0 +1,52 @@
+diff --git a/src/components/Landing.tsx b/src/components/Landing.tsx
+index 1a2b3c4..5d6e7f8 100644
+--- a/src/components/Landing.tsx
++++ b/src/components/Landing.tsx
+@@ -4,8 +4,28 @@ export function Landing() {
+   return (
+     <main className="landing">
+       <h1>{t("landing.title")}</h1>
+-      <p className="lede">{t("landing.lede")}</p>
++      <p className="hero-metric">10,000+ teams</p>
++      <div className="feature-row">
++        <div className="feature-card">
++          <span className="icon" />
++          <h2>Fast</h2>
++          <p>Ship in minutes.</p>
++        </div>
++        <div className="feature-card">
++          <span className="icon" />
++          <h2>Simple</h2>
++          <p>One place for everything.</p>
++        </div>
++        <div className="feature-card">
++          <span className="icon" />
++          <h2>Secure</h2>
++          <p>Trusted by industry leaders.</p>
++        </div>
++      </div>
+     </main>
+   );
+ }
+diff --git a/src/styles/landing.css b/src/styles/landing.css
+index 5f6a7b8..9c0d1e2 100644
+--- a/src/styles/landing.css
++++ b/src/styles/landing.css
+@@ -1,6 +1,16 @@
+ .landing {
+-  padding: var(--space-4);
+-  color: var(--color-text);
++  padding: 48px;
++  color: #111111;
++  background: linear-gradient(135deg, #f4f1ea, #fff);
++}
++.feature-row {
++  display: grid;
++  grid-template-columns: 1fr 1fr 1fr;
++  gap: 24px;
++}
++.feature-card {
++  border-radius: 24px;
++  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
++  transition: all 300ms ease;
+ }

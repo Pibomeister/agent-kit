@@ -119,6 +119,36 @@ adaptations:
   - path: packs/pack-frontend/PACK.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-code-review/references/persona-catalog.md
     rationale: The frontend-races persona's selection surface became the async-ui-state rule, routed to code- review/frontend-races only when that rule fires.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: anthropics-skills@719bc4d770751e89b8937629f83a2f87bcdef070:skills/frontend-design/SKILL.md
+    rationale: The anti-default list (SaaS-card kit, template chrome, hero-metric as default, decorative eyebrows) became Distinctive defaults. Palette hex values were not carried. Other skills in that repository were not copied. LICENSE.txt names no copyright holder.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: emilkowalski-skills@82d613b20ae1ef6e8c1951232d8f8edabf784f95:skills/animation-performance/SKILL.md
+    rationale: "Never transition: all, and do not animate width, height, top or left, became the Motion section. Performance recipes and will-change guidance were not carried."
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: emilkowalski-skills@82d613b20ae1ef6e8c1951232d8f8edabf784f95:skills/review-animations/STANDARDS.md
+    rationale: The frequency table (keyboard and high-frequency actions get no animation) and the reduced-motion fallback became the Motion section. Prototype, learn-taste and platform-specific skills were not carried.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: hallmark@04977e15f3dfd6ee4b74c887dac3eb52665d6c92:skills/hallmark/SKILL.md
+    rationale: "Floor items not already covered: never an invented metric, testimonial, logo wall or case-study count; never transition: all; reduced-motion fallback. Pipeline, word count, section quota and the stamp were not carried."
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: impeccable@a6ee310ec2cd7dd51334d47a111dd25fc38ecdef:workspace/custom-skills/impeccable/reference/craft-floor.md
+    rationale: Refuse bullets for same-size icon card grids, the hero-metric template, and kickers became Structural templates. Contrast ratios, type measures and other numeric floors were left to the project record.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: impeccable@a6ee310ec2cd7dd51334d47a111dd25fc38ecdef:workspace/custom-skills/impeccable/SKILL.md
+    rationale: The brief wins, and the four modes (persuade, operate, read, experience), became Brief wins and the dashboard versus landing note. Scripts and the command suite were not carried.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: no-slop-design@ae2ecc20970ff982a7f2cc7b145d859e1df9ef21:references/existing-design-system.md
+    rationale: Detect an existing design system and adopt it rather than introducing a second visual language. Extraction commands and token-file recipes were not carried.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: no-slop-design@ae2ecc20970ff982a7f2cc7b145d859e1df9ef21:SKILL.md
+    rationale: Detect before you design, and never fabricate metrics, testimonials, logos, names, avatars or urgency, folded where not already present. The moodboard phase was not carried.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: no-slop-ui@50a6a729f009597b3d1b992af475c455bec777ba:references/banned-patterns.md
+    rationale: The banned-pattern list, tagged for dashboards and operate (hero inside a dashboard, metric-card grid as default, decorative eyebrows), folded into Structural templates. Stack recipes, palette hex values and the 24-32px padding figure were not carried.
+  - path: packs/pack-frontend/references/anti-generic.md
+    source: taste-skill@bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb:skills/taste-skill/SKILL.md
+    rationale: One idea in the opening, skip decorative eyebrows, and never invent claims. Scripts, hooks and section quotas were not carried.
   - path: packs/pack-perf/PACK.md
     source: addy@c004a74784a08295d52749b04cda634125b9a581:skills/performance-optimization/SKILL.md
     rationale: The five-step workflow, the keep-or-revert table, the attempt ledger and the red flags became constraints, and its measure-first premise backs the measured-problem attachment rule; the ledger moved from a repository file to the knowledgebase; budget figures and Web Vitals thresholds were left to the project; the rationalization table gained a third column.

@@ -111,10 +111,10 @@ absence is recorded (`policies/limits.yaml`).
    worktree. Hand each implementer [the work-trail protocol](../../protocols/work-trail/PROTOCOL.md)
    and the location of its own stretch, prepared in the runner's scratch space as that protocol
    says, and no earlier stretch or pointer to one (ruling `work-trail-is-account-not-evidence`).
-5. Work the ticket test first (`protocols/tdd/PROTOCOL.md`): a failing test that names the behaviour,
-   then the change that passes it. Where the behaviour is genuinely not testable, record the
-   alternative verification plan in the ticket rather than proceeding with neither. Load
-   [the engineering-principles reference pack](../../references/engineering-principles/REFERENCE.md) for the standards the change is held to.
+5. Work the ticket test first (`protocols/tdd/PROTOCOL.md`). A failing test names the behaviour, then
+   the change passes it; record an alternative verification plan when it is not testable. Load
+   [engineering-principles](../../references/engineering-principles/REFERENCE.md). Run
+   [attach-pack](../../protocols/attach-pack/PROTOCOL.md); if pack-frontend attached, read its PACK.md and `packs/pack-frontend/references/anti-generic.md` before implementing UI.
 6. Handle the implementer's report by what it says. Concerns about correctness or scope are addressed
    before any check runs; missing context is supplied and the same implementer re-dispatched; a
    blocker is assessed, not returned to the implementer as another attempt at the same wall.

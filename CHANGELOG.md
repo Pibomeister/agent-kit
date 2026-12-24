@@ -7,6 +7,14 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.195
+
+`pack-frontend` carries an advisory `anti-generic-defaults` constraint and
+`references/anti-generic.md`, folded from licensed frontend-taste donors.
+`super-build` runs attach-pack and, when that pack attaches, reads the
+reference before implementing UI. Backend-only changes still skip the pack.
+No new skill and no ninth pack.
+
 ## 0.1.193
 
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
