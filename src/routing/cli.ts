@@ -1,5 +1,5 @@
 /**
- * `ak route` — inspect and resolve model routing tiers and scenarios (ADR-0020).
+ * `ak route` — inspect and resolve model routing tiers and scenarios (ADR-0021).
  *
  * Reuses `quota-axi` parsing and spare-quota rules from `src/council/quota.ts`
  * so both commands evaluate provider headroom identically and fail closed.
@@ -8,9 +8,8 @@
 import { readFileSync } from "node:fs";
 
 import { parseQuotaReport, readQuotaAxi, runnerHasSpareQuota, type QuotaReport } from "../council/quota.ts";
-import { readRoutingConfig, validateRoutingTable } from "./config.ts";
-import { DEFAULT_ROUTING_TABLE } from "./defaults.ts";
-import { resolveRoute, summarizeTiers } from "./resolve.ts";
+import { readRoutingConfig, readRoutingRegistry } from "./config.ts";
+import { excludedIds, resolveRoute, summarizeTiers } from "./resolve.ts";
 import {
   ROUTING_TIERS,
   type ActiveModelEntry,
@@ -143,13 +142,17 @@ function parseSelectArgs(argv: readonly string[]): { ok: true; args: ParsedSelec
   return { ok: true, args };
 }
 
-function loadTable(configPath: string | undefined): ModelRoutingTable {
-  if (configPath !== undefined) return readRoutingConfig(configPath);
-  const problems = validateRoutingTable(DEFAULT_ROUTING_TABLE);
-  if (problems.length > 0) {
-    throw new Error(`built-in routing table invalid: ${problems.join("; ")}`);
-  }
-  return DEFAULT_ROUTING_TABLE;
+interface LoadedTable {
+  table: ModelRoutingTable;
+  /** Ids the committed registry excludes. They bind a `--config` table too. */
+  disqualified: ReadonlySet<string>;
+}
+
+function loadTable(configPath: string | undefined): LoadedTable {
+  const registry = readRoutingRegistry();
+  const disqualified = excludedIds(registry);
+  const table = configPath === undefined ? registry : readRoutingConfig(configPath, disqualified);
+  return { table, disqualified };
 }
 
 function formatEntry(entry: ActiveModelEntry): string {
@@ -225,7 +228,8 @@ export async function runRoute(
       return 2;
     }
     try {
-      const summary = summarizeTiers(loadTable(parsed.args.config));
+      const { table, disqualified } = loadTable(parsed.args.config);
+      const summary = summarizeTiers(table, disqualified);
       if (parsed.args.json) io.out(JSON.stringify(summary, null, 2));
       else printTiers(summary, io);
       return 0;
@@ -243,7 +247,7 @@ export async function runRoute(
       return 2;
     }
     try {
-      const table = loadTable(parsed.args.config);
+      const { table } = loadTable(parsed.args.config);
       if (parsed.args.json) {
         io.out(JSON.stringify({ source: table.source, scenarios: table.scenarios }, null, 2));
       } else {
@@ -268,8 +272,8 @@ export async function runRoute(
       return 2;
     }
     try {
-      const table = loadTable(parsed.args.config);
-      const summary = summarizeTiers(table);
+      const { table, disqualified } = loadTable(parsed.args.config);
+      const summary = summarizeTiers(table, disqualified);
       const result = {
         ok: true,
         models: table.models.length,
@@ -301,15 +305,19 @@ export async function runRoute(
       return 2;
     }
     try {
-      const table = loadTable(parsed.args.config);
+      const { table, disqualified } = loadTable(parsed.args.config);
       const quota = await resolveQuota(parsed.args, env);
-      const decision = resolveRoute(table, {
-        scenario: parsed.args.scenario,
-        tier: parsed.args.tier,
-        excludeFamilies: parsed.args.excludeFamilies,
-        excludeModels: parsed.args.excludeModels,
-        hasSpareQuota: quota === undefined ? undefined : (runner) => runnerHasSpareQuota(quota, runner),
-      });
+      const decision = resolveRoute(
+        table,
+        {
+          scenario: parsed.args.scenario,
+          tier: parsed.args.tier,
+          excludeFamilies: parsed.args.excludeFamilies,
+          excludeModels: parsed.args.excludeModels,
+          hasSpareQuota: quota === undefined ? undefined : (runner) => runnerHasSpareQuota(quota, runner),
+        },
+        disqualified,
+      );
       if (parsed.args.json) io.out(JSON.stringify(decision, null, 2));
       else printDecision(decision, io);
       return decision.ok ? 0 : 1;

@@ -7,6 +7,15 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.195
+
+`ak route` answers which active model fills a tier or a scenario, from a checkout. `select`, `tiers`,
+`scenarios` and `check` read the table at `research/routing/registry.json`, or a `--config` file.
+An unknown exclusion, a failed quota read or a missing registry stops the command, and an entry the
+registry excludes stays excluded under `--config`. The code, its tests and its decision record name no
+model, and the denylist has no new exemption. The packaged `ak` does not carry the command.
+See [ADR-0021](docs/decisions/0021-model-routing.md).
+
 ## 0.1.193
 
 `ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its

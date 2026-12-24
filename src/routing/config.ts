@@ -1,5 +1,9 @@
 /**
- * Schema and semantic validation for model routing tables (ADR-0020).
+ * Reads and validates model routing tables (ADR-0021).
+ *
+ * The committed registry is read by path at run time, so no model name enters
+ * `src/`. The entries it marks `excluded` are the disqualified ids that every
+ * `--config` override is checked against.
  *
  * Rejects duplicate ids, disqualified entries marked active, unknown preferred
  * entries, excluded/unavailable entries pinned into scenarios, cross-tier
@@ -7,11 +11,16 @@
  */
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import Ajv2020 from "ajv/dist/2020.js";
 
-import { DISQUALIFIED_MODEL_IDS } from "./defaults.ts";
 import { ROUTING_TIERS, type ModelEntry, type ModelRoutingTable, type RoutingTier } from "./types.ts";
+
+/** The committed registry, relative to the repository root. */
+export const ROUTING_REGISTRY_REL = "research/routing/registry.json";
+
+const REPO_ROOT = join(import.meta.dir, "..", "..");
 
 const ajv = new Ajv2020({ strict: false });
 const nonEmpty = { type: "string", minLength: 1 } as const;
@@ -73,10 +82,9 @@ const isRoutingTable = ajv.compile<ModelRoutingTable>({
     source: {
       type: "object",
       additionalProperties: false,
-      required: ["document", "url", "completeness", "pending_sections"],
+      required: ["document", "completeness", "pending_sections"],
       properties: {
         document: nonEmpty,
-        url: nonEmpty,
         completeness: { type: "string", enum: ["partial", "complete"] },
         pending_sections: { type: "array", items: nonEmpty },
       },
@@ -95,7 +103,7 @@ const isRoutingTable = ajv.compile<ModelRoutingTable>({
 });
 
 /** Semantic checks beyond JSON Schema shape. */
-export function validateRoutingTable(table: ModelRoutingTable): string[] {
+export function validateRoutingTable(table: ModelRoutingTable, disqualified: ReadonlySet<string>): string[] {
   const problems: string[] = [];
   const byId = new Map<string, ModelEntry>();
   const activeByTier = new Map<RoutingTier, number>();
@@ -106,7 +114,7 @@ export function validateRoutingTable(table: ModelRoutingTable): string[] {
     } else {
       byId.set(entry.id, entry);
     }
-    if (entry.status === "active" && DISQUALIFIED_MODEL_IDS.has(entry.id)) {
+    if (entry.status === "active" && disqualified.has(entry.id)) {
       problems.push(`entry '${entry.id}' is permanently excluded from all roles and cannot be marked active`);
       continue;
     }
@@ -171,8 +179,8 @@ export function validateRoutingTable(table: ModelRoutingTable): string[] {
   return problems;
 }
 
-/** Reads and validates an operator-supplied model routing JSON file. */
-export function readRoutingConfig(path: string): ModelRoutingTable {
+/** Reads and validates a model routing JSON file against the ids no table may activate. */
+export function readRoutingConfig(path: string, disqualified: ReadonlySet<string>): ModelRoutingTable {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -190,9 +198,14 @@ export function readRoutingConfig(path: string): ModelRoutingTable {
   if (!isRoutingTable(parsed)) {
     throw new Error(`invalid routing config '${path}': ${JSON.stringify(isRoutingTable.errors)}`);
   }
-  const problems = validateRoutingTable(parsed);
+  const problems = validateRoutingTable(parsed, disqualified);
   if (problems.length > 0) {
     throw new Error(`invalid routing config '${path}': ${problems.join("; ")}`);
   }
   return parsed;
+}
+
+/** Reads the committed registry. A checkout without it is an error, never an empty table. */
+export function readRoutingRegistry(root: string = REPO_ROOT): ModelRoutingTable {
+  return readRoutingConfig(join(root, ROUTING_REGISTRY_REL), new Set());
 }

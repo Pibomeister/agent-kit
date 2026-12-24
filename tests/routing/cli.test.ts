@@ -5,7 +5,9 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { runRoute } from "../../src/routing/cli.ts";
-import { DEFAULT_ROUTING_TABLE } from "../../src/routing/defaults.ts";
+import { readRoutingRegistry } from "../../src/routing/config.ts";
+import { excludedIds } from "../../src/routing/resolve.ts";
+import { FIXTURE_TABLE } from "./fixture.ts";
 import { parseJson, type JsonValue } from "../helpers/json.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
@@ -15,6 +17,13 @@ function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "ak-route-cli-"));
   dirs.push(dir);
   return dir;
+}
+
+/** Writes the synthetic table and returns the flags that select it. */
+function fixtureFlags(): string[] {
+  const path = join(tempDir(), "routing.json");
+  writeFileSync(path, JSON.stringify(FIXTURE_TABLE), "utf8");
+  return ["--config", path];
 }
 
 function capture() {
@@ -52,53 +61,58 @@ afterEach(() => {
 describe("ak route CLI", () => {
   test("tiers, scenarios, and check succeed with --json and human output", async () => {
     const c1 = capture();
-    expect(await runRoute(["check", "--json"], c1.io)).toBe(0);
+    expect(await runRoute(["check", ...fixtureFlags(), "--json"], c1.io)).toBe(0);
     expect(parseJson(c1.out.join("\n"))).toMatchObject({
       ok: true,
       excluded: 2,
       unavailable: 1,
-      scenarios: DEFAULT_ROUTING_TABLE.scenarios.length,
+      scenarios: FIXTURE_TABLE.scenarios.length,
     });
 
     const c2 = capture();
-    expect(await runRoute(["tiers", "--json"], c2.io)).toBe(0);
+    expect(await runRoute(["tiers", ...fixtureFlags(), "--json"], c2.io)).toBe(0);
     const summary = parseJson(c2.out.join("\n"));
     const tiers = field(summary, "tiers") ?? null;
     expect(arrayField(tiers, "small").map((item) => field(item, "id"))).toEqual([
-      "factory/glm-5.3-flash",
-      "openai-codex/gpt-6-luna",
-      "anthropic/haiku-5.5",
+      "north/small-a",
+      "south/small-b",
+      "west/small-c",
     ]);
-    expect(field(arrayField(tiers, "small")[0] ?? null, "costMultiplier")).toBe(0.06);
+    expect(field(arrayField(tiers, "small")[0] ?? null, "costMultiplier")).toBe(0.5);
     expect(field(arrayField(tiers, "small")[0] ?? null, "placementStatus")).toBe("confirmed");
     expect(field(arrayField(tiers, "small")[2] ?? null, "placementStatus")).toBe("inferred");
-    expect(arrayField(tiers, "mid").map((item) => field(item, "id"))).toEqual([
-      "anthropic/sonnet-5.5",
-      "kimi-code/k3.1-pro",
-    ]);
-    expect(arrayField(tiers, "frontier").map((item) => field(item, "id"))).toEqual(["anthropic/opus-5.5"]);
+    expect(arrayField(tiers, "mid").map((item) => field(item, "id"))).toEqual(["west/mid-c", "east/mid-d"]);
+    expect(arrayField(tiers, "frontier").map((item) => field(item, "id"))).toEqual(["west/frontier-c"]);
 
     const c3 = capture();
-    expect(await runRoute(["tiers"], c3.io)).toBe(0);
-    expect(c3.out.join("\n")).toContain("0.06x");
+    expect(await runRoute(["tiers", ...fixtureFlags()], c3.io)).toBe(0);
+    expect(c3.out.join("\n")).toContain("0.5x");
     expect(c3.out.join("\n")).toContain("placement=confirmed");
     expect(c3.out.join("\n")).toContain("pending_sections:");
 
     const c4 = capture();
-    expect(await runRoute(["scenarios", "--json"], c4.io)).toBe(0);
+    expect(await runRoute(["scenarios", ...fixtureFlags(), "--json"], c4.io)).toBe(0);
     const scenarioNames = arrayField(parseJson(c4.out.join("\n")), "scenarios").map((item) => field(item, "scenario"));
-    expect(scenarioNames).toEqual(DEFAULT_ROUTING_TABLE.scenarios.map((route) => route.scenario));
+    expect(scenarioNames).toEqual(FIXTURE_TABLE.scenarios.map((route) => route.scenario));
   });
 
   test("select fails closed on unknown --exclude-family and --exclude-model", async () => {
     const c1 = capture();
-    expect(await runRoute(["select", "--scenario", "review", "--exclude-family", "claude", "--json"], c1.io)).toBe(1);
+    expect(
+      await runRoute(
+        ["select", ...fixtureFlags(), "--scenario", "review", "--exclude-family", "runner-c", "--json"],
+        c1.io,
+      ),
+    ).toBe(1);
     expect(parseJson(c1.out.join("\n"))).toMatchObject({ ok: false });
 
     const c2 = capture();
-    expect(await runRoute(["select", "--scenario", "review", "--exclude-model", "sonnet-5.5", "--json"], c2.io)).toBe(
-      1,
-    );
+    expect(
+      await runRoute(
+        ["select", ...fixtureFlags(), "--scenario", "review", "--exclude-model", "mid-c", "--json"],
+        c2.io,
+      ),
+    ).toBe(1);
     expect(parseJson(c2.out.join("\n"))).toMatchObject({ ok: false });
   });
 
@@ -109,11 +123,11 @@ describe("ak route CLI", () => {
       quotaPath,
       JSON.stringify({
         providers: [
-          { provider: "droid", state: { status: "fresh" }, windows: [{ percentRemaining: 0 }] },
-          { provider: "codex", state: { status: "stale" }, windows: [{ percentRemaining: 90 }] },
-          { provider: "claude", state: { status: "fresh" }, windows: [{ percentRemaining: 42 }] },
+          { provider: "runner-a", state: { status: "fresh" }, windows: [{ percentRemaining: 0 }] },
+          { provider: "runner-b", state: { status: "stale" }, windows: [{ percentRemaining: 90 }] },
+          { provider: "runner-c", state: { status: "fresh" }, windows: [{ percentRemaining: 42 }] },
           {
-            provider: "kimi",
+            provider: "runner-d",
             state: { status: "fresh" },
             quotaSemantics: {
               effectiveAvailability: [
@@ -127,21 +141,34 @@ describe("ak route CLI", () => {
     );
 
     const c = capture();
-    const code = await runRoute(["select", "--scenario", "scout", "--quota-file", quotaPath, "--json"], c.io);
+    const code = await runRoute(
+      ["select", ...fixtureFlags(), "--scenario", "scout", "--quota-file", quotaPath, "--json"],
+      c.io,
+    );
     expect(code).toBe(0);
     const parsed = parseJson(c.out.join("\n"));
     expect(parsed).toMatchObject({
       ok: true,
       scenarioSourceStatus: "provisional",
       tableCompleteness: "partial",
-      selected: { id: "anthropic/haiku-5.5" },
+      selected: { id: "west/small-c" },
     });
-    expect(arrayField(parsed, "skipped")).toContainEqual({ id: "factory/glm-5.3-flash", reason: "no-spare-quota" });
-    expect(arrayField(parsed, "skipped")).toContainEqual({ id: "openai-codex/gpt-6-luna", reason: "no-spare-quota" });
+    expect(arrayField(parsed, "skipped")).toContainEqual({ id: "north/small-a", reason: "no-spare-quota" });
+    expect(arrayField(parsed, "skipped")).toContainEqual({ id: "south/small-b", reason: "no-spare-quota" });
 
     const cFail = capture();
     const failCode = await runRoute(
-      ["select", "--scenario", "scout", "--exclude-family", "anthropic", "--quota-file", quotaPath, "--json"],
+      [
+        "select",
+        ...fixtureFlags(),
+        "--scenario",
+        "scout",
+        "--exclude-family",
+        "family-c",
+        "--quota-file",
+        quotaPath,
+        "--json",
+      ],
       cFail.io,
     );
     expect(failCode).toBe(1);
@@ -154,21 +181,21 @@ describe("ak route CLI", () => {
     writeFileSync(
       fakeBin,
       `#!/bin/sh
-printf '%s\n' '{"providers":[{"provider":"kimi","state":{"status":"fresh"},"windows":[{"percentRemaining":77}]}]}'
+printf '%s\n' '{"providers":[{"provider":"runner-d","state":{"status":"fresh"},"windows":[{"percentRemaining":77}]}]}'
 `,
       "utf8",
     );
     chmodSync(fakeBin, 0o755);
 
     const c = capture();
-    const code = await runRoute(["select", "--scenario", "review", "--quota", "--json"], c.io, {
+    const code = await runRoute(["select", ...fixtureFlags(), "--scenario", "review", "--quota", "--json"], c.io, {
       ...process.env,
       PATH: `${dir}:${process.env.PATH ?? ""}`,
     });
     expect(code).toBe(0);
     expect(parseJson(c.out.join("\n"))).toMatchObject({
       ok: true,
-      selected: { id: "kimi-code/k3.1-pro" },
+      selected: { id: "east/mid-d" },
     });
 
     // Failing quota-axi must exit 2 (never fail open without quota check).
@@ -177,10 +204,14 @@ printf '%s\n' '{"providers":[{"provider":"kimi","state":{"status":"fresh"},"wind
     writeFileSync(failBin, "#!/bin/sh\necho broken >&2\nexit 7\n", "utf8");
     chmodSync(failBin, 0o755);
     const cFail = capture();
-    const failCode = await runRoute(["select", "--scenario", "review", "--quota", "--json"], cFail.io, {
-      ...process.env,
-      PATH: `${failDir}:/usr/bin:/bin`,
-    });
+    const failCode = await runRoute(
+      ["select", ...fixtureFlags(), "--scenario", "review", "--quota", "--json"],
+      cFail.io,
+      {
+        ...process.env,
+        PATH: `${failDir}:/usr/bin:/bin`,
+      },
+    );
     expect(failCode).toBe(2);
     expect(cFail.out).toEqual([]);
     expect(cFail.err.join("\n")).toContain("quota-axi exited 7");
@@ -188,10 +219,14 @@ printf '%s\n' '{"providers":[{"provider":"kimi","state":{"status":"fresh"},"wind
     // Missing quota-axi binary on PATH must also exit 2 (never fail open).
     const emptyDir = tempDir();
     const cMissing = capture();
-    const missingCode = await runRoute(["select", "--scenario", "review", "--quota", "--json"], cMissing.io, {
-      ...process.env,
-      PATH: emptyDir,
-    });
+    const missingCode = await runRoute(
+      ["select", ...fixtureFlags(), "--scenario", "review", "--quota", "--json"],
+      cMissing.io,
+      {
+        ...process.env,
+        PATH: emptyDir,
+      },
+    );
     expect(missingCode).toBe(2);
     expect(cMissing.out).toEqual([]);
   });
@@ -203,10 +238,11 @@ printf '%s\n' '{"providers":[{"provider":"kimi","state":{"status":"fresh"},"wind
         join(REPO_ROOT, "src", "cli.ts"),
         "route",
         "select",
+        ...fixtureFlags(),
         "--scenario",
         "review",
         "--exclude-family",
-        "anthropic",
+        "family-c",
         "--json",
       ],
       { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
@@ -215,8 +251,34 @@ printf '%s\n' '{"providers":[{"provider":"kimi","state":{"status":"fresh"},"wind
     expect(parseJson(Buffer.from(proc.stdout).toString("utf8"))).toMatchObject({
       ok: true,
       tier: "mid",
-      selected: { id: "kimi-code/k3.1-pro" },
+      selected: { id: "east/mid-d" },
     });
+  });
+
+  test("without --config the committed registry answers, and its excluded ids bind a --config table", async () => {
+    const registry = readRoutingRegistry();
+    const c1 = capture();
+    expect(await runRoute(["check", "--json"], c1.io)).toBe(0);
+    expect(parseJson(c1.out.join("\n"))).toMatchObject({ ok: true, models: registry.models.length });
+
+    const [barred] = excludedIds(registry);
+    if (barred === undefined) throw new Error("expected the registry to exclude at least one entry");
+    const [first, ...rest] = FIXTURE_TABLE.models;
+    if (first === undefined) throw new Error("expected a fixture entry");
+    const path = join(tempDir(), "reactivated.json");
+    const models = [{ ...first, id: barred }, ...rest];
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...FIXTURE_TABLE,
+        models,
+        scenarios: [{ scenario: "plan", tier: "frontier", sourceStatus: "provisional" }],
+      }),
+      "utf8",
+    );
+    const c2 = capture();
+    expect(await runRoute(["check", "--config", path], c2.io)).toBe(1);
+    expect(c2.err.join("\n")).toContain("is permanently excluded");
   });
 
   test("rejects invalid CLI combinations, repeated single flags, and broken config files", async () => {

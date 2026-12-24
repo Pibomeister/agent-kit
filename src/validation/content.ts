@@ -10,13 +10,9 @@ import {
   type ScanTerm,
 } from "../denylist.ts";
 import { comparePath, licenceClosure, listCitationSources } from "../packaging/licences.ts";
-import { ROUTING_REGISTRY_FILE } from "../routing/defaults.ts";
 import { readTextIfPresent, walkFiles } from "../util/fs.ts";
 import type { CheckContext } from "./context.ts";
 import { error, type Issue } from "./types.ts";
-
-/** ADR-0020 records the confirmed model-routing registry and denylist boundary. */
-export const ROUTING_ADR_FILE = "docs/decisions/0020-model-routing.md";
 
 /**
  * Denylist scope: everything tracked except the trees that quote the design
@@ -48,8 +44,6 @@ export const DENYLIST_EXEMPT_PREFIXES: ReadonlyArray<string> = [
   "research/",
   "tests/",
   SCANNER_DEFINITION_FILE,
-  ROUTING_REGISTRY_FILE,
-  ROUTING_ADR_FILE,
 ];
 
 /**

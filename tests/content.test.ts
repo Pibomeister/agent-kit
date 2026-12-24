@@ -1,14 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  checkContent,
-  DENYLIST_EXEMPT_PREFIXES,
-  ROUTING_ADR_FILE,
-  contentScanRoots,
-} from "../src/validation/content.ts";
+import { checkContent, DENYLIST_EXEMPT_PREFIXES, contentScanRoots } from "../src/validation/content.ts";
 import { loadCatalog } from "../src/catalog/load.ts";
 import { DENY_TERMS, SCANNER_DEFINITION_FILE } from "../src/denylist.ts";
-import { ROUTING_REGISTRY_FILE } from "../src/routing/defaults.ts";
 import { EMPTY_ADAPTATIONS, EMPTY_LOCK, makeTree } from "./helpers/tree.ts";
 import { sampleModelTerm } from "./helpers/tree.ts";
 
@@ -78,23 +72,10 @@ describe("model and pricing denylist", () => {
     ]);
   });
 
-  test("the exempt prefixes are exactly provenance/, research/, tests/, the scanner definition, and the ADR-0020 routing registry", () => {
+  test("the exempt prefixes are exactly provenance/, research/ and the scanner's own definition", () => {
     expect([...DENYLIST_EXEMPT_PREFIXES].sort()).toEqual(
-      ["provenance/", "research/", SCANNER_DEFINITION_FILE, ROUTING_REGISTRY_FILE, ROUTING_ADR_FILE, "tests/"].sort(),
+      ["provenance/", "research/", SCANNER_DEFINITION_FILE, "tests/"].sort(),
     );
-  });
-
-  test("the ADR-0020 exemption covers only the registry file, not sibling routing modules", () => {
-    const term = sampleModelTerm();
-    const ctx = ctxFor({
-      "skills/alpha/SKILL.md": HEAD,
-      [ROUTING_REGISTRY_FILE]: `export const label = "${term}";\n`,
-      "src/routing/resolve.ts": `export const leaked = "${term}";\n`,
-    });
-    const flagged = checkContent(ctx)
-      .filter((i) => i.rule === "content.denylist")
-      .map((i) => i.file);
-    expect(flagged).toEqual(["src/routing/resolve.ts"]);
   });
 
   test("ordinary English in a skill body is not flagged", () => {

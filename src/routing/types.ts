@@ -1,9 +1,8 @@
 /**
- * Pure domain types for `ak route` (ADR-0020).
+ * Pure domain types for `ak route` (ADR-0021).
  *
- * No concrete provider model names live here; the default registry lives solely
- * in `src/routing/defaults.ts` so catalog and source denylist boundaries stay
- * narrow and explicit.
+ * The code under `src/routing/` names no model and carries no price. That data
+ * lives in `research/routing/registry.json`.
  */
 
 export const ROUTING_TIERS = ["small", "mid", "frontier"] as const;
@@ -22,7 +21,7 @@ export interface ActiveModelEntry {
   status: "active";
   /** Whether tier placement is directly confirmed or inferred pending the full source artifact. */
   placementStatus: "confirmed" | "inferred";
-  /** Relative provider cost multiplier when published (e.g. 0.06 on Factory). */
+  /** Relative provider cost multiplier when published. */
   costMultiplier?: number;
   notes?: string;
 }
@@ -50,7 +49,6 @@ export interface ScenarioRoute {
 
 interface RoutingSourceMeta {
   document: string;
-  url: string;
   completeness: "partial" | "complete";
   pending_sections: readonly string[];
 }

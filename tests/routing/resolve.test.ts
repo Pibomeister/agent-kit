@@ -1,18 +1,27 @@
 import { describe, expect, test } from "bun:test";
 
-import { DEFAULT_ROUTING_TABLE } from "../../src/routing/defaults.ts";
-import { resolveRoute, summarizeTiers } from "../../src/routing/resolve.ts";
+import { FIXTURE_DISQUALIFIED, FIXTURE_TABLE } from "./fixture.ts";
+import { excludedIds, resolveRoute, summarizeTiers } from "../../src/routing/resolve.ts";
 import type {
   ActiveModelEntry,
   InactiveModelEntry,
   ModelRoutingTable,
+  RouteRequest,
   SkipReason,
   SkippedCandidate,
 } from "../../src/routing/types.ts";
 
+function route(table: ModelRoutingTable, request: RouteRequest) {
+  return resolveRoute(table, request, FIXTURE_DISQUALIFIED);
+}
+
 describe("resolveRoute", () => {
+  test("excludedIds returns the excluded entries and not the unavailable one", () => {
+    expect(excludedIds(FIXTURE_TABLE)).toEqual(new Set(FIXTURE_DISQUALIFIED));
+  });
+
   test("selects preferred small-tier model first for scout and reports provisional/partial provenance", () => {
-    const decision = resolveRoute(DEFAULT_ROUTING_TABLE, { scenario: "scout" });
+    const decision = route(FIXTURE_TABLE, { scenario: "scout" });
     expect(decision.ok).toBe(true);
     if (!decision.ok) return;
     expect(decision.requestedTier).toBe("small");
@@ -20,23 +29,23 @@ describe("resolveRoute", () => {
     expect(decision.usedFallbackTier).toBe(false);
     expect(decision.scenarioSourceStatus).toBe("provisional");
     expect(decision.tableCompleteness).toBe("partial");
-    expect(decision.selected.id).toBe("factory/glm-5.3-flash");
+    expect(decision.selected.id).toBe("north/small-a");
     expect(decision.fallbacks.map((entry) => entry.id)).toEqual([
-      "openai-codex/gpt-6-luna",
-      "anthropic/haiku-5.5",
-      "anthropic/sonnet-5.5",
-      "kimi-code/k3.1-pro",
+      "south/small-b",
+      "west/small-c",
+      "west/mid-c",
+      "east/mid-d",
     ]);
   });
 
   test("honors cross-family exclusion for independent mid-tier review", () => {
-    const decision = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    const decision = route(FIXTURE_TABLE, {
       scenario: "review",
-      excludeFamilies: ["anthropic"],
+      excludeFamilies: ["family-c"],
     });
     expect(decision.ok).toBe(true);
     if (!decision.ok) return;
-    expect(decision.selected.id).toBe("kimi-code/k3.1-pro");
+    expect(decision.selected.id).toBe("east/mid-d");
     expect(decision.tier).toBe("mid");
     expect(decision.usedFallbackTier).toBe(false);
     expect(decision.fallbacks).toEqual([]);
@@ -45,71 +54,71 @@ describe("resolveRoute", () => {
   });
 
   test("fails closed on unknown exclude-family or exclude-model values (never breaks independence)", () => {
-    // Runner name 'claude' instead of family 'anthropic' must fail closed, not return sonnet-5.5.
-    const wrongRunner = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    // A runner name instead of its family must fail closed, not return that runner's entry.
+    const wrongRunner = route(FIXTURE_TABLE, {
       scenario: "review",
-      excludeFamilies: ["claude"],
+      excludeFamilies: ["runner-c"],
     });
     expect(wrongRunner.ok).toBe(false);
-    if (!wrongRunner.ok) expect(wrongRunner.error).toContain("unknown exclude-family 'claude'");
+    if (!wrongRunner.ok) expect(wrongRunner.error).toContain("unknown exclude-family 'runner-c'");
 
     // Case mismatch must also fail closed.
-    const wrongCase = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    const wrongCase = route(FIXTURE_TABLE, {
       scenario: "review",
-      excludeFamilies: ["Anthropic"],
+      excludeFamilies: ["Family-C"],
     });
     expect(wrongCase.ok).toBe(false);
-    if (!wrongCase.ok) expect(wrongCase.error).toContain("unknown exclude-family 'Anthropic'");
+    if (!wrongCase.ok) expect(wrongCase.error).toContain("unknown exclude-family 'Family-C'");
 
     // Short model name without provider prefix must fail closed.
-    const shortId = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    const shortId = route(FIXTURE_TABLE, {
       scenario: "review",
-      excludeModels: ["sonnet-5.5"],
+      excludeModels: ["mid-c"],
     });
     expect(shortId.ok).toBe(false);
-    if (!shortId.ok) expect(shortId.error).toContain("unknown exclude-model 'sonnet-5.5'");
+    if (!shortId.ok) expect(shortId.error).toContain("unknown exclude-model 'mid-c'");
   });
 
   test("falls back across tiers when primary tier candidates are excluded or out of quota", () => {
-    const decision = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    const decision = route(FIXTURE_TABLE, {
       scenario: "plan",
-      excludeFamilies: ["anthropic"],
+      excludeFamilies: ["family-c"],
     });
     expect(decision.ok).toBe(true);
     if (!decision.ok) return;
     expect(decision.requestedTier).toBe("frontier");
     expect(decision.tier).toBe("mid");
     expect(decision.usedFallbackTier).toBe(true);
-    expect(decision.selected.id).toBe("kimi-code/k3.1-pro");
+    expect(decision.selected.id).toBe("east/mid-d");
   });
 
   test("direct tier lookup does not spill into another tier", () => {
-    const decision = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    const decision = route(FIXTURE_TABLE, {
       tier: "frontier",
-      excludeFamilies: ["anthropic"],
+      excludeFamilies: ["family-c"],
     });
     expect(decision.ok).toBe(false);
     if (decision.ok) return;
     expect(decision.requestedTier).toBe("frontier");
     expect(decision.error).toContain("tier 'frontier'");
-    expect(decision.skipped).toEqual([{ id: "anthropic/opus-5.5", reason: "family-excluded" }]);
+    expect(decision.skipped).toEqual([{ id: "west/frontier-c", reason: "family-excluded" }]);
   });
 
   test("filters by model exclusion and quota headroom, failing closed when none remain", () => {
-    const withQuota = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    const withQuota = route(FIXTURE_TABLE, {
       scenario: "scout",
-      excludeModels: ["factory/glm-5.3-flash"],
-      hasSpareQuota: (runner) => runner === "claude",
+      excludeModels: ["north/small-a"],
+      hasSpareQuota: (runner) => runner === "runner-c",
     });
     expect(withQuota.ok).toBe(true);
     if (withQuota.ok) {
       expect(withQuota.quotaChecked).toBe(true);
-      expect(withQuota.selected.id).toBe("anthropic/haiku-5.5");
-      expect(withQuota.skipped).toContainEqual({ id: "factory/glm-5.3-flash", reason: "model-excluded" });
-      expect(withQuota.skipped).toContainEqual({ id: "openai-codex/gpt-6-luna", reason: "no-spare-quota" });
+      expect(withQuota.selected.id).toBe("west/small-c");
+      expect(withQuota.skipped).toContainEqual({ id: "north/small-a", reason: "model-excluded" });
+      expect(withQuota.skipped).toContainEqual({ id: "south/small-b", reason: "no-spare-quota" });
     }
 
-    const empty = resolveRoute(DEFAULT_ROUTING_TABLE, {
+    const empty = route(FIXTURE_TABLE, {
       scenario: "scout",
       hasSpareQuota: () => false,
     });
@@ -122,64 +131,64 @@ describe("resolveRoute", () => {
 
   test("never selects disqualified, excluded, or unavailable models even if marked active in an unvalidated table", () => {
     const active: ActiveModelEntry = {
-      id: "anthropic/haiku-5.5",
-      label: "Haiku 5.5",
-      provider: "anthropic",
-      runner: "claude",
-      family: "anthropic",
+      id: "west/small-c",
+      label: "Entry west/small-c",
+      provider: "west",
+      runner: "runner-c",
+      family: "family-c",
       tier: "small",
       status: "active",
       placementStatus: "inferred",
     };
     const reactivatedDisqualified: ActiveModelEntry = {
-      id: "factory/minimax-m3",
-      label: "MiniMax M3",
-      provider: "factory",
-      runner: "droid",
-      family: "minimax",
+      id: "north/barred-2",
+      label: "Barred 2",
+      provider: "north",
+      runner: "runner-a",
+      family: "family-e",
       tier: "small",
       status: "active",
       placementStatus: "confirmed",
     };
     const unavailable: InactiveModelEntry = {
-      id: "factory/minimax-m4",
-      label: "MiniMax M4",
-      provider: "factory",
-      runner: "droid",
-      family: "minimax",
+      id: "north/absent-3",
+      label: "Absent 3",
+      provider: "north",
+      runner: "runner-a",
+      family: "family-e",
       status: "unavailable",
       reason: "not listed",
     };
     const custom: ModelRoutingTable = {
       schema_version: 1,
-      source: DEFAULT_ROUTING_TABLE.source,
+      source: FIXTURE_TABLE.source,
       models: [reactivatedDisqualified, unavailable, active],
       scenarios: [
         {
           scenario: "helper",
           tier: "small",
-          preferredModels: ["factory/minimax-m3", "factory/minimax-m4"],
+          preferredModels: ["north/barred-2", "north/absent-3"],
           sourceStatus: "provisional",
         },
       ],
     };
 
-    const decision = resolveRoute(custom, { scenario: "helper" });
+    const decision = route(custom, { scenario: "helper" });
     expect(decision.ok).toBe(true);
     if (!decision.ok) return;
-    expect(decision.selected.id).toBe("anthropic/haiku-5.5");
+    expect(decision.selected.id).toBe("west/small-c");
     expect(decision.skipped).toEqual([
-      { id: "factory/minimax-m3", reason: "excluded" },
-      { id: "factory/minimax-m4", reason: "unavailable" },
+      { id: "north/barred-2", reason: "excluded" },
+      { id: "north/absent-3", reason: "unavailable" },
     ]);
-    expect(summarizeTiers(custom).excluded.map((e) => e.id)).toEqual(["factory/minimax-m3"]);
-    expect(summarizeTiers(custom).unavailable.map((e) => e.id)).toEqual(["factory/minimax-m4"]);
+    expect(summarizeTiers(custom, FIXTURE_DISQUALIFIED).excluded.map((e) => e.id)).toEqual(["north/barred-2"]);
+    expect(summarizeTiers(custom, FIXTURE_DISQUALIFIED).unavailable.map((e) => e.id)).toEqual(["north/absent-3"]);
   });
 
   test("rejects ambiguous, empty, or unknown selectors", () => {
-    expect(resolveRoute(DEFAULT_ROUTING_TABLE, {}).ok).toBe(false);
-    expect(resolveRoute(DEFAULT_ROUTING_TABLE, { scenario: "scout", tier: "small" }).ok).toBe(false);
-    const unknown = resolveRoute(DEFAULT_ROUTING_TABLE, { scenario: "nonexistent" });
+    expect(route(FIXTURE_TABLE, {}).ok).toBe(false);
+    expect(route(FIXTURE_TABLE, { scenario: "scout", tier: "small" }).ok).toBe(false);
+    const unknown = route(FIXTURE_TABLE, { scenario: "nonexistent" });
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) expect(unknown.error).toContain("unknown scenario 'nonexistent'");
   });

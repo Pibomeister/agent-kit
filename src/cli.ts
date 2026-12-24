@@ -78,7 +78,7 @@ const USAGE = [
   "  ak runner serve|call ...                   runner service and charter-bound requests",
   "  ak council run --card <file> ...           ask the council one question; the record grants no authority",
   "  ak review ledger add|show ... | scope ... | decide ... the review convergence ledger, what the next review covers and the verdict; the record grants no authority",
-  "  ak route select|tiers|scenarios|check ...  inspect and resolve runtime model routing tiers and scenarios (ADR-0020)",
+  "  ak route select|tiers|scenarios|check ...  inspect and resolve runtime model routing tiers and scenarios (ADR-0021)",
   "",
   "Exit 0 when nothing failed, non-zero on any error.",
 ];

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { readRoutingConfig, validateRoutingTable } from "../../src/routing/config.ts";
-import { DEFAULT_ROUTING_TABLE } from "../../src/routing/defaults.ts";
+import { FIXTURE_DISQUALIFIED, FIXTURE_TABLE } from "./fixture.ts";
 import type { ModelRoutingTable } from "../../src/routing/types.ts";
 
 const dirs: string[] = [];
@@ -31,18 +31,17 @@ describe("routing config validation", () => {
       schema_version: 1,
       source: {
         document: "Custom routing table",
-        url: "https://example.invalid/routing",
         completeness: "complete",
         pending_sections: [],
       },
       models: [
-        ...DEFAULT_ROUTING_TABLE.models,
+        ...FIXTURE_TABLE.models,
         {
-          id: "google/gemini-4-neon",
-          label: "Gemini 4 Neon",
-          provider: "google",
-          runner: "agy",
-          family: "gemini",
+          id: "north/frontier-f",
+          label: "Entry north/frontier-f",
+          provider: "north",
+          runner: "runner-f",
+          family: "family-f",
           tier: "frontier",
           status: "active",
           placementStatus: "confirmed",
@@ -53,38 +52,38 @@ describe("routing config validation", () => {
           scenario: "plan",
           tier: "frontier",
           fallbackTiers: ["mid"],
-          preferredModels: ["anthropic/opus-5.5", "google/gemini-4-neon"],
+          preferredModels: ["west/frontier-c", "north/frontier-f"],
           sourceStatus: "confirmed",
         },
       ],
     };
     const path = writeTemp("routing.json", JSON.stringify(custom, null, 2));
-    const loaded = readRoutingConfig(path);
+    const loaded = readRoutingConfig(path, FIXTURE_DISQUALIFIED);
     expect(loaded.source.completeness).toBe("complete");
-    expect(loaded.models.length).toBe(DEFAULT_ROUTING_TABLE.models.length + 1);
+    expect(loaded.models.length).toBe(FIXTURE_TABLE.models.length + 1);
   });
 
-  test("rejects --config attempting to reactivate permanently disqualified MiniMax M3 or M3.1 Flash", () => {
+  test("rejects --config attempting to reactivate an entry the registry disqualifies", () => {
     const reactivated: ModelRoutingTable = {
       schema_version: 1,
-      source: DEFAULT_ROUTING_TABLE.source,
+      source: FIXTURE_TABLE.source,
       models: [
         {
-          id: "factory/minimax-m3",
-          label: "MiniMax M3",
-          provider: "factory",
-          runner: "droid",
-          family: "minimax",
+          id: "north/barred-2",
+          label: "Barred 2",
+          provider: "north",
+          runner: "runner-a",
+          family: "family-e",
           tier: "small",
           status: "active",
           placementStatus: "confirmed",
         },
         {
-          id: "factory/minimax-m3.1-flash",
-          label: "MiniMax M3.1 Flash",
-          provider: "factory",
-          runner: "droid",
-          family: "minimax",
+          id: "north/barred-1",
+          label: "Barred 1",
+          provider: "north",
+          runner: "runner-a",
+          family: "family-e",
           tier: "small",
           status: "active",
           placementStatus: "confirmed",
@@ -98,72 +97,74 @@ describe("routing config validation", () => {
         },
       ],
     };
-    const problems = validateRoutingTable(reactivated);
-    expect(problems.some((p) => p.includes("'factory/minimax-m3' is permanently excluded"))).toBe(true);
-    expect(problems.some((p) => p.includes("'factory/minimax-m3.1-flash' is permanently excluded"))).toBe(true);
+    const problems = validateRoutingTable(reactivated, FIXTURE_DISQUALIFIED);
+    expect(problems.some((p) => p.includes("'north/barred-2' is permanently excluded"))).toBe(true);
+    expect(problems.some((p) => p.includes("'north/barred-1' is permanently excluded"))).toBe(true);
     expect(problems.some((p) => p.includes("has no active entry across tiers [small]"))).toBe(true);
 
     const path = writeTemp("reactivated.json", JSON.stringify(reactivated));
-    expect(() => readRoutingConfig(path)).toThrow("permanently excluded");
+    expect(() => readRoutingConfig(path, FIXTURE_DISQUALIFIED)).toThrow("permanently excluded");
   });
 
   test("rejects scenarios pinning excluded or unavailable models", () => {
     const withExcluded: ModelRoutingTable = {
-      ...DEFAULT_ROUTING_TABLE,
+      ...FIXTURE_TABLE,
       scenarios: [
         {
           scenario: "helper",
           tier: "small",
-          preferredModels: ["factory/minimax-m3.1-flash"],
+          preferredModels: ["north/barred-1"],
           sourceStatus: "provisional",
         },
         {
           scenario: "scout",
           tier: "small",
-          preferredModels: ["factory/minimax-m4"],
+          preferredModels: ["north/absent-3"],
           sourceStatus: "provisional",
         },
       ],
     };
-    const problems = validateRoutingTable(withExcluded);
-    expect(problems.some((p) => p.includes("excluded entry 'factory/minimax-m3.1-flash'"))).toBe(true);
-    expect(problems.some((p) => p.includes("unavailable entry 'factory/minimax-m4'"))).toBe(true);
+    const problems = validateRoutingTable(withExcluded, FIXTURE_DISQUALIFIED);
+    expect(problems.some((p) => p.includes("excluded entry 'north/barred-1'"))).toBe(true);
+    expect(problems.some((p) => p.includes("unavailable entry 'north/absent-3'"))).toBe(true);
   });
 
-  test("rejects cross-tier preferred model pinning (e.g. Kimi K3.1 Pro in frontier)", () => {
+  test("rejects cross-tier preferred model pinning (a mid-tier entry in frontier)", () => {
     const misTiered: ModelRoutingTable = {
-      ...DEFAULT_ROUTING_TABLE,
+      ...FIXTURE_TABLE,
       scenarios: [
         {
           scenario: "plan",
           tier: "frontier",
-          preferredModels: ["kimi-code/k3.1-pro"],
+          preferredModels: ["east/mid-d"],
           sourceStatus: "provisional",
         },
       ],
     };
-    const problems = validateRoutingTable(misTiered);
-    expect(problems).toEqual(["scenario 'plan' (tier frontier) pins entry 'kimi-code/k3.1-pro' from tier 'mid'"]);
+    const problems = validateRoutingTable(misTiered, FIXTURE_DISQUALIFIED);
+    expect(problems).toEqual(["scenario 'plan' (tier frontier) pins entry 'east/mid-d' from tier 'mid'"]);
   });
 
   test("rejects empty scenarios, duplicate ids/scenarios, and invalid fallback tiers", () => {
-    const first = DEFAULT_ROUTING_TABLE.models[0];
-    if (first === undefined) throw new Error("expected at least one model in DEFAULT_ROUTING_TABLE");
+    const first = FIXTURE_TABLE.models[0];
+    if (first === undefined) throw new Error("expected at least one model in FIXTURE_TABLE");
     const noScenarios: ModelRoutingTable = {
-      ...DEFAULT_ROUTING_TABLE,
+      ...FIXTURE_TABLE,
       scenarios: [],
     };
-    expect(validateRoutingTable(noScenarios)).toContain("routing table must declare at least one scenario");
+    expect(validateRoutingTable(noScenarios, FIXTURE_DISQUALIFIED)).toContain(
+      "routing table must declare at least one scenario",
+    );
 
     const broken: ModelRoutingTable = {
-      ...DEFAULT_ROUTING_TABLE,
+      ...FIXTURE_TABLE,
       models: [first, first],
       scenarios: [
         {
           scenario: "scout",
           tier: "small",
           fallbackTiers: ["small", "mid", "mid"],
-          preferredModels: ["factory/glm-5.3-flash", "factory/glm-5.3-flash", "missing/id"],
+          preferredModels: ["north/small-a", "north/small-a", "missing/id"],
           sourceStatus: "provisional",
         },
         {
@@ -173,7 +174,7 @@ describe("routing config validation", () => {
         },
       ],
     };
-    const problems = validateRoutingTable(broken);
+    const problems = validateRoutingTable(broken, FIXTURE_DISQUALIFIED);
     expect(problems.some((p) => p.includes("duplicate entry id"))).toBe(true);
     expect(problems.some((p) => p.includes("duplicate scenario"))).toBe(true);
     expect(problems.some((p) => p.includes("repeats primary tier"))).toBe(true);
@@ -184,13 +185,13 @@ describe("routing config validation", () => {
 
   test("throws on malformed JSON, missing file, or schema violation", () => {
     const badJson = writeTemp("bad.json", "{not-json");
-    expect(() => readRoutingConfig(badJson)).toThrow("invalid JSON");
+    expect(() => readRoutingConfig(badJson, FIXTURE_DISQUALIFIED)).toThrow("invalid JSON");
 
     const badSchema = writeTemp("bad-schema.json", JSON.stringify({ schema_version: 2 }));
-    expect(() => readRoutingConfig(badSchema)).toThrow("invalid routing config");
+    expect(() => readRoutingConfig(badSchema, FIXTURE_DISQUALIFIED)).toThrow("invalid routing config");
 
-    expect(() => readRoutingConfig(join(tmpdir(), "ak-routing-does-not-exist-99999.json"))).toThrow(
-      "cannot read routing config",
-    );
+    expect(() =>
+      readRoutingConfig(join(tmpdir(), "ak-routing-does-not-exist-99999.json"), FIXTURE_DISQUALIFIED),
+    ).toThrow("cannot read routing config");
   });
 });
