@@ -37,12 +37,18 @@ Add `receiving-feedback`, a model-invoked standalone skill in the `core` profile
 3. **Evidence has to be able to fail.** A test offered as evidence for a fix is run without the fix
    and seen red. A pinning test is seen to fail when the behavior it pins is broken.
 4. **One independent re-review, one corrective pass.** An independent reviewer context judges the
-   full diff against the table. The author then makes one corrective pass for the important
-   findings and stops. Open findings are reported, not carried into a second pass.
-5. **The stop is resolved findings, not zero findings.** The run is complete when every important
-   finding is fixed or declined with a stated reason.
-6. **A repeated cause is a design decision.** When a later round raises a cause that an earlier
-   table already holds, the run stops editing and takes the design to the human.
+   full diff against the table and the causes of earlier rounds. The author then makes one
+   corrective pass for the important findings and stops. The reviewer context checks that delta
+   once, and nothing is edited after it. A corrective fix it did not confirm is reported as fixed
+   and not independently verified, and the run is not complete: the author closes nothing
+   (ruling `closure-requires-independent-verification`).
+5. **The stop is resolved findings, not zero findings.** The run is complete when every valid or
+   partly valid comment and every important finding is fixed or declined with a stated reason.
+   The filter for importance applies to what the re-review returns, not to the round's own
+   comments: a valid structural or quality objection is never dropped as unimportant.
+6. **A repeated cause is a design decision.** When a later round raises a valid, non-isolated cause
+   that an earlier table already holds, the run makes no edit that cause affects and takes the
+   design to the human. Rows it does not touch go on.
 7. **Replies are drafted, never posted.** The skill has no remote side effect. Posting a reply and
    resolving a thread stay with `receiving-review` under its grants, or with the human.
 
@@ -79,8 +85,10 @@ the author, and the author closes nothing.
 ## Consequences and limits
 
 - The procedure is untested as a whole. The research note says so, and marks which of its sources
-  it read in full and which only in excerpt. The eval cases declare the behavior; no live run has
-  scored them yet.
+  it read in full and which only in excerpt. The contract cases under `evals/receiving-feedback/`
+  declare the behavior, and no live run has scored those. `research/evals/receiving-feedback/`
+  holds a separate behavioral set with a few single runs per case; its README says what they do
+  and do not show.
 - No source measures how accurately an agent groups comments by cause. `isolated` is an allowed
   cause so that an agent is not pushed to invent a shared one.
 - On hosts that cannot attest an independent context the re-review is host-unattested, and where no

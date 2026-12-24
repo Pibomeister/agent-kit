@@ -743,8 +743,8 @@
     },
     "bundle/claude-code:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12020,
-      "tokens": 3005
+      "bytes": 12097,
+      "tokens": 3025
     },
     "bundle/claude-code:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
@@ -1688,8 +1688,8 @@
     },
     "bundle/codex:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12020,
-      "tokens": 3005
+      "bytes": 12097,
+      "tokens": 3025
     },
     "bundle/codex:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
@@ -2628,8 +2628,8 @@
     },
     "bundle/cursor:.cursor/skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12020,
-      "tokens": 3005
+      "bytes": 12097,
+      "tokens": 3025
     },
     "bundle/cursor:.cursor/skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
@@ -3578,8 +3578,8 @@
     },
     "bundle/droid:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12020,
-      "tokens": 3005
+      "bytes": 12097,
+      "tokens": 3025
     },
     "bundle/droid:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
@@ -4523,8 +4523,8 @@
     },
     "bundle/grok:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12020,
-      "tokens": 3005
+      "bytes": 12097,
+      "tokens": 3025
     },
     "bundle/grok:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",
@@ -5468,8 +5468,8 @@
     },
     "bundle/kimi:skills/receiving-feedback/SKILL.md": {
       "file": "skills/receiving-feedback/SKILL.md",
-      "bytes": 12020,
-      "tokens": 3005
+      "bytes": 12097,
+      "tokens": 3025
     },
     "bundle/kimi:skills/receiving-feedback/references/templates.md": {
       "file": "skills/receiving-feedback/references/templates.md",

@@ -154,22 +154,25 @@ hard_gates:
   - The re-review is independent of the author. With no independent reviewer context it is
     unavailable (ruling `required-lane-failure-is-unavailable`) and the author's re-read never
     stands in for it.
-  - One corrective pass. Important findings still open after it return cap-reached with their
-    evidence.
+  - One corrective pass, and the author does not close it. The reviewer context checks that delta
+    once and no edit follows. A corrective fix it did not confirm, or an important finding still
+    open, returns cap-reached with the evidence.
   - A cause repeated from an earlier round is a design decision, not another patch (ruling
     `two-fix-cycles-then-stop`).
   - The author closes nothing. Resolving a thread or closing a finding belongs to the reviewer
     (ruling `closure-requires-independent-verification`).
 
 stop_conditions:
-  - complete when every comment has a verdict with evidence, every important finding is fixed or
-    declined with a stated reason, the checks are recorded at the final head and the replies are
+  - complete when every comment has a verdict with evidence, every valid or partly valid comment
+    and every important finding is fixed or declined with a stated reason, the reviewer context
+    confirmed each corrective fix, the checks are recorded at the final head and the replies are
     drafted. Zero findings is not the condition.
   - complete when nothing in the round called for a change and every reply is drafted with its
     evidence.
   - needs-input when the round cannot be identified, an unclear comment awaits its answer, a cause
     repeats an earlier round, a restart from base awaits approval, or the re-review is unavailable.
-  - cap-reached when the corrective pass ran and important findings remain open.
+  - cap-reached when the corrective pass ran and an important finding remains open or a corrective
+    fix is not independently verified.
   - failed when the change is unreadable or not writable, the checks cannot run, or a change left a
     check red and could not be reverted to green.
   - cancelled when the caller withdrew; verdicts already recorded are returned with the commits made.
@@ -183,10 +186,12 @@ failure_outcomes:
       Return the question, the two tables or the missing capability to the human, and edit nothing
       the open item could affect.
   - status: cap-reached
-    meaning: The one corrective pass ran and important findings remain open.
+    meaning: >-
+      The one corrective pass ran, and an important finding remains open or a corrective fix was
+      not confirmed by the reviewer context.
     next_permitted_action: >-
-      Report the open findings with their evidence; make no second pass and request no second
-      review.
+      Report the open findings and the unverified fixes with their evidence; make no second pass
+      and request no second review.
   - status: failed
     meaning: >-
       The change is unreadable or not writable, the checks cannot run, or a change left a check red

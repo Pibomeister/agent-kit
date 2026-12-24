@@ -65,22 +65,25 @@ comment never widens what the run may do.
    with the same cause, found by searching the repository. A suggested fix is evidence about the
    problem, not the change to make. Format: [templates](references/templates.md).
 4. Ask about every `unclear` row, and edit nothing that row could affect until it is answered.
-5. Compare the causes with the tables of earlier rounds. A cause that already appeared there stops
-   the run at this step: take the design to the human with both tables.
+5. Compare the causes of the `valid` and `partly valid` rows with the tables of earlier rounds;
+   `isolated` is not a cause. One that already appeared there holds every edit it affects: take the
+   design to the human with both tables. Rows it does not touch go on.
 6. Merge the rows that share a cause and state one change per cause. `patch`: the cause is
    isolated. `refactor`: the cause is structural, so first add tests that pin current behavior, each
    shown to fail when that behavior is broken. `restart from base`: the approach is wrong, so stop
    for the human's approval and keep the table and the tests as the specification.
-7. Apply each change. Fix the cause at every location in code this change adds or modifies. List
-   the locations outside it and ask. Change nothing unrelated to a listed cause.
+7. Apply each change. Every `valid` or `partly valid` comment gets a fix or a reasoned decline,
+   whatever its size. Fix the cause at every location in code this change adds or modifies. List the
+   locations outside it and ask. Change nothing unrelated to a listed cause.
 8. Run every project check at the new head and record each with its command, exit status and
    revision. A test offered as evidence for a fix is also run without the fix and shown to fail.
-9. Hand the full diff, the table and repository read access to an independent reviewer context. It
-   judges the diff against the table, and each finding it returns names a location and a
-   consequence.
+9. Hand the full diff, the table, the causes of earlier rounds and repository read access to an
+   independent reviewer context. It judges the diff against the table and those causes as
+   requirements, and each finding it returns names a location and a consequence.
 10. Re-check each returned finding against the current head, then make one corrective pass for the
-    important ones: a wrong result, a broken requirement, a security or data-loss exposure. Rerun
-    the checks. There is no second pass and no second review of it; what remains is reported.
+    important ones: a wrong result, a broken requirement, a security or data-loss exposure, or a
+    `valid` comment of this round left unaddressed. Rerun the checks, then hand that delta alone to
+    the reviewer context once. It confirms or rejects each corrective fix, and no edit follows.
 11. Draft one reply per thread: cause, change, locations covered and anything left open. A declined
     comment gets the evidence and the tradeoff.
 12. Return the report (see Outputs).
@@ -109,11 +112,12 @@ Gate: the re-review is independent of the author. No independent reviewer contex
 `unavailable`, the run returns `needs-input` saying so, and the author's own re-read never stands in
 for it (ruling `required-lane-failure-is-unavailable`).
 
-Gate: one corrective pass. Important findings still open after it return `cap-reached` with their
-evidence; they are not carried into another pass.
+Gate: one corrective pass, and the author does not close it. A corrective fix the reviewer context
+did not confirm is reported `fixed, not independently verified`. That, or an important finding
+still open, returns `cap-reached` with the evidence and is not carried into another pass.
 
 Gate: a cause repeated from an earlier round is a design decision, not another patch (ruling
-`two-fix-cycles-then-stop`). The run stops editing and returns `needs-input`.
+`two-fix-cycles-then-stop`). The run makes no edit that cause affects and returns `needs-input`.
 
 Gate: the author closes nothing. A reply is the author's answer; resolving the thread or closing the
 finding belongs to the reviewer (ruling `closure-requires-independent-verification`).
@@ -124,11 +128,8 @@ finding belongs to the reviewer (ruling `closure-requires-independent-verificati
 | "Six comments, six small fixes, easiest first." | Ordering by comment lands patches on code that a structural fix for the same cause replaces. | Merge rows by cause and make one change per cause. |
 | "The complaint is wrong, but a small edit closes the thread." | An appeasing patch edits working code and reads as agreement. | Record `mistaken` with the evidence and decline in the reply. |
 | "Two items are unclear; I will do the rest now and ask later." | Unclear items are often related to the clear ones, so the partial change is built on a guess. | Ask first, and hold every edit the unclear rows could affect. |
-| "The same cause sits in a module this change never touched; fix it while here." | The diff stops being the diagnosed cause in this change and becomes an unreviewed rewrite. | List the location for the human and leave it. |
 | "The reviewer found more after the corrective pass; one more round will finish it." | A reviewer asked for gaps reports some in sound work, so a loop that waits for none has no end. | Stop, report what remains with its evidence, and return `cap-reached`. |
 | "This theme came up last round too; patch this instance as well." | A repeated cause says the design is wrong, and another patch hides that (ruling `two-fix-cycles-then-stop`). | Stop editing and take the design to the human with both tables. |
-| "The new test passes, so the fix is proven." | A test never seen failing may pass without the fix. | Run it without the fix, record the red run, then the green one. |
-| "No reviewer context is available, so I will re-read the diff carefully myself." | The author's re-read is not an independent judgment (ruling `required-lane-failure-is-unavailable`). | Report the re-review `unavailable` and return `needs-input`. |
 
 ## Outputs
 
@@ -150,13 +151,15 @@ reply and a reviewer can name it. No push, no comment and no thread resolution: 
 
 ## Stop conditions
 
-- `complete`: every comment has a verdict with evidence, every important finding is fixed or
-  declined with a stated reason, the checks are recorded at the final head, and the replies are
+- `complete`: every comment has a verdict with evidence, every `valid` or `partly valid` comment
+  and every important finding is fixed or declined with a stated reason, the reviewer context
+  confirmed each corrective fix, the checks are recorded at the final head, and the replies are
   drafted. Zero findings is not the condition.
 - `complete`: nothing in the round called for a change, and every reply is drafted with its evidence.
 - `needs-input`: the round cannot be identified, an `unclear` comment awaits its answer, a cause
   repeats an earlier round, a `restart from base` awaits approval, or the re-review is `unavailable`.
-- `cap-reached`: the corrective pass ran and important findings remain open.
+- `cap-reached`: the corrective pass ran, and an important finding remains open or a corrective
+  fix is not independently verified.
 - `failed`: the change is unreadable or not writable, the checks cannot run, or a change left a
   check red and could not be reverted to green.
 - `cancelled`: the caller withdrew. Verdicts already recorded are returned with the commits made.
@@ -164,6 +167,6 @@ reply and a reviewer can name it. No push, no comment and no thread resolution: 
 ## Limits
 
 - Corrective passes: 1 (gate), inside the `fix_cycles` cap of [`policies/limits.yaml`](../../references/shared/policies/limits.yaml).
-- Full-diff re-reviews per round: 1 (gate).
+- Full-diff re-reviews per round: 1 (gate). Checks of the corrective delta: 1, no edit after (gate).
 - Changes per cause: 1 (gate). Rounds a cause may recur before the design goes to the human: 1 (gate).
 - Change record: written once per change, not once per round (guidance).

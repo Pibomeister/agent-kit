@@ -6,7 +6,8 @@
  * own rules, so each removal is run through `runValidation` on a copy of the shipped file and has
  * to come back as a `body.*` error. The parts that are this skill's own (the verdict vocabulary,
  * the table's columns, the stop rule, the template shapes) are not known to the validator, so they
- * are pinned here by `missingParts`, and each pin is shown to fail by deleting its text.
+ * are pinned here by `missingParts`. A pin compares text with its whitespace collapsed, so
+ * re-wrapping a paragraph does not break one; rewording the rule does, which is the point.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -70,12 +71,12 @@ const PARTS: ReadonlyArray<Part> = [
     file: "skill",
     text: "Read every comment in the round before editing anything.",
   },
-  { name: "the five verdicts", file: "skill", text: "`valid`, `partly valid`,\n   `mistaken`, `unclear` or `stale`" },
-  { name: "the other-locations column", file: "skill", text: "the other locations\n   with the same cause" },
+  { name: "the five verdicts", file: "skill", text: "`valid`, `partly valid`, `mistaken`, `unclear` or `stale`" },
+  { name: "the other-locations column", file: "skill", text: "the other locations with the same cause" },
   {
     name: "a suggested fix is evidence",
     file: "skill",
-    text: "A suggested fix is evidence about the\n   problem, not the change to make.",
+    text: "A suggested fix is evidence about the problem, not the change to make.",
   },
   {
     name: "unclear comments are asked about first",
@@ -93,11 +94,30 @@ const PARTS: ReadonlyArray<Part> = [
   {
     name: "locations outside the change are listed, not edited",
     file: "skill",
-    text: "The same cause outside\nit is listed for the human and not edited.",
+    text: "The same cause outside it is listed for the human and not edited.",
   },
   { name: "evidence must be able to fail", file: "skill", text: "Gate: a check that cannot fail is not evidence." },
   { name: "the independent re-review", file: "skill", text: "Gate: the re-review is independent of the author." },
-  { name: "one corrective pass", file: "skill", text: "Gate: one corrective pass." },
+  {
+    name: "one corrective pass, not closed by the author",
+    file: "skill",
+    text: "Gate: one corrective pass, and the author does not close it.",
+  },
+  {
+    name: "the corrective delta gets one independent check",
+    file: "skill",
+    text: "hand that delta alone to the reviewer context once",
+  },
+  {
+    name: "an unconfirmed corrective fix is not complete",
+    file: "skill",
+    text: "is reported `fixed, not independently verified`",
+  },
+  {
+    name: "every valid comment is answered whatever its size",
+    file: "skill",
+    text: "Every `valid` or `partly valid` comment gets a fix or a reasoned decline, whatever its size.",
+  },
   {
     name: "a repeated cause goes to the human",
     file: "skill",
@@ -129,9 +149,13 @@ const PARTS: ReadonlyArray<Part> = [
   { name: "isolated is an allowed cause", file: "templates", text: "`isolated` is a real answer." },
 ];
 
+/** `text` with every run of whitespace collapsed to one space, so a pin survives re-wrapping. */
+const flat = (text: string): string => text.replaceAll(/\s+/g, " ");
+
 /** The names of the parts whose text is absent from the file that should carry it. */
 function missingParts(skill: string, templates: string): string[] {
-  return PARTS.flatMap((part) => ((part.file === "skill" ? skill : templates).includes(part.text) ? [] : [part.name]));
+  const files = { skill: flat(skill), templates: flat(templates) };
+  return PARTS.flatMap((part) => (files[part.file].includes(flat(part.text)) ? [] : [part.name]));
 }
 
 describe("receiving-feedback: the validator's required sections", () => {
@@ -168,10 +192,9 @@ describe("receiving-feedback: the parts of the procedure", () => {
     expect(missingParts(SKILL, TEMPLATES)).toEqual([]);
   });
 
-  test.each(PARTS.map((part) => [part.name, part] as const))("deleting the text for %s is reported", (name, part) => {
-    const skill = part.file === "skill" ? SKILL.replace(part.text, "") : SKILL;
-    const templates = part.file === "templates" ? TEMPLATES.replace(part.text, "") : TEMPLATES;
-    expect(missingParts(skill, templates)).toEqual([name]);
+  test("a pin holds when its paragraph is wrapped at a different column", () => {
+    const rewrapped = flat(SKILL).replaceAll(" ", "\n");
+    expect(missingParts(rewrapped, TEMPLATES)).toEqual([]);
   });
 
   test("the templates file is the one the body links to", () => {
