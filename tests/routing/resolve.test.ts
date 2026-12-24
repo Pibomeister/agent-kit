@@ -2,18 +2,31 @@ import { describe, expect, test } from "bun:test";
 
 import { FIXTURE_DISQUALIFIED, FIXTURE_TABLE } from "./fixture.ts";
 import { excludedIds, resolveRoute, summarizeTiers } from "../../src/routing/resolve.ts";
-import type {
-  ActiveModelEntry,
-  InactiveModelEntry,
-  ModelRoutingTable,
-  RouteRequest,
-  SkipReason,
-  SkippedCandidate,
+import {
+  ROUTING_TIERS,
+  type ActiveModelEntry,
+  type InactiveModelEntry,
+  type ModelRoutingTable,
+  type RouteRequest,
+  type SkipReason,
+  type SkippedCandidate,
 } from "../../src/routing/types.ts";
 
 function route(table: ModelRoutingTable, request: RouteRequest) {
   return resolveRoute(table, request, FIXTURE_DISQUALIFIED);
 }
+
+test("summarizeTiers keeps fixture entries under their declared tiers when enumeration order reverses", () => {
+  Array.prototype.reverse.call(ROUTING_TIERS);
+  try {
+    const { tiers } = summarizeTiers(FIXTURE_TABLE, FIXTURE_DISQUALIFIED);
+    expect(tiers.small.map((entry) => entry.id)).toEqual(["north/small-a", "south/small-b", "west/small-c"]);
+    expect(tiers.mid.map((entry) => entry.id)).toEqual(["west/mid-c", "east/mid-d"]);
+    expect(tiers.frontier.map((entry) => entry.id)).toEqual(["west/frontier-c"]);
+  } finally {
+    Array.prototype.reverse.call(ROUTING_TIERS);
+  }
+});
 
 describe("resolveRoute", () => {
   test("excludedIds returns the excluded entries and not the unavailable one", () => {

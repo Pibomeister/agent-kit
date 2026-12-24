@@ -7,18 +7,17 @@
  * remains. Performs no I/O, clock reads, or process access.
  */
 
-import {
-  ROUTING_TIERS,
-  type ActiveModelEntry,
-  type InactiveModelEntry,
-  type ModelEntry,
-  type ModelRoutingTable,
-  type RouteDecision,
-  type RouteRequest,
-  type RoutingTier,
-  type ScenarioRoute,
-  type SkippedCandidate,
-  type TierSummary,
+import type {
+  ActiveModelEntry,
+  InactiveModelEntry,
+  ModelEntry,
+  ModelRoutingTable,
+  RouteDecision,
+  RouteRequest,
+  RoutingTier,
+  ScenarioRoute,
+  SkippedCandidate,
+  TierSummary,
 } from "./types.ts";
 
 /** The ids a table marks `excluded`. Those of the committed registry bind every other table. */
@@ -279,15 +278,9 @@ export function summarizeTiers(table: ModelRoutingTable, disqualified: ReadonlyS
     }
   }
 
-  const tiers: Record<RoutingTier, readonly ActiveModelEntry[]> = {
-    small: buckets[ROUTING_TIERS[0]],
-    mid: buckets[ROUTING_TIERS[1]],
-    frontier: buckets[ROUTING_TIERS[2]],
-  };
-
   return {
     source: table.source,
-    tiers,
+    tiers: buckets,
     excluded,
     unavailable,
   };
