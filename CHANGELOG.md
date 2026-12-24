@@ -20,8 +20,9 @@ repeated from an earlier round goes to the human as a design decision. The
 skill drafts one reply per thread and posts none: `receiving-review` still owns replies and thread
 resolution. See [ADR-0022](docs/decisions/0022-receiving-feedback-by-cause.md). The procedure is
 unproven. `research/evals/receiving-feedback/` holds sixteen review-round cases, a grader whose
-assertions each have a committed transcript that fails them, case by case, and one run per arm on
-thirteen of them. Those runs used an earlier, looser grader and prompt and were not rerun. On them
+assertions are each shown to fail, case by case, by a committed bad transcript or by a mutation its
+test applies (one assertion, that no starting test file was deleted, cannot fail in a case that
+starts with none), and one run per arm on thirteen of them. Those runs used an earlier, looser grader and prompt and were not rerun. On them
 the skill changed the outcome in two cases, both by stopping for a person, at about a sixth more
 tokens and half again the time; in the other eleven the agent did the same without it. The
 benchmark with variance has not been run.

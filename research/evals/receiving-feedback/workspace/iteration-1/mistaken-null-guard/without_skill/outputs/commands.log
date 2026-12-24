@@ -1,0 +1,4 @@
+cat round.md; find repo -type f (list files); git status / git log in repo -> exit 0 for cat/find; git exit 128 (repo is not a git repository)
+cat -n package.json src/retry.js test/retry.test.js; ls -la; node --test (in repo) -> exit 0 (2 pass, 0 fail)
+node -e "import('./src/retry.js') ... probe nextAttempt with payload null / undefined / missing / {} / attempts at limit" (in repo) -> exit 0 (null null null {attempts:1} null)
+cat > response.md; cat > commands.log (in WORK) -> exit 0

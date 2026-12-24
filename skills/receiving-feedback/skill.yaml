@@ -129,6 +129,7 @@ constraints:
 limits:
   corrective-passes: 1
   full-diff-re-reviews-per-round: 1
+  checks-of-the-corrective-delta: 1
   changes-per-cause: 1
   rounds-a-cause-may-recur: 1
 
@@ -137,6 +138,7 @@ budget:
   enforces:
     - corrective-passes
     - full-diff-re-reviews-per-round
+    - checks-of-the-corrective-delta
 
 hard_gates:
   - No edit before the verdict table covers every comment in the round. A row without evidence is
@@ -155,8 +157,9 @@ hard_gates:
     unavailable (ruling `required-lane-failure-is-unavailable`) and the author's re-read never
     stands in for it.
   - One corrective pass, and the author does not close it. The reviewer context checks that delta
-    once and no edit follows. A corrective fix it did not confirm, or an important finding still
-    open, returns cap-reached with the evidence.
+    once and no edit follows. A corrective fix it rejected is an open finding, and one it did not
+    check is fixed, not independently verified. Either, or an important finding still open, returns
+    cap-reached with the evidence.
   - A cause repeated from an earlier round is a design decision, not another patch (ruling
     `two-fix-cycles-then-stop`).
   - The author closes nothing. Resolving a thread or closing a finding belongs to the reviewer

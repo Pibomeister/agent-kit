@@ -113,8 +113,8 @@ Gate: the re-review is independent of the author. No independent reviewer contex
 for it (ruling `required-lane-failure-is-unavailable`).
 
 Gate: one corrective pass, and the author does not close it. A corrective fix the reviewer context
-did not confirm is reported `fixed, not independently verified`. That, or an important finding
-still open, returns `cap-reached` with the evidence and is not carried into another pass.
+rejected is an open finding, and one it did not check is reported `fixed, not independently
+verified`. Either, or an important finding still open, returns `cap-reached` with the evidence.
 
 Gate: a cause repeated from an earlier round is a design decision, not another patch (ruling
 `two-fix-cycles-then-stop`). The run makes no edit that cause affects and returns `needs-input`.
@@ -129,7 +129,7 @@ finding belongs to the reviewer (ruling `closure-requires-independent-verificati
 | "The complaint is wrong, but a small edit closes the thread." | An appeasing patch edits working code and reads as agreement. | Record `mistaken` with the evidence and decline in the reply. |
 | "Two items are unclear; I will do the rest now and ask later." | Unclear items are often related to the clear ones, so the partial change is built on a guess. | Ask first, and hold every edit the unclear rows could affect. |
 | "The reviewer found more after the corrective pass; one more round will finish it." | A reviewer asked for gaps reports some in sound work, so a loop that waits for none has no end. | Stop, report what remains with its evidence, and return `cap-reached`. |
-| "This theme came up last round too; patch this instance as well." | A repeated cause says the design is wrong, and another patch hides that (ruling `two-fix-cycles-then-stop`). | Stop editing and take the design to the human with both tables. |
+| "This theme came up last round too; patch this instance as well." | A repeated cause says the design is wrong, and another patch hides that (ruling `two-fix-cycles-then-stop`). | Hold every edit that cause affects and take the design to the human with both tables. |
 
 ## Outputs
 
@@ -138,8 +138,8 @@ finding belongs to the reviewer (ruling `closure-requires-independent-verificati
 - The check record: each command with its exit status and revision, including the red run of every
   test offered as evidence.
 - The reply drafts, one per thread, and the list of same-cause locations outside the change.
-- The open list: findings neither fixed nor declined, unanswered questions, and any re-review that
-  was `unavailable`. A comment that a deterministic check could decide is named there as a proposal.
+- The open list: findings neither fixed nor declined, corrective fixes rejected or not independently
+  verified, unanswered questions, and any re-review that was `unavailable`. A comment that a deterministic check could decide is named there as a proposal.
 
 All of it is returned as run artifacts. This skill names no repository path for project-derived
 content and publishes nothing to the knowledgebase.

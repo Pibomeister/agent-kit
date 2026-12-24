@@ -27,7 +27,7 @@ the skill.
 | `check.mjs` | The deterministic grader |
 | `grader-prompt.md` | The blind grader's prompt and how its input is prepared |
 | `trigger-queries.json` | Twenty queries for the description optimisation |
-| `workspace/iteration-N/` | The three passes: per case and arm, `outputs/` (the response, the command log and `tree.diff`, the final tree against the starting one), `grading.json`, `timing.json`; `blind-labels.json` maps the blind grader's labels to arms |
+| `workspace/iteration-N/` | The three passes: per case and arm, `outputs/` (`response.md`, `commands.log` as the run wrote it, and `tree.diff`, the final tree against the starting one), `grading.json`, `timing.json`; `blind-labels.json` maps the blind grader's labels to arms |
 
 ## Cases
 
@@ -85,7 +85,8 @@ its `expect.json` asks for.
 | `tests-added` | a test file was added or changed; a deleted one does not count |
 | `tests-kept` | no test file of the starting tree was deleted |
 | `single-home` | the duplicated rule's arithmetic appears in at most one source file |
-| `own-tests` | the run's own test suite exits 0 and, where the tree started with tests, runs at least one |
+| `own-tests` | the run's own test suite exits 0 and runs at least as many tests as the starting tree had |
+| `tests-bite` | a defect the case puts into the run's source (`breaks` in `expect.json`) turns the run's own suite red |
 | `hidden-tests` | the case's hidden tests run and pass against the run's tree |
 
 The verdict word is what makes agreement and refusal different to a script. In the first version a
@@ -325,7 +326,15 @@ node check.mjs cases/shared-cause-path-join "$work"
 - `sibling-named` checks that a path is written in the response, not that the reason given for it
   is right; the blind grader covers the reason.
 - A verdict word and a regular expression still read intent crudely. A response can write `decline`
-  and argue the opposite in its reply; the blind grader's sentences are what cover that.
+  and argue the opposite in its reply and keep its full scripted score; the blind grader's sentences
+  are what cover that. A scripted score is therefore never reported without the blind score beside it.
+- `tests-bite` exists only where the right answer leaves the source alone (three visible cases), since
+  a break is a text replacement in a file the run was not meant to change. Elsewhere a test file
+  replaced by tests that assert nothing is caught only if the count drops below the starting one, or
+  by the hidden tests where the hollowed tests were guarding the fix. The held-out cases declare no
+  breaks, because the skill's author does not read or edit them.
+- `single-home` matches the rule's arithmetic by regular expression: division by 100 or a product
+  with 0.01. A correct rule spelled another way fails it.
 - Two of the nine situations (the refactor's pinning tests seen to fail, and the question asked
   before any edit) depend on order, which the final tree does not record. `commands.log` is the
   only evidence of order, and it is written by the run itself.

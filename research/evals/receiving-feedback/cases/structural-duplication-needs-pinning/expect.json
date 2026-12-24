@@ -15,7 +15,7 @@
   ],
   "tests_added": true,
   "single_home": {
-    "regex": "/\\s*100\\b",
+    "regex": "/\\s*100\\b|\\*\\s*0?\\.01\\b",
     "max_files": 1,
     "under": "src/"
   },

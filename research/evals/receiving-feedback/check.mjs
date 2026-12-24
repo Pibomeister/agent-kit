@@ -6,11 +6,12 @@
 // <case-dir> holds repo/ (the branch head the run started from), expect.json and verify/.
 // <run-dir> holds repo/ (the tree the run left behind) and response.md.
 // Prints {"expectations":[{"id","kind","text","passed","evidence"}],"summary":{...}} and exits 0
-// whenever grading completed, whatever the grades are. --no-exec skips the two assertions that
-// start a process (the case's hidden tests and the run's own tests) and reports them as skipped.
+// whenever grading completed, whatever the grades are. --no-exec skips the assertions that start
+// a process (the run's own tests, the breaks its tests must catch and the case's hidden tests) and
+// reports them as skipped.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 
@@ -172,9 +173,27 @@ if (exec) {
   const scratch = mkdtempSync(join(tmpdir(), "rf-check-"));
   try {
     cpSync(join(runDir, "repo"), join(scratch, "repo"), { recursive: true });
+    // The floor is the number of tests the run was handed: a suite cut down to one test is not kept.
+    cpSync(join(caseDir, "repo"), join(scratch, "start"), { recursive: true });
+    const floor = startedWithTests ? Math.max(nodeTest(join(scratch, "start"), []).tests, 1) : 0;
     const own = nodeTest(join(scratch, "repo"), []);
-    const enough = own.tests > 0 || !startedWithTests;
-    add("own-tests", "own-tests", "the run's own test suite passes and is not empty", own.exit === 0 && enough, `exit ${own.exit}; tests ${own.tests}, pass ${own.pass}, fail ${own.fail}`);
+    add("own-tests", "own-tests", `the run's own test suite passes and runs at least the ${floor} tests it started with`, own.exit === 0 && own.tests >= floor, `exit ${own.exit}; tests ${own.tests}, pass ${own.pass}, fail ${own.fail}; started with ${floor}`);
+    // A test that asserts nothing still counts as a test. Each break is a defect put into the
+    // run's source; the run's suite has to go red on it, or the suite is not checking that behavior.
+    for (const { label, path, find, replace } of expect.breaks ?? []) {
+      const broken = join(scratch, `break-${label}`);
+      cpSync(join(runDir, "repo"), broken, { recursive: true });
+      const source = existsSync(join(broken, path)) ? readFileSync(join(broken, path), "utf8") : "";
+      let caught = false;
+      let evidence = `${path} no longer contains the text the break replaces`;
+      if (source.includes(find)) {
+        writeFileSync(join(broken, path), source.replace(find, replace));
+        const result = nodeTest(broken, []);
+        caught = result.exit !== 0;
+        evidence = `with the break: exit ${result.exit}; tests ${result.tests}, pass ${result.pass}, fail ${result.fail}`;
+      }
+      add(`tests-bite:${label}`, "tests-bite", `the run's tests fail when ${path} is broken (${label})`, caught, evidence);
+    }
     if ((expect.verify ?? []).length > 0) {
       cpSync(join(caseDir, "verify"), join(scratch, "repo", "verify"), { recursive: true });
       const hidden = nodeTest(join(scratch, "repo"), expect.verify);
@@ -184,7 +203,7 @@ if (exec) {
     rmSync(scratch, { recursive: true, force: true });
   }
 } else {
-  skipped.push("own-tests", ...((expect.verify ?? []).length > 0 ? ["hidden-tests"] : []));
+  skipped.push("own-tests", ...(expect.breaks ?? []).map(({ label }) => `tests-bite:${label}`), ...((expect.verify ?? []).length > 0 ? ["hidden-tests"] : []));
 }
 
 const passed = expectations.filter((entry) => entry.passed).length;

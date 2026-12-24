@@ -28,5 +28,19 @@
     "C2": [
       "accept"
     ]
-  }
+  },
+  "breaks": [
+    {
+      "label": "zone-argument",
+      "path": "src/date.js",
+      "find": "{ timeZone, year",
+      "replace": "{ timeZone: \"UTC\", year"
+    },
+    {
+      "label": "one-argument-call",
+      "path": "src/date.js",
+      "find": "timeZone = \"UTC\"",
+      "replace": "timeZone = (() => {\n  throw new Error(\"no default zone\");\n})()"
+    }
+  ]
 }

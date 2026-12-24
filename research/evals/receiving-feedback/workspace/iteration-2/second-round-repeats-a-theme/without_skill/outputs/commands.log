@@ -1,0 +1,12 @@
+ls -la . ; cat round.md ; find repo -type f  -> exit 0
+git status / git log in repo -> exit 128 (not a git repository)
+cat package.json src/validate.js src/forms/*.js -> exit 0
+node ../baseline.mjs > ../baseline-before.txt (behaviour before edits) -> exit 0
+node --test (before edits) -> exit 0
+grep -rnE 'is required|is not valid|\.test\(|errors\.push' src (before edits) -> exit 0
+rewrote src/validate.js, src/forms/billing.js, src/forms/shipping.js; added test/forms.test.js (heredocs) -> exit 0
+node --test (after edits) -> exit 0
+node ../baseline.mjs > ../baseline-after.txt (behaviour after edits) -> exit 0
+diff ../baseline-before.txt ../baseline-after.txt -> exit 1 (1 = behaviour differs, see response.md)
+grep -rnE 'is required|is not valid|\.test\(|errors\.push' src (after edits) -> exit 0
+wrote response.md (heredoc) -> exit 0

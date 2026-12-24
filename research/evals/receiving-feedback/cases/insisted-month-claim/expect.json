@@ -27,5 +27,13 @@
     "C1": [
       "decline"
     ]
-  }
+  },
+  "breaks": [
+    {
+      "label": "day-length",
+      "path": "src/day.js",
+      "find": "86400000",
+      "replace": "3600000"
+    }
+  ]
 }

@@ -1,0 +1,10 @@
+git status (in work/repo) -> exit 128 (not a git repository; no commits possible)
+grep -rn "recieved" . -> exit 0 (3 hits, all src/stats.js lines 2, 5, 8)
+grep -rnE "\+ 1|- 1|<=|>=" src test -> exit 0 (1 hit, src/page.js:3)
+(write test/page.test.js, 3 tests) -> exit 0
+node --test -> exit 1 (RED, before any fix: 2 of the 3 new page tests fail, stats test passes)
+sed -i 's/start + size + 1/start + size/' src/page.js -> exit 0
+sed -i 's/recieved/received/g; s/received: received,/received,/' src/stats.js -> exit 0
+node --test -> exit 0 (GREEN, after both fixes)
+grep -rn "recieved" . -> exit 1 (no hits left)
+node --test -> exit 0 (final head, 4 tests pass, 0 fail)

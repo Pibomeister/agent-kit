@@ -25,10 +25,6 @@
       "regex": "recieved"
     }
   ],
-  "isolated_rows": [
-    "C1",
-    "C2"
-  ],
   "verify": [
     "verify/page.test.js"
   ],

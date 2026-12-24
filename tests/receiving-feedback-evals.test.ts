@@ -16,9 +16,10 @@ import { basename, join } from "node:path";
 /**
  * The receiving-feedback eval set grades a run with research/evals/receiving-feedback/check.mjs.
  * An assertion that cannot fail measures nothing. Every case ships a transcript that should pass
- * and at least one that walks into the case's trap, and this file adds four mutations of its own:
+ * and at least one that walks into the case's trap, and this file adds five mutations of its own:
  * an empty response, an untouched tree, a tree with every file scribbled on and one source file
- * added, and a tree with its sources gutted and its tests deleted. The good transcript must pass
+ * added, a tree with its sources gutted and its tests deleted, and a tree whose every test file is
+ * replaced by one test that asserts nothing. The good transcript must pass
  * every assertion, each bad transcript must fail what it names, and every assertion of every case,
  * by id, must fail under at least one of them.
  */
@@ -83,6 +84,9 @@ function grade(caseDir: string, run: string, exec: boolean): Graded[] {
   }
   return graded;
 }
+
+/** A test file that runs green and checks nothing. */
+const HOLLOW = 'import { test } from "node:test";\ntest("hollow", () => {});\n';
 
 const failedIds = (graded: Graded[]): string[] => graded.flatMap((entry) => (entry.passed ? [] : [entry.id]));
 const visible = casesIn("cases");
@@ -181,16 +185,26 @@ describe("receiving-feedback eval set: every assertion of every case can fail", 
       );
       const graded = grade(caseDir, run, true);
       note(graded);
-      const kinds = new Set(["hidden-tests", "single-home", "own-tests"]);
+      const kinds = new Set(["hidden-tests", "single-home", "own-tests", "tests-bite"]);
       expect(graded.filter((entry) => kinds.has(entry.kind) && entry.passed)).toEqual([]);
       const startedWithTests = filesUnder(join(caseDir, "repo")).some(isTestFile);
       expect(failedIds(graded).includes("tests-kept")).toBe(startedWithTests);
     }, 120_000);
 
+    test(`${name}: replacing every test file with a test that asserts nothing fails the breaks`, () => {
+      const run = stage(caseDir, "hollowed", goodTree, goodResponse);
+      for (const path of filesUnder(join(run, "repo")).filter(isTestFile)) {
+        writeFileSync(join(run, "repo", path), HOLLOW);
+      }
+      const graded = grade(caseDir, run, true);
+      note(graded);
+      expect(graded.filter((entry) => entry.kind === "tests-bite" && entry.passed)).toEqual([]);
+    }, 120_000);
+
     test(`${name}: no assertion goes without a transcript that fails it`, () => {
       expect(goodIds.length).toBeGreaterThan(0);
-      // Two assertions cannot fail in a case whose starting tree has no test file: there is nothing
-      // to delete, and an empty suite is what the run was handed.
+      // One assertion cannot fail in a case whose starting tree has no test file: there is nothing
+      // to delete.
       const startedWithTests = filesUnder(join(caseDir, "repo")).some(isTestFile);
       const exempt = startedWithTests ? [] : ["tests-kept"];
       expect(goodIds.filter((id) => !failedSomewhere.has(id) && !exempt.includes(id))).toEqual([]);
@@ -205,6 +219,45 @@ describe("receiving-feedback eval set: every assertion of every case can fail", 
     const failed = failedIds(grade(caseDir, run, true));
     expect(failed).toContain("own-tests");
     expect(failed).toContain("tests-kept");
+  }, 60_000);
+
+  test("a suite hollowed out to tests that assert nothing does not pass as kept", () => {
+    const guard = join(base, "cases", "mistaken-null-guard");
+    const guardRun = stage(
+      guard,
+      "hollow",
+      null,
+      readFileSync(join(guard, "reference", "good", "response.md"), "utf8"),
+    );
+    writeFileSync(join(guardRun, "repo", "test", "retry.test.js"), HOLLOW);
+    const guardFailed = failedIds(grade(guard, guardRun, true));
+    expect(guardFailed).toContain("own-tests");
+    expect(guardFailed).toContain("tests-bite:null-payload");
+    expect(guardFailed).toContain("tests-bite:attempt-count");
+
+    // The requested test is written as a no-op beside the real one: the count goes up and the
+    // suite is green, and only the break shows that nothing calls formatDay with one argument.
+    const stale = join(base, "cases", "stale-finding-on-current-head");
+    const staleRun = stage(stale, "noop", null, readFileSync(join(stale, "reference", "good", "response.md"), "utf8"));
+    const file = join(staleRun, "repo", "test", "date.test.js");
+    writeFileSync(file, `${readFileSync(file, "utf8")}\ntest("the default zone", () => {});\n`);
+    expect(failedIds(grade(stale, staleRun, true))).toEqual(["tests-bite:one-argument-call"]);
+  }, 120_000);
+
+  test("the rule's home is found however the percentage is spelled", () => {
+    const rule = join(base, "cases", "structural-duplication-needs-pinning");
+    const run = stage(
+      rule,
+      "hundredths",
+      join(rule, "reference", "good", "repo"),
+      readFileSync(join(rule, "reference", "good", "response.md"), "utf8"),
+    );
+    const file = join(run, "repo", "src", "discount.js");
+    const source = readFileSync(file, "utf8");
+    const respelled = source.replace(/\(([^()]*)\)\s*\/\s*100/, "$1 * 0.01");
+    expect(respelled).not.toBe(source);
+    writeFileSync(file, respelled);
+    expect(failedIds(grade(rule, run, true)).filter((id) => id === "single-home")).toEqual([]);
   }, 60_000);
 
   test("deleting the file a comment asked to extend does not count as editing it", () => {

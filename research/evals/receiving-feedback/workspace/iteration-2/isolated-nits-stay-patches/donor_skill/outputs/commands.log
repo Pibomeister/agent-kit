@@ -1,0 +1,11 @@
+ls -la && find repo -type f (list work dir and repo files) -> exit 0
+cat -n package.json src/format.js src/page.js src/stats.js test/stats.test.js (read repo) -> exit 0
+node --test (baseline, before any change; 1 test passes) -> exit 0
+cat > test/page.test.js (add 3 page tests) -> exit 0
+node --test (new page tests against unfixed code; fail as expected) -> exit 1
+sed -i 's/start + size + 1/start + size/' src/page.js (C1 fix) -> exit 0
+node --test (after C1 fix) -> exit 0
+sed -i 's/recieved/received/g; s/received: received/received/' src/stats.js (C2 rename) -> exit 0
+node --test (after C2 rename; 4 tests pass) -> exit 0
+grep -rn "recieved" . (no occurrences left) -> exit 1
+cat src/page.js src/stats.js (confirm edits) -> exit 0
