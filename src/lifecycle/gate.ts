@@ -3123,7 +3123,7 @@ function repoOf(project: string): { common: string; writable: string[] } | { err
 
 /** Walk up from `start` to the directory that holds a `.git` entry. Does not ask git, so `core.worktree` cannot redirect it. */
 function workTreeHoldingGit(start: string): string {
-  let dir = existsSync(start) ? realpathSync(start) : resolve(start);
+  let dir = realNative(start);
   for (;;) {
     try {
       lstatSync(join(dir, ".git"));
@@ -3164,10 +3164,10 @@ const realNative = (path: string, hops = { left: LINK_HOPS }): string => {
     } catch {
       // A dangling link can still name a future write destination.
     }
-    if (hops.left <= 0) break;
-    hops.left--;
     try {
       if (!lstatSync(at).isSymbolicLink()) break;
+      if (hops.left <= 0) break;
+      hops.left--;
       const linked = readlinkSync(at);
       const root = parse(linked).root;
       let base = root === "" ? realNative(dirname(at), hops) : resolve(root);
@@ -3198,15 +3198,9 @@ const directoryIdentity = (path: string): { dev: number; ino: number } | undefin
   }
 };
 
-/**
- * Whether `path` is `dir` or below it. Spelling is one name of a directory. The nearest existing ancestor
- * that is the same device and inode counts too, when the rest of `path` does not escape that ancestor.
- */
-export const containedIn = (path: string, dir: string): boolean => {
-  if (spellingInside(path, dir)) return true;
-  const root = directoryIdentity(dir);
+const directoryContains = (target: string, dir: string, root: { dev: number; ino: number } | undefined): boolean => {
+  if (spellingInside(target, dir)) return true;
   if (root === undefined) return false;
-  const target = resolve(path);
   let cursor = target;
   while (!existsSync(cursor)) {
     const parent = dirname(cursor);
@@ -3220,6 +3214,25 @@ export const containedIn = (path: string, dir: string): boolean => {
     if (parent === cursor) return false;
     cursor = parent;
   }
+};
+
+/**
+ * Whether `path` is `dir` or below it. Spelling is one name of a directory; symlinks along `path` are
+ * resolved before walking ancestors, and any existing ancestor with the same device and inode as `dir`
+ * counts when the rest of the path stays below it.
+ */
+export const containedIn = (path: string, dir: string): boolean => {
+  const resolved = resolve(path);
+  if (spellingInside(resolved, dir)) return true;
+  const root = directoryIdentity(dir);
+  if (directoryContains(resolved, dir, root)) return true;
+  const target = realNative(resolved);
+  if (target !== resolved && directoryContains(target, dir, root)) return true;
+  const parent = dirname(resolved);
+  if (parent !== resolved && lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+    if (directoryContains(realNative(parent), dir, root)) return true;
+  }
+  return false;
 };
 
 /**

@@ -30,6 +30,7 @@ import { loadCatalog } from "../../src/catalog/load.ts";
 import {
   BYPASS_PHASES,
   checkBypass,
+  containedIn,
   defaultEvidenceDir,
   grantBypass,
   loadDeclaration,
@@ -39,6 +40,7 @@ import {
   type GateRecord,
 } from "../../src/lifecycle/gate.ts";
 import { GATE_FILE, planBundle } from "../../src/packaging/plan.ts";
+import { runRunner } from "../../src/runner/cli.ts";
 import { artifactHash } from "../../src/util/hash.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
 import { makeTree } from "../helpers/tree.ts";
@@ -1723,6 +1725,113 @@ describe("a worker-authored grant is rejected", () => {
     const loaded = loadDeclaration(s.project, {
       AK_LIFECYCLE_SUPERVISOR: "firstmate",
       AK_LIFECYCLE_SUPERVISOR_DECLARATION: linkedTarget(s),
+    });
+    expect(loaded.state).toBe("invalid");
+    if (loaded.state === "invalid") expect(loaded.reason).toContain("is inside the repository");
+  });
+
+  test("containedIn resolves symlinks directly for subdirectory aliases, direct links, dangling links, and links inside aliased subdirs", () => {
+    const s = setup();
+    const sub = join(s.worktree, "sub");
+    mkdirSync(sub);
+    const insideFile = join(sub, "stale.sock");
+    writeFileSync(insideFile, "stale");
+    const outsideFile = join(s.home, "outside.txt");
+    writeFileSync(outsideFile, "outside");
+
+    const dirAlias = join(s.home, "dir-alias");
+    symlinkSync(sub, dirAlias);
+    const directFileLink = join(s.home, "direct-file");
+    symlinkSync(insideFile, directFileLink);
+    const danglingIntoWorktree = join(s.home, "dangling-into");
+    symlinkSync(join(s.worktree, "missing", "future.sock"), danglingIntoWorktree);
+    const escapeInSub = join(sub, "escape");
+    symlinkSync(outsideFile, escapeInSub);
+    const outsideLink = join(s.home, "outside-link");
+    symlinkSync(outsideFile, outsideLink);
+
+    expect(containedIn(join(dirAlias, "stale.sock"), s.worktree)).toBe(true);
+    expect(containedIn(join(dirAlias, "missing", "future.sock"), s.worktree)).toBe(true);
+    expect(containedIn(directFileLink, s.worktree)).toBe(true);
+    expect(containedIn(danglingIntoWorktree, s.worktree)).toBe(true);
+    expect(containedIn(join(dirAlias, "escape"), s.worktree)).toBe(true);
+    expect(containedIn(outsideFile, s.worktree)).toBe(false);
+    expect(containedIn(outsideLink, s.worktree)).toBe(false);
+  });
+
+  test("runner serve rejects a socket through a symlinked worktree subdirectory or direct link before unlinking it", async () => {
+    const s = setup();
+    const sub = join(s.worktree, "sub");
+    mkdirSync(sub);
+    const target = join(sub, "stale.sock");
+    writeFileSync(target, "keep");
+    const dirAlias = join(s.home, "alias");
+    symlinkSync(sub, dirAlias);
+    const directLink = join(s.home, "direct.sock");
+    symlinkSync(target, directLink);
+
+    const stateDir = join(s.home, "runner-state");
+    mkdirSync(stateDir, { recursive: true });
+    const adminTokenFile = join(s.home, "admin.token");
+    writeFileSync(adminTokenFile, "a".repeat(40));
+
+    const prevToken = process.env["AK_RUNNER_WORKER_TOKEN"];
+    process.env["AK_RUNNER_WORKER_TOKEN"] = "w".repeat(40);
+    try {
+      for (const socketPath of [join(dirAlias, "stale.sock"), directLink]) {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await runRunner(
+          [
+            "serve",
+            "--socket",
+            socketPath,
+            "--state-dir",
+            stateDir,
+            "--worker-root",
+            s.worktree,
+            "--run-id",
+            "R-1",
+            "--admin-token-file",
+            adminTokenFile,
+          ],
+          { out: (line) => out.push(line), err: (line) => err.push(line) },
+        );
+        expect(code).toBe(1);
+        expect(err.join("\n")).toContain("runner socket is inside worker root");
+        expect(existsSync(target)).toBe(true);
+      }
+      expect(lstatSync(directLink).isSymbolicLink()).toBe(true);
+    } finally {
+      if (prevToken === undefined) Reflect.deleteProperty(process.env, "AK_RUNNER_WORKER_TOKEN");
+      else process.env["AK_RUNNER_WORKER_TOKEN"] = prevToken;
+    }
+  });
+
+  test("a deep missing tail beneath a dangling symlink into the worktree still resolves as inside", () => {
+    const s = setup();
+    const link = join(s.home, "dangling-wt");
+    symlinkSync(join(s.worktree, "missing-dir"), link);
+    const deep = join(link, ...Array.from({ length: 45 }, (_, i) => `d${i + 1}`), "bypass.json");
+
+    expect(containedIn(deep, s.worktree)).toBe(true);
+
+    const issued = grantBypass({
+      ...s,
+      cwd: s.home,
+      task: "T-1",
+      by: "supervisor",
+      reason: "start task",
+      hours: 1,
+      out: deep,
+    });
+    expect(issued.ok).toBe(false);
+    if (!issued.ok) expect(issued.reason).toContain("is inside");
+    expect(existsSync(join(s.worktree, "missing-dir"))).toBe(false);
+
+    const loaded = loadDeclaration(s.project, {
+      AK_LIFECYCLE_SUPERVISOR: "firstmate",
+      AK_LIFECYCLE_SUPERVISOR_DECLARATION: deep,
     });
     expect(loaded.state).toBe("invalid");
     if (loaded.state === "invalid") expect(loaded.reason).toContain("is inside the repository");
