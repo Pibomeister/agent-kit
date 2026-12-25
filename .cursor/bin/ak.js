@@ -25160,6 +25160,10 @@ function statusText(text) {
 function authenticationFailure(text) {
   return AUTH.test(statusText(text));
 }
+function availabilityFailure(text) {
+  const status2 = statusText(text);
+  return QUOTA.test(status2) || TRANSIENT.test(status2) || /\bENOENT\b/i.test(status2);
+}
 function classifyAttempt(facts) {
   const text = statusText(facts.text);
   if (facts.timedOut)
@@ -28149,17 +28153,18 @@ function errorResult(field2) {
     return null;
   return result;
 }
-function diagnosticFields(envelope, metadata) {
+function storedFields(envelope) {
   const fields = [envelope];
   const values = [];
   for (const field2 of fields) {
-    if (metadata && (field2.is_error === false || field2.subtype === "success"))
+    if (field2.is_error === false || field2.subtype === "success")
       continue;
     const message = stringField(field2.message);
-    const status2 = field2.status ?? field2.status_code;
-    const failed2 = (validateNumber(status2) || validateString(status2)) && /^[45]\d\d$/.test(String(status2));
-    const identified = !metadata || field2.is_error === true || field2.type === "error" || field2.result === undefined && (field2 !== envelope || failed2);
-    values.push(metadata ? errorResult(field2) : stringField(field2.result), !metadata || field2.is_error === true ? stringField(field2.subtype) : null, stringField(field2.error), identified || ERROR_LINE.test(message ?? "") ? message : null, identified ? stringField(field2.type) : null, identified ? field2.code ?? null : null, identified ? field2.status ?? null : null, identified ? field2.status_code ?? null : null);
+    const identified = field2.is_error === true || field2.type === "error" || field2.result === undefined && (field2 !== envelope || statusField(field2.status ?? field2.status_code ?? null) !== null);
+    values.push(errorResult(field2), field2.is_error === true ? stringField(field2.subtype) : null, stringField(field2.error) ?? statusField(field2.error ?? null), stringField(field2.errors), identified || ERROR_LINE.test(message ?? "") ? message : null);
+    if (identified)
+      for (const value of [field2.type, field2.code, field2.status, field2.status_code])
+        values.push(validateNumber(value) ? String(value) : stringField(value));
     if (validateHostEnvelope(field2.error))
       fields.push(field2.error);
     if (!Array.isArray(field2.errors))
@@ -28171,48 +28176,89 @@ function diagnosticFields(envelope, metadata) {
         fields.push(entry);
     }
   }
-  return values.filter((value) => validateString(value) || validateNumber(value)).join(`
+  return values.filter((value) => value !== null).join(`
 `);
 }
+function statusField(value) {
+  return (validateNumber(value) || validateString(value)) && /^[45]\d\d$/.test(String(value)) ? String(value) : null;
+}
+function signalFields(record) {
+  const values = [];
+  const pending = [["", record]];
+  for (const [key, value] of pending) {
+    if (validateString(value))
+      values.push(value);
+    else if (Array.isArray(value))
+      for (const entry of value)
+        pending.push([`${key}[]`, entry]);
+    else if (validateHostEnvelope(value)) {
+      if (value.is_error === false || value.subtype === "success" && value.is_error !== true)
+        continue;
+      for (const entry of Object.entries(value))
+        pending.push(entry);
+    } else if (STATUS_KEY.test(key))
+      values.push(statusField(value) ?? "");
+  }
+  return values.join(`
+`);
+}
+function scanObject(output, start) {
+  let depth = 0;
+  let quoted = false;
+  let at = start;
+  for (;at < output.length; at += 1) {
+    const char = output[at];
+    if (quoted && char === "\\")
+      at += 1;
+    else if (char === '"')
+      quoted = !quoted;
+    else if (!quoted && char === "{")
+      depth += 1;
+    else if (!quoted && char === "}" && (depth -= 1) === 0)
+      return { end: at + 1, closed: true };
+  }
+  return { end: at, closed: false };
+}
 function diagnostic(output) {
-  const records = [];
+  const signals = [];
   const summaries = [];
-  function plain(text) {
-    records.push(text);
-    for (const line of text.split(/\r?\n/))
+  let plainStart = 0;
+  let unfinished = false;
+  const plain = (end) => {
+    const text = output.slice(plainStart, end);
+    signals.push(text);
+    const lines = text.split(/\r?\n/);
+    if (plainStart > 0)
+      lines.shift();
+    for (const line of lines)
       if (ERROR_LINE.test(line))
-        summaries.push(line);
-  }
-  let cursor = 0;
-  for (let start = output.indexOf("{");start !== -1; start = output.indexOf("{", cursor)) {
-    plain(output.slice(cursor, start));
-    let depth = 1;
-    let quoted = false;
-    cursor = start + 1;
-    while (cursor < output.length && depth > 0) {
-      const char = output[cursor++];
-      if (quoted && char === "\\")
-        cursor += 1;
-      else if (char === '"')
-        quoted = !quoted;
-      else if (!quoted && char === "{")
-        depth += 1;
-      else if (!quoted && char === "}")
-        depth -= 1;
+        summaries.push(line.split("{", 1)[0] ?? "");
+  };
+  let rescan = RESCAN_CHARS + 8 * output.length;
+  let start = output.indexOf("{");
+  while (start !== -1 && rescan > 0) {
+    const { end, closed } = scanObject(output, start);
+    const record = closed ? jsonObject2(output.slice(start, end)) : null;
+    if (record === null) {
+      unfinished = true;
+      rescan -= end - start;
+      start = output.indexOf("{", start + 1);
+      continue;
     }
-    const record = jsonObject2(output.slice(start, cursor));
-    if (record !== null) {
-      records.push(diagnosticFields(record, false));
-      summaries.push(diagnosticFields(record, true));
-    }
+    plain(start);
+    signals.push(signalFields(record));
+    if (!unfinished || !/[:,[]\s*$/.test(output.slice(plainStart, start)))
+      summaries.push(storedFields(record));
+    plainStart = end;
+    start = output.indexOf("{", end);
   }
-  plain(output.slice(cursor));
-  return { text: records.join(`
+  plain(output.length);
+  return { text: signals.join(`
 `), summary: summaries.join(`
 `) };
 }
-function serviceUnavailable(code, cause, text) {
-  return code === EX_TEMPFAIL || cause === "timeout" || cause === "quota" || cause === "transient" || /\bENOENT\b/i.test(text.replaceAll("_", " "));
+function serviceUnavailable(result, text) {
+  return result.timedOut || result.code === EX_TEMPFAIL || availabilityFailure(text);
 }
 function clipped(text, scrub) {
   return failureSummary(scrub(text ?? "")) || null;
@@ -28296,7 +28342,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
         text,
         outcome
       });
-      const unavailable2 = outcome === "error" && serviceUnavailable(result.code, cause, text);
+      const unavailable2 = outcome === "error" && serviceUnavailable(result, text);
       const hint = cause === "quota" ? retryHint(text, startedAt) : "";
       const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join(`
 `).trim()) : "";
@@ -28336,7 +28382,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
   }
   return done(null, attempts.length === 0 && lastCause === null ? null : lastFailure);
 }
-var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow, ERROR_LINE;
+var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow, ERROR_LINE, STATUS_KEY, RESCAN_CHARS = 1e7;
 var init_judge = __esm(() => {
   init_proc();
   init_breaker();
@@ -28394,6 +28440,7 @@ var init_judge = __esm(() => {
     additionalProperties: true
   });
   ERROR_LINE = /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b)/i;
+  STATUS_KEY = /(?:error|code|status)(?:s?\[\])?$/i;
 });
 
 // src/learn/core/paths.ts

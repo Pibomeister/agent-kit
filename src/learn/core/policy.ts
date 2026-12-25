@@ -111,6 +111,12 @@ export function authenticationFailure(text: string): boolean {
   return AUTH.test(statusText(text));
 }
 
+/** Whether a failure says the binding itself cannot serve now, so another binding is worth trying. */
+export function availabilityFailure(text: string): boolean {
+  const status = statusText(text);
+  return QUOTA.test(status) || TRANSIENT.test(status) || /\bENOENT\b/i.test(status);
+}
+
 /** The cause of one failed attempt. Never `null` for a failure: an attempt that says nothing is `unknown`. */
 export function classifyAttempt(facts: AttemptFacts): FailureCause {
   const text = statusText(facts.text);

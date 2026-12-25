@@ -21,7 +21,14 @@ import type { LearnRole } from "./roles.ts";
 import { carrierOf, recordJudgeAttempt } from "./trace.ts";
 import { bindingDescriptor } from "./binding.ts";
 import { workRuntime, type WorkRuntime } from "./executor.ts";
-import { authenticationFailure, classifyAttempt, EX_TEMPFAIL, failureSummary, retryHint } from "./policy.ts";
+import {
+  authenticationFailure,
+  availabilityFailure,
+  classifyAttempt,
+  EX_TEMPFAIL,
+  failureSummary,
+  retryHint,
+} from "./policy.ts";
 import { normalizeUsage } from "./usage.ts";
 import type { AttemptUsage, BindingDescriptor, FailureCause } from "./work.ts";
 
@@ -579,29 +586,28 @@ function errorResult(field: HostEnvelope): string | null {
   return result;
 }
 
-function diagnosticFields(envelope: HostEnvelope, metadata: boolean): string {
+/** The part of a complete record that may be stored: only fields that name an error. */
+function storedFields(envelope: HostEnvelope): string {
   const fields = [envelope];
-  const values: JsonValue[] = [];
+  const values: (string | null)[] = [];
   for (const field of fields) {
-    if (metadata && (field.is_error === false || field.subtype === "success")) continue;
+    if (field.is_error === false || field.subtype === "success") continue;
     const message = stringField(field.message);
-    const status = field.status ?? field.status_code;
-    const failed = (validateNumber(status) || validateString(status)) && /^[45]\d\d$/.test(String(status));
     const identified =
-      !metadata ||
       field.is_error === true ||
       field.type === "error" ||
-      (field.result === undefined && (field !== envelope || failed));
+      (field.result === undefined &&
+        (field !== envelope || statusField(field.status ?? field.status_code ?? null) !== null));
     values.push(
-      metadata ? errorResult(field) : stringField(field.result),
-      !metadata || field.is_error === true ? stringField(field.subtype) : null,
-      stringField(field.error),
+      errorResult(field),
+      field.is_error === true ? stringField(field.subtype) : null,
+      stringField(field.error) ?? statusField(field.error ?? null),
+      stringField(field.errors),
       identified || ERROR_LINE.test(message ?? "") ? message : null,
-      identified ? stringField(field.type) : null,
-      identified ? (field.code ?? null) : null,
-      identified ? (field.status ?? null) : null,
-      identified ? (field.status_code ?? null) : null,
     );
+    if (identified)
+      for (const value of [field.type, field.code, field.status, field.status_code])
+        values.push(validateNumber(value) ? String(value) : stringField(value));
     if (validateHostEnvelope(field.error)) fields.push(field.error);
     if (!Array.isArray(field.errors)) continue;
     for (const entry of field.errors) {
@@ -609,52 +615,103 @@ function diagnosticFields(envelope: HostEnvelope, metadata: boolean): string {
       else if (validateHostEnvelope(entry)) fields.push(entry);
     }
   }
-  return values.filter((value) => validateString(value) || validateNumber(value)).join("\n");
+  return values.filter((value) => value !== null).join("\n");
 }
 
+/** An HTTP error status, as the string to match; null for any other value. */
+function statusField(value: JsonValue): string | null {
+  return (validateNumber(value) || validateString(value)) && /^[45]\d\d$/.test(String(value)) ? String(value) : null;
+}
+
+const STATUS_KEY = /(?:error|code|status)(?:s?\[\])?$/i;
+
+/**
+ * What a complete record says for the fallback decision. It drops only what is known to say nothing
+ * about availability: a successful reply, and a number that is a measurement instead of a status.
+ * Error shapes differ by host, so an unfamiliar field still counts.
+ */
+function signalFields(record: HostEnvelope): string {
+  const values: string[] = [];
+  const pending: [string, JsonValue][] = [["", record]];
+  for (const [key, value] of pending) {
+    if (validateString(value)) values.push(value);
+    else if (Array.isArray(value)) for (const entry of value) pending.push([`${key}[]`, entry]);
+    else if (validateHostEnvelope(value)) {
+      // The host can report a failure as `subtype: "success"` with `is_error: true`.
+      if (value.is_error === false || (value.subtype === "success" && value.is_error !== true)) continue;
+      for (const entry of Object.entries(value)) pending.push(entry);
+    } else if (STATUS_KEY.test(key)) values.push(statusField(value) ?? "");
+  }
+  return values.join("\n");
+}
+
+/** Where the scan of the object that opens at `start` stopped, and whether the object closed there. */
+function scanObject(output: string, start: number) {
+  let depth = 0;
+  let quoted = false;
+  let at = start;
+  for (; at < output.length; at += 1) {
+    const char = output[at];
+    if (quoted && char === "\\") at += 1;
+    else if (char === '"') quoted = !quoted;
+    else if (!quoted && char === "{") depth += 1;
+    else if (!quoted && char === "}" && (depth -= 1) === 0) return { end: at + 1, closed: true };
+  }
+  return { end: at, closed: false };
+}
+
+/** Characters that failed object scans may read beyond a few passes, so a stream of open braces cannot stall the call. */
+const RESCAN_CHARS = 10_000_000;
+
+/**
+ * Two views of one stream. `text` feeds the fallback decision and is never stored, so it keeps
+ * everything that is not a complete record. `summary` is stored, so it keeps only what names an error.
+ */
 function diagnostic(output: string) {
-  const records: string[] = [];
+  const signals: string[] = [];
   const summaries: string[] = [];
-  function plain(text: string): void {
-    records.push(text);
-    for (const line of text.split(/\r?\n/)) if (ERROR_LINE.test(line)) summaries.push(line);
-  }
-  let cursor = 0;
-  for (let start = output.indexOf("{"); start !== -1; start = output.indexOf("{", cursor)) {
-    plain(output.slice(cursor, start));
-    let depth = 1;
-    let quoted = false;
-    cursor = start + 1;
-    while (cursor < output.length && depth > 0) {
-      const char = output[cursor++];
-      if (quoted && char === "\\") cursor += 1;
-      else if (char === '"') quoted = !quoted;
-      else if (!quoted && char === "{") depth += 1;
-      else if (!quoted && char === "}") depth -= 1;
+  let plainStart = 0;
+  let unfinished = false;
+  const plain = (end: number): void => {
+    const text = output.slice(plainStart, end);
+    signals.push(text);
+    const lines = text.split(/\r?\n/);
+    // The rest of a line that a record interrupted can be the inside of an unfinished reply.
+    if (plainStart > 0) lines.shift();
+    // A brace left in plain text can open an unfinished reply.
+    for (const line of lines) if (ERROR_LINE.test(line)) summaries.push(line.split("{", 1)[0] ?? "");
+  };
+  let rescan = RESCAN_CHARS + 8 * output.length;
+  let start = output.indexOf("{");
+  // Past the limit the rest is plain text, which still counts toward the decision.
+  while (start !== -1 && rescan > 0) {
+    const { end, closed } = scanObject(output, start);
+    const record = closed ? jsonObject(output.slice(start, end)) : null;
+    if (record === null) {
+      unfinished = true;
+      rescan -= end - start;
+      start = output.indexOf("{", start + 1);
+      continue;
     }
-    const record = jsonObject(output.slice(start, cursor));
-    if (record !== null) {
-      records.push(diagnosticFields(record, false));
-      summaries.push(diagnosticFields(record, true));
-    }
+    plain(start);
+    signals.push(signalFields(record));
+    // Inside an unfinished reply, an object in value position is part of that reply.
+    if (!unfinished || !/[:,[]\s*$/.test(output.slice(plainStart, start))) summaries.push(storedFields(record));
+    plainStart = end;
+    start = output.indexOf("{", end);
   }
-  plain(output.slice(cursor));
-  return { text: records.join("\n"), summary: summaries.join("\n") };
+  plain(output.length);
+  return { text: signals.join("\n"), summary: summaries.join("\n") };
 }
 
 /**
  * Only process failures can advance the binding. A role's unavailable reply and malformed JSON
  * say nothing about service availability. Each alternative's wrapper must check its current capacity.
- * Exit 75 declares the binding unavailable whatever it says.
+ * Exit 75 declares the binding unavailable whatever it says. The text decides, not the single cause
+ * recorded for the attempt: a failure that also names authentication can still be an outage.
  */
-function serviceUnavailable(code: number, cause: FailureCause | null, text: string): boolean {
-  return (
-    code === EX_TEMPFAIL ||
-    cause === "timeout" ||
-    cause === "quota" ||
-    cause === "transient" ||
-    /\bENOENT\b/i.test(text.replaceAll("_", " "))
-  );
+function serviceUnavailable(result: ReturnType<typeof run>, text: string): boolean {
+  return result.timedOut || result.code === EX_TEMPFAIL || availabilityFailure(text);
 }
 
 /** Redacted before clipping, so a credential cut at the limit cannot slip past the pattern that would match it whole. */
@@ -815,7 +872,7 @@ function sendJudge(
               text,
               outcome,
             });
-      const unavailable = outcome === "error" && serviceUnavailable(result.code, cause, text);
+      const unavailable = outcome === "error" && serviceUnavailable(result, text);
       const hint = cause === "quota" ? retryHint(text, startedAt) : "";
       const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join("\n").trim()) : "";
       const retained = hint && retryHint(summary, startedAt) !== hint ? [hint, summary].join("\n") : summary;

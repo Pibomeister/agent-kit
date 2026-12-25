@@ -238,19 +238,26 @@ describe("judge continuity", () => {
     expect(exportReplayInput(f.config, () => "shop", 0, Date.now()).attempts[0]?.hint).toBe("retry after 90 s");
   });
 
-  test("mixed multiline usage and unfinished replies stay out of diagnostics", () => {
+  test("mixed multiline usage stays out of diagnostics", () => {
     const f = fixture(`echo warning
 echo '{
   "error": "bad request",
   "usage": {"input_tokens": 429}
 }'
-echo '{
-  "memory": "private reflection",
-  "error": {"status": 429}'
 exit 1`);
     expect(f.judge("first", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
     expect(f.rows()[0]).toMatchObject({ cause: "unknown", error_reason: "bad request" });
+  });
+
+  test("a status inside an unfinished reply advances without storing the reply", () => {
+    const f = fixture(`echo '{
+  "memory": "private reflection",
+  "error": {"status": 429}'
+exit 1`);
+    expect(f.judge("first", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows()[0]).toMatchObject({ cause: "quota", error_reason: "exit 1" });
+    expect(JSON.stringify(f.rows())).not.toContain("private reflection");
   });
 
   test.each([
@@ -263,7 +270,8 @@ exit 1`);
   ])("private reply stays out of failure records on %s with %s (%#)", (stream, end, reply) => {
     const body = `printf '%s' '${reply}' ${stream === "stderr" ? ">&2" : ""}; ${end}`;
     const legacy = fixture(body, []);
-    const options = { traceFull: false, judgeTimeoutMs: 500 };
+    // Only the sleeping judge may time out; a loaded machine can take longer than that to start a shell.
+    const options = { traceFull: false, judgeTimeoutMs: end === "exit 75" ? 20_000 : 500 };
     expect(commandJudge({ ...legacy.config, ...options })("legacy", CONTEXT)).toBeNull();
     const breaker = readFileSync(join(legacy.config.runtimeDir, "judge-breaker.jsonl"), "utf8");
     const f = fixture(body, []);
@@ -301,7 +309,7 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`,
     const body = `printf '%s' '{"memory":"private reflection'`;
     const failed = fixture(`${body}; exit 1`, []);
     expect(failed.judge("first", CONTEXT)).toBeNull();
-    expect(failed.rows()[0]?.error_reason).toBeNull();
+    expect(failed.rows()[0]?.error_reason).toBe("exit 1");
     expect(readFileSync(join(failed.config.runtimeDir, "judge-breaker.jsonl"), "utf8")).not.toContain(
       "private reflection",
     );
@@ -337,11 +345,94 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`,
 
   test("numbers inside a JSON reply do not read as an availability failure", () => {
     const f = fixture(
-      `echo '{"is_error":true,"result":"bad request","errors":[429,{"usage":503}],"duration_ms":503,"usage":{"input_tokens":429}}'`,
+      `echo '{"is_error":true,"result":"bad request","errors":[{"usage":503}],"duration_ms":503,"usage":{"input_tokens":429}}'`,
     );
     expect(f.judge("prompt", CONTEXT)).toBeNull();
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
     expect(existsSync(join(f.dir, "input-1"))).toBe(false);
+  });
+
+  test.each([
+    ["a stray brace before the error", 'note "{" then {"error":{"status":429,"message":"rate limit"}}', "quota"],
+    ["a brace in a warning line", "warn { oops\nHTTP 429 rate limit exceeded", "quota"],
+    ["unfinished JSON before the error", '{"memory":"private"\n{"error":{"status":429,"message":"slow"}}', "quota"],
+    ["an unfinished string before the error", '{"memory":"private\nHTTP 429 rate limit exceeded', "quota"],
+    ["an error object cut short", '{"type":"error","error":{"status":429,"message":"rate li', "quota"],
+    ["an error object that is not valid JSON", '{"error":{"status":429},}', "quota"],
+    ["a string errors field", '{"errors":"Rate limit exceeded"}', "quota"],
+    ["an object errors field", '{"errors":{"message":"Rate limit exceeded"}}', "quota"],
+    ["a numeric error field", '{"error":429}', "quota"],
+    ["a numeric errors entry", '{"errors":[429]}', "quota"],
+    ["an array error field", '{"error":[{"status":429}]}', "quota"],
+    ["a camel-case status", '{"statusCode":503}', "transient"],
+    ["a detail field", '{"detail":"Rate limit exceeded"}', "quota"],
+    ["a nested cause", '{"error":{"cause":{"code":"ECONNREFUSED"}}}', "transient"],
+    ["a nested response status", '{"response":{"status":429}}', "quota"],
+    ["availability and auth words", '{"error":{"status":503,"message":"authentication service unavailable"}}', "auth"],
+  ] as const)("an availability failure advances whatever its shape: %s", (_name, output, cause) => {
+    for (const redirect of ["", ">&2"]) {
+      const f = fixture(`printf '%s' '${output}' ${redirect}; exit 1`);
+      expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+      expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+      expect(f.rows()[0]?.cause).toBe(cause);
+      expect(JSON.stringify(f.rows())).not.toContain("private");
+    }
+  });
+
+  test.each(["", ">&2"])("a successful envelope's prose is not a diagnostic: %s", (redirect) => {
+    const reply = '{"subtype":"success","is_error":false,"result":"rate limit, retry after 120 s, 401 unauthorized"}';
+    const f = fixture(`echo '${reply}' ${redirect}; exit 1`);
+    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
+    expect(f.rows()[0]).toMatchObject({ cause: "unknown", retry_hint: "" });
+  });
+
+  test("an is_error envelope is a failure even when its subtype says success", () => {
+    const f = fixture(
+      `echo '{"type":"result","subtype":"success","is_error":true,"result":"usage limit reached, retry after 120 s"}'`,
+    );
+    expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows()[0]).toMatchObject({ error_class: "service", cause: "quota", retry_hint: "retry after 120 s" });
+  });
+
+  test.each([
+    `{"memory":"PRIVATE_REPLY_827 {quota PRIVATE_REPLY_827`,
+    `{"memory":"use {} quota PRIVATE_REPLY_827`,
+    `error: {"memory":"PRIVATE_REPLY_827`,
+    `{"lessons":[{"error":"PRIVATE_REPLY_827"},{"type":"error","message":"PRIVATE_REPLY_827"},{"text":"cut`,
+  ])("an unfinished reply is read for the decision but never stored: %s", (output) => {
+    for (const redirect of ["", ">&2"]) {
+      const f = fixture(`printf '%s' '${output}' ${redirect}; exit 75`, []);
+      const runtime = commandRuntime({
+        ...f.config,
+        traceFull: false,
+        judgePolicy: { ...f.config.judgePolicy, mode: "enforce" },
+      });
+      expect(runtime.judgeFn("prompt", CONTEXT)).toBeNull();
+      expect(JSON.stringify(f.rows())).not.toContain("PRIVATE_REPLY_827");
+      expect(JSON.stringify(runtime.store()?.holds())).not.toContain("PRIVATE_REPLY_827");
+      const legacy = fixture(`printf '%s' '${output}' ${redirect}; exit 75`, []);
+      expect(commandJudge({ ...legacy.config, traceFull: false })("prompt", CONTEXT)).toBeNull();
+      expect(readFileSync(join(legacy.config.runtimeDir, "judge-breaker.jsonl"), "utf8")).not.toContain(
+        "PRIVATE_REPLY_827",
+      );
+    }
+  });
+
+  test("a stream of open braces is read in bounded time and still advances", () => {
+    const f = fixture(`awk 'BEGIN { for (i = 0; i < 300000; i++) printf "{ " }'; echo; echo 'HTTP 429'; exit 1`);
+    const started = performance.now();
+    expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(f.rows()[0]?.cause).toBe("quota");
+  });
+
+  test("measurements in any record do not read as an availability failure", () => {
+    const f = fixture(
+      `echo '{"error":"bad request","errors":429,"usage":{"input_tokens":429},"retry_count":503,"detail":{"n":504}}'; exit 1`,
+    );
+    expect(f.judge("prompt", CONTEXT)).toBeNull();
+    expect(f.rows().map((row) => row.judge_index)).toEqual([0, 0]);
   });
 
   test("an error envelope with exit zero is a failure, never a usable judgement", () => {
