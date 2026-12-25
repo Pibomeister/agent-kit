@@ -1,6 +1,6 @@
 {
   "name": "agent-kit",
-  "version": "0.1.198",
+  "version": "0.1.200",
   "private": true,
   "description": "One engineering lifecycle amalgamated from nineteen donors (fifteen MIT, four Apache-2.0): seven super skills, packs, protocols and roles, installable as a Claude Code plugin under /ak:.",
   "license": "MIT",

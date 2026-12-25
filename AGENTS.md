@@ -198,7 +198,7 @@ Arch §2.6. These are selections, not gaps — re-adding one is a design change,
 - No duplicate donor brainstorm / plan / work / review / TDD / worktree commands
 - The 17 CE personas are pass-1 machinery, not individually invocable skills
 - CE Proof is an optional *publishing adapter*, not an engineering skill
-- Model routers and model price/effort tables are entirely out of scope
+- Model routers and model price/effort tables are entirely out of scope for the catalog; `ak route` reads its table from `research/routing/` (ADR-0021)
 
 ## Numeric heuristics are guidance, not gates
 

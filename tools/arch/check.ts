@@ -126,6 +126,8 @@ const PURE_MODULES: ReadonlySet<string> = new Set([
   "src/review/converge.ts",
   "src/review/types.ts",
   "src/council/rule.ts",
+  "src/routing/types.ts",
+  "src/routing/resolve.ts",
   "src/runner/lineage.ts",
   "src/guard/action.ts",
   "src/guard/evaluate.ts",
