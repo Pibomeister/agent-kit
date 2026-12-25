@@ -465,9 +465,17 @@ bun run ak attach <path>  # show which packs attach, and why
 bun run ak tracker check <project-dir>  # a project's tracker binding, and that its secret stays out of git
 bun run ak kb check <project-dir>       # a project's knowledgebase binding, and whether this machine can reach it
 bun run ak cleanup                      # dry-run leftovers this package created; delete only with --apply --receipt <path> from a human tty
+bun run ak route check                  # validate the checkout routing table (`select`, `tiers`, `scenarios`, `check`; ADR-0021)
 ```
 
 `ak cleanup` prints a plan of leftover temp dirs, gitignored `.work/` entries and git worktrees this package created. Dry-run is the default and writes nothing. `--apply --receipt <file>` deletes only from a human tty on stdin and stdout after a live re-check. It never removes live workers, unmerged work, unmarked Firstmate worktrees, Orca, herdr, tmux sessions or Chrome caches. A `/proc/<pid>/cwd` this user owns and cannot read makes liveness unsure for paths that do not match a readable cwd. Other users' pids that cannot be read are skipped. `lesson.capture` stays inside super-ship. Cleanup runs after that capture, not instead of it.
+
+`ak route` (`select`, `tiers`, `scenarios`, `check`) resolves and validates runtime routing from a
+checkout against [`research/routing/registry.json`](research/routing/registry.json) or `--config`,
+with optional `quota-axi` headroom checks (`--quota` / `--quota-file`) and fail-closed family or
+entry exclusions; it is not part of the packaged `ak`. See
+[ADR-0021](docs/decisions/0021-model-routing.md) for the rules and
+[`research/routing/README.md`](research/routing/README.md) for the committed table's basis.
 
 `bun run test` runs every test file once. The ordinary lane uses four parallel workers
 when the one-minute load average per CPU is below 2, two workers from 2 up to 4, and one
