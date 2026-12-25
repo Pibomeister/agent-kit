@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.194
+## 0.1.197
 
 Added `receiving-feedback`, a model-invoked skill for revising a change after a round of review
 feedback. It works by cause, not by comment. Every comment gets a verdict with evidence before any
@@ -41,6 +41,22 @@ its cause and other locations, and makes one change per cause inside the change 
 closure and receipts stay per finding. `research/evals/receiving-feedback/replay/` holds the design
 of a replay on past pull requests and three scripts for it, with tests. No replay has been run, and
 no command computes the measures yet.
+
+## 0.1.196
+
+A judge wrapper that exits 75 (`EX_TEMPFAIL`) now declares its binding temporarily unavailable, so
+a configured `AK_LEARN_JUDGE_FALLBACKS` entry is tried in the same call instead of the capped
+binding being retried. The judge now checks diagnostics on both output streams and ignores
+unrelated JSON fields such as usage counts when identifying availability failures. An error the
+judge cannot parse, or whose shape it does not know, still counts toward the fallback decision.
+
+## 0.1.195
+
+`pack-frontend` carries an advisory `anti-generic-defaults` constraint and
+`references/anti-generic.md`, folded from licensed frontend-taste donors.
+`super-build` runs attach-pack and, when that pack attaches, reads the
+reference before implementing UI. Backend-only changes still skip the pack.
+No new skill and no ninth pack.
 
 ## 0.1.193
 

@@ -4,9 +4,10 @@
 // agent-kit
 // Copyright (c) 2026 Eduardo Picazo
 //
-// The installable catalog adapts material from twelve catalog donors: ten under
-// the MIT License and two under the Apache License 2.0 (claude-mem and
-// google/elephant-goldfish-model). Each adapted
+// The installable catalog adapts material from nineteen catalog donors: fifteen under
+// the MIT License and four under the Apache License 2.0 (claude-mem,
+// google/elephant-goldfish-model, pbakaus/impeccable, and anthropics/skills
+// frontend-design). Each adapted
 // file is recorded in provenance/adaptations.yaml with its exact donor@commit:path
 // source and a note of what was changed. Full license texts that accompany this copy
 // are:
@@ -14,14 +15,22 @@
 // provenance/licenses/BayramAnnakov_claude-reflect.LICENSE
 // provenance/licenses/BuilderIO_skills.LICENSE
 // provenance/licenses/EveryInc_compound-engineering-plugin.LICENSE
+// provenance/licenses/LeoStehlik_no-slop-ui.LICENSE
+// provenance/licenses/Leonxlnx_taste-skill.LICENSE
+// provenance/licenses/Nutlope_hallmark.LICENSE
 // provenance/licenses/Yeachan-Heo_oh-my-claudecode.LICENSE
 // provenance/licenses/Yeachan-Heo_oh-my-codex.LICENSE
 // provenance/licenses/addyosmani_agent-skills.LICENSE
+// provenance/licenses/agshinrajabov_no-slop-design.LICENSE
+// provenance/licenses/anthropics_skills.LICENSE
 // provenance/licenses/cursor_plugins.LICENSE
+// provenance/licenses/emilkowalski_skills.LICENSE
 // provenance/licenses/google_elephant-goldfish-model.LICENSE
 // provenance/licenses/mattpocock_skills.LICENSE
 // provenance/licenses/mizchi_jev-lint.LICENSE
 // provenance/licenses/obra_superpowers.LICENSE
+// provenance/licenses/pbakaus_impeccable.LICENSE
+// provenance/licenses/pbakaus_impeccable.NOTICE
 // provenance/licenses/thedotmack_claude-mem.LICENSE
 // provenance/licenses/thedotmack_claude-mem.NOTICE
 // provenance/licenses/warpdotdev_common-skills.LICENSE
@@ -68,9 +77,20 @@
 //   Only the .agents/skills/skill-doctor/ directory is used, by the opt-in
 //   learning runtime's skill doctor.
 //
+// - emilkowalski/skills — Copyright (c) 2026 Emil Kowalski
+//   https://github.com/emilkowalski/skills @ 82d613b20ae1ef6e8c1951232d8f8edabf784f95
+// - LeoStehlik/no-slop-ui — Copyright (c) 2026 Leo Stehlik
+//   https://github.com/LeoStehlik/no-slop-ui @ 50a6a729f009597b3d1b992af475c455bec777ba
+// - Nutlope/hallmark — Copyright (c) 2026 Hallmark contributors
+//   https://github.com/Nutlope/hallmark @ 04977e15f3dfd6ee4b74c887dac3eb52665d6c92
+// - agshinrajabov/no-slop-design — Copyright (c) 2026 Agshin Rajabov and contributors
+//   https://github.com/agshinrajabov/no-slop-design @ ae2ecc20970ff982a7f2cc7b145d859e1df9ef21
+// - Leonxlnx/taste-skill — Copyright (c) 2026 Leonxlnx
+//   https://github.com/Leonxlnx/taste-skill @ bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
+//
 // The above copyright notices and the MIT permission notice apply to the
-// substantial portions adapted from each MIT project among those twelve catalog
-// donors: the ten listed above.
+// substantial portions adapted from each MIT project among those nineteen catalog
+// donors: the fifteen listed above.
 //
 // - claude-mem — Copyright 2026 Alex Newman — Apache License 2.0
 //   https://github.com/thedotmack/claude-mem @ 02cd0c9c47e38a849e764477290c571e84dfa043
@@ -93,6 +113,19 @@
 //   provenance/adaptations.yaml states the change for each. The license text is
 //   provenance/licenses/google_elephant-goldfish-model.LICENSE. EGM ships no
 //   NOTICE file, so nothing is quoted here.
+//
+// - impeccable — Copyright 2025 Paul Bakaus — Apache License 2.0
+//   https://github.com/pbakaus/impeccable @ a6ee310ec2cd7dd51334d47a111dd25fc38ecdef
+//   The files adapted from impeccable were modified; provenance/adaptations.yaml
+//   states the change for each. The license text is
+//   provenance/licenses/pbakaus_impeccable.LICENSE. impeccable's NOTICE is
+//   provenance/licenses/pbakaus_impeccable.NOTICE.
+//
+// - anthropics/skills frontend-design — Apache License 2.0
+//   https://github.com/anthropics/skills @ 719bc4d770751e89b8937629f83a2f87bcdef070
+//   Only skills/frontend-design/ is adapted. Its LICENSE.txt names no copyright
+//   holder. The license text is provenance/licenses/anthropics_skills.LICENSE.
+//   Other skills in that repository were not copied.
 //
 // Runtime dependencies bundled into bin/ak-gate.mjs, whose license texts ship
 // with every bundle under LICENSES/:
@@ -373,6 +406,72 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
+// --- provenance/licenses/LeoStehlik_no-slop-ui.LICENSE ---
+// MIT License
+//
+// Copyright (c) 2026 Leo Stehlik
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+// --- provenance/licenses/Leonxlnx_taste-skill.LICENSE ---
+// MIT License
+//
+// Copyright (c) 2026 Leonxlnx
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+// --- provenance/licenses/Nutlope_hallmark.LICENSE ---
+// MIT License
+//
+// Copyright (c) 2026 Hallmark contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 // --- provenance/licenses/Yeachan-Heo_oh-my-claudecode.LICENSE ---
 // MIT License
 //
@@ -439,10 +538,232 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
+// --- provenance/licenses/agshinrajabov_no-slop-design.LICENSE ---
+// MIT License
+//
+// Copyright (c) 2026 Agshin Rajabov and contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+// --- provenance/licenses/anthropics_skills.LICENSE ---
+//
+//                                  Apache License
+//                            Version 2.0, January 2004
+//                         http://www.apache.org/licenses/
+//
+//    TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+//
+//    1. Definitions.
+//
+//       "License" shall mean the terms and conditions for use, reproduction,
+//       and distribution as defined by Sections 1 through 9 of this document.
+//
+//       "Licensor" shall mean the copyright owner or entity authorized by
+//       the copyright owner that is granting the License.
+//
+//       "Legal Entity" shall mean the union of the acting entity and all
+//       other entities that control, are controlled by, or are under common
+//       control with that entity. For the purposes of this definition,
+//       "control" means (i) the power, direct or indirect, to cause the
+//       direction or management of such entity, whether by contract or
+//       otherwise, or (ii) ownership of fifty percent (50%) or more of the
+//       outstanding shares, or (iii) beneficial ownership of such entity.
+//
+//       "You" (or "Your") shall mean an individual or Legal Entity
+//       exercising permissions granted by this License.
+//
+//       "Source" form shall mean the preferred form for making modifications,
+//       including but not limited to software source code, documentation
+//       source, and configuration files.
+//
+//       "Object" form shall mean any form resulting from mechanical
+//       transformation or translation of a Source form, including but
+//       not limited to compiled object code, generated documentation,
+//       and conversions to other media types.
+//
+//       "Work" shall mean the work of authorship, whether in Source or
+//       Object form, made available under the License, as indicated by a
+//       copyright notice that is included in or attached to the work
+//       (an example is provided in the Appendix below).
+//
+//       "Derivative Works" shall mean any work, whether in Source or Object
+//       form, that is based on (or derived from) the Work and for which the
+//       editorial revisions, annotations, elaborations, or other modifications
+//       represent, as a whole, an original work of authorship. For the purposes
+//       of this License, Derivative Works shall not include works that remain
+//       separable from, or merely link (or bind by name) to the interfaces of,
+//       the Work and Derivative Works thereof.
+//
+//       "Contribution" shall mean any work of authorship, including
+//       the original version of the Work and any modifications or additions
+//       to that Work or Derivative Works thereof, that is intentionally
+//       submitted to Licensor for inclusion in the Work by the copyright owner
+//       or by an individual or Legal Entity authorized to submit on behalf of
+//       the copyright owner. For the purposes of this definition, "submitted"
+//       means any form of electronic, verbal, or written communication sent
+//       to the Licensor or its representatives, including but not limited to
+//       communication on electronic mailing lists, source code control systems,
+//       and issue tracking systems that are managed by, or on behalf of, the
+//       Licensor for the purpose of discussing and improving the Work, but
+//       excluding communication that is conspicuously marked or otherwise
+//       designated in writing by the copyright owner as "Not a Contribution."
+//
+//       "Contributor" shall mean Licensor and any individual or Legal Entity
+//       on behalf of whom a Contribution has been received by Licensor and
+//       subsequently incorporated within the Work.
+//
+//    2. Grant of Copyright License. Subject to the terms and conditions of
+//       this License, each Contributor hereby grants to You a perpetual,
+//       worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+//       copyright license to reproduce, prepare Derivative Works of,
+//       publicly display, publicly perform, sublicense, and distribute the
+//       Work and such Derivative Works in Source or Object form.
+//
+//    3. Grant of Patent License. Subject to the terms and conditions of
+//       this License, each Contributor hereby grants to You a perpetual,
+//       worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+//       (except as stated in this section) patent license to make, have made,
+//       use, offer to sell, sell, import, and otherwise transfer the Work,
+//       where such license applies only to those patent claims licensable
+//       by such Contributor that are necessarily infringed by their
+//       Contribution(s) alone or by combination of their Contribution(s)
+//       with the Work to which such Contribution(s) was submitted. If You
+//       institute patent litigation against any entity (including a
+//       cross-claim or counterclaim in a lawsuit) alleging that the Work
+//       or a Contribution incorporated within the Work constitutes direct
+//       or contributory patent infringement, then any patent licenses
+//       granted to You under this License for that Work shall terminate
+//       as of the date such litigation is filed.
+//
+//    4. Redistribution. You may reproduce and distribute copies of the
+//       Work or Derivative Works thereof in any medium, with or without
+//       modifications, and in Source or Object form, provided that You
+//       meet the following conditions:
+//
+//       (a) You must give any other recipients of the Work or
+//           Derivative Works a copy of this License; and
+//
+//       (b) You must cause any modified files to carry prominent notices
+//           stating that You changed the files; and
+//
+//       (c) You must retain, in the Source form of any Derivative Works
+//           that You distribute, all copyright, patent, trademark, and
+//           attribution notices from the Source form of the Work,
+//           excluding those notices that do not pertain to any part of
+//           the Derivative Works; and
+//
+//       (d) If the Work includes a "NOTICE" text file as part of its
+//           distribution, then any Derivative Works that You distribute must
+//           include a readable copy of the attribution notices contained
+//           within such NOTICE file, excluding those notices that do not
+//           pertain to any part of the Derivative Works, in at least one
+//           of the following places: within a NOTICE text file distributed
+//           as part of the Derivative Works; within the Source form or
+//           documentation, if provided along with the Derivative Works; or,
+//           within a display generated by the Derivative Works, if and
+//           wherever such third-party notices normally appear. The contents
+//           of the NOTICE file are for informational purposes only and
+//           do not modify the License. You may add Your own attribution
+//           notices within Derivative Works that You distribute, alongside
+//           or as an addendum to the NOTICE text from the Work, provided
+//           that such additional attribution notices cannot be construed
+//           as modifying the License.
+//
+//       You may add Your own copyright statement to Your modifications and
+//       may provide additional or different license terms and conditions
+//       for use, reproduction, or distribution of Your modifications, or
+//       for any such Derivative Works as a whole, provided Your use,
+//       reproduction, and distribution of the Work otherwise complies with
+//       the conditions stated in this License.
+//
+//    5. Submission of Contributions. Unless You explicitly state otherwise,
+//       any Contribution intentionally submitted for inclusion in the Work
+//       by You to the Licensor shall be under the terms and conditions of
+//       this License, without any additional terms or conditions.
+//       Notwithstanding the above, nothing herein shall supersede or modify
+//       the terms of any separate license agreement you may have executed
+//       with Licensor regarding such Contributions.
+//
+//    6. Trademarks. This License does not grant permission to use the trade
+//       names, trademarks, service marks, or product names of the Licensor,
+//       except as required for reasonable and customary use in describing the
+//       origin of the Work and reproducing the content of the NOTICE file.
+//
+//    7. Disclaimer of Warranty. Unless required by applicable law or
+//       agreed to in writing, Licensor provides the Work (and each
+//       Contributor provides its Contributions) on an "AS IS" BASIS,
+//       WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+//       implied, including, without limitation, any warranties or conditions
+//       of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+//       PARTICULAR PURPOSE. You are solely responsible for determining the
+//       appropriateness of using or redistributing the Work and assume any
+//       risks associated with Your exercise of permissions under this License.
+//
+//    8. Limitation of Liability. In no event and under no legal theory,
+//       whether in tort (including negligence), contract, or otherwise,
+//       unless required by applicable law (such as deliberate and grossly
+//       negligent acts) or agreed to in writing, shall any Contributor be
+//       liable to You for damages, including any direct, indirect, special,
+//       incidental, or consequential damages of any character arising as a
+//       result of this License or out of the use or inability to use the
+//       Work (including but not limited to damages for loss of goodwill,
+//       work stoppage, computer failure or malfunction, or any and all
+//       other commercial damages or losses), even if such Contributor
+//       has been advised of the possibility of such damages.
+//
+//    9. Accepting Warranty or Additional Liability. While redistributing
+//       the Work or Derivative Works thereof, You may choose to offer,
+//       and charge a fee for, acceptance of support, warranty, indemnity,
+//       or other liability obligations and/or rights consistent with this
+//       License. However, in accepting such obligations, You may act only
+//       on Your own behalf and on Your sole responsibility, not on behalf
+//       of any other Contributor, and only if You agree to indemnify,
+//       defend, and hold each Contributor harmless for any liability
+//       incurred by, or claims asserted against, such Contributor by reason
+//       of your accepting any such warranty or additional liability.
+//
+//    END OF TERMS AND CONDITIONS
 // --- provenance/licenses/cursor_plugins.LICENSE ---
 // MIT License
 //
 // Copyright (c) 2026 Lauren Tan
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+// --- provenance/licenses/emilkowalski_skills.LICENSE ---
+// MIT License
+//
+// Copyright (c) 2026 Emil Kowalski
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -730,6 +1051,237 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
+// --- provenance/licenses/pbakaus_impeccable.LICENSE ---
+//                                  Apache License
+//                            Version 2.0, January 2004
+//                         http://www.apache.org/licenses/
+//
+//    TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+//
+//    1. Definitions.
+//
+//       "License" shall mean the terms and conditions for use, reproduction,
+//       and distribution as defined by Sections 1 through 9 of this document.
+//
+//       "Licensor" shall mean the copyright owner or entity authorized by
+//       the copyright owner that is granting the License.
+//
+//       "Legal Entity" shall mean the union of the acting entity and all
+//       other entities that control, are controlled by, or are under common
+//       control with that entity. For the purposes of this definition,
+//       "control" means (i) the power, direct or indirect, to cause the
+//       direction or management of such entity, whether by contract or
+//       otherwise, or (ii) ownership of fifty percent (50%) or more of the
+//       outstanding shares, or (iii) beneficial ownership of such entity.
+//
+//       "You" (or "Your") shall mean an individual or Legal Entity
+//       exercising permissions granted by this License.
+//
+//       "Source" form shall mean the preferred form for making modifications,
+//       including but not limited to software source code, documentation
+//       source, and configuration files.
+//
+//       "Object" form shall mean any form resulting from mechanical
+//       transformation or translation of a Source form, including but
+//       not limited to compiled object code, generated documentation,
+//       and conversions to other media types.
+//
+//       "Work" shall mean the work of authorship, whether in Source or
+//       Object form, made available under the License, as indicated by a
+//       copyright notice that is included in or attached to the work
+//       (an example is provided in the Appendix below).
+//
+//       "Derivative Works" shall mean any work, whether in Source or Object
+//       form, that is based on (or derived from) the Work and for which the
+//       editorial revisions, annotations, elaborations, or other modifications
+//       represent, as a whole, an original work of authorship. For the purposes
+//       of this License, Derivative Works shall not include works that remain
+//       separable from, or merely link (or bind by name) to the interfaces of,
+//       the Work and Derivative Works thereof.
+//
+//       "Contribution" shall mean any work of authorship, including
+//       the original version of the Work and any modifications or additions
+//       to that Work or Derivative Works thereof, that is intentionally
+//       submitted to the Licensor for inclusion in the Work by the copyright
+//       owner or by an individual or Legal Entity authorized to submit on
+//       behalf of the copyright owner. For the purposes of this definition,
+//       "submitted" means any form of electronic, verbal, or written
+//       communication sent to the Licensor or its representatives, including
+//       but not limited to communication on electronic mailing lists, source
+//       code control systems, and issue tracking systems that are managed by,
+//       or on behalf of, the Licensor for the purpose of discussing and
+//       improving the Work, but excluding communication that is conspicuously
+//       marked or otherwise designated in writing by the copyright owner as
+//       "Not a Contribution."
+//
+//       "Contributor" shall mean Licensor and any individual or Legal Entity
+//       on behalf of whom a Contribution has been received by Licensor and
+//       subsequently incorporated within the Work.
+//
+//    2. Grant of Copyright License. Subject to the terms and conditions of
+//       this License, each Contributor hereby grants to You a perpetual,
+//       worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+//       copyright license to reproduce, prepare Derivative Works of,
+//       publicly display, publicly perform, sublicense, and distribute the
+//       Work and such Derivative Works in Source or Object form.
+//
+//    3. Grant of Patent License. Subject to the terms and conditions of
+//       this License, each Contributor hereby grants to You a perpetual,
+//       worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+//       (except as stated in this section) patent license to make, have made,
+//       use, offer to sell, sell, import, and otherwise transfer the Work,
+//       where such license applies only to those patent claims licensable
+//       by such Contributor that are necessarily infringed by their
+//       Contribution(s) alone or by combination of their Contribution(s)
+//       with the Work to which such Contribution(s) was submitted. If You
+//       institute patent litigation against any entity (including a
+//       cross-claim or counterclaim in a lawsuit) alleging that the Work
+//       or a Contribution incorporated within the Work constitutes direct
+//       or contributory patent infringement, then any patent licenses
+//       granted to You under this License for that Work shall terminate
+//       as of the date such litigation is filed.
+//
+//    4. Redistribution. You may reproduce and distribute copies of the
+//       Work or Derivative Works thereof in any medium, with or without
+//       modifications, and in Source or Object form, provided that You
+//       meet the following conditions:
+//
+//       (a) You must give any other recipients of the Work or
+//           Derivative Works a copy of this License; and
+//
+//       (b) You must cause any modified files to carry prominent notices
+//           stating that You changed the files; and
+//
+//       (c) You must retain, in the Source form of any Derivative Works
+//           that You distribute, all copyright, patent, trademark, and
+//           attribution notices from the Source form of the Work,
+//           excluding those notices that do not pertain to any part of
+//           the Derivative Works; and
+//
+//       (d) If the Work includes a "NOTICE" text file as part of its
+//           distribution, then any Derivative Works that You distribute must
+//           include a readable copy of the attribution notices contained
+//           within such NOTICE file, excluding those notices that do not
+//           pertain to any part of the Derivative Works, in at least one
+//           of the following places: within a NOTICE text file distributed
+//           as part of the Derivative Works; within the Source form or
+//           documentation, if provided along with the Derivative Works; or,
+//           within a display generated by the Derivative Works, if and
+//           wherever such third-party notices normally appear. The contents
+//           of the NOTICE file are for informational purposes only and
+//           do not modify the License. You may add Your own attribution
+//           notices within Derivative Works that You distribute, alongside
+//           or as an addendum to the NOTICE text from the Work, provided
+//           that such additional attribution notices cannot be construed
+//           as modifying the License.
+//
+//       You may add Your own copyright statement to Your modifications and
+//       may provide additional or different license terms and conditions
+//       for use, reproduction, or distribution of Your modifications, or
+//       for any such Derivative Works as a whole, provided Your use,
+//       reproduction, and distribution of the Work otherwise complies with
+//       the conditions stated in this License.
+//
+//    5. Submission of Contributions. Unless You explicitly state otherwise,
+//       any Contribution intentionally submitted for inclusion in the Work
+//       by You to the Licensor shall be under the terms and conditions of
+//       this License, without any additional terms or conditions.
+//       Notwithstanding the above, nothing herein shall supersede or modify
+//       the terms of any separate license agreement you may have executed
+//       with Licensor regarding such Contributions.
+//
+//    6. Trademarks. This License does not grant permission to use the trade
+//       names, trademarks, service marks, or product names of the Licensor,
+//       except as required for reasonable and customary use in describing the
+//       origin of the Work and reproducing the content of the NOTICE file.
+//
+//    7. Disclaimer of Warranty. Unless required by applicable law or
+//       agreed to in writing, Licensor provides the Work (and each
+//       Contributor provides its Contributions) on an "AS IS" BASIS,
+//       WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+//       implied, including, without limitation, any warranties or conditions
+//       of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+//       PARTICULAR PURPOSE. You are solely responsible for determining the
+//       appropriateness of using or redistributing the Work and assume any
+//       risks associated with Your exercise of permissions under this License.
+//
+//    8. Limitation of Liability. In no event and under no legal theory,
+//       whether in tort (including negligence), contract, or otherwise,
+//       unless required by applicable law (such as deliberate and grossly
+//       negligent acts) or agreed to in writing, shall any Contributor be
+//       liable to You for damages, including any direct, indirect, special,
+//       incidental, or consequential damages of any character arising as a
+//       result of this License or out of the use or inability to use the
+//       Work (including but not limited to damages for loss of goodwill,
+//       work stoppage, computer failure or malfunction, or any and all
+//       other commercial damages or losses), even if such Contributor
+//       has been advised of the possibility of such damages.
+//
+//    9. Accepting Warranty or Additional Liability. While redistributing
+//       the Work or Derivative Works thereof, You may choose to offer,
+//       and charge a fee for, acceptance of support, warranty, indemnity,
+//       or other liability obligations and/or rights consistent with this
+//       License. However, in accepting such obligations, You may act only
+//       on Your own behalf and on Your sole responsibility, not on behalf
+//       of any other Contributor, and only if You agree to indemnify,
+//       defend, and hold each Contributor harmless for any liability
+//       incurred by, or claims asserted against, such Contributor by reason
+//       of your accepting any such warranty or additional liability.
+//
+//    END OF TERMS AND CONDITIONS
+//
+//    Copyright 2025 Paul Bakaus
+//
+//    Licensed under the Apache License, Version 2.0 (the "License");
+//    you may not use this file except in compliance with the License.
+//    You may obtain a copy of the License at
+//
+//        http://www.apache.org/licenses/LICENSE-2.0
+//
+//    Unless required by applicable law or agreed to in writing, software
+//    distributed under the License is distributed on an "AS IS" BASIS,
+//    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//    See the License for the specific language governing permissions and
+//    limitations under the License.
+// --- provenance/licenses/pbakaus_impeccable.NOTICE ---
+// # Third-Party Notices
+//
+// This project includes content derived from third-party work, used under the terms of its original license.
+//
+// ## Platform Design Skills
+//
+// The `skill/reference/ios.md` and `skill/reference/android.md` platform reference files are distilled from ehmo's `platform-design-skills` (Apple Human Interface Guidelines and Material Design 3 rules), rewritten in Impeccable's voice.
+//
+// **Original work:** https://github.com/ehmo/platform-design-skills
+// **Original license:** MIT
+// **Author:** ehmo
+//
+// ## Fonts in the browser extension
+//
+// The browser extension ships three fonts under `extension/fonts/`, each with its licence text beside it.
+//
+// **Albert Sans** (`albertsans.ttf`)
+// **Original work:** https://github.com/usted/Albert-Sans
+// **Original license:** SIL Open Font License 1.1 (`albertsans-OFL.txt`)
+// **Copyright:** 2021 The Albert Sans Project Authors
+//
+// **Alumni Sans** (`alumnisans.ttf`)
+// **Original work:** https://github.com/googlefonts/alumni
+// **Original license:** SIL Open Font License 1.1 (`alumnisans-OFL.txt`)
+// **Copyright:** 2015 The Alumni Sans Project Authors
+//
+// **JetBrains Mono** (`jetbrainsmono.ttf`)
+// **Original work:** https://github.com/JetBrains/JetBrainsMono
+// **Original license:** SIL Open Font License 1.1 (`jetbrainsmono-OFL.txt`)
+// **Copyright:** 2020 The JetBrains Mono Project Authors
+//
+// ## Consent rules in the browser extension
+//
+// The browser extension's journeys answer cookie and consent banners with DuckDuckGo's autoconsent: its engine and rule set, unmodified, ship in `extension/walks/consent-rules.js` behind a small bridge of our own.
+//
+// **Original work:** https://github.com/duckduckgo/autoconsent (its `dist/autoconsent.playwright.js` and `rules/compact-rules.json`, at the version named on the first line of `consent-rules.js`)
+// **Original license:** Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/ (the whole of `consent-rules.js`, our bridge included; the rest of this repository is Apache-2.0)
+// **Copyright:** DuckDuckGo, Inc.
 // --- provenance/licenses/thedotmack_claude-mem.LICENSE ---
 //
 //                                  Apache License
@@ -24596,8 +25148,24 @@ function policyConfig(env, breakerHours) {
     requestHoldHours: Math.max(0, breakerHours)
   };
 }
+function failureSummary(text) {
+  return text.replace(/\s+/g, " ").trim().slice(0, ERROR_TEXT_CHARS);
+}
+function retryText(text) {
+  return text.replaceAll("_", " ").replace(/\b(?:try[ -]+again|retry(?:[ -]+again)?)[ -]+in\b/gi, "retry after");
+}
+function statusText(text) {
+  return retryText(text).replace(RETRY_DURATION, " ").replace(/\b\d+(?:\.\d+)?[ \t-]*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/gi, " ").replace(/resets?(?: at)?[:\s]+\d{4}-\d\d-\d\dT[\d:.]+Z/gi, " ");
+}
+function authenticationFailure(text) {
+  return AUTH.test(statusText(text));
+}
+function availabilityFailure(text) {
+  const status2 = statusText(text);
+  return QUOTA.test(status2) || TRANSIENT.test(status2) || /\bENOENT\b/i.test(status2);
+}
 function classifyAttempt(facts) {
-  const text = facts.text.replaceAll("_", " ");
+  const text = statusText(facts.text);
   if (facts.timedOut)
     return "timeout";
   if (facts.outcome === "empty" || facts.outcome === "unparseable")
@@ -24613,10 +25181,20 @@ function classifyAttempt(facts) {
   return "unknown";
 }
 function retryAfterMs(text, now) {
-  const after = /retry[- ]after[:\s]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
-  const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
-  if (after !== null && unit !== undefined)
-    return now + Number(after[1]) * unit;
+  const duration = text.matchAll(RETRY_DURATION).next().value?.[1];
+  if (duration !== undefined) {
+    let delay = 0;
+    for (const [, amount, label] of duration.matchAll(/(\d+(?:\.\d+)?)[ \t-]*([a-z]*)/gi)) {
+      const unit = RETRY_UNIT_MS.get((label ?? "").toLowerCase());
+      if (unit === undefined) {
+        delay = NaN;
+        break;
+      }
+      delay += Number(amount) * unit;
+    }
+    if (Number.isFinite(delay))
+      return now + Math.ceil(delay);
+  }
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
   const stamp = iso?.[1];
   if (stamp !== undefined) {
@@ -24625,6 +25203,13 @@ function retryAfterMs(text, now) {
       return at;
   }
   return null;
+}
+function retryHint(text, now) {
+  const message = retryText(text);
+  const reset = retryAfterMs(message, now);
+  if (reset !== null)
+    return `retry after ${Math.min(reset - now, POLICY_DEFAULTS.quota.capMs) / 1000} s`;
+  return /daily cap/i.test(message) ? "daily cap reached" : "";
 }
 function nextLocalMidnight(now) {
   const next = new Date(now);
@@ -24635,7 +25220,8 @@ function nextRetryAt(cause, failures, now, text, random, requestHoldHours) {
   const rule = POLICY_DEFAULTS[cause];
   const cap = rule.scope === "request" && requestHoldHours > 0 ? Math.min(rule.capMs, requestHoldHours * HOUR) : rule.capMs;
   if (cause === "quota") {
-    const reset = retryAfterMs(text, now) ?? (/daily cap/i.test(text) ? nextLocalMidnight(now) : null);
+    const message = retryText(text);
+    const reset = retryAfterMs(message, now) ?? (/daily cap/i.test(message) ? nextLocalMidnight(now) : null);
     if (reset !== null)
       return Math.min(reset, now + cap);
   }
@@ -24647,7 +25233,7 @@ function nextRetryAt(cause, failures, now, text, random, requestHoldHours) {
 function bindingCause(cause) {
   return POLICY_DEFAULTS[cause].scope === "binding";
 }
-var MINUTE = 60000, HOUR, POLICY_DEFAULTS, JITTER = 0.2, AUTH, QUOTA, TRANSIENT, SETUP2, EX_TEMPFAIL = 75, RETRY_UNIT_MS;
+var MINUTE = 60000, HOUR, POLICY_DEFAULTS, JITTER = 0.2, AUTH, QUOTA, TRANSIENT, SETUP2, EX_TEMPFAIL = 75, ERROR_TEXT_CHARS = 300, RETRY_DURATION, RETRY_UNIT_MS;
 var init_policy = __esm(() => {
   HOUR = 60 * MINUTE;
   POLICY_DEFAULTS = {
@@ -24665,7 +25251,9 @@ var init_policy = __esm(() => {
   QUOTA = /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|daily cap|429)\b/i;
   TRANSIENT = /\b(?:overload(?:ed)?|service unavailable|temporarily unavailable|502|503|504|529|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT|socket hang up)\b/i;
   SETUP2 = /\b(?:ENOENT|EACCES|command not found|no such file)\b/i;
+  RETRY_DURATION = /retry[- ]after[: \t]+((?:\d{1,6}(?:\.\d+)?[ \t-]*[a-z]+[ \t]*)+|\d{1,6}(?:\.\d+)?[ \t]*)(?=$|[\r\n,;!?)\]}]|\.(?!\d))/gi;
   RETRY_UNIT_MS = new Map([
+    ...["ms", "millisecond", "milliseconds"].map((unit) => [unit, 1]),
     ...["", "s", "sec", "secs", "second", "seconds"].map((unit) => [unit, 1000]),
     ...["m", "min", "mins", "minute", "minutes"].map((unit) => [unit, 60000]),
     ...["h", "hr", "hrs", "hour", "hours"].map((unit) => [unit, 3600000])
@@ -26121,7 +26709,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         db.clearHold(key);
       else if (bindingCause(attempt.cause)) {
         const failures = (db.hold(key)?.failures ?? 0) + 1;
-        db.openHold(key, "binding", attempt.cause, `${attempt.cause}: ${attempt.text || "no diagnostics"}`, nextRetryAt(attempt.cause, failures, at, attempt.text, random, policy.requestHoldHours), null, configRevision(attempt.binding), at);
+        db.openHold(key, "binding", attempt.cause, `${attempt.cause}: ${failureSummary(attempt.text) || "no diagnostics"}`, nextRetryAt(attempt.cause, failures, at, attempt.text, random, policy.requestHoldHours), null, configRevision(attempt.binding), at);
       }
     }
     if (sent.reply !== null && sent.declared === null)
@@ -27290,7 +27878,7 @@ import { basename as basename8, join as join25, resolve as resolve11 } from "pat
 function subscriptionEnv(env) {
   return { ...Object.fromEntries(Object.entries(env).filter(([key]) => !METERED_VARS.test(key))), ...OTEL_CONTENT_OFF };
 }
-function settingsFrom(text) {
+function jsonObject2(text) {
   try {
     const parsed = JSON.parse(text);
     return validateHostEnvelope(parsed) ? parsed : null;
@@ -27305,7 +27893,7 @@ function userSettings(path) {
   } catch (error2) {
     return error2 instanceof Error && "code" in error2 && error2.code === "ENOENT" ? {} : null;
   }
-  return settingsFrom(text);
+  return jsonObject2(text);
 }
 function subscriptionCommand(command, configDir, cwd) {
   if (command[0] === undefined || basename8(command[0]) !== "claude")
@@ -27324,7 +27912,7 @@ function subscriptionCommand(command, configDir, cwd) {
     else
       rest.push(arg);
   }
-  const base = settingsFrom(given === undefined || given.trimStart().startsWith("{") ? given ?? "{}" : readText2(resolve11(cwd, given))) ?? {};
+  const base = jsonObject2(given === undefined || given.trimStart().startsWith("{") ? given ?? "{}" : readText2(resolve11(cwd, given))) ?? {};
   const baseEnv = validateHostEnvelope(base.env) ? base.env : {};
   const blanked = [...Object.keys(userEnv), ...Object.keys(baseEnv)].filter((key) => METERED_VARS.test(key));
   const helper = user === null || "apiKeyHelper" in user || "apiKeyHelper" in base ? { apiKeyHelper: "" } : {};
@@ -27345,19 +27933,7 @@ function stderrTail(stderr) {
   return tail;
 }
 function hostEnvelope(stdout) {
-  try {
-    const parsed = JSON.parse(stdout.trim());
-    return validateHostEnvelope(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-function authFailure(result) {
-  const envelope = hostEnvelope(result.stdout);
-  const reported = result.stdout.trim().startsWith("{") ? `${stringField(envelope.subtype) ?? ""}
-${stringField(envelope.result) ?? ""}` : result.stdout;
-  return AUTH_FAILURE.test(`${result.stderr}
-${reported}`);
+  return jsonObject2(stdout.trim()) ?? {};
 }
 function stringField(value) {
   return validateString(value) ? value : null;
@@ -27448,7 +28024,7 @@ function writeBodies(config, callId, prompt, reply) {
     db.close();
   }
 }
-function traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, binding, link, cause) {
+function traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, binding, link, cause, error2) {
   const callId = randomUUID2();
   try {
     const envelope = hostEnvelope(result.stdout);
@@ -27485,7 +28061,7 @@ function traceAttempt(config, prompt, context, carrier, attempt, startedAt, resu
       total_cost_usd: numberField(envelope.total_cost_usd),
       session_id: stringField(envelope.session_id),
       is_error: booleanField(envelope.is_error),
-      ...judgeError(result, outcome, (text) => gateText(config.runtimeDir, trace, text)),
+      ...error2,
       logical_request_id: link?.logicalRequestId ?? null,
       invocation_id: link?.invocationId ?? null,
       binding: binding.descriptor,
@@ -27571,22 +28147,129 @@ function judgeOutcome(result, parsed) {
     return "unparseable";
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
-function serviceUnavailable(result, outcome) {
-  const message = `${result.stderr}
-${result.stdout}`.replaceAll("_", " ");
-  return outcome === "error" && (result.timedOut || /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(message));
+function errorResult(field2) {
+  const result = stringField(field2.result);
+  if (field2.is_error !== true || field2.subtype === "success" || !result || /^\s*(?:\{|\[)/.test(result))
+    return null;
+  return result;
+}
+function storedFields(envelope) {
+  const fields = [envelope];
+  const values = [];
+  for (const field2 of fields) {
+    if (field2.is_error === false || field2.subtype === "success")
+      continue;
+    const message = stringField(field2.message);
+    const identified = field2.is_error === true || field2.type === "error" || field2.result === undefined && (field2 !== envelope || statusField(field2.status ?? field2.status_code ?? null) !== null);
+    values.push(errorResult(field2), field2.is_error === true ? stringField(field2.subtype) : null, stringField(field2.error) ?? statusField(field2.error ?? null), stringField(field2.errors), identified || ERROR_LINE.test(message ?? "") ? message : null);
+    if (identified)
+      for (const value of [field2.type, field2.code, field2.status, field2.status_code])
+        values.push(validateNumber(value) ? String(value) : stringField(value));
+    if (validateHostEnvelope(field2.error))
+      fields.push(field2.error);
+    if (!Array.isArray(field2.errors))
+      continue;
+    for (const entry of field2.errors) {
+      if (validateString(entry))
+        values.push(entry);
+      else if (validateHostEnvelope(entry))
+        fields.push(entry);
+    }
+  }
+  return values.filter((value) => value !== null).join(`
+`);
+}
+function statusField(value) {
+  return (validateNumber(value) || validateString(value)) && /^[45]\d\d$/.test(String(value)) ? String(value) : null;
+}
+function signalFields(record) {
+  const values = [];
+  const pending = [["", record]];
+  for (const [key, value] of pending) {
+    if (validateString(value))
+      values.push(value);
+    else if (Array.isArray(value))
+      for (const entry of value)
+        pending.push([`${key}[]`, entry]);
+    else if (validateHostEnvelope(value)) {
+      if (value.is_error === false || value.subtype === "success" && value.is_error !== true)
+        continue;
+      for (const entry of Object.entries(value))
+        pending.push(entry);
+    } else if (STATUS_KEY.test(key))
+      values.push(statusField(value) ?? "");
+  }
+  return values.join(`
+`);
+}
+function scanObject(output, start) {
+  let depth = 0;
+  let quoted = false;
+  let at = start;
+  for (;at < output.length; at += 1) {
+    const char = output[at];
+    if (quoted && char === "\\")
+      at += 1;
+    else if (char === '"')
+      quoted = !quoted;
+    else if (!quoted && char === "{")
+      depth += 1;
+    else if (!quoted && char === "}" && (depth -= 1) === 0)
+      return { end: at + 1, closed: true };
+  }
+  return { end: at, closed: false };
+}
+function diagnostic(output) {
+  const signals = [];
+  const summaries = [];
+  let plainStart = 0;
+  let unfinished = false;
+  const plain = (end) => {
+    const text = output.slice(plainStart, end);
+    signals.push(text);
+    const lines = text.split(/\r?\n/);
+    if (plainStart > 0)
+      lines.shift();
+    for (const line of lines)
+      if (ERROR_LINE.test(line))
+        summaries.push(line.split("{", 1)[0] ?? "");
+  };
+  let rescan = RESCAN_CHARS + 8 * output.length;
+  let start = output.indexOf("{");
+  while (start !== -1 && rescan > 0) {
+    const { end, closed } = scanObject(output, start);
+    const record = closed ? jsonObject2(output.slice(start, end)) : null;
+    if (record === null) {
+      unfinished = true;
+      rescan -= end - start;
+      start = output.indexOf("{", start + 1);
+      continue;
+    }
+    plain(start);
+    signals.push(signalFields(record));
+    if (!unfinished || !/[:,[]\s*$/.test(output.slice(plainStart, start)))
+      summaries.push(storedFields(record));
+    plainStart = end;
+    start = output.indexOf("{", end);
+  }
+  plain(output.length);
+  return { text: signals.join(`
+`), summary: summaries.join(`
+`) };
+}
+function serviceUnavailable(result, text) {
+  return result.timedOut || result.code === EX_TEMPFAIL || availabilityFailure(text);
 }
 function clipped(text, scrub) {
-  const flat = scrub(text ?? "").replace(/\s+/g, " ").trim();
-  return flat === "" ? null : flat.slice(0, ERROR_TEXT_CHARS);
+  return failureSummary(scrub(text ?? "")) || null;
 }
-function judgeError(result, outcome, scrub) {
+function judgeError(result, outcome, text, summary, unavailable2, scrub) {
   if (outcome !== "error")
     return { error_class: null, error_reason: null, error_subtype: null };
-  const envelope = hostEnvelope(result.stdout);
-  const subtype = clipped(stringField(envelope.subtype), scrub);
-  const reason = clipped(stringField(envelope.result), scrub) ?? clipped(stderrTail(result.stderr), scrub);
-  const error_class = result.timedOut ? "timeout" : authFailure(result) ? "auth" : serviceUnavailable(result, outcome) ? "service" : reason !== null || subtype !== null ? "reported" : "unknown";
+  const envelope = result.timedOut ? {} : hostEnvelope(result.stdout);
+  const subtype = envelope.is_error === true ? clipped(stringField(envelope.subtype), scrub) : null;
+  const reason = clipped(errorResult(envelope), scrub) ?? clipped(summary, scrub) ?? (text ? result.timedOut ? "timeout" : `exit ${result.code}` : null);
+  const error_class = result.timedOut ? "timeout" : authenticationFailure(text) ? "auth" : unavailable2 ? "service" : text !== "" || subtype !== null ? "reported" : "unknown";
   return { error_class, error_reason: reason, error_subtype: subtype };
 }
 function commandRuntime(config, options = {}) {
@@ -27647,26 +28330,36 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const failure = result.timedOut ? "timeout" : outcome === "error" && authFailure(result) ? "auth" : null;
-      context.onProcessResult?.(failure);
-      attempt += 1;
-      const error2 = judgeError(result, outcome, (text2) => gateText(config.runtimeDir, join25(config.runtimeDir, BREAKER_FILE), text2));
-      const text = `${error2.error_subtype ?? ""} ${error2.error_reason ?? ""}`;
+      const scrub = (value) => gateText(config.runtimeDir, join25(config.runtimeDir, BREAKER_FILE), value);
+      const stderr = diagnostic(result.stderr);
+      const stdout = diagnostic(outcome === "error" && !result.timedOut ? result.stdout : "");
+      const text = outcome === "error" ? scrub([stderr.text, stdout.text].join(`
+`).trim()) : "";
       const cause = outcome === "ok" || outcome === "unavailable" ? null : classifyAttempt({
         code: result.code,
         timedOut: result.timedOut,
         spawnError: result.code === 127 && !result.timedOut,
-        text: `${text} ${stderrTail(result.stderr)}`,
+        text,
         outcome
       });
-      const callId = traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, { index, command: configured, descriptor }, sendOptions.link, cause);
+      const unavailable2 = outcome === "error" && serviceUnavailable(result, text);
+      const hint = cause === "quota" ? retryHint(text, startedAt) : "";
+      const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join(`
+`).trim()) : "";
+      const retained = hint && retryHint(summary, startedAt) !== hint ? [hint, summary].join(`
+`) : summary;
+      const error2 = judgeError(result, outcome, text, retained, unavailable2, scrub);
+      const failure = error2.error_class;
+      context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
+      attempt += 1;
+      const callId = traceAttempt(config, prompt, context, carrier, attempt, startedAt, { ...result, stderr: stderr.summary }, outcome, { index, command: configured, descriptor }, sendOptions.link, cause, { ...error2, retry_hint: hint });
       attempts.push({
         call_id: callId,
         index,
         binding: descriptor,
         outcome,
         cause,
-        text: text.trim(),
+        text: retained,
         timed_out: result.timedOut
       });
       if (outcome === "unavailable")
@@ -27675,7 +28368,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
         return done(parsed, null);
       lastCause = cause;
       lastFailure = outcome === "error" ? `${error2.error_class ?? "unknown"}: ${error2.error_reason ?? "no diagnostics"}` : outcome;
-      if (serviceUnavailable(result, outcome)) {
+      if (unavailable2) {
         if (config.judgeFallbackCommands.length > 0) {
           advance = true;
           break;
@@ -27689,7 +28382,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
   }
   return done(null, attempts.length === 0 && lastCause === null ? null : lastFailure);
 }
-var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, ERROR_TEXT_CHARS = 300, AUTH_FAILURE, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow;
+var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow, ERROR_LINE, STATUS_KEY, RESCAN_CHARS = 1e7;
 var init_judge = __esm(() => {
   init_proc();
   init_breaker();
@@ -27723,7 +28416,6 @@ var init_judge = __esm(() => {
     "NODE_EXTRA_CA_CERTS"
   ];
   OTEL_CONTENT_OFF = { OTEL_LOG_USER_PROMPTS: "0", OTEL_LOG_TOOL_DETAILS: "0" };
-  AUTH_FAILURE = /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in)\b/i;
   STDERR_TAIL_BYTES = 2 * 1024;
   TRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
   TRACE_GENERATIONS = ["judge-calls.1.jsonl", "judge-calls.jsonl"];
@@ -27747,6 +28439,8 @@ var init_judge = __esm(() => {
     },
     additionalProperties: true
   });
+  ERROR_LINE = /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b)/i;
+  STATUS_KEY = /(?:error|code|status)(?:s?\[\])?$/i;
 });
 
 // src/learn/core/paths.ts
@@ -40698,12 +41392,6 @@ function parseReplayInput(text3) {
 function digest(text3) {
   return createHash18("sha256").update(text3).digest("hex");
 }
-function retryHint(text3) {
-  if (/daily cap/i.test(text3))
-    return "daily cap reached";
-  const seconds = /retry[- ]after[:\s]+(\d{1,6})/i.exec(text3)?.[1];
-  return seconds === undefined ? "" : `retry after ${seconds} s`;
-}
 function exportReplayInput(config, projectDigest, since, now) {
   const calls = readRows(config.runtimeDir, JUDGE_FILES, isCallRow).rows.filter((row) => {
     const t = Date.parse(row.at);
@@ -40738,7 +41426,7 @@ ${row.error_reason ?? ""}`;
       judge_index: row.judge_index,
       outcome: row.outcome,
       cause,
-      hint: retryHint(text3),
+      hint: retryHint(row.retry_hint ?? text3, Date.parse(row.at)),
       timed_out: row.timed_out,
       usage: attemptUsage(row)
     };
@@ -41077,6 +41765,7 @@ var init_work_report = __esm(() => {
       timed_out: { type: "boolean" },
       stderr_tail: { type: "string" },
       error_reason: { type: ["string", "null"] },
+      retry_hint: { type: "string" },
       total_cost_usd: { type: ["number", "null"] },
       [HOST_LABEL2]: { type: ["string", "null"] },
       logical_request_id: { type: ["string", "null"] },

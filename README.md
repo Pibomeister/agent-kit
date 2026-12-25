@@ -1,6 +1,6 @@
 # agent-kit
 
-One engineering lifecycle, amalgamated from twelve donors (ten MIT-licensed, two Apache-2.0) into a single installable
+One engineering lifecycle, amalgamated from nineteen donors (fifteen MIT-licensed, four Apache-2.0) into a single installable
 catalog — rather than four plugins competing over activation descriptions.
 
 **37 public skills · 8 domain packs · 9 protocols · 39 role prompts · 12 reference packs · 36 schemas**,
@@ -134,7 +134,8 @@ evidence. If the skills ledger is absent, the command reports zero counts withou
 
 Learning and memory use `AK_LEARN_JUDGE` as the primary judge command. Optional
 `AK_LEARN_JUDGE_FALLBACKS` is a JSON array of command strings, tried in order after a quota or
-service availability failure, missing executable or timeout. For example:
+service availability failure, missing executable or timeout. A wrapper that exits 75 declares its
+binding temporarily unavailable and advances the same way. For example:
 `["/opt/judges/secondary --json", "/opt/judges/reserve --json"]`. Commands use the primary's
 quote splitting rules, with no shell expansion. Every command receives the same prompt on stdin
 and must return the same JSON object on stdout. Ordinary failures and malformed replies retain
@@ -143,8 +144,13 @@ failure keeps that same retry, and a timeout still returns at once. A role's `un
 ends the call. Exhaustion returns no judgement and writes no learned content. `judge-calls.jsonl` records each attempt's outcome, `judge_index` (primary 0)
 and `judge_command_sha256` (SHA256 of the configured argv as JSON), identifying the answering binding
 without storing its arguments. No alternatives run unless configured.
-A failed attempt also records `error_class` (`timeout`, `auth`, `service`, `reported` or `unknown`)
-and the first 300 characters of the host's reason and subtype, redacted. A role and prompt whose last
+For an `error` outcome, the trace records `error_class` (`timeout`, `auth`, `service`, `reported` or
+`unknown`). The reason and subtype, when available, are redacted and limited to 300 characters
+each. The reason can be a filtered diagnostic summary, an exit code or a timeout. `stderr_tail`
+contains only filtered diagnostics. For quota failures, `retry_hint` preserves a recognized
+retry delay or daily cap for replay even when the reason is clipped.
+
+A role and prompt whose last
 call failed is not sent again for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6; 0 turns it off): the
 call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` records the
 suppression. The breaker never switches to another judge command.
@@ -541,12 +547,17 @@ is used, by `ak learn doctor`) and `thedotmack/claude-mem`, which is **Apache-2.
 `provenance/licenses/`, the root `NOTICE` carries its NOTICE, and each file adapted from it records
 what was changed.
 <!-- ak-egm-begin -->
-`google/elephant-goldfish-model` (Apache-2.0, Google LLC, pinned at its 2026-10-30 commit) is the second
+`google/elephant-goldfish-model` (Apache-2.0, Google LLC, pinned at its 2026-10-30 commit) is an
 Apache-2.0 catalog donor. It feeds the comprehension seat, the ticket cold read, and the
 review-isolation probe. It ships no NOTICE file. The licence text is in `provenance/licenses/`,
 the root `NOTICE` carries an attribution entry, and each adapted file records what was changed.
 See `research/dossiers/egm.md`.
 <!-- ak-egm-end -->
+Frontend taste on `pack-frontend` adapts seven more catalog donors: `emilkowalski/skills`,
+`LeoStehlik/no-slop-ui`, `Nutlope/hallmark`, `agshinrajabov/no-slop-design` and
+`Leonxlnx/taste-skill` (MIT); `pbakaus/impeccable` and `anthropics/skills` `frontend-design`
+(Apache-2.0; that skill's LICENSE.txt names no copyright holder). See
+`packs/pack-frontend/references/anti-generic.md`.
 
 Every adapted file records its `donor@commit:path` in `provenance/adaptations.yaml`, and that path is
 verified to exist at the pin. For report-derived material, follow the
