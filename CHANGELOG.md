@@ -7,6 +7,14 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.196
+
+A judge wrapper that exits 75 (`EX_TEMPFAIL`) now declares its binding temporarily unavailable, so
+a configured `AK_LEARN_JUDGE_FALLBACKS` entry is tried in the same call instead of the capped
+binding being retried. The judge now checks diagnostics on both output streams and ignores
+unrelated JSON fields such as usage counts when identifying availability failures. An error the
+judge cannot parse, or whose shape it does not know, still counts toward the fallback decision.
+
 ## 0.1.195
 
 `pack-frontend` carries an advisory `anti-generic-defaults` constraint and
