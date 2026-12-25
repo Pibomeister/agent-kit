@@ -101,7 +101,7 @@ roles:
         A green-class change is reviewed at single depth by one reviewer seat holding a five-point
         charter: conventions, project rules, likely defects, reuse and correctness against the
         ticket. The single-depth review needs a role prompt of its own.
-      commits: [537e7007]
+      commits: [537e700711089ec6e7519543c341b3536b3cb8dc]
 
 references:
   baseline: 4
@@ -243,7 +243,7 @@ schemas:
         Behavior verification needs a declared run-artifact shape so accepted intent stays
         distinct from proposed, unresolved and observed notes, and so Runner.start can
         freeze complete required-check definitions.
-      commits: [955c1562]
+      commits: [955c1562cbedb85907c376e65b9681aaefaf4d5b]
     - ids: [supervisor-declaration]
       reason: >-
         A run supervisor writes this declaration outside every checkout, naming how it meets
