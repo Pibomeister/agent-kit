@@ -63760,7 +63760,7 @@ var containedIn = (path, dir) => {
     return true;
   const startRoot = parse2(resolved).root;
   let cur = startRoot;
-  const pending = splitSegments(resolved, startRoot.length).reverse();
+  const pending = splitSegments(resolved, startRoot.length).toReversed();
   let hops = LINK_HOPS;
   while (pending.length > 0) {
     const seg = pending.pop();

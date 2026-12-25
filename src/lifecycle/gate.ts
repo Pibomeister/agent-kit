@@ -3245,7 +3245,7 @@ export const containedIn = (path: string, dir: string): boolean => {
 
   const startRoot = parse(resolved).root;
   let cur = startRoot;
-  const pending = splitSegments(resolved, startRoot.length).reverse();
+  const pending = splitSegments(resolved, startRoot.length).toReversed();
   let hops = LINK_HOPS;
 
   while (pending.length > 0) {
