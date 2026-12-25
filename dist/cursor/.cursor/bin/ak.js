@@ -25148,8 +25148,24 @@ function policyConfig(env, breakerHours) {
     requestHoldHours: Math.max(0, breakerHours)
   };
 }
+function failureSummary(text) {
+  return text.replace(/\s+/g, " ").trim().slice(0, ERROR_TEXT_CHARS);
+}
+function retryText(text) {
+  return text.replaceAll("_", " ").replace(/\b(?:try[ -]+again|retry(?:[ -]+again)?)[ -]+in\b/gi, "retry after");
+}
+function statusText(text) {
+  return retryText(text).replace(RETRY_DURATION, " ").replace(/\b\d+(?:\.\d+)?[ \t-]*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/gi, " ").replace(/resets?(?: at)?[:\s]+\d{4}-\d\d-\d\dT[\d:.]+Z/gi, " ");
+}
+function authenticationFailure(text) {
+  return AUTH.test(statusText(text));
+}
+function availabilityFailure(text) {
+  const status2 = statusText(text);
+  return QUOTA.test(status2) || TRANSIENT.test(status2) || /\bENOENT\b/i.test(status2);
+}
 function classifyAttempt(facts) {
-  const text = facts.text.replaceAll("_", " ");
+  const text = statusText(facts.text);
   if (facts.timedOut)
     return "timeout";
   if (facts.outcome === "empty" || facts.outcome === "unparseable")
@@ -25165,10 +25181,20 @@ function classifyAttempt(facts) {
   return "unknown";
 }
 function retryAfterMs(text, now) {
-  const after = /retry[- ]after[:\s]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
-  const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
-  if (after !== null && unit !== undefined)
-    return now + Number(after[1]) * unit;
+  const duration = text.matchAll(RETRY_DURATION).next().value?.[1];
+  if (duration !== undefined) {
+    let delay = 0;
+    for (const [, amount, label] of duration.matchAll(/(\d+(?:\.\d+)?)[ \t-]*([a-z]*)/gi)) {
+      const unit = RETRY_UNIT_MS.get((label ?? "").toLowerCase());
+      if (unit === undefined) {
+        delay = NaN;
+        break;
+      }
+      delay += Number(amount) * unit;
+    }
+    if (Number.isFinite(delay))
+      return now + Math.ceil(delay);
+  }
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
   const stamp = iso?.[1];
   if (stamp !== undefined) {
@@ -25177,6 +25203,13 @@ function retryAfterMs(text, now) {
       return at;
   }
   return null;
+}
+function retryHint(text, now) {
+  const message = retryText(text);
+  const reset = retryAfterMs(message, now);
+  if (reset !== null)
+    return `retry after ${Math.min(reset - now, POLICY_DEFAULTS.quota.capMs) / 1000} s`;
+  return /daily cap/i.test(message) ? "daily cap reached" : "";
 }
 function nextLocalMidnight(now) {
   const next = new Date(now);
@@ -25187,7 +25220,8 @@ function nextRetryAt(cause, failures, now, text, random, requestHoldHours) {
   const rule = POLICY_DEFAULTS[cause];
   const cap = rule.scope === "request" && requestHoldHours > 0 ? Math.min(rule.capMs, requestHoldHours * HOUR) : rule.capMs;
   if (cause === "quota") {
-    const reset = retryAfterMs(text, now) ?? (/daily cap/i.test(text) ? nextLocalMidnight(now) : null);
+    const message = retryText(text);
+    const reset = retryAfterMs(message, now) ?? (/daily cap/i.test(message) ? nextLocalMidnight(now) : null);
     if (reset !== null)
       return Math.min(reset, now + cap);
   }
@@ -25199,7 +25233,7 @@ function nextRetryAt(cause, failures, now, text, random, requestHoldHours) {
 function bindingCause(cause) {
   return POLICY_DEFAULTS[cause].scope === "binding";
 }
-var MINUTE = 60000, HOUR, POLICY_DEFAULTS, JITTER = 0.2, AUTH, QUOTA, TRANSIENT, SETUP2, EX_TEMPFAIL = 75, RETRY_UNIT_MS;
+var MINUTE = 60000, HOUR, POLICY_DEFAULTS, JITTER = 0.2, AUTH, QUOTA, TRANSIENT, SETUP2, EX_TEMPFAIL = 75, ERROR_TEXT_CHARS = 300, RETRY_DURATION, RETRY_UNIT_MS;
 var init_policy = __esm(() => {
   HOUR = 60 * MINUTE;
   POLICY_DEFAULTS = {
@@ -25217,7 +25251,9 @@ var init_policy = __esm(() => {
   QUOTA = /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|daily cap|429)\b/i;
   TRANSIENT = /\b(?:overload(?:ed)?|service unavailable|temporarily unavailable|502|503|504|529|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT|socket hang up)\b/i;
   SETUP2 = /\b(?:ENOENT|EACCES|command not found|no such file)\b/i;
+  RETRY_DURATION = /retry[- ]after[: \t]+((?:\d{1,6}(?:\.\d+)?[ \t-]*[a-z]+[ \t]*)+|\d{1,6}(?:\.\d+)?[ \t]*)(?=$|[\r\n,;!?)\]}]|\.(?!\d))/gi;
   RETRY_UNIT_MS = new Map([
+    ...["ms", "millisecond", "milliseconds"].map((unit) => [unit, 1]),
     ...["", "s", "sec", "secs", "second", "seconds"].map((unit) => [unit, 1000]),
     ...["m", "min", "mins", "minute", "minutes"].map((unit) => [unit, 60000]),
     ...["h", "hr", "hrs", "hour", "hours"].map((unit) => [unit, 3600000])
@@ -26673,7 +26709,7 @@ function workRuntime(config, send, legacy = (prompt, context, link) => ({ sent: 
         db.clearHold(key);
       else if (bindingCause(attempt.cause)) {
         const failures = (db.hold(key)?.failures ?? 0) + 1;
-        db.openHold(key, "binding", attempt.cause, `${attempt.cause}: ${attempt.text || "no diagnostics"}`, nextRetryAt(attempt.cause, failures, at, attempt.text, random, policy.requestHoldHours), null, configRevision(attempt.binding), at);
+        db.openHold(key, "binding", attempt.cause, `${attempt.cause}: ${failureSummary(attempt.text) || "no diagnostics"}`, nextRetryAt(attempt.cause, failures, at, attempt.text, random, policy.requestHoldHours), null, configRevision(attempt.binding), at);
       }
     }
     if (sent.reply !== null && sent.declared === null)
@@ -27842,7 +27878,7 @@ import { basename as basename8, join as join25, resolve as resolve11 } from "pat
 function subscriptionEnv(env) {
   return { ...Object.fromEntries(Object.entries(env).filter(([key]) => !METERED_VARS.test(key))), ...OTEL_CONTENT_OFF };
 }
-function settingsFrom(text) {
+function jsonObject2(text) {
   try {
     const parsed = JSON.parse(text);
     return validateHostEnvelope(parsed) ? parsed : null;
@@ -27857,7 +27893,7 @@ function userSettings(path) {
   } catch (error2) {
     return error2 instanceof Error && "code" in error2 && error2.code === "ENOENT" ? {} : null;
   }
-  return settingsFrom(text);
+  return jsonObject2(text);
 }
 function subscriptionCommand(command, configDir, cwd) {
   if (command[0] === undefined || basename8(command[0]) !== "claude")
@@ -27876,7 +27912,7 @@ function subscriptionCommand(command, configDir, cwd) {
     else
       rest.push(arg);
   }
-  const base = settingsFrom(given === undefined || given.trimStart().startsWith("{") ? given ?? "{}" : readText2(resolve11(cwd, given))) ?? {};
+  const base = jsonObject2(given === undefined || given.trimStart().startsWith("{") ? given ?? "{}" : readText2(resolve11(cwd, given))) ?? {};
   const baseEnv = validateHostEnvelope(base.env) ? base.env : {};
   const blanked = [...Object.keys(userEnv), ...Object.keys(baseEnv)].filter((key) => METERED_VARS.test(key));
   const helper = user === null || "apiKeyHelper" in user || "apiKeyHelper" in base ? { apiKeyHelper: "" } : {};
@@ -27897,19 +27933,7 @@ function stderrTail(stderr) {
   return tail;
 }
 function hostEnvelope(stdout) {
-  try {
-    const parsed = JSON.parse(stdout.trim());
-    return validateHostEnvelope(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-function authFailure(result) {
-  const envelope = hostEnvelope(result.stdout);
-  const reported = result.stdout.trim().startsWith("{") ? `${stringField(envelope.subtype) ?? ""}
-${stringField(envelope.result) ?? ""}` : result.stdout;
-  return AUTH_FAILURE.test(`${result.stderr}
-${reported}`);
+  return jsonObject2(stdout.trim()) ?? {};
 }
 function stringField(value) {
   return validateString(value) ? value : null;
@@ -28000,7 +28024,7 @@ function writeBodies(config, callId, prompt, reply) {
     db.close();
   }
 }
-function traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, binding, link, cause) {
+function traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, binding, link, cause, error2) {
   const callId = randomUUID2();
   try {
     const envelope = hostEnvelope(result.stdout);
@@ -28037,7 +28061,7 @@ function traceAttempt(config, prompt, context, carrier, attempt, startedAt, resu
       total_cost_usd: numberField(envelope.total_cost_usd),
       session_id: stringField(envelope.session_id),
       is_error: booleanField(envelope.is_error),
-      ...judgeError(result, outcome, (text) => gateText(config.runtimeDir, trace, text)),
+      ...error2,
       logical_request_id: link?.logicalRequestId ?? null,
       invocation_id: link?.invocationId ?? null,
       binding: binding.descriptor,
@@ -28123,22 +28147,129 @@ function judgeOutcome(result, parsed) {
     return "unparseable";
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
-function serviceUnavailable(result, outcome) {
-  const message = `${result.stderr}
-${result.stdout}`.replaceAll("_", " ");
-  return outcome === "error" && (result.timedOut || /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(message));
+function errorResult(field2) {
+  const result = stringField(field2.result);
+  if (field2.is_error !== true || field2.subtype === "success" || !result || /^\s*(?:\{|\[)/.test(result))
+    return null;
+  return result;
+}
+function storedFields(envelope) {
+  const fields = [envelope];
+  const values = [];
+  for (const field2 of fields) {
+    if (field2.is_error === false || field2.subtype === "success")
+      continue;
+    const message = stringField(field2.message);
+    const identified = field2.is_error === true || field2.type === "error" || field2.result === undefined && (field2 !== envelope || statusField(field2.status ?? field2.status_code ?? null) !== null);
+    values.push(errorResult(field2), field2.is_error === true ? stringField(field2.subtype) : null, stringField(field2.error) ?? statusField(field2.error ?? null), stringField(field2.errors), identified || ERROR_LINE.test(message ?? "") ? message : null);
+    if (identified)
+      for (const value of [field2.type, field2.code, field2.status, field2.status_code])
+        values.push(validateNumber(value) ? String(value) : stringField(value));
+    if (validateHostEnvelope(field2.error))
+      fields.push(field2.error);
+    if (!Array.isArray(field2.errors))
+      continue;
+    for (const entry of field2.errors) {
+      if (validateString(entry))
+        values.push(entry);
+      else if (validateHostEnvelope(entry))
+        fields.push(entry);
+    }
+  }
+  return values.filter((value) => value !== null).join(`
+`);
+}
+function statusField(value) {
+  return (validateNumber(value) || validateString(value)) && /^[45]\d\d$/.test(String(value)) ? String(value) : null;
+}
+function signalFields(record) {
+  const values = [];
+  const pending = [["", record]];
+  for (const [key, value] of pending) {
+    if (validateString(value))
+      values.push(value);
+    else if (Array.isArray(value))
+      for (const entry of value)
+        pending.push([`${key}[]`, entry]);
+    else if (validateHostEnvelope(value)) {
+      if (value.is_error === false || value.subtype === "success" && value.is_error !== true)
+        continue;
+      for (const entry of Object.entries(value))
+        pending.push(entry);
+    } else if (STATUS_KEY.test(key))
+      values.push(statusField(value) ?? "");
+  }
+  return values.join(`
+`);
+}
+function scanObject(output, start) {
+  let depth = 0;
+  let quoted = false;
+  let at = start;
+  for (;at < output.length; at += 1) {
+    const char = output[at];
+    if (quoted && char === "\\")
+      at += 1;
+    else if (char === '"')
+      quoted = !quoted;
+    else if (!quoted && char === "{")
+      depth += 1;
+    else if (!quoted && char === "}" && (depth -= 1) === 0)
+      return { end: at + 1, closed: true };
+  }
+  return { end: at, closed: false };
+}
+function diagnostic(output) {
+  const signals = [];
+  const summaries = [];
+  let plainStart = 0;
+  let unfinished = false;
+  const plain = (end) => {
+    const text = output.slice(plainStart, end);
+    signals.push(text);
+    const lines = text.split(/\r?\n/);
+    if (plainStart > 0)
+      lines.shift();
+    for (const line of lines)
+      if (ERROR_LINE.test(line))
+        summaries.push(line.split("{", 1)[0] ?? "");
+  };
+  let rescan = RESCAN_CHARS + 8 * output.length;
+  let start = output.indexOf("{");
+  while (start !== -1 && rescan > 0) {
+    const { end, closed } = scanObject(output, start);
+    const record = closed ? jsonObject2(output.slice(start, end)) : null;
+    if (record === null) {
+      unfinished = true;
+      rescan -= end - start;
+      start = output.indexOf("{", start + 1);
+      continue;
+    }
+    plain(start);
+    signals.push(signalFields(record));
+    if (!unfinished || !/[:,[]\s*$/.test(output.slice(plainStart, start)))
+      summaries.push(storedFields(record));
+    plainStart = end;
+    start = output.indexOf("{", end);
+  }
+  plain(output.length);
+  return { text: signals.join(`
+`), summary: summaries.join(`
+`) };
+}
+function serviceUnavailable(result, text) {
+  return result.timedOut || result.code === EX_TEMPFAIL || availabilityFailure(text);
 }
 function clipped(text, scrub) {
-  const flat = scrub(text ?? "").replace(/\s+/g, " ").trim();
-  return flat === "" ? null : flat.slice(0, ERROR_TEXT_CHARS);
+  return failureSummary(scrub(text ?? "")) || null;
 }
-function judgeError(result, outcome, scrub) {
+function judgeError(result, outcome, text, summary, unavailable2, scrub) {
   if (outcome !== "error")
     return { error_class: null, error_reason: null, error_subtype: null };
-  const envelope = hostEnvelope(result.stdout);
-  const subtype = clipped(stringField(envelope.subtype), scrub);
-  const reason = clipped(stringField(envelope.result), scrub) ?? clipped(stderrTail(result.stderr), scrub);
-  const error_class = result.timedOut ? "timeout" : authFailure(result) ? "auth" : serviceUnavailable(result, outcome) ? "service" : reason !== null || subtype !== null ? "reported" : "unknown";
+  const envelope = result.timedOut ? {} : hostEnvelope(result.stdout);
+  const subtype = envelope.is_error === true ? clipped(stringField(envelope.subtype), scrub) : null;
+  const reason = clipped(errorResult(envelope), scrub) ?? clipped(summary, scrub) ?? (text ? result.timedOut ? "timeout" : `exit ${result.code}` : null);
+  const error_class = result.timedOut ? "timeout" : authenticationFailure(text) ? "auth" : unavailable2 ? "service" : text !== "" || subtype !== null ? "reported" : "unknown";
   return { error_class, error_reason: reason, error_subtype: subtype };
 }
 function commandRuntime(config, options = {}) {
@@ -28199,26 +28330,36 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const failure = result.timedOut ? "timeout" : outcome === "error" && authFailure(result) ? "auth" : null;
-      context.onProcessResult?.(failure);
-      attempt += 1;
-      const error2 = judgeError(result, outcome, (text2) => gateText(config.runtimeDir, join25(config.runtimeDir, BREAKER_FILE), text2));
-      const text = `${error2.error_subtype ?? ""} ${error2.error_reason ?? ""}`;
+      const scrub = (value) => gateText(config.runtimeDir, join25(config.runtimeDir, BREAKER_FILE), value);
+      const stderr = diagnostic(result.stderr);
+      const stdout = diagnostic(outcome === "error" && !result.timedOut ? result.stdout : "");
+      const text = outcome === "error" ? scrub([stderr.text, stdout.text].join(`
+`).trim()) : "";
       const cause = outcome === "ok" || outcome === "unavailable" ? null : classifyAttempt({
         code: result.code,
         timedOut: result.timedOut,
         spawnError: result.code === 127 && !result.timedOut,
-        text: `${text} ${stderrTail(result.stderr)}`,
+        text,
         outcome
       });
-      const callId = traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, { index, command: configured, descriptor }, sendOptions.link, cause);
+      const unavailable2 = outcome === "error" && serviceUnavailable(result, text);
+      const hint = cause === "quota" ? retryHint(text, startedAt) : "";
+      const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join(`
+`).trim()) : "";
+      const retained = hint && retryHint(summary, startedAt) !== hint ? [hint, summary].join(`
+`) : summary;
+      const error2 = judgeError(result, outcome, text, retained, unavailable2, scrub);
+      const failure = error2.error_class;
+      context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
+      attempt += 1;
+      const callId = traceAttempt(config, prompt, context, carrier, attempt, startedAt, { ...result, stderr: stderr.summary }, outcome, { index, command: configured, descriptor }, sendOptions.link, cause, { ...error2, retry_hint: hint });
       attempts.push({
         call_id: callId,
         index,
         binding: descriptor,
         outcome,
         cause,
-        text: text.trim(),
+        text: retained,
         timed_out: result.timedOut
       });
       if (outcome === "unavailable")
@@ -28227,7 +28368,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
         return done(parsed, null);
       lastCause = cause;
       lastFailure = outcome === "error" ? `${error2.error_class ?? "unknown"}: ${error2.error_reason ?? "no diagnostics"}` : outcome;
-      if (serviceUnavailable(result, outcome)) {
+      if (unavailable2) {
         if (config.judgeFallbackCommands.length > 0) {
           advance = true;
           break;
@@ -28241,7 +28382,7 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
   }
   return done(null, attempts.length === 0 && lastCause === null ? null : lastFailure);
 }
-var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, ERROR_TEXT_CHARS = 300, AUTH_FAILURE, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow;
+var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "model", METERED_VARS, KNOWN_METERED_NAMES, OTEL_CONTENT_OFF, STDERR_TAIL_BYTES, TRACE_WINDOW_MS, TRACE_GENERATIONS, JUDGE_BODIES_FILE = "trace.sqlite", LEGACY_BODIES_DIR = "judge-bodies", BODIES_BUSY_MS = 5000, jsonValidator, validateHostEnvelope, validateString, validateNumber, validateBoolean, validateJudgeTraceSummaryRow, ERROR_LINE, STATUS_KEY, RESCAN_CHARS = 1e7;
 var init_judge = __esm(() => {
   init_proc();
   init_breaker();
@@ -28275,7 +28416,6 @@ var init_judge = __esm(() => {
     "NODE_EXTRA_CA_CERTS"
   ];
   OTEL_CONTENT_OFF = { OTEL_LOG_USER_PROMPTS: "0", OTEL_LOG_TOOL_DETAILS: "0" };
-  AUTH_FAILURE = /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in)\b/i;
   STDERR_TAIL_BYTES = 2 * 1024;
   TRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
   TRACE_GENERATIONS = ["judge-calls.1.jsonl", "judge-calls.jsonl"];
@@ -28299,6 +28439,8 @@ var init_judge = __esm(() => {
     },
     additionalProperties: true
   });
+  ERROR_LINE = /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b)/i;
+  STATUS_KEY = /(?:error|code|status)(?:s?\[\])?$/i;
 });
 
 // src/learn/core/paths.ts
@@ -41250,12 +41392,6 @@ function parseReplayInput(text3) {
 function digest(text3) {
   return createHash18("sha256").update(text3).digest("hex");
 }
-function retryHint(text3) {
-  if (/daily cap/i.test(text3))
-    return "daily cap reached";
-  const seconds = /retry[- ]after[:\s]+(\d{1,6})/i.exec(text3)?.[1];
-  return seconds === undefined ? "" : `retry after ${seconds} s`;
-}
 function exportReplayInput(config, projectDigest, since, now) {
   const calls = readRows(config.runtimeDir, JUDGE_FILES, isCallRow).rows.filter((row) => {
     const t = Date.parse(row.at);
@@ -41290,7 +41426,7 @@ ${row.error_reason ?? ""}`;
       judge_index: row.judge_index,
       outcome: row.outcome,
       cause,
-      hint: retryHint(text3),
+      hint: retryHint(row.retry_hint ?? text3, Date.parse(row.at)),
       timed_out: row.timed_out,
       usage: attemptUsage(row)
     };
@@ -41629,6 +41765,7 @@ var init_work_report = __esm(() => {
       timed_out: { type: "boolean" },
       stderr_tail: { type: "string" },
       error_reason: { type: ["string", "null"] },
+      retry_hint: { type: "string" },
       total_cost_usd: { type: ["number", "null"] },
       [HOST_LABEL2]: { type: ["string", "null"] },
       logical_request_id: { type: ["string", "null"] },
