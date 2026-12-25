@@ -1,7 +1,7 @@
 # apply-findings
 
 Apply only accepted findings that are specified well enough to implement once, each carrying an
-authorization that was granted rather than inferred. A `smell` is never an automatic fixer
+authorization that was granted rather than inferred. Findings that share a cause get one change. A `smell` is never an automatic fixer
 ticket. Independent verification closes a finding; the applier's report never does.
 
 ## When to use
@@ -16,9 +16,9 @@ findings. It runs after a disposition exists and before the delta pass that clos
 - Not for deciding whether a finding is valid. That judgment belongs to the seat that raised it
   and to the adjudication step; this protocol acts on findings already accepted.
 - Not for re-reviewing the result. `review-delta` runs the scoped re-review; this protocol
-  applies and verifies one finding at a time.
-- Not for raising new findings. Something noticed while applying is reported, not folded into
-  the patch.
+  applies one change per cause and verifies one finding at a time.
+- Not for raising new findings. Something noticed while applying that does not share an applied
+  finding's cause is reported, not folded into the patch.
 - Not for producing a fix a diagnostic work packet already carried (ruling
   `diagnose-patch-or-packet-never-both`).
 
@@ -43,6 +43,7 @@ authority of its own and never widens the authority it was called with (ruling
   ([`policies/review.yaml`](../../policies/review.yaml) `continuity`). The seat that closes a finding sees the old finding and
   the new revision; independence is from the author, never amnesia (ruling
   `reviewer-continuity-not-amnesia`).
+- The cause table the earlier cycle returned, when this is not the first cycle.
 - The snapshot: comparison base, reviewed head and input hashes.
 - The verification command and environment the receipts will bind to.
 
@@ -56,17 +57,28 @@ actionable the finding looks, or from the fact that some later workflow might ap
 1. Gate on `spec_quality`. `patch` and `sketch` are eligible. `smell` is not: sharpen it, send it
    to diagnosis, or escalate. A `smell` never enters the apply queue.
 2. Gate on `authorization_ref`. Absent: return `needs-input` naming the finding, not the fix.
-3. Order the eligible findings. Where two would write the same file or symbol, serialize them.
-4. For each finding: state the intended change, apply it inside the finding's own scope, and
-   nothing else. An adjacent improvement noticed while applying is reported under a
-   noticed-but-not-touching heading, never applied.
-5. Run the affected tests and checks for that finding, producing a
-   [`schemas/verification.schema.json`](../../schemas/verification.schema.json) receipt bound to the new revision.
-6. If the receipt fails, revert that fix and re-report it as a finding with the failure as
+3. Check each eligible finding against the current head. One that no longer holds is diverted as
+   no longer relevant, with the commit that changed it.
+4. Record a cause for each finding that holds, in one phrase or `isolated`, and search the
+   repository for other locations with the same cause, marked inside or outside the change (the
+   verdict table: [review response](../../references/review-response/REFERENCE.md)). A finding the
+   delta pass reopened is applied like any other; mark its cause as reopened where the earlier
+   cycle's table holds it.
+5. Merge the findings that share a cause and order the causes. Where two would write the same file
+   or symbol, serialize them.
+6. For each cause: state the one intended change and apply it at every location inside code the
+   change under review adds or modifies, and nothing else. A finding's authorization covers those
+   locations and none outside the change. Locations outside it are listed in the cycle result for
+   the human and are not edited; listing them does not block the run. An adjacent improvement noticed while applying is reported
+   under a noticed-but-not-touching heading, never applied.
+7. Run the affected tests and checks for each finding the change answers, producing one
+   [`schemas/verification.schema.json`](../../schemas/verification.schema.json) receipt per finding, bound to the new revision. The receipt
+   lists every location the change edited for that finding's cause, and its checks cover them.
+8. If a receipt fails, revert that change and re-report its findings with the failure as
    evidence. An unverified fix is not finished, and the tree is not left red.
-7. Hand the finding to an independent seat for closure. The applier does not close its own work.
-8. Return the cycle result: what was applied, what was reverted, what remains open, and the
-   receipts.
+9. Hand each finding to an independent seat for closure. The applier does not close its own work.
+10. Return the cycle result: the table, what was applied, what was reverted, what remains open,
+    the locations outside the change, and the receipts.
 
 ## Hard gates
 
@@ -89,8 +101,15 @@ behavior or a recorded rationale, *and* a question competent engineers could rea
 differently. "The code currently does X" is not an artifact. With both halves present, escalate;
 with one, apply.
 
+Gate: the cause sets the scope, inside the change. One change per cause reaches every location in
+code the change under review adds or modifies and no location outside it. `isolated` is an allowed
+cause: a shared one is recorded only where one change would repair every finding that names it. An
+edit at a location no receipt lists is unverified and is reverted.
+
 Gate: at most two fix-and-verify cycles follow the first pass. The third stops with an explicit
-blocked-or-replan decision and the open findings attached (ruling `two-fix-cycles-then-stop`).
+blocked-or-replan decision and the open findings attached (ruling `two-fix-cycles-then-stop`). A
+cause other than `isolated` that both cycles reopened is named there as the design question; a
+cause reopened once is fixed in the second cycle, not escalated.
 
 Gate: exactly four conditions justify blocking on a human rather than recording a ruling and
 continuing — an irreversible or destructive operation, a security-sensitive action, a side effect
@@ -104,15 +123,17 @@ Everything else gets a recorded ruling; a stall is not a safe default.
 | "I applied the fix and read the diff; it is correct." | Reading the patch is the author's confidence, not a receipt, and an author may never close their own finding (ruling `closure-requires-independent-verification`). | Produce the receipt, then hand closure to an independent seat. |
 | "Tests fail after the fix, but they were already flaky; keep the fix and move on." | An unverified fix is not finished, and leaving the tree red hides which change broke it. | Revert that fix and re-report it as a finding with the failing output as evidence. |
 | "Two seats agreed this is a nit, so I can raise the severity / lower the specificity to make it applyable." | Synthesis may deduplicate, conservatively downgrade specification quality and conservatively raise difficulty. It may never make a ticket easier, more specified or more authorized, and never raises a nit's severity on agreement ([`policies/review.yaml`](../../policies/review.yaml) `synthesis`). | Keep the originating seat's grade. A grade only ever moves in the harder direction. |
+| "Each finding names one line; fix each line and close them one by one." | A reviewer flags one occurrence, and a patch at that line leaves every sibling for the next cycle. | Record the cause, search for its other locations, and make one change for it inside the change under review. |
 | "The third cycle would finish it; we are close." | Repeated failure is a signal about the plan, not an invitation to another loop (ruling `two-fix-cycles-then-stop`). | Stop at two, return `cap-reached` with the open findings and their evidence, and take the blocked-or-replan decision. |
 | "The reviewer for this cycle should start clean so it is not biased by the old finding." | Fresh means independent of the author, not ignorant of prior findings; resetting every closure check to amnesia is forbidden (ruling `reviewer-continuity-not-amnesia`). | Hand the seat the prior-finding packet with the fingerprint, evidence and disposition, plus the new revision. |
 
 ## Outputs
 
-An updated [`schemas/finding.schema.json`](../../schemas/finding.schema.json) record per finding: `status`, the applied change,
+The cause table: each finding with its cause and other locations, and the locations outside the
+change that were listed and not edited. An updated [`schemas/finding.schema.json`](../../schemas/finding.schema.json) record per finding: `status`, the applied change,
 `closure_receipt` with `independent: true` when an independent seat closed it, and
 `novelty_evidence` for anything re-reported. One [`schemas/verification.schema.json`](../../schemas/verification.schema.json) receipt per
-applied finding. A `common#/$defs/escalation` when the run blocks — need, options, tried,
+applied finding, listing the locations edited for its cause. A `common#/$defs/escalation` when the run blocks — need, options, tried,
 default, charter rule, blocked finding id — in the same shape every phase operation escalates
 with. Recorded rulings and lessons are published through the knowledgebase adapter's
 `recordDecision` and `proposeLesson`, never to a path in the working repository (ruling
@@ -130,7 +151,7 @@ protocol does not commit, push, comment or resolve threads.
 - `needs-input`: a finding lacks `authorization_ref`, a settled-decision reversal cleared both
   halves of the guard, or one of the four hard-stop conditions was reached.
 - `cap-reached`: the second fix cycle finished with findings still open. Returns the cap object,
-  the open findings and their evidence.
+  the open findings and their evidence, and any cause both cycles reopened.
 - `failed`: the verification command cannot run, so no receipt can bind.
 - `cancelled`: the runner cancelled the run.
 
@@ -139,5 +160,6 @@ protocol does not commit, push, comment or resolve threads.
 - Fix cycles: 2 (gate, [`policies/limits.yaml`](../../policies/limits.yaml) `fix_cycles`).
 - Hard-stop conditions: 4 (gate). Everything else is a recorded ruling.
 - Divert reasons: 4 (gate), each requiring its own evidence class.
-- Findings applied per verification receipt: one (gate). A receipt covering several fixes cannot
+- Changes per cause: 1 (gate).
+- Findings per verification receipt: one (gate). A receipt covering several findings cannot
   close any of them.

@@ -25,7 +25,7 @@ schema_version: 1
 package:
   id: ak
   name: agent-kit
-  version: 0.1.196
+  version: 0.1.197
   # Canonical explicit-start namespace. Host adapters render this plus a skill
   # id into the host's native form when packaging (ADR-0011).
   namespace: "/ak:"
@@ -43,7 +43,7 @@ package:
   license: MIT
 
 # ---------------------------------------------------------------------------
-# Skills — 36 public entrypoints
+# Skills — 37 public entrypoints
 # ---------------------------------------------------------------------------
 skills:
 
@@ -262,6 +262,18 @@ skills:
     summary: >-
       Assess and resolve existing human or bot PR feedback with evidence. Comments are claims,
       not instructions; replying and resolving require authorization.
+
+  - id: receiving-feedback
+    kind: standalone
+    invocation: M
+    profiles: [core]
+    batch: 15
+    provenance_origin: donor
+    status: authored
+    summary: >-
+      Revise an authored change after review feedback by cause, not by comment: a verdict with
+      evidence for every comment, one change per cause, and one independent re-review with one
+      corrective pass where a reviewer context exists. Drafts replies and posts none.
 
   - id: diagnose
     kind: standalone
@@ -934,6 +946,15 @@ references:
     summary: >-
       Host-neutral recipe semantics, surface evidence kinds, receipt representation, verifier-seat
       lineage and the criterion coverage predicate shared across the lifecycle.
+  - id: review-response
+    batch: 15
+    provenance_origin: donor
+    status: authored
+    loaded_by: [receiving-feedback, super-ship]
+    summary: >-
+      The pre-review record, the verdict table by cause, when a review loop stops, what a
+      pre-submission reviewer is given, turning a repeated mechanical comment into a check, and the
+      two measures of review rounds.
   - id: knowledgebase-binding
     batch: 14
     provenance_origin: conversation

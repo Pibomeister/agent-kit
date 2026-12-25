@@ -1,6 +1,6 @@
 {
   "name": "ak",
-  "version": "0.1.196",
+  "version": "0.1.197",
   "description": "One engineering lifecycle, amalgamated from nineteen donors: fifteen MIT, four Apache-2.0.",
   "author": {
     "name": "agent-kit maintainers"
@@ -20,6 +20,7 @@
     "./skills/compound",
     "./skills/doc-review",
     "./skills/receiving-review",
+    "./skills/receiving-feedback",
     "./skills/diagnose",
     "./skills/doubt-driven",
     "./skills/simplify",

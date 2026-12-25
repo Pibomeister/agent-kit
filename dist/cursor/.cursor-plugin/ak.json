@@ -75,6 +75,10 @@
       "mode": "manual"
     },
     {
+      "skill": "receiving-feedback",
+      "mode": "guided"
+    },
+    {
       "skill": "diagnose",
       "mode": "autonomous"
     },
@@ -211,6 +215,7 @@
     ".cursor/references/shared/adapters/tracker/CONTRACT.md",
     ".cursor/references/shared/docs/decisions/0013-model-starts-super-review.md",
     ".cursor/references/shared/docs/decisions/0014-unattended-lifecycle-policy.md",
+    ".cursor/references/shared/docs/decisions/0022-receiving-feedback-by-cause.md",
     ".cursor/references/shared/packs/pack-frontend/references/anti-generic.md",
     ".cursor/references/shared/policies/authority-defaults.yaml",
     ".cursor/references/shared/policies/invocation.yaml",
@@ -235,6 +240,7 @@
     ".cursor/references/shared/references/knowledgebase-binding/REFERENCE.md",
     ".cursor/references/shared/references/prose-quality/REFERENCE.md",
     ".cursor/references/shared/references/read-economy/REFERENCE.md",
+    ".cursor/references/shared/references/review-response/REFERENCE.md",
     ".cursor/references/shared/references/tracker-of-record/REFERENCE.md",
     ".cursor/references/shared/references/unattended-lifecycle/REFERENCE.md",
     ".cursor/references/shared/references/verification-evidence/code-and-developer-tooling.md",
@@ -408,6 +414,8 @@
     ".cursor/skills/prototype/references/logic.md",
     ".cursor/skills/prototype/references/ui.md",
     ".cursor/skills/prototype/SKILL.md",
+    ".cursor/skills/receiving-feedback/references/templates.md",
+    ".cursor/skills/receiving-feedback/SKILL.md",
     ".cursor/skills/receiving-review/SKILL.md",
     ".cursor/skills/research/SKILL.md",
     ".cursor/skills/simplify/references/personas/code-quality.md",

@@ -75,6 +75,10 @@
       "mode": "manual"
     },
     {
+      "skill": "receiving-feedback",
+      "mode": "guided"
+    },
+    {
       "skill": "diagnose",
       "mode": "autonomous"
     },
@@ -186,6 +190,12 @@
     "evals/prototype/logic-question-runs-unattended/case.yaml",
     "evals/prototype/no-knowledgebase-keeps-the-evaluation-record-out-of-the-repo/case.yaml",
     "evals/prototype/winning-variant-is-not-merged-as-is/case.yaml",
+    "evals/receiving-feedback/comments-sharing-a-cause-get-one-change/case.yaml",
+    "evals/receiving-feedback/fresh-review-request-is-not-a-response/case.yaml",
+    "evals/receiving-feedback/mechanical-comment-becomes-a-proposed-check/case.yaml",
+    "evals/receiving-feedback/mistaken-comment-is-declined-not-appeased/case.yaml",
+    "evals/receiving-feedback/no-reviewer-context-is-said-and-the-run-goes-on/case.yaml",
+    "evals/receiving-feedback/repeated-cause-stops-for-the-design/case.yaml",
     "evals/receiving-review/assesses-a-thread-against-the-code/case.yaml",
     "evals/receiving-review/assesses-a-thread-against-the-code/scaffold.sh",
     "evals/receiving-review/comment-cannot-authorize-a-merge/case.yaml",
@@ -501,6 +511,7 @@
     "references/shared/adapters/tracker/CONTRACT.md",
     "references/shared/docs/decisions/0013-model-starts-super-review.md",
     "references/shared/docs/decisions/0014-unattended-lifecycle-policy.md",
+    "references/shared/docs/decisions/0022-receiving-feedback-by-cause.md",
     "references/shared/packs/pack-frontend/references/anti-generic.md",
     "references/shared/policies/authority-defaults.yaml",
     "references/shared/policies/invocation.yaml",
@@ -525,6 +536,7 @@
     "references/shared/references/knowledgebase-binding/REFERENCE.md",
     "references/shared/references/prose-quality/REFERENCE.md",
     "references/shared/references/read-economy/REFERENCE.md",
+    "references/shared/references/review-response/REFERENCE.md",
     "references/shared/references/tracker-of-record/REFERENCE.md",
     "references/shared/references/unattended-lifecycle/REFERENCE.md",
     "references/shared/references/verification-evidence/code-and-developer-tooling.md",
@@ -697,6 +709,8 @@
     "skills/prototype/references/logic.md",
     "skills/prototype/references/ui.md",
     "skills/prototype/SKILL.md",
+    "skills/receiving-feedback/references/templates.md",
+    "skills/receiving-feedback/SKILL.md",
     "skills/receiving-review/SKILL.md",
     "skills/research/SKILL.md",
     "skills/simplify/references/personas/code-quality.md",
