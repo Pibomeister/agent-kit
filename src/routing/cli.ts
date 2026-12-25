@@ -51,13 +51,13 @@ type CommonArgMatch =
   | { matched: true; ok: true; nextIndex: number }
   | { matched: true; ok: false; error: string };
 
-export interface CheckSummary {
+interface CheckSummary {
   tiers: Readonly<Record<string, readonly ActiveModelEntry[]>>;
   excluded: TierSummary["excluded"];
   unavailable: TierSummary["unavailable"];
 }
 
-export interface CheckResult {
+interface CheckResult {
   ok: true;
   models: number;
   active: number;

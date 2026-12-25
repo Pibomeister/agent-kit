@@ -18,7 +18,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { ROUTING_TIERS, type ModelEntry, type ModelRoutingTable, type RoutingTier } from "./types.ts";
 
 /** The committed registry, relative to the repository root. */
-export const ROUTING_REGISTRY_REL = "research/routing/registry.json";
+const ROUTING_REGISTRY_REL = "research/routing/registry.json";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
 
