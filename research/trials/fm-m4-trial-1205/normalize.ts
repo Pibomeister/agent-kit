@@ -20,10 +20,20 @@
  * comparisons omit the final Z to retain every digit. Diagnostics are JSON-serialized. Any line with
  * an invalid event schema or route, or that is not valid JSON at all, is reported and makes
  * the run exit 1 — the readout never proceeds over silently dropped rows.
+ *
+ * Host ledgers wrote heterogeneous row shapes during the trial (see
+ * `readout-2026-12-13.md`), so each parsed line first passes through the
+ * adapter in `adapt.ts`, which maps known host shapes to canonical rows and
+ * passes canonical rows through unchanged. Adaptation never invents an id,
+ * a timestamp it cannot derive, or a chooser; an unmappable row is a
+ * diagnostic like any other invalid line. Validation, insertion,
+ * deduplication (latest `ts` per event id, in `readout.sql`) and the
+ * fail-closed exit are unchanged.
  */
 
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
+import { adaptRows, canonicalInstant, canonicalProblem } from "./adapt.ts";
 
 const ROSTER = [
   ["M4 Max", "treatment"],
@@ -34,14 +44,16 @@ const ROSTER = [
   ["Mac Studio", "control"],
 ] as const;
 
+type Ledger = { path: string; arm: (typeof ROSTER)[number][1] };
+
 interface Args {
   db: string;
-  ledgers: Map<string, string>;
+  ledgers: Map<string, Ledger>;
 }
 
 function parseArgs(argv: string[]): Args | string {
   let db = "";
-  const ledgers = new Map<string, string>();
+  const ledgers = new Map<string, Ledger>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[i + 1] ?? "";
@@ -52,9 +64,10 @@ function parseArgs(argv: string[]): Args | string {
     } else if (arg === "--ledger" && value.includes("=")) {
       const eq = value.indexOf("=");
       const machine = value.slice(0, eq);
-      if (!ROSTER.some(([enrolled]) => enrolled === machine)) return `unknown ledger host: ${machine}`;
+      const host = ROSTER.find(([enrolled]) => enrolled === machine);
+      if (!host) return `unknown ledger host: ${machine}`;
       if (ledgers.has(machine)) return `repeated ledger host: ${machine}`;
-      ledgers.set(machine, value.slice(eq + 1));
+      ledgers.set(machine, { path: value.slice(eq + 1), arm: host[1] });
       i++;
     } else {
       return `unknown or malformed argument: ${arg}`;
@@ -88,107 +101,6 @@ const DDL = [
     changed_outcome INTEGER NOT NULL, free_text TEXT
   )`,
 ];
-
-const text = (value: unknown): boolean => typeof value === "string";
-const nonempty = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0;
-const boolean = (value: unknown): boolean => typeof value === "boolean";
-const nullable =
-  (check: (value: unknown) => boolean) =>
-  (value: unknown): boolean =>
-    value === null || check(value);
-const instant = (value: unknown): boolean => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return false;
-  const parsed = new Date(value);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
-};
-const chooser = (value: unknown): boolean => value === "human" || value === "council" || value === "unattended-policy";
-const prNumber = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-const ENVELOPE = {
-  machine: nonempty,
-  arm: (value: unknown): boolean => value === "treatment" || value === "control",
-  ts: instant,
-};
-const FIELDS: Record<string, Record<string, (value: unknown) => boolean>> = {
-  decision: {
-    decision_id: nonempty,
-    asked_at: instant,
-    council_asked_at: (value) => value === undefined || nullable(instant)(value),
-    answered_at: nullable(instant),
-    chooser,
-    kind: nonempty,
-    question: nonempty,
-    options: (value) => Array.isArray(value) && value.every((option: unknown) => typeof option === "string"),
-    recommended: text,
-    answer: nullable(text),
-    picked_recommended: nullable(boolean),
-    free_text: text,
-    council_outcome: (value) =>
-      value === undefined ||
-      value === null ||
-      value === "split" ||
-      value === "veto" ||
-      value === "seat-unavailable" ||
-      value === "not-eligible",
-  },
-  pr_merged: { repo: nonempty, number: prNumber, merged_at: instant },
-  revert: {
-    revert_id: nonempty,
-    repo: nonempty,
-    number: prNumber,
-    reverted_at: instant,
-    reverts_pr_id: nonempty,
-    free_text: text,
-  },
-  reopen: {
-    reopen_id: nonempty,
-    reopens_decision_id: nonempty,
-    asked_at: instant,
-    answered_at: nullable(instant),
-    chooser,
-    changed_outcome: boolean,
-    free_text: text,
-  },
-};
-
-function canonicalInstant(value: string): string {
-  const fraction = value.slice(19, -1).replace(/^\./, "").replace(/0+$/, "") || "0";
-  return `${value.slice(0, 19)}.${fraction}Z`;
-}
-
-function decisionRouteProblem(row: Record<string, unknown>): string | null {
-  const pending = row.answered_at === null;
-  if (
-    pending
-      ? row.answer !== null || row.picked_recommended !== null
-      : row.answer === null || row.picked_recommended === null
-  ) {
-    return "answered_at, answer and picked_recommended must be all null or all populated";
-  }
-  const outcome = row.council_outcome ?? null;
-  const councilAskedAt = row.council_asked_at;
-  if (outcome === "split" || outcome === "veto") {
-    const validTimes =
-      typeof councilAskedAt === "string" &&
-      typeof row.asked_at === "string" &&
-      instant(councilAskedAt) &&
-      canonicalInstant(councilAskedAt).slice(0, -1) <= canonicalInstant(row.asked_at).slice(0, -1);
-    return row.chooser === "human" && validTimes
-      ? null
-      : `${outcome} requires chooser=human and council_asked_at at or before asked_at`;
-  }
-  if (councilAskedAt !== undefined && councilAskedAt !== null) {
-    return "council_asked_at is only valid for split or veto";
-  }
-  if (outcome === "seat-unavailable") {
-    return row.chooser === "council" && row.answered_at === null
-      ? null
-      : "seat-unavailable requires an unanswered council-routed row";
-  }
-  if (outcome === "not-eligible" && row.chooser !== "human") {
-    return "not-eligible requires chooser=human";
-  }
-  return null;
-}
 
 function asString(row: Record<string, unknown>, key: string): string | null {
   const value = row[key];
@@ -241,7 +153,7 @@ function main(argv: string[]): number {
     ),
   };
 
-  for (const [label, path] of args.ledgers) {
+  for (const [label, { path, arm }] of args.ledgers) {
     let content: string;
     try {
       content = readFileSync(path, "utf8");
@@ -255,40 +167,38 @@ function main(argv: string[]): number {
     }
     let imported = 0;
     const lines = content.split("\n");
+    const parsed: { line: number; row: Record<string, unknown> }[] = [];
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (line.length === 0) continue;
-      let row: Record<string, unknown>;
+      let raw: Record<string, unknown>;
       try {
-        row = JSON.parse(line) as Record<string, unknown>;
+        raw = JSON.parse(line) as Record<string, unknown>;
       } catch (err) {
         problems.push(`${label} line ${i + 1}: not valid JSON (${(err as Error).message})`);
         continue;
       }
-      if (row === null || typeof row !== "object" || Array.isArray(row)) {
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
         problems.push(`${label} line ${i + 1}: event must be a JSON object`);
         continue;
       }
+      parsed.push({ line: i + 1, row: raw });
+    }
+    const adapted = adaptRows(
+      parsed.map((entry) => entry.row),
+      { machine: label, arm },
+    );
+    for (const diagnostic of adapted.diagnostics) {
+      problems.push(`${label} line ${parsed[diagnostic.index]?.line}: ${diagnostic.reason}`);
+    }
+    for (let r = 0; r < adapted.rows.length; r++) {
+      const row = adapted.rows[r] as Record<string, unknown>;
+      const line = parsed[adapted.rowIndexes[r] as number]?.line;
       const event = asString(row, "event");
-      if (event === null || !Object.hasOwn(FIELDS, event)) {
-        problems.push(
-          `${label} line ${i + 1}: missing or unknown event kind: ${event === null ? "(absent)" : JSON.stringify(event)}`,
-        );
+      const problem = canonicalProblem(row);
+      if (problem !== null) {
+        problems.push(`${label} line ${line}: ${problem}`);
         continue;
-      }
-      const invalid = Object.entries({ ...ENVELOPE, ...FIELDS[event] })
-        .filter(([key, check]) => !check(row[key]))
-        .map(([key]) => key);
-      if (invalid.length > 0) {
-        problems.push(`${label} line ${i + 1}: ${event} row invalid or missing ${invalid.join(", ")}`);
-        continue;
-      }
-      if (event === "decision") {
-        const routeProblem = decisionRouteProblem(row);
-        if (routeProblem !== null) {
-          problems.push(`${label} line ${i + 1}: ${routeProblem}`);
-          continue;
-        }
       }
       if (event === "decision") {
         stmts.decision.run(
