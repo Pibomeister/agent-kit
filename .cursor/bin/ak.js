@@ -61997,19 +61997,15 @@ function inside2(child, parent) {
 function bindingLedgerDir() {
   return join69(userInfo3().homedir, ".agent-kit", "firstmate", "bindings");
 }
-function realExisting(path) {
-  return realNative(path);
-}
 function workerWritable(path, project) {
   if (project === undefined)
     return false;
-  const at = realExisting(path);
-  if (inside2(at, resolve25(project)))
+  if (inside2(path, resolve25(project)))
     return true;
   const repo = repoOf2(project);
   if ("error" in repo)
     return true;
-  return repo.writable.some((root) => inside2(at, root));
+  return repo.writable.some((root) => inside2(path, root));
 }
 function isProtectedRunnerRecord(raw, runId) {
   return raw.id === runId && nonempty2(raw.charter_path) && nonempty2(raw.charter_hash) && object4(raw.charter) !== undefined && object4(raw.start_authority) !== undefined && nonempty2(raw.implementer) && Array.isArray(raw.excluded_actors) && nonempty2(raw.revision) && nonempty2(raw.diff_hash) && nonempty2(raw.created_at) && nonempty2(raw.run_state) && object4(raw.cards) !== undefined && object4(raw.evidence) !== undefined && Array.isArray(raw.decisions) && object4(raw.budget_consumption) !== undefined && object4(raw.effects) !== undefined && object4(raw.events) !== undefined && (raw.open_escalation === null || object4(raw.open_escalation) !== undefined);
@@ -62036,6 +62032,8 @@ function loadRunnerBinding(path, runId, project) {
     return;
   const raw = readObject3(path);
   if (raw === undefined || !asJsonObject(raw) || !isProtectedRunnerRecord(raw, runId) || !nonempty2(raw.charter_path))
+    return;
+  if (workerWritable(raw.charter_path, project))
     return;
   let charterPath;
   try {
@@ -63737,12 +63735,21 @@ var directoryContains = (target, dir, root) => {
     cursor = parent;
   }
 };
-var isSymlink = (path) => {
+var splitSegments = (path, rootLen) => path.slice(rootLen).split(sep14 === "/" ? "/" : /[\\/]/).filter((seg) => seg !== "" && seg !== ".");
+var readSymlinkTarget = (path) => {
   try {
-    return lstatSync13(path).isSymbolicLink();
+    return lstatSync13(path).isSymbolicLink() ? readlinkSync7(path) : undefined;
   } catch {
-    return false;
+    return;
   }
+};
+var matchesDir = (candidate, dir, root) => {
+  if (spellingInside(candidate, dir))
+    return true;
+  if (root === undefined)
+    return false;
+  const id = directoryIdentity(candidate);
+  return id !== undefined && id.dev === root.dev && id.ino === root.ino;
 };
 var containedIn = (path, dir) => {
   const resolved = resolve25(path);
@@ -63751,16 +63758,50 @@ var containedIn = (path, dir) => {
   const root = directoryIdentity(dir);
   if (directoryContains(resolved, dir, root))
     return true;
-  const target = realNative(resolved);
-  if (target !== resolved && directoryContains(target, dir, root))
-    return true;
-  for (let cursor = dirname31(resolved);; cursor = dirname31(cursor)) {
-    if (isSymlink(cursor) && directoryContains(realNative(cursor), dir, root))
+  const startRoot = parse2(resolved).root;
+  let cur = startRoot;
+  const pending = splitSegments(resolved, startRoot.length).reverse();
+  let hops = LINK_HOPS;
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    if (seg === "..") {
+      cur = dirname31(cur);
+      if (matchesDir(cur, dir, root))
+        return true;
+      continue;
+    }
+    cur = join69(cur, seg);
+    if (matchesDir(cur, dir, root))
       return true;
-    const parent = dirname31(cursor);
-    if (parent === cursor)
-      return false;
+    const linked = readSymlinkTarget(cur);
+    if (linked === undefined)
+      continue;
+    if (hops <= 0)
+      break;
+    hops--;
+    const linkRoot = parse2(linked).root;
+    const linkSegs = splitSegments(linked, linkRoot.length);
+    for (let i = linkSegs.length - 1;i >= 0; i--) {
+      const next = linkSegs[i];
+      if (next !== undefined)
+        pending.push(next);
+    }
+    cur = linkRoot === "" ? dirname31(cur) : resolve25(linkRoot);
+    if (matchesDir(cur, dir, root))
+      return true;
   }
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    cur = seg === ".." ? dirname31(cur) : join69(cur, seg);
+  }
+  if (directoryContains(cur, dir, root))
+    return true;
+  const finalReal = realNative(cur);
+  return finalReal !== cur && directoryContains(finalReal, dir, root);
 };
 function checkoutPlaces(dir, gitDir) {
   const named = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];
@@ -63809,7 +63850,7 @@ function outsideRepo(project, path, what) {
   } catch {
     return { ok: false, reason: `${what} ${path} cannot be read` };
   }
-  const held = writable.places.filter((place) => containedIn(real, place.path));
+  const held = writable.places.filter((place) => containedIn(path, place.path));
   if (held.length === 0)
     return { ok: true, real };
   const enclosing = held.every((place) => place.enclosing !== undefined) ? held[0]?.enclosing : undefined;
@@ -63923,15 +63964,15 @@ function grantBypass(a) {
   const cwd = realNative(a.cwd);
   const home = firstmateHome(cwd);
   const cwdRepo = repoOf2(a.cwd);
-  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => containedIn(cwd, dir)) || home !== undefined && containedIn(cwd, join69(home, "projects")))
+  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => containedIn(a.cwd, dir)) || home !== undefined && containedIn(a.cwd, join69(home, "projects")))
     return no(`a bypass grant is the supervisor's to issue, and ${a.cwd} is a task checkout`);
   const worktree = realNative(a.worktree);
   if (!repo.writable.slice(1).includes(worktree))
     return no(`${a.worktree} is not one of the worktrees of ${repo.common}`);
-  const out = realNative(a.out);
   for (const dir of repo.writable)
-    if (containedIn(out, dir))
+    if (containedIn(a.out, dir))
       return no(`${a.out} is inside ${dir}, which a worker in that repository can write`);
+  const out = realNative(a.out);
   const now = (a.now ?? (() => new Date))();
   const created = now.toISOString();
   const grant = {
@@ -64023,9 +64064,8 @@ function checkBypass(a) {
     return no(`bypass grant ${id} is for ${String(g.repo)}, not ${repo.common}`);
   if (g.worktree !== tree)
     return no(`bypass grant ${id} is for worktree ${String(g.worktree)}, not ${tree}`);
-  const at = realNative(registeredAt);
   for (const dir of repo.writable)
-    if (containedIn(at, dir))
+    if (containedIn(registeredAt, dir))
       return no(`bypass grant ${path} is inside ${dir}, which the worker can write`);
   const expires = String(g.expires_at);
   if (!(Date.parse(expires) > (a.now ?? (() => new Date))().getTime()))
@@ -64044,7 +64084,7 @@ function checkBypass(a) {
     attribution: {
       mode: "bypass",
       grant_id: id,
-      grant: at,
+      grant: realNative(registeredAt),
       grant_sha256: hash,
       authorized_by: String(g.authorized_by),
       task_id: a.task,

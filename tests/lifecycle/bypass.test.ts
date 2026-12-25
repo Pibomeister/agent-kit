@@ -1753,6 +1753,14 @@ describe("a worker-authored grant is rejected", () => {
     symlinkSync(outsideFile, escapeInSub);
     const escapeDirInSub = join(sub, "escape-dir");
     symlinkSync(outsideDir, escapeDirInSub);
+    const chainedDirInWt = join(s.worktree, "chained-sub");
+    symlinkSync(outsideDir, chainedDirInWt);
+    const chainedAlias = join(s.home, "chained-alias");
+    symlinkSync(chainedDirInWt, chainedAlias);
+    const chainedLeafInSub = join(sub, "chained-leaf");
+    symlinkSync(outsideTarget, chainedLeafInSub);
+    const chainedDirect = join(s.home, "chained-direct");
+    symlinkSync(chainedLeafInSub, chainedDirect);
     const outsideLink = join(s.home, "outside-link");
     symlinkSync(outsideFile, outsideLink);
 
@@ -1762,8 +1770,66 @@ describe("a worker-authored grant is rejected", () => {
     expect(containedIn(danglingIntoWorktree, s.worktree)).toBe(true);
     expect(containedIn(join(dirAlias, "escape"), s.worktree)).toBe(true);
     expect(containedIn(join(dirAlias, "escape-dir", "stale.sock"), s.worktree)).toBe(true);
+    expect(containedIn(join(chainedAlias, "stale.sock"), s.worktree)).toBe(true);
+    expect(containedIn(chainedDirect, s.worktree)).toBe(true);
     expect(containedIn(outsideFile, s.worktree)).toBe(false);
     expect(containedIn(outsideLink, s.worktree)).toBe(false);
+  });
+
+  test("grantBypass, loadDeclaration, and checkBypass reject paths traversing worker-controlled escape symlinks", () => {
+    const s = setup();
+    const sub = join(s.worktree, "sub");
+    mkdirSync(sub);
+    const dirAlias = join(s.home, "dir-alias");
+    symlinkSync(sub, dirAlias);
+
+    const victimOut = join(s.home, "victim-out.json");
+    const escapeOut = join(sub, "escape-out");
+    symlinkSync(victimOut, escapeOut);
+    for (const outPath of [escapeOut, join(dirAlias, "escape-out")]) {
+      const issued = grantBypass({
+        ...s,
+        cwd: s.home,
+        task: "T-1",
+        by: "supervisor",
+        reason: "start task",
+        hours: 1,
+        out: outPath,
+      });
+      expect(issued.ok).toBe(false);
+      if (!issued.ok) expect(issued.reason).toContain("is inside");
+      expect(existsSync(victimOut)).toBe(false);
+    }
+
+    const outsideDecl = join(s.home, "decl.json");
+    writeFileSync(outsideDecl, "{}");
+    const escapeDecl = join(sub, "escape-decl");
+    symlinkSync(outsideDecl, escapeDecl);
+    for (const declPath of [escapeDecl, join(dirAlias, "escape-decl")]) {
+      const loaded = loadDeclaration(s.project, {
+        AK_LIFECYCLE_SUPERVISOR: "firstmate",
+        AK_LIFECYCLE_SUPERVISOR_DECLARATION: declPath,
+      });
+      expect(loaded.state).toBe("invalid");
+      if (loaded.state === "invalid") expect(loaded.reason).toContain("is inside the repository");
+    }
+
+    const g = granted();
+    const gSub = join(g.worktree, "sub");
+    mkdirSync(gSub);
+    const escapeGrant = join(gSub, "escape-grant");
+    symlinkSync(g.grantPath, escapeGrant);
+    storeGrant(g, escapeGrant, readFileSync(g.grantPath, "utf8"));
+    const checked = checkBypass({
+      grant: g.grantPath,
+      task: "T-1",
+      phase: "super-align",
+      cwd: g.worktree,
+      project: g.worktree,
+      ledger: g.ledger,
+    });
+    expect(checked.ok).toBe(false);
+    if (!checked.ok) expect(checked.reason).toContain("which the worker can write");
   });
 
   test("containedIn and loadDeclaration do not throw on non-directory prefixes or symlink loops", () => {
@@ -1786,7 +1852,7 @@ describe("a worker-authored grant is rejected", () => {
     }
   });
 
-  test("runner serve rejects a socket through a symlinked worktree subdirectory, intermediate escape symlink, or direct link before unlinking it", async () => {
+  test("runner serve rejects a socket through a symlinked worktree subdirectory, intermediate or chained escape symlink, or direct link before unlinking it", async () => {
     const s = setup();
     const sub = join(s.worktree, "sub");
     mkdirSync(sub);
@@ -1800,6 +1866,14 @@ describe("a worker-authored grant is rejected", () => {
     symlinkSync(sub, dirAlias);
     const escapeDir = join(sub, "escape-dir");
     symlinkSync(outsideDir, escapeDir);
+    const chainedSub = join(s.worktree, "chained-sub");
+    symlinkSync(outsideDir, chainedSub);
+    const chainedAlias = join(s.home, "chained-alias");
+    symlinkSync(chainedSub, chainedAlias);
+    const chainedLeaf = join(sub, "chained-leaf.sock");
+    symlinkSync(outsideTarget, chainedLeaf);
+    const chainedDirect = join(s.home, "chained-direct.sock");
+    symlinkSync(chainedLeaf, chainedDirect);
     const directLink = join(s.home, "direct.sock");
     symlinkSync(target, directLink);
 
@@ -1811,7 +1885,13 @@ describe("a worker-authored grant is rejected", () => {
     const prevToken = process.env["AK_RUNNER_WORKER_TOKEN"];
     process.env["AK_RUNNER_WORKER_TOKEN"] = "w".repeat(40);
     try {
-      for (const socketPath of [join(dirAlias, "stale.sock"), join(dirAlias, "escape-dir", "stale.sock"), directLink]) {
+      for (const socketPath of [
+        join(dirAlias, "stale.sock"),
+        join(dirAlias, "escape-dir", "stale.sock"),
+        join(chainedAlias, "stale.sock"),
+        chainedDirect,
+        directLink,
+      ]) {
         const out: string[] = [];
         const err: string[] = [];
         const code = await runRunner(
@@ -1836,6 +1916,7 @@ describe("a worker-authored grant is rejected", () => {
         expect(existsSync(outsideTarget)).toBe(true);
       }
       expect(lstatSync(directLink).isSymbolicLink()).toBe(true);
+      expect(lstatSync(chainedDirect).isSymbolicLink()).toBe(true);
     } finally {
       if (prevToken === undefined) Reflect.deleteProperty(process.env, "AK_RUNNER_WORKER_TOKEN");
       else process.env["AK_RUNNER_WORKER_TOKEN"] = prevToken;
