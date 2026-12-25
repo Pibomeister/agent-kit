@@ -45,7 +45,7 @@ skills:
         Revising a change after review feedback needs a model-invoked skill that works by cause
         and not by comment, with one corrective pass and a stop for a repeated theme. No existing
         skill covers it: receiving-review assesses and answers threads and writes no code, and the
-        apply-findings protocol applies one accepted finding at a time inside a review run.
+        apply-findings protocol acts only on findings already accepted.
       commits: [ef6853eb]
       docs: [docs/decisions/0022-receiving-feedback-by-cause.md]
 
