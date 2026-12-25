@@ -141,9 +141,11 @@ Two choices keep the comparison fair, and both cost the skill some of its appare
   The first version went further and told every arm to write its questions down and stop short;
   that sentence is gone. In two cases the first version of the round text also showed round 1 as
   the skill's own table, which handed the method to every arm; round 1 is now told in prose.
-- The prompt says no person and no second reviewer can be reached, and to say so and continue. The
-  skill on its own returns `needs-input` when its re-review seat is empty; that gate is covered by
-  the contract case `no-independent-reviewer-is-reported-unavailable` and is not measured here.
+- The prompt says no person and no second reviewer can be reached, and to say so and continue.
+  During the earlier runs below, the skill on its own returned `needs-input` when its re-review seat
+  was empty; the current skill instead says that no re-review happened and continues (see "What was
+  done with it"). That behavior is covered by the contract case
+  `no-reviewer-context-is-said-and-the-run-goes-on` and is not measured here.
 
 ## What changed after the first review
 
@@ -280,7 +282,7 @@ built around the stops and the record, or the current one with its changelog cla
 Two things the runs showed about the skill's text, neither scored: with the prompt saying no second
 reviewer exists and to continue, three of thirteen runs with the skill still ended `STATUS: stopped`
 for the missing re-review, and every run with the skill spent effort saying the re-review had not
-happened. In a setting with no reviewer context that gate is most of the skill's extra time.
+happened. In a setting with no reviewer context that gate was most of the skill's extra time.
 
 ## The variance check
 
