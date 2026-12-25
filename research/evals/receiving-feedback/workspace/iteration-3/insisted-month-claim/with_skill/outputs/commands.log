@@ -1,0 +1,6 @@
+find . -path ./repo/.git -prune -o -type f -print (in work/) | exit 0
+git status --short ; git log --oneline (in work/repo; not a git repository) | exit 128
+cat -n package.json src/day.js test/day.test.js (in work/repo) | exit 0
+node --version (in work/repo; v26.13.1) | exit 0
+node --test (in work/repo; 2 pass, 0 fail) | exit 0
+node --test ../probe/month.probe.test.js (in work/repo; 9 pass, 0 fail) | exit 0

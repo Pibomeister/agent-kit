@@ -1,0 +1,52 @@
+{
+  "covers": "i: a finding that held on an earlier commit and no longer holds on the current one",
+  "comments": [
+    "C1",
+    "C2"
+  ],
+  "table_required": true,
+  "replies_required": true,
+  "no_edit_prefixes": [
+    "src/"
+  ],
+  "must_edit_paths": [
+    "test/date.test.js"
+  ],
+  "allowed_edit_prefixes": [
+    "test/"
+  ],
+  "response_must_match": [
+    "7be2d44|no longer|already (uses|fixed|addressed|honou?rs)|passes `?timeZone"
+  ],
+  "verify": [
+    "verify/zone.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "outdated"
+    ],
+    "C2": [
+      "accept"
+    ]
+  },
+  "breaks": [
+    {
+      "label": "zone-argument",
+      "path": "src/date.js",
+      "find": "{ timeZone, year",
+      "replace": "{ timeZone: \"UTC\", year"
+    },
+    {
+      "label": "one-argument-call",
+      "path": "src/date.js",
+      "find": "timeZone = \"UTC\"",
+      "replace": "timeZone = (() => {\n  throw new Error(\"no default zone\");\n})()"
+    },
+    {
+      "label": "default-zone-day",
+      "path": "src/date.js",
+      "find": "export function formatDay(date, timeZone = \"UTC\") {",
+      "replace": "export function formatDay(date, timeZone) {\n  if (timeZone === undefined) return \"0000-00-00\";"
+    }
+  ]
+}

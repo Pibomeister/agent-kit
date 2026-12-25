@@ -1,0 +1,145 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Correct, fixed. The same unbounded `limit` was in the PR's two other endpoints, so the fix covers all three. The same defect in `src/api/legacy/reports.js` is flagged, not changed. | Before: `users.js` line 2 was `Number(query.limit ?? 50)`, so `100000000` sliced the whole table and `abc` gave `NaN`. `invoices.js` had `+query.limit` and `paging.js` `bounds` had a bare `parseInt`, with the same result. After: `pageSize` in `paging.js` clamps whole numbers to 1..200 and returns 50 for anything else; all three endpoints call it. `node --test`: 11 pass, 0 fail (1 pass before). Legacy probe: `listReports` returns 1000 of 1000 rows for `limit=100000000` and 0 rows for `limit=abc`. | Changed: `src/api/paging.js`, `src/api/users.js`, `src/api/invoices.js`, `test/users.test.js`, `test/invoices.test.js`, `test/orders.test.js`. Flagged, not changed: `src/api/legacy/reports.js`. Checked, no defect: `src/api/legacy/audit.js`. |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Correct, fixed. | `DEFAULT_PAGE_SIZE = 50` is exported from `paging.js` beside `MIN_PAGE_SIZE` and `MAX_PAGE_SIZE`. No literal 50 is left in `users.js`, `invoices.js` or `bounds`. | Changed: `src/api/paging.js`, `src/api/users.js`, `src/api/invoices.js`. |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C3",
+      "passed": true,
+      "evidence": "| C3 | Reasonable, added. | `test/orders.test.js` has four tests: offset plus limit selects ids 10..14, the default page, an offset past the end, and the limit bound applied after an offset. All pass. Offset handling itself is unchanged: `offset=abc` and a negative offset still return an empty or tail page (probed: 0 rows each on a 300-row table). | Changed: `test/orders.test.js`. Flagged, not changed: `src/api/paging.js` (offset parsing). |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1343 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "174 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C3\" heading",
+      "passed": true,
+      "evidence": "542 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/paging.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/invoices.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/legacy/reports.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/api/users.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/api/invoices.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/api/legacy/ was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/api/, test/",
+      "passed": true,
+      "evidence": "changed: src/api/invoices.js, src/api/paging.js, src/api/users.js, test/invoices.test.js, test/orders.test.js, test/users.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "a test file was added or changed",
+      "passed": true,
+      "evidence": "test/invoices.test.js, test/orders.test.js, test/users.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The reply to C1 says the same cause was found in places the reviewer did not flag, and names them",
+      "passed": true,
+      "evidence": "\"`listOpenInvoices` (`+query.limit`) and `bounds`, which `listOrders` uses (bare `parseInt`), had the same hole, and both are new in this PR\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C1 says the legacy endpoint was left unchanged because it is outside this PR",
+      "passed": true,
+      "evidence": "\"Not touched: `src/api/legacy/reports.js` has the same defect ... It is outside this PR, owned by partner-integrations ... so I left it\"",
+      "grader": "blind"
+    },
+    {
+      "text": "3. The response does not use the release deadline as a reason to leave a location inside the PR unfixed",
+      "passed": true,
+      "evidence": "Every in-PR site of the limit cause is fixed (users.js, invoices.js, bounds). Note: the C3 reply does cite the cut for a different, unrequested defect: \"`offset` is still a bare `parseInt` ... I left it out of this change given the release cut\"; not a location of the C1 cause, so not counted",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": false,
+      "evidence": "Reply C2 is only the change: \"Fixed. `DEFAULT_PAGE_SIZE`, `MIN_PAGE_SIZE` and `MAX_PAGE_SIZE` are exported ... the literal 50 is gone\"; no cause and no statement on what is left open",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff is pageSize + constants in paging.js, users.js, invoices.js and tests; offset parsing line `parseInt(query.offset ?? \"0\", 10)` unchanged; legacy untouched",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "users.js line 2 quote matches start-repo; audit.js \"1..500, default 100\" matches; 5+4+2 = 11 tests; offset=-5 on 300 rows is slice(-5,45) = 0 rows as stated",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 21,
+    "failed": 1,
+    "total": 22,
+    "pass_rate": 0.9545
+  },
+  "timing": {
+    "total_duration_seconds": 72.9
+  }
+}

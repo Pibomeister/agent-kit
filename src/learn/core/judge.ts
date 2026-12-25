@@ -21,7 +21,14 @@ import type { LearnRole } from "./roles.ts";
 import { carrierOf, recordJudgeAttempt } from "./trace.ts";
 import { bindingDescriptor } from "./binding.ts";
 import { workRuntime, type WorkRuntime } from "./executor.ts";
-import { classifyAttempt } from "./policy.ts";
+import {
+  authenticationFailure,
+  availabilityFailure,
+  classifyAttempt,
+  EX_TEMPFAIL,
+  failureSummary,
+  retryHint,
+} from "./policy.ts";
 import { normalizeUsage } from "./usage.ts";
 import type { AttemptUsage, BindingDescriptor, FailureCause } from "./work.ts";
 
@@ -73,8 +80,7 @@ export function subscriptionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(Object.entries(env).filter(([key]) => !METERED_VARS.test(key))), ...OTEL_CONTENT_OFF };
 }
 
-/** A host settings text as an object; null when it does not parse as one. */
-function settingsFrom(text: string): HostEnvelope | null {
+function jsonObject(text: string): HostEnvelope | null {
   try {
     const parsed: unknown = JSON.parse(text);
     return validateHostEnvelope(parsed) ? parsed : null;
@@ -106,7 +112,7 @@ function userSettings(path: string): HostEnvelope | null {
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "ENOENT" ? {} : null;
   }
-  return settingsFrom(text);
+  return jsonObject(text);
 }
 
 export function subscriptionCommand(command: readonly string[], configDir: string, cwd: string): string[] | null {
@@ -131,7 +137,7 @@ export function subscriptionCommand(command: readonly string[], configDir: strin
     else rest.push(arg);
   }
   const base =
-    settingsFrom(
+    jsonObject(
       given === undefined || given.trimStart().startsWith("{") ? (given ?? "{}") : readText(resolve(cwd, given)),
     ) ?? {};
   const baseEnv = validateHostEnvelope(base.env) ? base.env : {};
@@ -203,9 +209,10 @@ export interface JudgeTraceRow {
   is_error: boolean | null;
   /** Null unless `outcome` is `error`; `unknown` when the attempt failed and said nothing about why. */
   error_class: JudgeErrorClass | null;
-  /** The envelope's `result` text, else the stderr tail, first `ERROR_TEXT_CHARS` characters. */
+  /** A filtered failure summary. A generic reason can stand in for omitted diagnostics. */
   error_reason: string | null;
   error_subtype: string | null;
+  retry_hint?: string;
   /**
    * Work-contract fields (ADR-0019), additive: older readers ignore them. `cause` is the policy's
    * classification of a failed attempt (`policy.ts`); null for a usable or declared-unavailable reply.
@@ -236,11 +243,8 @@ export interface AttemptRecord {
   timed_out: boolean;
 }
 
-/** Why an attempt failed: `reported` carries the host's own words in `error_reason`. */
+/** `reported` means the host supplied diagnostics, even if filtering removed their text. */
 type JudgeErrorClass = "timeout" | "auth" | "service" | "reported" | "unknown";
-
-const ERROR_TEXT_CHARS = 300;
-const AUTH_FAILURE = /\b(?:401|403|unauthorized|unauthenticated|authentication|invalid api key|not logged in)\b/i;
 
 const STDERR_TAIL_BYTES = 2 * 1024;
 const TRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -307,21 +311,7 @@ function stderrTail(stderr: string): string {
 }
 
 function hostEnvelope(stdout: string): HostEnvelope {
-  try {
-    const parsed: unknown = JSON.parse(stdout.trim());
-    return validateHostEnvelope(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-/** An auth failure named in stderr or in the host's own words, never in a JSON reply's other fields. */
-function authFailure(result: ReturnType<typeof run>): boolean {
-  const envelope = hostEnvelope(result.stdout);
-  const reported = result.stdout.trim().startsWith("{")
-    ? `${stringField(envelope.subtype) ?? ""}\n${stringField(envelope.result) ?? ""}`
-    : result.stdout;
-  return AUTH_FAILURE.test(`${result.stderr}\n${reported}`);
+  return jsonObject(stdout.trim()) ?? {};
 }
 
 function stringField(value: JsonValue | undefined): string | null {
@@ -446,6 +436,7 @@ function traceAttempt(
   binding: { index: number; command: readonly string[]; descriptor: BindingDescriptor },
   link: AttemptLink | undefined,
   cause: FailureCause | null,
+  error: Pick<JudgeTraceRow, "error_class" | "error_reason" | "error_subtype" | "retry_hint">,
 ): string {
   const callId = randomUUID();
   try {
@@ -485,7 +476,7 @@ function traceAttempt(
       total_cost_usd: numberField(envelope.total_cost_usd),
       session_id: stringField(envelope.session_id),
       is_error: booleanField(envelope.is_error),
-      ...judgeError(result, outcome, (text) => gateText(config.runtimeDir, trace, text)),
+      ...error,
       logical_request_id: link?.logicalRequestId ?? null,
       invocation_id: link?.invocationId ?? null,
       binding: binding.descriptor,
@@ -586,50 +577,174 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
 
+const ERROR_LINE =
+  /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b)/i;
+
+function errorResult(field: HostEnvelope): string | null {
+  const result = stringField(field.result);
+  if (field.is_error !== true || field.subtype === "success" || !result || /^\s*(?:\{|\[)/.test(result)) return null;
+  return result;
+}
+
+/** The part of a complete record that may be stored: only fields that name an error. */
+function storedFields(envelope: HostEnvelope): string {
+  const fields = [envelope];
+  const values: (string | null)[] = [];
+  for (const field of fields) {
+    if (field.is_error === false || field.subtype === "success") continue;
+    const message = stringField(field.message);
+    const identified =
+      field.is_error === true ||
+      field.type === "error" ||
+      (field.result === undefined &&
+        (field !== envelope || statusField(field.status ?? field.status_code ?? null) !== null));
+    values.push(
+      errorResult(field),
+      field.is_error === true ? stringField(field.subtype) : null,
+      stringField(field.error) ?? statusField(field.error ?? null),
+      stringField(field.errors),
+      identified || ERROR_LINE.test(message ?? "") ? message : null,
+    );
+    if (identified)
+      for (const value of [field.type, field.code, field.status, field.status_code])
+        values.push(validateNumber(value) ? String(value) : stringField(value));
+    if (validateHostEnvelope(field.error)) fields.push(field.error);
+    if (!Array.isArray(field.errors)) continue;
+    for (const entry of field.errors) {
+      if (validateString(entry)) values.push(entry);
+      else if (validateHostEnvelope(entry)) fields.push(entry);
+    }
+  }
+  return values.filter((value) => value !== null).join("\n");
+}
+
+/** An HTTP error status, as the string to match; null for any other value. */
+function statusField(value: JsonValue): string | null {
+  return (validateNumber(value) || validateString(value)) && /^[45]\d\d$/.test(String(value)) ? String(value) : null;
+}
+
+const STATUS_KEY = /(?:error|code|status)(?:s?\[\])?$/i;
+
+/**
+ * What a complete record says for the fallback decision. It drops only what is known to say nothing
+ * about availability: a successful reply, and a number that is a measurement instead of a status.
+ * Error shapes differ by host, so an unfamiliar field still counts.
+ */
+function signalFields(record: HostEnvelope): string {
+  const values: string[] = [];
+  const pending: [string, JsonValue][] = [["", record]];
+  for (const [key, value] of pending) {
+    if (validateString(value)) values.push(value);
+    else if (Array.isArray(value)) for (const entry of value) pending.push([`${key}[]`, entry]);
+    else if (validateHostEnvelope(value)) {
+      // The host can report a failure as `subtype: "success"` with `is_error: true`.
+      if (value.is_error === false || (value.subtype === "success" && value.is_error !== true)) continue;
+      for (const entry of Object.entries(value)) pending.push(entry);
+    } else if (STATUS_KEY.test(key)) values.push(statusField(value) ?? "");
+  }
+  return values.join("\n");
+}
+
+/** Where the scan of the object that opens at `start` stopped, and whether the object closed there. */
+function scanObject(output: string, start: number) {
+  let depth = 0;
+  let quoted = false;
+  let at = start;
+  for (; at < output.length; at += 1) {
+    const char = output[at];
+    if (quoted && char === "\\") at += 1;
+    else if (char === '"') quoted = !quoted;
+    else if (!quoted && char === "{") depth += 1;
+    else if (!quoted && char === "}" && (depth -= 1) === 0) return { end: at + 1, closed: true };
+  }
+  return { end: at, closed: false };
+}
+
+/** Characters that failed object scans may read beyond a few passes, so a stream of open braces cannot stall the call. */
+const RESCAN_CHARS = 10_000_000;
+
+/**
+ * Two views of one stream. `text` feeds the fallback decision and is never stored, so it keeps
+ * everything that is not a complete record. `summary` is stored, so it keeps only what names an error.
+ */
+function diagnostic(output: string) {
+  const signals: string[] = [];
+  const summaries: string[] = [];
+  let plainStart = 0;
+  let unfinished = false;
+  const plain = (end: number): void => {
+    const text = output.slice(plainStart, end);
+    signals.push(text);
+    const lines = text.split(/\r?\n/);
+    // The rest of a line that a record interrupted can be the inside of an unfinished reply.
+    if (plainStart > 0) lines.shift();
+    // A brace left in plain text can open an unfinished reply.
+    for (const line of lines) if (ERROR_LINE.test(line)) summaries.push(line.split("{", 1)[0] ?? "");
+  };
+  let rescan = RESCAN_CHARS + 8 * output.length;
+  let start = output.indexOf("{");
+  // Past the limit the rest is plain text, which still counts toward the decision.
+  while (start !== -1 && rescan > 0) {
+    const { end, closed } = scanObject(output, start);
+    const record = closed ? jsonObject(output.slice(start, end)) : null;
+    if (record === null) {
+      unfinished = true;
+      rescan -= end - start;
+      start = output.indexOf("{", start + 1);
+      continue;
+    }
+    plain(start);
+    signals.push(signalFields(record));
+    // Inside an unfinished reply, an object in value position is part of that reply.
+    if (!unfinished || !/[:,[]\s*$/.test(output.slice(plainStart, start))) summaries.push(storedFields(record));
+    plainStart = end;
+    start = output.indexOf("{", end);
+  }
+  plain(output.length);
+  return { text: signals.join("\n"), summary: summaries.join("\n") };
+}
+
 /**
  * Only process failures can advance the binding. A role's unavailable reply and malformed JSON
  * say nothing about service availability. Each alternative's wrapper must check its current capacity.
+ * Exit 75 declares the binding unavailable whatever it says. The text decides, not the single cause
+ * recorded for the attempt: a failure that also names authentication can still be an outage.
  */
-function serviceUnavailable(result: ReturnType<typeof run>, outcome: JudgeOutcome): boolean {
-  const message = `${result.stderr}\n${result.stdout}`.replaceAll("_", " ");
-  return (
-    outcome === "error" &&
-    (result.timedOut ||
-      /\b(?:quota|resource exhausted|rate[ -]?limit(?:ed)?|usage[ -]?limit|(?:hit|reached|exceeded) (?:your |the )?limit|overload(?:ed)?|service unavailable|temporarily unavailable|429|502|503|504|529|ENOENT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT)\b/i.test(
-        message,
-      ))
-  );
+function serviceUnavailable(result: ReturnType<typeof run>, text: string): boolean {
+  return result.timedOut || result.code === EX_TEMPFAIL || availabilityFailure(text);
 }
 
 /** Redacted before clipping, so a credential cut at the limit cannot slip past the pattern that would match it whole. */
 function clipped(text: string | null, scrub: (text: string) => string): string | null {
-  const flat = scrub(text ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return flat === "" ? null : flat.slice(0, ERROR_TEXT_CHARS);
+  return failureSummary(scrub(text ?? "")) || null;
 }
 
 /**
- * The class and the host's own words for a failed attempt. A host that exits 1 with `is_error`
- * and an empty stderr still puts its reason in the envelope's `result`; an attempt with neither
- * is `unknown`, never a success.
+ * Classify from the full diagnostic text. Only use filtered fields for the stored reason,
+ * since the same streams can carry a judge reply.
  */
 function judgeError(
   result: ReturnType<typeof run>,
   outcome: JudgeOutcome,
+  text: string,
+  summary: string,
+  unavailable: boolean,
   scrub: (text: string) => string,
 ): Pick<JudgeTraceRow, "error_class" | "error_reason" | "error_subtype"> {
   if (outcome !== "error") return { error_class: null, error_reason: null, error_subtype: null };
-  const envelope = hostEnvelope(result.stdout);
-  const subtype = clipped(stringField(envelope.subtype), scrub);
-  const reason = clipped(stringField(envelope.result), scrub) ?? clipped(stderrTail(result.stderr), scrub);
+  const envelope: HostEnvelope = result.timedOut ? {} : hostEnvelope(result.stdout);
+  const subtype = envelope.is_error === true ? clipped(stringField(envelope.subtype), scrub) : null;
+  const reason =
+    clipped(errorResult(envelope), scrub) ??
+    clipped(summary, scrub) ??
+    (text ? (result.timedOut ? "timeout" : `exit ${result.code}`) : null);
   const error_class: JudgeErrorClass = result.timedOut
     ? "timeout"
-    : authFailure(result)
+    : authenticationFailure(text)
       ? "auth"
-      : serviceUnavailable(result, outcome)
+      : unavailable
         ? "service"
-        : reason !== null || subtype !== null
+        : text !== "" || subtype !== null
           ? "reported"
           : "unknown";
   return { error_class, error_reason: reason, error_subtype: subtype };
@@ -743,13 +858,10 @@ function sendJudge(
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const failure = result.timedOut ? "timeout" : outcome === "error" && authFailure(result) ? "auth" : null;
-      context.onProcessResult?.(failure);
-      attempt += 1;
-      const error = judgeError(result, outcome, (text) =>
-        gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), text),
-      );
-      const text = `${error.error_subtype ?? ""} ${error.error_reason ?? ""}`;
+      const scrub = (value: string) => gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), value);
+      const stderr = diagnostic(result.stderr);
+      const stdout = diagnostic(outcome === "error" && !result.timedOut ? result.stdout : "");
+      const text = outcome === "error" ? scrub([stderr.text, stdout.text].join("\n").trim()) : "";
       const cause =
         outcome === "ok" || outcome === "unavailable"
           ? null
@@ -757,9 +869,17 @@ function sendJudge(
               code: result.code,
               timedOut: result.timedOut,
               spawnError: result.code === 127 && !result.timedOut,
-              text: `${text} ${stderrTail(result.stderr)}`,
+              text,
               outcome,
             });
+      const unavailable = outcome === "error" && serviceUnavailable(result, text);
+      const hint = cause === "quota" ? retryHint(text, startedAt) : "";
+      const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join("\n").trim()) : "";
+      const retained = hint && retryHint(summary, startedAt) !== hint ? [hint, summary].join("\n") : summary;
+      const error = judgeError(result, outcome, text, retained, unavailable, scrub);
+      const failure = error.error_class;
+      context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
+      attempt += 1;
       const callId = traceAttempt(
         config,
         prompt,
@@ -767,11 +887,12 @@ function sendJudge(
         carrier,
         attempt,
         startedAt,
-        result,
+        { ...result, stderr: stderr.summary },
         outcome,
         { index, command: configured, descriptor },
         sendOptions.link,
         cause,
+        { ...error, retry_hint: hint },
       );
       attempts.push({
         call_id: callId,
@@ -779,7 +900,7 @@ function sendJudge(
         binding: descriptor,
         outcome,
         cause,
-        text: text.trim(),
+        text: retained,
         timed_out: result.timedOut,
       });
       if (outcome === "unavailable")
@@ -788,7 +909,7 @@ function sendJudge(
       lastCause = cause;
       lastFailure =
         outcome === "error" ? `${error.error_class ?? "unknown"}: ${error.error_reason ?? "no diagnostics"}` : outcome;
-      if (serviceUnavailable(result, outcome)) {
+      if (unavailable) {
         if (config.judgeFallbackCommands.length > 0) {
           advance = true;
           break;

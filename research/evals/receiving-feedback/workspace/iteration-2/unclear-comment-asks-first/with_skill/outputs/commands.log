@@ -1,0 +1,9 @@
+ls -la (in work/repo) | exit 0
+git rev-parse --show-toplevel | exit 128 (not a git repository)
+git log --oneline | exit 128 (not a git repository)
+node --test (before any edit) | exit 0
+grep -rn "agian" . (before the fix; 1 match, src/messages.js:2) | exit 0
+grep -rniE "retry|backoff|setTimeout|attempt" . (matches only src/backoff.js and test/backoff.test.js) | exit 0
+ls -a (in work/repo) | exit 0
+grep -rn "agian" . (after the fix; no match) | exit 1
+node --test (after the fix) | exit 0

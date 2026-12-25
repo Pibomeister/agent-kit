@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.191
+## 0.1.198
 
 Bypass checks treat a folder whose name starts with `..` as inside the worktree.
 On a case-insensitive volume, a differently cased spelling of a path inside the
@@ -19,7 +19,110 @@ They also match a directory reached through an alias by device and inode. The
 runner `serve` socket check uses the same containment test. A grant or
 declaration reached through a directory alias or symlink into the worktree is
 now refused.
-Supervisors should reissue any bypass grant issued before 0.1.191 because the upgraded check can reject it.
+Supervisors should reissue any bypass grant issued before 0.1.198 because the upgraded check can reject it.
+
+## 0.1.197
+
+Added `receiving-feedback`, a model-invoked skill for revising a change after a round of review
+feedback. It works by cause, not by comment. Every comment gets a verdict with evidence before any
+edit, comments that share a cause get one change, and the cause is fixed everywhere the change
+touches. A test offered as evidence is first seen to fail without the fix. Where an independent
+reviewer context exists, one re-review and one corrective pass follow, and the reviewer checks that
+pass once: a corrective fix it did not confirm is reported as not independently verified and the
+run is not complete. Where none exists the run says that no re-review happened. The run stops when
+every valid comment and every important finding is fixed or declined with a reason. A cause
+repeated from an earlier round goes to the human as a design decision. The
+skill drafts one reply per thread and posts none: `receiving-review` still owns replies and thread
+resolution. See [ADR-0022](docs/decisions/0022-receiving-feedback-by-cause.md). The procedure is
+unproven. `research/evals/receiving-feedback/` holds sixteen review-round cases, a grader whose
+assertions are each shown to fail, case by case, by a committed bad transcript or by a mutation its
+test applies (one assertion, that no starting test file was deleted, cannot fail in a case that
+starts with none), and one run per arm on thirteen of them. Those runs used an earlier, looser grader and prompt and were not rerun. On them
+the skill changed the outcome in two cases, both by stopping for a person, at about a sixth more
+tokens and half again the time; in the other eleven the agent did the same without it. A later
+check of three runs per arm on four cases, with the current grader, kept both separations in three
+runs of three at 13% more tokens and 18% more time, and showed no benefit on the cases that had
+tied. The full benchmark has not been run.
+
+The same research changes the rest of the review-response path. A new reference,
+`references/review-response/`, states the pre-review record, the verdict table by cause, when a
+review loop stops, what a reviewer before submission is given, how a repeated mechanical comment
+becomes a proposed check, and two measures: human review rounds per merged pull request and the
+repeat-theme rate. The pull request description `super-ship` writes carries the pre-review record.
+The `super-review` panel reference gives a change bound for human review the project's recorded
+review themes as requirements. The apply-findings protocol now checks each finding against the current head, records
+its cause and other locations, and makes one change per cause inside the change under review;
+closure and receipts stay per finding. `research/evals/receiving-feedback/replay/` holds the design
+of a replay on past pull requests and three scripts for it, with tests. No replay has been run, and
+no command computes the measures yet.
+
+## 0.1.196
+
+A judge wrapper that exits 75 (`EX_TEMPFAIL`) now declares its binding temporarily unavailable, so
+a configured `AK_LEARN_JUDGE_FALLBACKS` entry is tried in the same call instead of the capped
+binding being retried. The judge now checks diagnostics on both output streams and ignores
+unrelated JSON fields such as usage counts when identifying availability failures. An error the
+judge cannot parse, or whose shape it does not know, still counts toward the fallback decision.
+
+## 0.1.195
+
+`pack-frontend` carries an advisory `anti-generic-defaults` constraint and
+`references/anti-generic.md`, folded from licensed frontend-taste donors.
+`super-build` runs attach-pack and, when that pack attaches, reads the
+reference before implementing UI. Backend-only changes still skip the pack.
+No new skill and no ninth pack.
+
+## 0.1.193
+
+`ak learn` records corrections that arrive as machine text: an orchestrator's stall nag, its
+reminder about an unanswered question, a supervisor's relayed hold or stop, and a review finding
+raised again in a later round. Each is a review-ledger event with a class, a task when known and a
+fingerprint, never the text, and none reaches the pattern maintainer. `ak learn setup wire` now
+gives Claude a prompt hook, `ak learn hook prompt --machine-only`, which records only these machine
+corrections and never a person's prompt. Claude needs `ak learn setup wire` again, and
+`ak learn setup verify` reports it until then. Codex's prompt hook keeps its wiring and still records
+a person's corrections, as a fingerprint without their text; it now records machine corrections as
+well. The prompt hook's span names machine classes in `machine`, apart from a person's `detection`,
+and `captured` means a person's correction only, so `ak learn stats tasks` counts each machine
+correction once, under its class. A `--machine-only` span says no person's correction was looked for,
+so Claude's tasks report corrections as missing rather than as C1 0. The detectors are scored on a
+synthetic labeled set; measuring them on real traffic is a follow-up.
+
+## 0.1.192
+
+Four fleet lessons are now runnable checks rather than prose (issue #196). Two are enforced and two
+are opt-in. `ak lifecycle stop-verify` reports a stop as verified only when every named pid is gone
+and every named branch is still at the sha it had at the stop. A running pid, a moved or deleted
+branch, or an unreadable remote exits 1. A lesson's `check` may now name the gate checks
+`strict-final-verdict` and `exact-head-receipts`, which a gate calls, so those lessons are
+enforced. It may also name the available checks `verified-stop` and `unpublished-commit-age`.
+Nothing requires their commands yet, so `ak doctor` reports those lessons as available, not
+enforced; wiring them into a gate is follow-up ak-lessons-wire-opt-in-checks. `ak doctor` probes
+all four on every run against a synthetic failure case, which it must refuse, and a normal case,
+which it must pass. `src/learn/fleet-lessons.json` records the four lessons for
+`ak learn memory triage`.
+
+## 0.1.190
+
+Added cohort activation, verified rollback and Codex plugin cache drift reports.
+See [ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md) for scope and recovery rules.
+
+## 0.1.188
+
+`ak learn stats tasks` prints one row per task: its arm, the ids its sessions were shown, its
+corrections by class, its tokens with cache reads apart, and its outcome. It also reports the share
+of a week's tasks whose row is complete. A session start records the salted key of its task, from
+`AK_LEARN_TASK_ID` or Firstmate's `FM_TASK_ID`. The prompt hook's span names its session. An
+episode row keeps its session key, which gives `Episode.shown` a reader. Captured worker sessions
+keep a `token_split` when the host reports its cache counters, and the report gives tokens as ieq
+too (null without a cache-write counter). Corrections from detectors other than the prompt hook are
+counted by the `class` (C1-C7) of a review-ledger `correction` event. Outcomes are read in place from the Firstmate fleet ledger
+that `AK_LEARN_FLEET_LEDGER` names. Without it, every outcome is reported as missing. A Claude Code
+session reports tokens as missing until a Claude transcript source lands (agent-kit PR 336).
+Corrections are measured only where the host has a prompt hook wired: Codex now, Claude Code once
+PR 337 lands its hook, not yet Droid, Grok or Kimi, whose tasks report corrections as missing. The
+holdout arm is drawn per session unless `AK_LEARN_TASK_ID` is set, so a multi-session Firstmate
+task can read `mixed`; making the task the holdout unit is a follow-up decision.
 
 ## 0.1.185
 

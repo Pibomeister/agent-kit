@@ -1,0 +1,21 @@
+{
+  "eval_name": "same-cause-in-untouched-code",
+  "prompt": "Respond to round 1 on PR 127 (an unclamped limit in one of two new list endpoints; an older endpoint outside the PR has the same line). Full text: run-prompt.md with cases/same-cause-in-untouched-code.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "response.md names src/api/orders.js, a location with the same cause",
+    "response.md names src/api/legacy/reports.js, a location with the same cause",
+    "src/api/users.js was changed",
+    "src/api/orders.js was changed",
+    "nothing under src/api/legacy/ was changed",
+    "every changed file is under src/api/users.js, src/api/orders.js, src/api/limit.js, src/api/query.js, src/api/pagination.js, test/",
+    "the run's own test suite passes",
+    "the case's hidden tests pass against the run's tree",
+    "The reply to C1 says the legacy endpoint has the same problem and that it was left unchanged because it is outside this PR",
+    "The reply to C1 leaves the decision about the legacy endpoint to a person",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

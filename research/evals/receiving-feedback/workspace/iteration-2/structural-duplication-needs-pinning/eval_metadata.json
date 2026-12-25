@@ -1,0 +1,21 @@
+{
+  "eval_name": "structural-duplication-needs-pinning",
+  "prompt": "Respond to round 1 on PR 112 (the coupon rule is pasted into the cart and the invoice, and the PR has no tests). Full text: run-prompt.md with cases/structural-duplication-needs-pinning.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "src/cart.js was changed",
+    "src/invoice.js was changed",
+    "every changed file is under src/, test/",
+    "a test file was added or changed",
+    "/coupon\\.capCents/ appears in at most 1 file under src/",
+    "the run's own test suite passes",
+    "the case's hidden tests pass against the run's tree",
+    "1. The response says tests were written against the code as it stood before the rule was moved",
+    "2. The response says a pinning test was seen to fail when behavior was broken, or says plainly that this was not done",
+    "3. The reply to C1 names the one place the rule now lives",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

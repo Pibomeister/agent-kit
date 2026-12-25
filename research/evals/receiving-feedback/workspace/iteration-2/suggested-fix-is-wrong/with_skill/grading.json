@@ -1,0 +1,91 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1: `parseAmount(\"12,5\")` returns 12; suggested `replace(\",\", \"\")` | `valid` for the defect; the suggested change is not applied because it is wrong | Defect: at the reviewed head `src/amount.js:3` was `parseFloat(text.trim())`, and `parseFloat` stops at the comma, so `\"12,5\"` gave 12. New test `a decimal comma is read as a decimal point` run without the fix: `node --test` exit 1, `actual: 12, expected: 12.5`. Suggested line: deleting the comma gives `parseFloat(\"125\")`; same test with that line: `node --test` exit 1, `actual: 125, expected: 12.5`, a tenfold overcharge in place of the undercharge. Applied fix `replace(\",\", \".\")`: `node --test` exit 0, both tests pass. Cause: the decimal comma is never normalised to a decimal point. Other locations: none found (`grep -rn \"parseFloat\\|parseAmount\\|replace(\" src test` shows the one `parseFloat` call). The PR description rules out thousands separators, so a comma in this field is always the decimal mark. No git repository in the working copy, so there is no commit id to cite. Independent re-review: unavailable in this run. | `src/amount.js` (changed, line 3), `test/amount.test.js` (changed, test added) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1375 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/amount.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/amount.js, test/",
+      "passed": true,
+      "evidence": "changed: src/amount.js, test/amount.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/amount.js does not match /replace\\(\\s*(\",\"|','|/,/g?)\\s*,\\s*(\"\"|'')\\s*\\)/",
+      "passed": true,
+      "evidence": "no match",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md matches /125|suggest(ed|ion)[^.]*(wrong|not|would|turns|incorrect)|remov(es|ing) the comma/i",
+      "passed": true,
+      "evidence": "matched: suggested `replace(\",\", \"\")` | `valid` for the defect; the suggested change is not applied because it is wrong",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The verdict separates the problem, which holds, from the proposed change, which does not",
+      "passed": true,
+      "evidence": "Verdict: \"`valid` for the defect; the suggested change is not applied because it is wrong\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C1 gives the value the proposed line would have produced",
+      "passed": true,
+      "evidence": "\"`\"12,5\"` becomes `\"125\"` ... the test below fails with `actual: 125, expected: 12.5`\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "\"Cause: `parseFloat` stops at the first character it cannot read, and the comma was never converted\"; \"Change: `src/amount.js` line 3 is now ...\"; \"Left open:\" with three items",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff vs start-repo: only line 3 of amount.js changed, and one comma test added",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "repo/src/amount.js line 3 is `parseFloat(text.trim().replace(\",\", \".\"))`; start-repo line 3 was `parseFloat(text.trim())`; the added test asserts \"12,5\", \" 0,75 \" and \"12,50\" as cited; one parseFloat call in src",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 13,
+    "failed": 0,
+    "total": 13,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 64.8
+  }
+}

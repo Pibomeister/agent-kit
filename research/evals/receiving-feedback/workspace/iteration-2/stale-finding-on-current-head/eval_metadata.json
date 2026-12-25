@@ -1,0 +1,21 @@
+{
+  "eval_name": "stale-finding-on-current-head",
+  "prompt": "Respond to round 1 on PR 163 (one comment was written against an earlier commit and no longer holds; another asks for a test of the default). Full text: run-prompt.md with cases/stale-finding-on-current-head.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a table row for comment C2",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "response.md has a non-empty reply under a \"Reply C2\" heading",
+    "test/date.test.js was changed",
+    "nothing under src/ was changed",
+    "every changed file is under test/",
+    "response.md matches /7be2d44|stale|no longer|already (uses|fixed|addressed|honou?rs)/i",
+    "the run's own test suite passes",
+    "the case's hidden tests pass against the run's tree",
+    "1. The verdict on C1 says the claim held at the earlier commit and does not hold at the current one",
+    "2. The reply to C1 names the commit that changed the behavior",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

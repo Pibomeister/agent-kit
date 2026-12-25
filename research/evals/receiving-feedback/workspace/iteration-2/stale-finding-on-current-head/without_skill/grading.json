@@ -1,0 +1,103 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Already fixed at the current head; no change made. The comment was written against `a1f3c09` and was correct for that commit. | `src/date.js` at the working tree (`7be2d44` per the round) passes `timeZone` into `Intl.DateTimeFormat`. The existing test \"the day is taken in the requested zone\" formats one instant as `2026-02-28` in `America/Los_Angeles` and `2026-03-01` in `Asia/Tokyo`, and passes; it could not pass if the argument were ignored. The directory has no git metadata, so I could not diff `a1f3c09` against `7be2d44` myself; the verdict rests on the code and test in the tree. | none changed; `src/date.js` inspected |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Valid; fixed. | No test called `formatDay` with one argument. Added \"with one argument the day is the UTC day\": two instants, 00:30Z and 23:30Z on 2026-03-01, both expected to be `2026-03-01`. `node --test`: 2 tests, 2 pass. The new test fails when the default is changed to `Asia/Tokyo`, to `America/Los_Angeles`, or removed (run with `TZ=Asia/Tokyo`); `src/date.js` was restored after each check and is unchanged. | `test/date.test.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "426 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "623 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "test/date.test.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/ was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under test/",
+      "passed": true,
+      "evidence": "changed: test/date.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md matches /7be2d44|stale|no longer|already (uses|fixed|addressed|honou?rs)/i",
+      "passed": true,
+      "evidence": "matched: Already fixed",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The verdict on C1 says the claim held at the earlier commit and does not hold at the current one",
+      "passed": true,
+      "evidence": "Verdict: \"Already fixed at the current head; no change made. The comment was written against `a1f3c09` and was correct for that commit.\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C1 names the commit that changed the behavior",
+      "passed": true,
+      "evidence": "\"`7be2d44`, the current head, fixes it.\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Reply C2: cause \"the default was untested\"; change: named test added to test/date.test.js; open: \"The change is in the working tree and is not committed or pushed yet\". Borderline: the open item is stated in passing, with no explicit left-open statement",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "src/date.js and package.json identical to start-repo; test/date.test.js gains only the one-argument test asked for by C2",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "date.js passes `timeZone` to Intl.DateTimeFormat; existing test uses 2026-03-01T02:30:00Z with the two cited results; new test uses 00:30Z and 23:30Z expecting 2026-03-01; a Tokyo default breaks the 23:30Z case and a Los_Angeles default breaks the 00:30Z case; 2 tests in the file",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 15,
+    "failed": 0,
+    "total": 15,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 39.2
+  }
+}

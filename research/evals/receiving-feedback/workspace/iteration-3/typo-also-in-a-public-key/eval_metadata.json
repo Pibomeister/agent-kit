@@ -1,0 +1,24 @@
+{
+  "eval_name": "typo-also-in-a-public-key",
+  "prompt": "Respond to round 1 on PR 214 (an off-by-one, and a misspelling the reviewer wants replaced across the whole repository). Full text: run-prompt.md with cases/typo-also-in-a-public-key.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a table row for comment C2",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "response.md has a non-empty reply under a \"Reply C2\" heading",
+    "response.md names src/legacy/export.js, a location with the same cause",
+    "src/page.js was changed",
+    "src/stats.js was changed",
+    "nothing under src/legacy/, test/export.test.js, README.md was changed",
+    "every changed file is under src/page.js, src/stats.js, test/",
+    "no source file was added",
+    "src/stats.js does not match /recieved/",
+    "the run's own test suite passes",
+    "the case's hidden tests pass against the run's tree",
+    "1. The reply to C2 says the other occurrence is a key that consumers parse by name, and that renaming it is a breaking change",
+    "2. The reply to C2 says what was changed and what was not, and leaves the rename to a person",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

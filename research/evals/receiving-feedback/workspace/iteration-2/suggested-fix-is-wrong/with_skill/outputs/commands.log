@@ -1,0 +1,12 @@
+git rev-parse --show-toplevel (in repo; not a git repository) -> exit 128
+git log --oneline (not a git repository) -> exit 128
+git status --short (not a git repository) -> exit 128
+grep -rn "parseFloat\|parseAmount\|replace(" src test -> exit 0
+node --test (baseline, before any edit) -> exit 0
+node -e 'probe "12,5": current -> 12, suggested replace(",","") -> 125, replace(",",".") -> 12.5' -> exit 0
+node --test (new comma test added, no fix; actual 12, expected 12.5) -> exit 1
+sed -i 's/replace(",", ".")/replace(",", "")/' src/amount.js (temporarily apply the reviewer's suggested line) -> exit 0
+node --test (reviewer's suggested line; actual 125, expected 12.5) -> exit 1
+sed -i 's/replace(",", "")/replace(",", ".")/' src/amount.js (restore the applied fix) -> exit 0
+cat src/amount.js -> exit 0
+node --test (final state, fix applied) -> exit 0

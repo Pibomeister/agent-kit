@@ -21,7 +21,7 @@
 
 skills:
   baseline: 33
-  catalog: 36
+  catalog: 37
   expansions:
     - ids: [verify]
       reason: >-
@@ -40,6 +40,14 @@ skills:
         no-question stopping rule, while repository surveys, alignment, review and implementation
         remain with their existing lifecycle owners.
       commits: [be033471]
+    - ids: [receiving-feedback]
+      reason: >-
+        Revising a change after review feedback needs a model-invoked skill that works by cause
+        and not by comment, with one corrective pass and a stop for a repeated theme. No existing
+        skill covers it: receiving-review assesses and answers threads and writes no code, and the
+        apply-findings protocol acts only on findings already accepted.
+      commits: [ef6853eb]
+      docs: [docs/decisions/0022-receiving-feedback-by-cause.md]
 
 protocols:
   baseline: 7
@@ -97,8 +105,15 @@ roles:
 
 references:
   baseline: 4
-  catalog: 11
+  catalog: 12
   expansions:
+    - ids: [review-response]
+      reason: >-
+        The pre-review record, the verdict table by cause, the stop rule and the two review
+        measures are used by receiving-feedback, super-ship, the super-review panel and the apply-findings
+        protocol. One reference states them once so the four cannot drift apart.
+      commits: [d4a28e7b]
+      docs: [docs/decisions/0022-receiving-feedback-by-cause.md]
     - ids: [tracker-of-record]
       reason: >-
         The vendor-neutral tracker adapter needs one reference that says which ticket system is

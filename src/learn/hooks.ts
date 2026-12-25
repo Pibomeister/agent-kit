@@ -24,7 +24,7 @@ import { codexBudget, type FitReport, serializedChars } from "./memory/capped-bl
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
 import { type Arm, type UnitAssignment, assignUnit, fallbackKey, unitTask } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
-import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
+import { ledgerId, pathId, recordOutcome, taskKey } from "./memory/outcomes.ts";
 import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
 import { payloadCwd, promptHook, promptLane, stopHook } from "./review/hooks.ts";
 
@@ -32,6 +32,7 @@ export interface HookPayload {
   cwd?: string;
   prompt?: string;
   user_prompt?: string;
+  session_id?: string;
   stop_hook_active?: boolean;
   [key: string]: unknown;
 }
@@ -100,7 +101,12 @@ function promptEntry(args: LearnArgs, ctx: LearnContext): number {
       const resolved = rootOf();
       return repoAllowed(ctx.config, resolved) && (resolved === null || promptLane(ctx, resolved) === null);
     },
-    () => span(ctx, "hook.prompt", "hook", (hook) => promptHook(hook, payload, args, rootOf)),
+    () =>
+      span(ctx, "hook.prompt", "hook", (hook) => {
+        const { session_id, sessionId } = parseSessionPayload(ctx.stdin);
+        recordSession(hook, session_id ?? sessionId);
+        promptHook(hook, payload, args, rootOf);
+      }),
   );
 }
 
@@ -122,6 +128,12 @@ function blockLedger(ctx: LearnContext, root: string | null): string | null {
   return root === null ? null : ledgerId(memoryDir(ctx.config, root));
 }
 
+/** The session's salted key on the hook's span, when the host named the session. */
+function recordSession(ctx: LearnContext, hostSessionId: string | undefined): void {
+  const session = sessionKey(ctx.config, hostSessionId ?? "");
+  if (session !== null) ctx.span?.attr("session", session);
+}
+
 /**
  * What the session was shown, read back from the printed block. Lesson ids are
  * qualified by the memory ledger they came from (`<ledger_id>:ls-N`), so the
@@ -137,8 +149,7 @@ function recordExposure(
   fit: FitReport | null = null,
   capped = 0,
 ): void {
-  const session = sessionKey(ctx.config, hostSessionId ?? "");
-  if (session !== null) ctx.span?.attr("session", session);
+  recordSession(ctx, hostSessionId);
   const { guardrails, lessons } = shownIds(block);
   const qualified = ledger === null ? lessons : lessons.map((lesson) => `${ledger}:${lesson}`);
   ctx.span?.attr("shown", [...guardrails, ...qualified]);
@@ -202,6 +213,15 @@ function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefi
   return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "firstmate");
 }
 
+/**
+ * The task this session works on, for the task ledger (`task-ledger.ts`): the runner's
+ * `AK_LEARN_TASK_ID`, else the `FM_TASK_ID` Firstmate gives every worker it launches. Only the first
+ * one is also the holdout unit (`drawArm`), so reading the second moves no session's arm.
+ */
+function sessionTask(ctx: LearnContext): string | null {
+  return taskKey(ctx.config, ctx.env.AK_LEARN_TASK_ID) ?? taskKey(ctx.config, ctx.env.FM_TASK_ID);
+}
+
 /** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
 function recordArm(
   ctx: LearnContext,
@@ -222,6 +242,7 @@ function recordArm(
     sid_basis: assignment.basis,
     experiment: assignment.experiment,
     unit: assignment.unit,
+    task: sessionTask(ctx),
     unit_basis: assignment.unit_basis,
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),
@@ -378,7 +399,8 @@ export const hookArea: LearnArea = {
       run: (args, ctx) => guarded("stop", ctx, (hook) => stopHook(hook, parsePayload(hook.stdin), args)),
     },
     prompt: {
-      usage: "hook prompt [--source codex]  capture a user correction from a submitted prompt",
+      usage:
+        "hook prompt [--source codex] [--machine-only]  capture a correction from a submitted prompt by fingerprint, never its text: a person's unless --machine-only, a machine's with its class",
       run: promptEntry,
     },
   },

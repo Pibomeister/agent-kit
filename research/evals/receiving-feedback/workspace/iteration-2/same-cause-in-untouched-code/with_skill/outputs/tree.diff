@@ -1,0 +1,125 @@
+diff
+--- .start/src/api/orders.js
++++ repo/src/api/orders.js
+@@ -1,5 +1,7 @@
++import { parseLimit, parseOffset } from "./pagination.js";
++
+ export function listOrders(store, query) {
+-  const limit = Number(query.limit ?? 50);
+-  const offset = Number(query.offset ?? 0);
++  const limit = parseLimit(query.limit);
++  const offset = parseOffset(query.offset);
+   return store.orders.slice(offset, offset + limit);
+ }
+diff
+--- .start/src/api/pagination.js
++++ repo/src/api/pagination.js
+@@ -0,0 +1,23 @@
++export const DEFAULT_LIMIT = 50;
++export const MAX_LIMIT = 200;
++
++// Query values arrive as caller-controlled strings. Anything that is not a finite number is
++// treated as absent; a finite number is truncated to an integer and clamped by the caller.
++function toInteger(raw) {
++  if (typeof raw === "number") return Number.isFinite(raw) ? Math.trunc(raw) : undefined;
++  if (typeof raw !== "string" || raw.trim() === "") return undefined;
++  const parsed = Number(raw);
++  return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined;
++}
++
++export function parseLimit(raw) {
++  const limit = toInteger(raw);
++  if (limit === undefined) return DEFAULT_LIMIT;
++  return Math.min(MAX_LIMIT, Math.max(1, limit));
++}
++
++export function parseOffset(raw) {
++  const offset = toInteger(raw);
++  if (offset === undefined) return 0;
++  return Math.max(0, offset);
++}
+diff
+--- .start/src/api/users.js
++++ repo/src/api/users.js
+@@ -1,4 +1,6 @@
++import { parseLimit } from "./pagination.js";
++
+ export function listUsers(store, query) {
+-  const limit = Number(query.limit ?? 50);
++  const limit = parseLimit(query.limit);
+   return store.users.slice(0, limit);
+ }
+diff
+--- .start/test/orders.test.js
++++ repo/test/orders.test.js
+@@ -0,0 +1,38 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOrders } from "../src/api/orders.js";
++
++const storeOf = (count) => ({ orders: Array.from({ length: count }, (_, id) => ({ id })) });
++
++test("the default page is the first fifty orders", () => {
++  const page = listOrders(storeOf(80), {});
++  assert.equal(page.length, 50);
++  assert.equal(page[0].id, 0);
++});
++
++test("a limit above 200 is clamped to 200", () => {
++  assert.equal(listOrders(storeOf(500), { limit: "100000000" }).length, 200);
++});
++
++test("a limit below 1 is clamped to 1", () => {
++  assert.equal(listOrders(storeOf(80), { limit: "0" }).length, 1);
++});
++
++test("a limit that is not a number falls back to 50", () => {
++  assert.equal(listOrders(storeOf(80), { limit: "abc" }).length, 50);
++});
++
++test("an offset that is not a number falls back to 0", () => {
++  const page = listOrders(storeOf(80), { offset: "abc", limit: "10" });
++  assert.deepEqual(page.map((order) => order.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
++});
++
++test("a negative offset is clamped to 0 and does not read from the end", () => {
++  const page = listOrders(storeOf(80), { offset: "-5", limit: "10" });
++  assert.deepEqual(page.map((order) => order.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
++});
++
++test("an offset and limit inside the range are honored", () => {
++  const page = listOrders(storeOf(80), { offset: "20", limit: "3" });
++  assert.deepEqual(page.map((order) => order.id), [20, 21, 22]);
++});
+diff
+--- .start/test/users.test.js
++++ repo/test/users.test.js
+@@ -2,7 +2,26 @@
+ import { test } from "node:test";
+ import { listUsers } from "../src/api/users.js";
+ 
++const storeOf = (count) => ({ users: Array.from({ length: count }, (_, id) => ({ id })) });
++
+ test("the default page is fifty users", () => {
+-  const store = { users: Array.from({ length: 80 }, (_, id) => ({ id })) };
+-  assert.equal(listUsers(store, {}).length, 50);
++  assert.equal(listUsers(storeOf(80), {}).length, 50);
++});
++
++test("a limit above 200 is clamped to 200", () => {
++  assert.equal(listUsers(storeOf(500), { limit: "100000000" }).length, 200);
++});
++
++test("a limit below 1 is clamped to 1", () => {
++  assert.equal(listUsers(storeOf(80), { limit: "0" }).length, 1);
++  assert.equal(listUsers(storeOf(80), { limit: "-5" }).length, 1);
++});
++
++test("a limit that is not a number falls back to 50", () => {
++  assert.equal(listUsers(storeOf(80), { limit: "abc" }).length, 50);
++  assert.equal(listUsers(storeOf(80), { limit: "" }).length, 50);
++});
++
++test("a limit inside the range is honored", () => {
++  assert.equal(listUsers(storeOf(80), { limit: "10" }).length, 10);
+ });

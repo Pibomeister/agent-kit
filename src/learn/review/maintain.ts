@@ -15,7 +15,7 @@ import { buildPrompt } from "../core/roles.ts";
 import { type Candidate, contentKey, similarLine, similarTo } from "../core/similar.ts";
 import { readJson, readText, todayUtc, writeJson } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
-import { loadEvents, type ReviewEvent } from "./events.ts";
+import { isMachineCorrection, loadEvents, type ReviewEvent } from "./events.ts";
 import {
   addEvidence,
   impactRow,
@@ -317,10 +317,11 @@ export function repeatRate(tally: Tally): string {
 /**
  * A user correction from the prompt hook or claude-reflect's queue. Its text is not stored, so the
  * judge has nothing to classify, and it never enters a batch; a ledger written before that keeps its
- * old correction text out of the prompt too. Memory episodes count corrections by source and time.
+ * old correction text out of the prompt too. A machine correction (`machine.ts`) has no text either.
+ * Memory episodes count corrections by source and time.
  */
 function textless(event: ReviewEvent): boolean {
-  return event.source === "correction";
+  return event.source === "correction" || isMachineCorrection(event);
 }
 
 /**

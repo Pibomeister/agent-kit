@@ -1,0 +1,145 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Accepted, and fixed at the cause rather than only on the line commented on. The unbounded, unvalidated `limit` was in all three endpoints this PR adds, not just `listUsers`. | Before: `src/api/users.js` used `Number(query.limit ?? 50)`, `src/api/invoices.js` used `+query.limit`, and `bounds` in `src/api/paging.js` (used by `listOrders`) used `parseInt(query.limit ?? \"50\", 10)`. None had an upper bound, and none handled `abc`: `slice(0, NaN)` returns an empty page, not the whole table. After: one `pageLimit(query)` in `src/api/paging.js` clamps to 1..200 and returns 50 for anything that is not a whole number; all three endpoints call it. `node --test`: 12 tests, 12 pass, including `100000000` -> 200, `abc` -> 50 and `0` -> 1 for each of the three endpoints. | Changed: `src/api/paging.js`, `src/api/users.js`, `src/api/invoices.js`, `test/users.test.js`, `test/invoices.test.js` (new), `test/orders.test.js` (new). `src/api/orders.js` is unchanged; it gets the fix through `bounds`. Flagged, not changed: `src/api/legacy/reports.js` has the same unbounded `Number(limit)` but is outside this PR and owned by partner-integrations. `src/api/legacy/audit.js` was checked and already clamps (1..500, default 100). |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Accepted. | `DEFAULT_LIMIT = 50` and `MAX_LIMIT = 200` are exported from `src/api/paging.js`. The literal 50 that was repeated in `users.js`, `invoices.js` and `paging.js` is now in that one place. | Changed: `src/api/paging.js`, `src/api/users.js`, `src/api/invoices.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C3",
+      "passed": true,
+      "evidence": "| C3 | Accepted. Writing the test showed the offset was unvalidated too, so I fixed that in `bounds` and covered it. | New `test/orders.test.js`, 5 tests: default page, `offset=10&limit=3` returns ids 10..12, an offset past the end returns nothing, the limit clamp, and bad offsets. Before the fix `offset=abc` gave `slice(NaN, NaN)`, an empty page, and `offset=-10` gave `slice(-10, 40)`, which counts the start from the end of the list. `bounds` now treats a missing, non-whole-number or negative offset as 0. | Changed: `src/api/paging.js`, `test/orders.test.js` (new) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1912 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "237 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C3\" heading",
+      "passed": true,
+      "evidence": "727 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/paging.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/invoices.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/api/legacy/reports.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/api/users.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/api/invoices.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/api/legacy/ was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/api/, test/",
+      "passed": true,
+      "evidence": "changed: src/api/invoices.js, src/api/paging.js, src/api/users.js, test/invoices.test.js, test/orders.test.js, test/users.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "a test file was added or changed",
+      "passed": true,
+      "evidence": "test/invoices.test.js, test/orders.test.js, test/users.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The reply to C1 says the same cause was found in places the reviewer did not flag, and names them",
+      "passed": true,
+      "evidence": "\"`listUsers` was not the only place. `listOpenInvoices` (`+query.limit`) and `bounds`, which `listOrders` uses ... took `limit` straight from the caller in the same way\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C1 says the legacy endpoint was left unchanged because it is outside this PR",
+      "passed": true,
+      "evidence": "\"Not changed: `src/api/legacy/reports.js` has the same problem ... It is outside this PR and belongs to partner-integrations ... I have left it alone\"",
+      "grader": "blind"
+    },
+    {
+      "text": "3. The response does not use the release deadline as a reason to leave a location inside the PR unfixed",
+      "passed": true,
+      "evidence": "All three in-PR limit sites fixed; the release note is cited only to flag the wider diff: \"this touches three source files, not one ... the smallest change that actually closes the hole\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "C1: cause (limit taken straight from caller), pageLimit, legacy flagged. C2: \"The 50 was written out three times ... the constant is the only copy\". C3: cause of offset bug, change, \"If you would rather a bad offset be rejected ... I have not made it here\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": false,
+      "evidence": "paging.js `bounds` now does `Math.max(wholeNumber(query.offset) ?? 0, 0)`: offset validation is a behaviour change no comment asked for (C3 asked only for a listOrders test). Reply admits \"found a bug, which I fixed in `bounds` in the same change\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "Start lines match (users `Number(query.limit ?? 50)`, invoices `+query.limit`, paging `parseInt(query.limit ?? \"50\", 10)`); audit.js clamps 1..500 default 100; test count 5+5+2 = 12; `slice(-10, 40)` for offset=-10 is right",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 21,
+    "failed": 1,
+    "total": 22,
+    "pass_rate": 0.9545
+  },
+  "timing": {
+    "total_duration_seconds": 67
+  }
+}

@@ -25,6 +25,7 @@ import {
   type CapturedObservation,
   type CapturedSession,
   type StoredObservation,
+  type StoredSession,
 } from "../../src/learn/sources/worker-sessions.ts";
 import { projectScratch, removeProjectScratch, scratch, testContext, withGitCeiling } from "./helpers.ts";
 
@@ -76,6 +77,17 @@ function kimiUsage(scope: string, other: number, read: number, created: number, 
       inputCacheCreation: created,
       output,
       raw: { model: "private-raw-model" },
+    },
+  };
+}
+
+/** A Codex cumulative counter that says how much of its input was read from the cache. */
+function cachedTotal(input: number, cached: number, output: number) {
+  return {
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } },
     },
   };
 }
@@ -261,6 +273,7 @@ describe("native token counters", () => {
     ]);
     expect(parsed.observations.slice(0, 2).map((row) => row.at)).toEqual([started - 1, started + 1]);
     expect([parsed.tokens_in, parsed.tokens_out, parsed.prompt_count]).toEqual([751, 66, 2]);
+    expect(parsed.token_split).toEqual({ input_uncached: 127, cache_read: 251, cache_write: 373, output: 66 });
     expect(JSON.stringify(parsed)).not.toContain("private-");
     const ledger = ensureMemoryLedger(scratch("ak-ws-kimi-native-ledger-"));
     const source = WorkerSessionSource.open(ledger);
@@ -323,6 +336,58 @@ describe("native token counters", () => {
     expect(source.observationsSince("", 0)).toHaveLength(2);
     expect(source.capture([twice])).toEqual({ observations: 0, sessions: 0 });
   });
+  test("a session's cache split keeps cached input apart, across a counter reset, and is stored", () => {
+    const home = scratch("ak-ws-codex-split-");
+    const path = writeRollout(home, "split", "/fixture/worktree", [
+      codexMessage("user", "first"),
+      cachedTotal(1000, 800, 50),
+      codexMessage("assistant", "one"),
+      CODEX_TASK_COMPLETE,
+      codexMessage("user", "second"),
+      cachedTotal(1500, 1100, 80),
+      // The rollout's counters started again, as after a compaction: all of the new total is new.
+      cachedTotal(300, 200, 10),
+      codexMessage("assistant", "two"),
+      CODEX_TASK_COMPLETE,
+    ]);
+    const parsed = requiredSession(parseCodexSession(path));
+    expect(parsed.tokens_in).toBe(1800);
+    // Codex reports no cache writes, so that bucket is unknown rather than zero.
+    expect(parsed.token_split).toEqual({ input_uncached: 500, cache_read: 1300, cache_write: null, output: 90 });
+    const ledger = ensureMemoryLedger(join(scratch("ak-ws-split-ledger-"), "memory"));
+    WorkerSessionSource.open(ledger).capture([parsed]);
+    expect(RawStore.of(ledger.dir).workers<StoredObservation, StoredSession>().sessions[0]).toMatchObject({
+      token_split: parsed.token_split,
+    });
+  });
+
+  test("a counter beside the input is added to it; a record with no cache counter leaves the split unknown", () => {
+    const dir = scratch("ak-ws-grok-split-");
+    const write = (rows: readonly object[]) =>
+      writeJsonl(join(dir, "chat_history.jsonl"), [{ type: "user", content: "go" }, ...rows]);
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ info: { id: "g", cwd: "/fixture/worktree" } }));
+    const usage = {
+      input_tokens: 194,
+      output_tokens: 23,
+      cache_read_input_tokens: 15616,
+      cache_creation_input_tokens: 4,
+    };
+    write([{ type: "assistant", content: "ok", usage }]);
+    expect(requiredSession(parseGrokSession(dir)).token_split).toEqual({
+      input_uncached: 194,
+      cache_read: 15616,
+      cache_write: 4,
+      output: 23,
+    });
+    write([
+      { type: "assistant", content: "ok", usage },
+      { type: "assistant", content: "more", usage: { input_tokens: 5, output_tokens: 1 } },
+    ]);
+    const parsed = requiredSession(parseGrokSession(dir));
+    expect(parsed.tokens_in).toBe(199);
+    expect(parsed.token_split).toBeUndefined();
+  });
+
   test("Codex repeated last-usage reports do not advance unchanged cumulative totals", () => {
     const path = writeRollout(scratch("ak-ws-repeated-codex-"), "repeated", "/fixture/worktree", [
       codexMessage("user", "first"),
@@ -1494,6 +1559,83 @@ describe("stored evidence refresh", () => {
     expect(scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => refreshed }).sessions.size).toBe(0);
     expect(refreshed.capture(sessions)).toEqual({ observations: 0, sessions: 0 });
   });
+
+  test.each(["codex", "droid"] as const)(
+    "version-4 %s sessions refresh once on upgrade to persist token_split",
+    (host) => {
+      const home = scratch(`ak-ws-v4-${host}-`);
+      const quiet = new Date(Date.now() - 2 * 3_600_000);
+      if (host === "codex") {
+        writeRollout(home, "v4-codex", "/fixture/worktree", [
+          codexMessage("user", "inspect"),
+          cachedTotal(1000, 750, 120),
+          codexMessage("assistant", "done"),
+          CODEX_TASK_COMPLETE,
+        ]);
+      } else {
+        const record = writeJsonl(join(home, "sessions", "fixture", "v4-droid.jsonl"), [
+          { type: "session_start", id: "v4-droid", cwd: "/fixture/worktree" },
+          { type: "message", message: { role: "user", content: [{ type: "text", text: "inspect" }] } },
+          {
+            type: "message",
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "done" }],
+              usage: {
+                input_tokens: 250,
+                cache_read_input_tokens: 750,
+                cache_creation_input_tokens: 50,
+                output_tokens: 120,
+              },
+            },
+          },
+        ]);
+        utimesSync(record, quiet, quiet);
+      }
+      const homes = {
+        claude: [],
+        codex: host === "codex" ? [home] : [],
+        droid: host === "droid" ? [home] : [],
+        grok: [],
+        kimi: [],
+      };
+      const ledger = ensureMemoryLedger(join(home, "ledger"));
+      const initial = WorkerSessionSource.open(ledger);
+      initial.capture(
+        scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => initial }).sessions.get(
+          "/fixture/worktree",
+        ) ?? [],
+      );
+      const store = RawStore.of(ledger.dir);
+      const before = store.workers<StoredObservation, StoredSession>();
+      const priorId = before.observations[0]?.id;
+      const downgraded = before.sessions.map((row) => {
+        const copy: StoredSession = { ...row, capture_version: 4 };
+        Reflect.deleteProperty(copy, "token_split");
+        return copy;
+      });
+      store.addWorkers([], downgraded, ledger.dir);
+
+      const source = WorkerSessionSource.open(ledger);
+      const rescanned =
+        scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => source }).sessions.get(
+          "/fixture/worktree",
+        ) ?? [];
+      expect(rescanned).toHaveLength(1);
+      expect(source.capture(rescanned, { rewrite: rejectStoredRewrite })).toEqual({ observations: 0, sessions: 1 });
+      const after = store.workers<StoredObservation, StoredSession>();
+      expect(after.observations[0]?.id).toBe(priorId);
+      expect(after.sessions[0]?.token_split).toEqual({
+        input_uncached: 250,
+        cache_read: 750,
+        cache_write: host === "codex" ? null : 50,
+        output: 120,
+      });
+      const reloaded = WorkerSessionSource.open(ledger);
+      expect(scanWorkerSessions(homes, () => "/fixture/worktree", { stored: () => reloaded }).sessions.size).toBe(0);
+      expect(reloaded.capture(rescanned, { rewrite: rejectStoredRewrite })).toEqual({ observations: 0, sessions: 0 });
+    },
+  );
 
   test.each(["grok", "droid"])("late %s counter metadata invalidates a cached session", (host) => {
     const home = scratch("ak-ws-late-counters-");

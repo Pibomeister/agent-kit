@@ -1,0 +1,8 @@
+cat round.md; find repo -type f; ls -la repo  -> exit 0
+cat -n package.json src/*.js test/*.js (in repo)  -> exit 0
+node --test (in repo, before any edit)  -> exit 0 (1 pass, 0 fail)
+sed -i 's/try agian shortly/try again shortly/' src/messages.js (in repo)  -> exit 0
+grep -rn "agian" . (in repo, after the edit)  -> exit 1 (no matches left)
+cat src/messages.js (in repo)  -> exit 0
+node --test (in repo, after the edit)  -> exit 0 (1 pass, 0 fail)
+git status --short (in repo)  -> exit 128 (not a git repository; nothing committed)

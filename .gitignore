@@ -3,6 +3,8 @@
 node_modules/
 .DS_Store
 *.log
+# recorded eval runs keep the command log each run wrote; the blind grader reads it
+!research/evals/**/commands.log
 .omc/
 .omx-state-locks.identity.json
 .omx-state-locks/

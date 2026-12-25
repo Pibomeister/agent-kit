@@ -229,7 +229,7 @@ No-mistakes delivery outputs the committed head and `ship-preflight`. It require
 `ship-evidence` or lesson draft. Direct publication and `dry-run` emit `ship-evidence`
 (`schemas/ship-evidence.schema.json`) with three parts.
 
-The pull-request payload: title, description, the linked ticket, the receipts and the review verdict
+The pull-request payload: title, description carrying the [pre-review record](../../references/review-response/REFERENCE.md) written once (after the disclosure where one is required), the linked ticket, the receipts and the review verdict
 it rests on, and the branch it would be opened from. In `dry-run` the record holds this payload and
 the pre-flight record, and no remote effect.
 

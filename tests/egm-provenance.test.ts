@@ -31,7 +31,7 @@
  * existsSync, cpSync, identityScan) remain; they cannot turn a lie green
  * because readPinned gates the same paths. catalog.yaml
  * `package.description` is parsed from the agreed bytes and must name
- * the twelve-donor counts; `.cursor/catalog.yaml` contains it. The
+ * the catalog-donor counts; `.cursor/catalog.yaml` contains it. The
  * README file must start with exactly `# agent-kit\n`; the
  * first paragraph after that heading equals the lede pin.
  * package.json `description` and marketplace `metadata.description` equal
@@ -84,7 +84,13 @@ const MIT_CATALOG_IDS = [
   "pstack",
   "claude-reflect",
   "common-skills",
+  "emilkowalski-skills",
+  "no-slop-ui",
+  "hallmark",
+  "no-slop-design",
+  "taste-skill",
 ] as const;
+const APACHE_CATALOG_IDS = ["claude-mem", "egm", "impeccable", "anthropics-skills"] as const;
 const CATALOG_PREFIXES = [
   "skills/",
   "roles/",
@@ -96,11 +102,11 @@ const CATALOG_PREFIXES = [
 ] as const;
 
 const FILE_HASHES: Array<{ file: string; sha256: string }> = [
-  { file: "NOTICE", sha256: "4e3959890e74c13743d11acd92fa4bf9fa2fcde378896d4f042e2e48a0f64f19" },
+  { file: "NOTICE", sha256: "6d366d63fcb76d08bcf363d9c288c55db9cd7ded220e4c8eebe58044d560ab0c" },
   { file: GAP_PROBE, sha256: "73f79b67e12b388b09b482959faaf83c4370f664d6476f4eec321cd830e322ca" },
   {
     file: "research/dossiers/egm.md",
-    sha256: "e5ce066c6f656e2d34ebd4c13caa36eda2de7282fe65483253b33a62bfad833e",
+    sha256: "0c2914381e4b7b3b2d3443fdce76ceb96d3331af7f12c0fc195dbd77851667b7",
   },
   {
     file: "provenance/adaptations.d/comprehension-seat.yaml",
@@ -149,11 +155,11 @@ const FOLDED_NEEDLES = ["elephant-goldfish", "gap-probe", "gap-mastra"] as const
 const EGM_PIN7 = EGM_COMMIT.slice(0, 7);
 const BINARY_ALLOWLIST: string[] = [];
 const README_LEDE =
-  "One engineering lifecycle, amalgamated from twelve donors (ten MIT-licensed, two Apache-2.0) into a single installable\ncatalog — rather than four plugins competing over activation descriptions.";
+  "One engineering lifecycle, amalgamated from nineteen donors (fifteen MIT-licensed, four Apache-2.0) into a single installable\ncatalog — rather than four plugins competing over activation descriptions.";
 const PACKAGE_DESCRIPTION =
-  "One engineering lifecycle amalgamated from twelve donors (ten MIT, two Apache-2.0): seven super skills, packs, protocols and roles, installable as a Claude Code plugin under /ak:.";
+  "One engineering lifecycle amalgamated from nineteen donors (fifteen MIT, four Apache-2.0): seven super skills, packs, protocols and roles, installable as a Claude Code plugin under /ak:.";
 const MARKETPLACE_DESCRIPTION =
-  "One engineering lifecycle amalgamated from twelve donors (ten MIT, two Apache-2.0), installable under /ak:.";
+  "One engineering lifecycle amalgamated from nineteen donors (fifteen MIT, four Apache-2.0), installable under /ak:.";
 type SentencePin = { file: string; text: string; jsonKey?: string };
 const SENTENCE_PINS: SentencePin[] = [
   { file: "README.md", text: README_LEDE },
@@ -176,7 +182,7 @@ const BLOCK_PINS: BlockPin[] = [
     file: "README.md",
     begin: "<!-- ak-egm-begin -->",
     end: "<!-- ak-egm-end -->",
-    sha256: "088c4feef4d2b12e01ffdf6c0c528768ac4b3a549945f80009370527e2bc496d",
+    sha256: "358b6f08af2948c60febf0a8baa0c6247d69730750ce4390fb277089d3b5ee68",
   },
   {
     file: "adapters/claude-code/CONTRACT.md",
@@ -218,7 +224,7 @@ const BLOCK_PINS: BlockPin[] = [
     file: "AGENTS.md",
     begin: "<!-- ak-egm-begin -->",
     end: "<!-- ak-egm-end -->",
-    sha256: "35b5f6a2c01807115b147a8ce1e0a53a925830d9dd77aa51d269be23a6adc433",
+    sha256: "6fda6cf16e05cfadb85eaf06e9fe18f7c97cd7d7c464e40d74dd2da324c4f0de",
   },
   {
     file: "src/review-isolation-probe/children.ts",
@@ -356,24 +362,27 @@ function catalogDonorLicenses(root: string): Map<string, string> {
   return catalog;
 }
 
-function expectTwelveCatalogDonors(catalog: Map<string, string>): void {
+function expectCatalogDonors(catalog: Map<string, string>): void {
   const apache: string[] = [];
   const mit: string[] = [];
   for (const [id, license] of catalog) {
     if (license === "Apache-2.0") apache.push(id);
     else if (license === "MIT") mit.push(id);
   }
-  expect(catalog.size).toBe(12);
+  expect(catalog.size).toBe(19);
   expect(mit.toSorted()).toEqual([...MIT_CATALOG_IDS].toSorted());
-  expect(apache.toSorted()).toEqual(["claude-mem", "egm"]);
+  expect(apache.toSorted()).toEqual([...APACHE_CATALOG_IDS].toSorted());
 }
 
 function countWord(n: number): string {
   if (n === 2) return "two";
+  if (n === 4) return "four";
   if (n === 10) return "ten";
   if (n === 12) return "twelve";
-  expect(n, `count-word ${n}`).toBe(12);
-  return "twelve";
+  if (n === 15) return "fifteen";
+  if (n === 19) return "nineteen";
+  expect(n, `count-word ${n}`).toBe(19);
+  return "nineteen";
 }
 
 function escapeRegex(text: string): string {
@@ -1328,7 +1337,7 @@ describe("EGM provenance guards", () => {
       root,
       file,
       honest.replace(
-        '"One engineering lifecycle, amalgamated from twelve donors: ten MIT, two Apache-2.0."',
+        '"One engineering lifecycle, amalgamated from nineteen donors: fifteen MIT, four Apache-2.0."',
         '"Eleven donors and nothing about EGM counts here."',
       ),
     );
@@ -1389,8 +1398,8 @@ describe("EGM provenance (GS-004f)", () => {
     expect(fields?.repo).toBe(EGM_REPO);
   });
 
-  test("counts twelve catalog donors, ten MIT and two Apache-2.0", () => {
-    expectTwelveCatalogDonors(catalogDonorLicenses(REPO));
+  test("counts nineteen catalog donors, fifteen MIT and four Apache-2.0", () => {
+    expectCatalogDonors(catalogDonorLicenses(REPO));
   });
 
   test("re-indenting the lock keeps the pin and the catalog counts", () => {
@@ -1418,7 +1427,7 @@ describe("EGM provenance (GS-004f)", () => {
     expect(fields?.repo).toBe(EGM_REPO);
     const yaml11 = loadLockDonors(scratch, "1.1").get("egm");
     expect(yaml11?.commit_date).toBe(EGM_COMMIT_DATE);
-    expectTwelveCatalogDonors(catalogDonorLicenses(scratch));
+    expectCatalogDonors(catalogDonorLicenses(scratch));
   });
 
   test("hashed provenance files and unique marker blocks", () => {
@@ -1429,7 +1438,7 @@ describe("EGM provenance (GS-004f)", () => {
     assertFingerprint();
     assertOverlays();
     const catalog = catalogDonorLicenses(REPO);
-    expectTwelveCatalogDonors(catalog);
+    expectCatalogDonors(catalog);
     const description = catalogDescription(REPO);
     expect(description.length, "catalog.yaml package.description").toBeGreaterThan(0);
     const mitCount = [...catalog.values()].filter((license) => license === "MIT").length;
@@ -1476,7 +1485,7 @@ describe("EGM provenance (GS-004f)", () => {
     const catalog = catalogDonorLicenses(REPO);
     const { donors } = loadDonors(REPO);
     const lockDonors = loadLockDonors(REPO);
-    expectTwelveCatalogDonors(catalog);
+    expectCatalogDonors(catalog);
     expect(lockDonors.get("egm")?.license_file).toBe(EGM_LICENSE_FILE);
     for (const [id, license] of catalog) {
       expect(donors.get(id)?.license, id).toBe(license);
@@ -1497,8 +1506,8 @@ describe("EGM provenance (GS-004f)", () => {
     const dossier = pinnedText(REPO, "research/dossiers/egm.md");
     expect(matchTerms(dossier, DENY_TERMS)).toEqual([]);
     const catalogCount = sectionAfter(dossier, "6. Catalog count");
-    expect(labelledIds(catalogCount, "ten MIT").toSorted()).toEqual([...MIT_CATALOG_IDS].toSorted());
-    expect(labelledIds(catalogCount, "two Apache-2.0").toSorted()).toEqual(["claude-mem", "egm"]);
+    expect(labelledIds(catalogCount, "fifteen MIT").toSorted()).toEqual([...MIT_CATALOG_IDS].toSorted());
+    expect(labelledIds(catalogCount, "four Apache-2.0").toSorted()).toEqual([...APACHE_CATALOG_IDS].toSorted());
   });
 
   test("finding.schema.json status and fingerprint descriptions name both phase-1b rulings", () => {

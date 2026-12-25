@@ -1,9 +1,10 @@
 agent-kit
 Copyright (c) 2026 Eduardo Picazo
 
-The installable catalog adapts material from twelve catalog donors: ten under
-the MIT License and two under the Apache License 2.0 (claude-mem and
-google/elephant-goldfish-model). Each adapted
+The installable catalog adapts material from nineteen catalog donors: fifteen under
+the MIT License and four under the Apache License 2.0 (claude-mem,
+google/elephant-goldfish-model, pbakaus/impeccable, and anthropics/skills
+frontend-design). Each adapted
 file is recorded in provenance/adaptations.yaml with its exact donor@commit:path
 source and a note of what was changed. Full license texts that accompany this copy
 are:
@@ -11,14 +12,22 @@ are:
 provenance/licenses/BayramAnnakov_claude-reflect.LICENSE
 provenance/licenses/BuilderIO_skills.LICENSE
 provenance/licenses/EveryInc_compound-engineering-plugin.LICENSE
+provenance/licenses/LeoStehlik_no-slop-ui.LICENSE
+provenance/licenses/Leonxlnx_taste-skill.LICENSE
+provenance/licenses/Nutlope_hallmark.LICENSE
 provenance/licenses/Yeachan-Heo_oh-my-claudecode.LICENSE
 provenance/licenses/Yeachan-Heo_oh-my-codex.LICENSE
 provenance/licenses/addyosmani_agent-skills.LICENSE
+provenance/licenses/agshinrajabov_no-slop-design.LICENSE
+provenance/licenses/anthropics_skills.LICENSE
 provenance/licenses/cursor_plugins.LICENSE
+provenance/licenses/emilkowalski_skills.LICENSE
 provenance/licenses/google_elephant-goldfish-model.LICENSE
 provenance/licenses/mattpocock_skills.LICENSE
 provenance/licenses/mizchi_jev-lint.LICENSE
 provenance/licenses/obra_superpowers.LICENSE
+provenance/licenses/pbakaus_impeccable.LICENSE
+provenance/licenses/pbakaus_impeccable.NOTICE
 provenance/licenses/thedotmack_claude-mem.LICENSE
 provenance/licenses/thedotmack_claude-mem.NOTICE
 provenance/licenses/warpdotdev_common-skills.LICENSE
@@ -65,9 +74,20 @@ EGM ships no NOTICE file.
   Only the .agents/skills/skill-doctor/ directory is used, by the opt-in
   learning runtime's skill doctor.
 
+- emilkowalski/skills — Copyright (c) 2026 Emil Kowalski
+  https://github.com/emilkowalski/skills @ 82d613b20ae1ef6e8c1951232d8f8edabf784f95
+- LeoStehlik/no-slop-ui — Copyright (c) 2026 Leo Stehlik
+  https://github.com/LeoStehlik/no-slop-ui @ 50a6a729f009597b3d1b992af475c455bec777ba
+- Nutlope/hallmark — Copyright (c) 2026 Hallmark contributors
+  https://github.com/Nutlope/hallmark @ 04977e15f3dfd6ee4b74c887dac3eb52665d6c92
+- agshinrajabov/no-slop-design — Copyright (c) 2026 Agshin Rajabov and contributors
+  https://github.com/agshinrajabov/no-slop-design @ ae2ecc20970ff982a7f2cc7b145d859e1df9ef21
+- Leonxlnx/taste-skill — Copyright (c) 2026 Leonxlnx
+  https://github.com/Leonxlnx/taste-skill @ bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
+
 The above copyright notices and the MIT permission notice apply to the
-substantial portions adapted from each MIT project among those twelve catalog
-donors: the ten listed above.
+substantial portions adapted from each MIT project among those nineteen catalog
+donors: the fifteen listed above.
 
 - claude-mem — Copyright 2026 Alex Newman — Apache License 2.0
   https://github.com/thedotmack/claude-mem @ 02cd0c9c47e38a849e764477290c571e84dfa043
@@ -90,6 +110,19 @@ donors: the ten listed above.
   provenance/adaptations.yaml states the change for each. The license text is
   provenance/licenses/google_elephant-goldfish-model.LICENSE. EGM ships no
   NOTICE file, so nothing is quoted here.
+
+- impeccable — Copyright 2025 Paul Bakaus — Apache License 2.0
+  https://github.com/pbakaus/impeccable @ a6ee310ec2cd7dd51334d47a111dd25fc38ecdef
+  The files adapted from impeccable were modified; provenance/adaptations.yaml
+  states the change for each. The license text is
+  provenance/licenses/pbakaus_impeccable.LICENSE. impeccable's NOTICE is
+  provenance/licenses/pbakaus_impeccable.NOTICE.
+
+- anthropics/skills frontend-design — Apache License 2.0
+  https://github.com/anthropics/skills @ 719bc4d770751e89b8937629f83a2f87bcdef070
+  Only skills/frontend-design/ is adapted. Its LICENSE.txt names no copyright
+  holder. The license text is provenance/licenses/anthropics_skills.LICENSE.
+  Other skills in that repository were not copied.
 
 Runtime dependencies bundled into bin/ak-gate.mjs, whose license texts ship
 with every bundle under LICENSES/:

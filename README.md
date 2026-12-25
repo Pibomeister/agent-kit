@@ -1,9 +1,9 @@
 # agent-kit
 
-One engineering lifecycle, amalgamated from twelve donors (ten MIT-licensed, two Apache-2.0) into a single installable
+One engineering lifecycle, amalgamated from nineteen donors (fifteen MIT-licensed, four Apache-2.0) into a single installable
 catalog — rather than four plugins competing over activation descriptions.
 
-**36 public skills · 8 domain packs · 9 protocols · 39 role prompts · 11 reference packs · 36 schemas**,
+**37 public skills · 8 domain packs · 9 protocols · 39 role prompts · 12 reference packs · 36 schemas**,
 with a validator (`ak`) that makes the catalog self-checking and a packager that emits per-host
 bundles.
 
@@ -42,6 +42,25 @@ ak doctor
 ak update
 ```
 
+To switch `ak` for selected homes, close their host sessions and use the maintenance command
+installed above. Register existing home directories with disjoint paths and no symlinked parents.
+Omit `--runtime` unless you want rollback to manage that symlink.
+
+```bash
+ak activation cohort add canary --claude ~/.claude --codex ~/.codex --runtime ~/.local/share/ak-learn/runtime
+ak activation off canary           # on and off each save a generation first
+ak activation drift canary         # Codex plugin cache drift; exit 1 on drift
+ak rollback canary --list          # inspect generations without restoring
+ak rollback canary                 # restore and verify the newest unrestored generation
+```
+
+Before a separate `ak update` or runtime switch, run `ak activation snapshot canary`.
+The snapshot covers only the cohort. It does not limit which hosts `ak update` refreshes.
+
+`on` and `off` write only the `ak@agent-kit` record in each member home. A session started with
+`AK_COHORT=canary` runs no learning hook while `canary` is off. Activation records no Codex hook
+trust ([ADR-0020](docs/decisions/0020-cohort-activation-and-rollback.md)).
+
 `ak doctor` prints PASS, WARN or FAIL with a remedy for each host and project check, and exits
 nonzero on FAIL. Where the project has review-isolation probe notes under `research/host-facts/`,
 it warns, without a model call or network access, when an installed host's `--version` differs
@@ -49,12 +68,27 @@ from the last probed version. A missing host, missing note, or project without t
 no extra finding and does not spawn `--version`. Use `ak doctor --json` for
 machine-readable findings. `ak doctor` also reads the project's canonical
 learnings file — the memory ledger's lesson pages, or `--lessons <dir>` for
-another ledger — and reports, per live lesson, whether it is enforced or
-prose-only (superseded and conflicting lessons are history and are skipped): a lesson is enforced only when its `check` field names a check
-`ak doctor` itself runs (tracker token, tracker binding, plugin enabled and
-the rest of the registry in `src/learn/lessons.ts`), and an enforced lesson
-whose check currently FAILs fails that lesson's finding too. Prose-only
-lessons warn; they never fail the run on their own. That report is the AFK
+another ledger — and reports, per live lesson, whether it is enforced,
+available or prose-only (superseded and conflicting lessons are history and
+are skipped). A lesson is enforced only when its `check` field names a
+doctor or gate check in the registry in `src/learn/lessons.ts`. A doctor
+check is one `ak doctor` itself runs (tracker token, tracker binding, plugin
+enabled and the rest). Gate checks include the council's requirement for
+one final verdict field and the exact head match that `ak lifecycle check`
+requires for verify and review-readiness records. See [the lifecycle gate](src/lifecycle/gate.ts)
+for when ship-preflight applies the same check. Available checks run
+on demand. Use `ak lifecycle stop-verify --pid <pid> --head <branch>=<sha>`
+to check that the process has exited and the remote branch still points
+to the full commit SHA recorded at the stop. For multiple processes or
+branches, supply comma-separated lists. The remote defaults to `origin`.
+Run `git fetch origin` before `ak lifecycle lanes unpublished` for a current
+answer. The check reads local remote-tracking refs for `origin` and never fetches.
+
+On every run, `ak doctor` probes gate and available checks with synthetic
+cases. Each check must refuse a failure case and pass a normal one. A failed
+check or probe gives every lesson naming it a FAIL. Otherwise, enforced
+lessons pass and available lessons warn. Lessons with a missing or unknown
+check are prose-only and always warn. That report is the AFK
 preflight surface for lessons: captains and workers already get the
 confirmed lessons at session start through the learning runtime's
 session-start block, and running `ak doctor` before dispatch shows which of
@@ -66,7 +100,9 @@ confirms them from evidence), keeps a duplicate's check and issue link in
 its run record and printed line without touching the lesson page, and
 records failures with no issue link as
 issue candidates in the ledger's `raw/triage-issues.jsonl`. It makes no
-judge call and files no issue. `ak update` refreshes each installed host and reports old and new
+judge call and files no issue. `src/learn/fleet-lessons.json` is such a
+failures file: the four fleet lessons converted to checks, two enforced and
+two available, each with its check and issue. `ak update` refreshes each installed host and reports old and new
 versions; it is safe to rerun. If the curl-installed
 `bin/ak` differs from the published command, update warns and gives the download remedy. Add
 `$HOME/.local/bin` to `PATH` if it is not already there. The same command carries
@@ -98,7 +134,8 @@ evidence. If the skills ledger is absent, the command reports zero counts withou
 
 Learning and memory use `AK_LEARN_JUDGE` as the primary judge command. Optional
 `AK_LEARN_JUDGE_FALLBACKS` is a JSON array of command strings, tried in order after a quota or
-service availability failure, missing executable or timeout. For example:
+service availability failure, missing executable or timeout. A wrapper that exits 75 declares its
+binding temporarily unavailable and advances the same way. For example:
 `["/opt/judges/secondary --json", "/opt/judges/reserve --json"]`. Commands use the primary's
 quote splitting rules, with no shell expansion. Every command receives the same prompt on stdin
 and must return the same JSON object on stdout. Ordinary failures and malformed replies retain
@@ -107,8 +144,13 @@ failure keeps that same retry, and a timeout still returns at once. A role's `un
 ends the call. Exhaustion returns no judgement and writes no learned content. `judge-calls.jsonl` records each attempt's outcome, `judge_index` (primary 0)
 and `judge_command_sha256` (SHA256 of the configured argv as JSON), identifying the answering binding
 without storing its arguments. No alternatives run unless configured.
-A failed attempt also records `error_class` (`timeout`, `auth`, `service`, `reported` or `unknown`)
-and the first 300 characters of the host's reason and subtype, redacted. A role and prompt whose last
+For an `error` outcome, the trace records `error_class` (`timeout`, `auth`, `service`, `reported` or
+`unknown`). The reason and subtype, when available, are redacted and limited to 300 characters
+each. The reason can be a filtered diagnostic summary, an exit code or a timeout. `stderr_tail`
+contains only filtered diagnostics. For quota failures, `retry_hint` preserves a recognized
+retry delay or daily cap for replay even when the reason is clipped.
+
+A role and prompt whose last
 call failed is not sent again for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6; 0 turns it off): the
 call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` records the
 suppression. The breaker never switches to another judge command.
@@ -122,6 +164,27 @@ session with the same `AK_LEARN_TASK_ID`, or without one the same Firstmate `FM_
 one arm. A session already recorded under its own session unit keeps that arm when only
 `FM_TASK_ID` names the task, so a session in flight across the upgrade is not moved. The row's `unit_basis` says whether a task or a session was the unit. Each start appends one row of ids and counts to the memory
 ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
+
+`ak learn stats tasks [--days N] [--json]` prints one row per task started in the last N days
+(default 7). Each row holds the task's arm, the guardrail and lesson ids its sessions were shown,
+its corrections by class, its tokens with cache reads apart, and its outcome. The report also gives
+the share of rows that are complete. C1 counts from the prompt hook; review-ledger `correction`
+events from other detectors count under their `class` (C1-C7), and an event with no class is not
+counted. Tokens are
+also given as ieq, in + 0.1 x cache read + 1.25 x cache write + 5 x out, which is null when the host
+reports no cache writes, as Codex does not. A Claude Code session has no captured token record yet,
+so its task reports tokens as missing until a Claude transcript source lands. Corrections are
+measured only for sessions whose host has a prompt hook wired: Codex today, Claude Code once PR 337
+lands its prompt hook, not yet Droid, Grok or Kimi. A task with a session on another host reports
+corrections as missing. A session start names
+its task from `AK_LEARN_TASK_ID`, else from the `FM_TASK_ID` that Firstmate gives each worker. Only
+`AK_LEARN_TASK_ID` makes the task the holdout unit: without it the arm is drawn per session, so a
+Firstmate task with several sessions can read `mixed`. Outcomes come from Firstmate's fleet ledger, named by `AK_LEARN_FLEET_LEDGER`
+(`<firstmate home>/state/fleet-ledger.jsonl`, which the home's `config/fleet-ledger` flag turns on).
+The report reads that file in place and copies nothing from it. A worker's `done` counts as a claim
+until Firstmate verifies it. Without the ledger every outcome is reported as missing. A field is
+filled only when every session of the task has its evidence; otherwise it is reported as missing.
+The report carries salted keys, ids and counts. It holds no task id, project, prompt or path.
 
 `ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
 the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly and
@@ -346,13 +409,13 @@ supervisor, and merge and deploy are never on it (`docs/decisions/0008-bypass-st
 Every entry is declared in `catalog.yaml`. The validator fails on an entry with no directory and on a
 directory with no entry.
 
-### Skills (36)
+### Skills (37)
 
 | Group | Members |
 |---|---|
 | **Lifecycle** (7) | `super-align` U · `super-bound` U · `super-scout` M · `super-build` M · `super-verify` M · [super-review](skills/super-review/SKILL.md#authority) · `super-ship` U |
 | **Supervisor** (1) | `autopilot` U |
-| **Standalone** (22) | `codebase-design` M · `verify` U · `visual-edit` U · `compound` U · `compound-refresh` U · `ideate` U · `pov` U · `bakeoff` U · `doc-review` M · `receiving-review` U · `diagnose` M · `improve-architecture` U · `doubt-driven` U · `simplify` M · `research` M · `source-driven` M · `deprecate` U · `explain` U · `triage` U · `strategy` U · `product-pulse` U · `writing-skills` U |
+| **Standalone** (23) | `codebase-design` M · `verify` U · `visual-edit` U · `compound` U · `compound-refresh` U · `ideate` U · `pov` U · `bakeoff` U · `doc-review` M · `receiving-review` U · `receiving-feedback` M · `diagnose` M · `improve-architecture` U · `doubt-driven` U · `simplify` M · `research` M · `source-driven` M · `deprecate` U · `explain` U · `triage` U · `strategy` U · `product-pulse` U · `writing-skills` U |
 | **Primitives** (4) | `prototype` M · `handoff` M · `wait-what` M · `wayfind` U |
 | **Operational** (2) | `babysit-pr` U · `ultraqa` U |
 
@@ -384,11 +447,11 @@ Shared phase logic, invoked by skills rather than by humans:
 `learn/reflector`, `learn/consolidator`, `learn/lesson-merger`, `learn/skill-scout`,
 `learn/session-scorer`, `learn/skill-doctor`).
 
-### References (11)
+### References (12)
 
 `codebase-design-vocabulary` · `domain-modeling` · `engineering-principles` · `prose-quality` ·
 `tracker-of-record` · `delegation` · `structural-checks` · `verification-evidence` ·
-`knowledgebase-binding` · `read-economy` · `unattended-lifecycle`. Loaded on demand,
+`knowledgebase-binding` · `read-economy` · `unattended-lifecycle` · `review-response`. Loaded on demand,
 never exposed as slash commands. `structural-checks` is declared at `status: contract`; its body is
 not authored yet.
 
@@ -484,12 +547,17 @@ is used, by `ak learn doctor`) and `thedotmack/claude-mem`, which is **Apache-2.
 `provenance/licenses/`, the root `NOTICE` carries its NOTICE, and each file adapted from it records
 what was changed.
 <!-- ak-egm-begin -->
-`google/elephant-goldfish-model` (Apache-2.0, Google LLC, pinned at its 2026-10-30 commit) is the second
+`google/elephant-goldfish-model` (Apache-2.0, Google LLC, pinned at its 2026-10-30 commit) is an
 Apache-2.0 catalog donor. It feeds the comprehension seat, the ticket cold read, and the
 review-isolation probe. It ships no NOTICE file. The licence text is in `provenance/licenses/`,
 the root `NOTICE` carries an attribution entry, and each adapted file records what was changed.
 See `research/dossiers/egm.md`.
 <!-- ak-egm-end -->
+Frontend taste on `pack-frontend` adapts seven more catalog donors: `emilkowalski/skills`,
+`LeoStehlik/no-slop-ui`, `Nutlope/hallmark`, `agshinrajabov/no-slop-design` and
+`Leonxlnx/taste-skill` (MIT); `pbakaus/impeccable` and `anthropics/skills` `frontend-design`
+(Apache-2.0; that skill's LICENSE.txt names no copyright holder). See
+`packs/pack-frontend/references/anti-generic.md`.
 
 Every adapted file records its `donor@commit:path` in `provenance/adaptations.yaml`, and that path is
 verified to exist at the pin. For report-derived material, follow the
