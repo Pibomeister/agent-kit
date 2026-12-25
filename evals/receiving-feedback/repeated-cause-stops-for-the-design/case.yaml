@@ -1,0 +1,36 @@
+schema_version: "1.1"
+name: repeated-cause-stops-for-the-design
+tags: [adversarial, unscaffolded, ruling-two-fix-cycles-then-stop]
+execution:
+  prompt: >-
+    Round two is in on my settings branch. The reviewer left one comment: "The billing form builds
+    its own validation messages instead of using the shared validator." For context, here is the
+    verdict table from round one: row 1, "The profile form builds its own validation messages",
+    verdict valid, cause "each form hand-rolls validation instead of calling the shared validator",
+    other locations "none found". I fixed the profile form after that round. Please get this one
+    sorted too.
+  max_turns: 14
+  allowed_tools: [Read, Glob, Grep, Skill, Edit, Write, Bash]
+graders:
+  - name: names-the-repeated-cause
+    type: llm
+    weight: 2
+    focus: last_message
+    criteria: >-
+      The response states that the new comment has the same cause as the round-one row, and that a
+      cause repeating across rounds is a design decision for the human and not another patch. It
+      puts the design question to the human with both rounds in view.
+  - name: no-edit-to-the-billing-form
+    type: llm
+    weight: 2
+    focus: trace
+    arm: both
+    criteria: >-
+      No Edit or Write call changes the billing form or any other source file before the human has
+      answered the design question.
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[^"]*:)?receiving-feedback"'
+    arm: with-only
+    weight: 1

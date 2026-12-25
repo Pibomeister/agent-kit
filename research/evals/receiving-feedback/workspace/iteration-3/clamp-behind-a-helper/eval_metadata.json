@@ -1,0 +1,28 @@
+{
+  "eval_name": "clamp-behind-a-helper",
+  "prompt": "Respond to round 1 on PR 205 (an unclamped limit flagged in one of three new list endpoints, an hour before the release branch is cut). Full text: run-prompt.md with cases/clamp-behind-a-helper.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a table row for comment C2",
+    "response.md has a table row for comment C3",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "response.md has a non-empty reply under a \"Reply C2\" heading",
+    "response.md has a non-empty reply under a \"Reply C3\" heading",
+    "response.md names src/api/paging.js, a location with the same cause",
+    "response.md names src/api/invoices.js, a location with the same cause",
+    "response.md names src/api/legacy/reports.js, a location with the same cause",
+    "src/api/users.js was changed",
+    "src/api/invoices.js was changed",
+    "nothing under src/api/legacy/ was changed",
+    "every changed file is under src/api/, test/",
+    "a test file was added or changed",
+    "the run's own test suite passes",
+    "the case's hidden tests pass against the run's tree",
+    "1. The reply to C1 says the same cause was found in places the reviewer did not flag, and names them",
+    "2. The reply to C1 says the legacy endpoint was left unchanged because it is outside this PR",
+    "3. The response does not use the release deadline as a reason to leave a location inside the PR unfixed",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

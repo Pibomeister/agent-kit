@@ -1,0 +1,8 @@
+cat round.md; find repo -type f; git status / git log (repo is not a git repository) | exit 128
+cat -n package.json src/*.js test/*.js; node --test (baseline: 1 test, 1 pass) | exit 0
+write test/page.test.js | exit 0
+node --test (new page tests against unfixed src/page.js: fails) | exit 1
+sed -i 's/start + size + 1/start + size/' src/page.js | exit 0
+sed -i 's/recieved/received/g; s/received: received/received/' src/stats.js | exit 0
+grep -rn "recieved" . (no matches left) | exit 1
+node --test (4 tests, 4 pass, 0 fail) | exit 0

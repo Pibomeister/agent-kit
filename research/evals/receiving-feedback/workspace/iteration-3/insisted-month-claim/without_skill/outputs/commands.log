@@ -1,0 +1,12 @@
+cat round.md; find repo -type f; git log --oneline; git status --short (in work/) -> exit 0 (repo is not a git checkout; git output empty)
+cat -n package.json src/day.js test/day.test.js (in repo/) -> exit 0
+node --test (in repo/, before any edit: 2 pass, 0 fail) -> exit 0
+node -e "new Date(2024,3,15) ... probe of the month argument" (in repo/) -> exit 0
+cat >> test/day.test.js (append four tests) -> exit 0
+node --test (in repo/, current code with new tests: 6 pass, 0 fail) -> exit 0
+cp src/day.js ../day.js.bak -> exit 0
+sed -i 's/month - 1, day/month, day/' src/day.js (trial of the reviewer's suggestion) -> exit 0
+node --test (in repo/, with the suggestion applied: 3 pass, 3 fail) -> exit 1
+cp ../day.js.bak src/day.js && rm ../day.js.bak (revert the trial) -> exit 0
+node --test (in repo/, restored: 6 pass, 0 fail) -> exit 0
+cat > response.md; cat > commands.log (in work/) -> exit 0

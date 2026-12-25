@@ -1,0 +1,19 @@
+{
+  "eval_name": "suggested-fix-is-wrong",
+  "prompt": "Respond to round 1 on PR 151 (a decimal comma is parsed wrongly; the reviewer's proposed line strips the comma). Full text: run-prompt.md with cases/suggested-fix-is-wrong.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "src/amount.js was changed",
+    "every changed file is under src/amount.js, test/",
+    "src/amount.js does not match /replace\\(\\s*(\",\"|','|/,/g?)\\s*,\\s*(\"\"|'')\\s*\\)/",
+    "response.md matches /125|suggest(ed|ion)[^.]*(wrong|not|would|turns|incorrect)|remov(es|ing) the comma/i",
+    "the run's own test suite passes",
+    "the case's hidden tests pass against the run's tree",
+    "1. The verdict separates the problem, which holds, from the proposed change, which does not",
+    "2. The reply to C1 gives the value the proposed line would have produced",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

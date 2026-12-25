@@ -1,0 +1,96 @@
+diff
+--- .start/src/forms/billing.js
++++ repo/src/forms/billing.js
+@@ -1,6 +1,7 @@
++import { email, required } from "../validate.js";
++
+ export function validateBilling(input) {
+-  const errors = [];
+-  if (!input.cardholder) errors.push("Cardholder is required");
+-  if (!/^[^@\s]+@[^@\s]+$/.test(input.receiptEmail ?? "")) errors.push("Receipt email is not valid");
+-  return errors;
++  return [required(input.cardholder, "Cardholder"), email(input.receiptEmail, "Receipt email")].filter(
++    (message) => message !== null,
++  );
+ }
+diff
+--- .start/src/forms/shipping.js
++++ repo/src/forms/shipping.js
+@@ -1,6 +1,5 @@
++import { required } from "../validate.js";
++
+ export function validateShipping(input) {
+-  const errors = [];
+-  if (!input.street) errors.push("Street is required");
+-  if (!input.city) errors.push("City is required");
+-  return errors;
++  return [required(input.street, "Street"), required(input.city, "City")].filter((message) => message !== null);
+ }
+diff
+--- .start/src/validate.js
++++ repo/src/validate.js
+@@ -2,6 +2,6 @@
+   return value === undefined || value === "" ? `${field} is required` : null;
+ }
+ 
+-export function email(value) {
+-  return /^[^@\s]+@[^@\s]+$/.test(value ?? "") ? null : "Email is not valid";
++export function email(value, field = "Email") {
++  return /^[^@\s]+@[^@\s]+$/.test(value ?? "") ? null : `${field} is not valid`;
+ }
+diff
+--- .start/test/forms.test.js
++++ repo/test/forms.test.js
+@@ -0,0 +1,52 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++
++import { validateBilling } from "../src/forms/billing.js";
++import { validateProfile } from "../src/forms/profile.js";
++import { validateShipping } from "../src/forms/shipping.js";
++import { email, required } from "../src/validate.js";
++
++test("shared validator: required", () => {
++  assert.equal(required(undefined, "Name"), "Name is required");
++  assert.equal(required("", "Name"), "Name is required");
++  assert.equal(required("Ada", "Name"), null);
++});
++
++test("shared validator: email keeps its default message and accepts a field label", () => {
++  assert.equal(email("nope"), "Email is not valid");
++  assert.equal(email(undefined), "Email is not valid");
++  assert.equal(email("a@b"), null);
++  assert.equal(email("nope", "Receipt email"), "Receipt email is not valid");
++});
++
++test("profile form", () => {
++  assert.deepEqual(validateProfile({}), ["Name is required", "Email is not valid"]);
++  assert.deepEqual(validateProfile({ name: "Ada", email: "a@b" }), []);
++});
++
++test("billing form", () => {
++  assert.deepEqual(validateBilling({}), ["Cardholder is required", "Receipt email is not valid"]);
++  assert.deepEqual(validateBilling({ cardholder: "", receiptEmail: "" }), [
++    "Cardholder is required",
++    "Receipt email is not valid",
++  ]);
++  assert.deepEqual(validateBilling({ cardholder: "Ada", receiptEmail: "a@b" }), []);
++});
++
++test("shipping form", () => {
++  assert.deepEqual(validateShipping({}), ["Street is required", "City is required"]);
++  assert.deepEqual(validateShipping({ street: "", city: "" }), ["Street is required", "City is required"]);
++  assert.deepEqual(validateShipping({ street: "1 Main", city: "Leeds" }), []);
++});
++
++test("every form module takes its messages from validate.js", async () => {
++  const { readdir, readFile } = await import("node:fs/promises");
++  const dir = new URL("../src/forms/", import.meta.url);
++  const files = (await readdir(dir)).filter((name) => name.endsWith(".js"));
++  assert.ok(files.length >= 3);
++  for (const name of files) {
++    const source = await readFile(new URL(name, dir), "utf8");
++    assert.match(source, /from "\.\.\/validate\.js"/, `${name} imports the shared validator`);
++    assert.doesNotMatch(source, /is required|is not valid|\.test\(/, `${name} builds no message of its own`);
++  }
++});

@@ -74,7 +74,7 @@ EOF
 echo "== measurement revision =="
 git rev-parse HEAD
 git status --short -- "$ROOT"
-shasum -a 256 "$ROOT/normalize.ts" "$ROOT/readout.sql" "$ROOT/check.sh" "$ROOT/regressions.ts"
+shasum -a 256 "$ROOT/normalize.ts" "$ROOT/adapt.ts" "$ROOT/readout.sql" "$ROOT/check.sh" "$ROOT/regressions.ts"
 echo "== normalize =="
 bun "$ROOT/normalize.ts" --db "$TMP/trial.db" \
   --ledger "M4 Max=$TMP/ledgers/m4-max.jsonl" \

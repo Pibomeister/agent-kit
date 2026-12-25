@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.195
+## 0.1.199
 
 `ak route` answers which active model fills a tier or a scenario, from a checkout. `select`, `tiers`,
 `scenarios` and `check` read the table at `research/routing/registry.json`, or a `--config` file.
@@ -15,6 +15,57 @@ An unknown exclusion, a failed quota read or a missing registry stops the comman
 registry excludes stays excluded under `--config`. The code, its tests and its decision record name no
 model, and the denylist has no new exemption. The packaged `ak` does not carry the command.
 See [ADR-0021](docs/decisions/0021-model-routing.md).
+
+## 0.1.197
+
+Added `receiving-feedback`, a model-invoked skill for revising a change after a round of review
+feedback. It works by cause, not by comment. Every comment gets a verdict with evidence before any
+edit, comments that share a cause get one change, and the cause is fixed everywhere the change
+touches. A test offered as evidence is first seen to fail without the fix. Where an independent
+reviewer context exists, one re-review and one corrective pass follow, and the reviewer checks that
+pass once: a corrective fix it did not confirm is reported as not independently verified and the
+run is not complete. Where none exists the run says that no re-review happened. The run stops when
+every valid comment and every important finding is fixed or declined with a reason. A cause
+repeated from an earlier round goes to the human as a design decision. The
+skill drafts one reply per thread and posts none: `receiving-review` still owns replies and thread
+resolution. See [ADR-0022](docs/decisions/0022-receiving-feedback-by-cause.md). The procedure is
+unproven. `research/evals/receiving-feedback/` holds sixteen review-round cases, a grader whose
+assertions are each shown to fail, case by case, by a committed bad transcript or by a mutation its
+test applies (one assertion, that no starting test file was deleted, cannot fail in a case that
+starts with none), and one run per arm on thirteen of them. Those runs used an earlier, looser grader and prompt and were not rerun. On them
+the skill changed the outcome in two cases, both by stopping for a person, at about a sixth more
+tokens and half again the time; in the other eleven the agent did the same without it. A later
+check of three runs per arm on four cases, with the current grader, kept both separations in three
+runs of three at 13% more tokens and 18% more time, and showed no benefit on the cases that had
+tied. The full benchmark has not been run.
+
+The same research changes the rest of the review-response path. A new reference,
+`references/review-response/`, states the pre-review record, the verdict table by cause, when a
+review loop stops, what a reviewer before submission is given, how a repeated mechanical comment
+becomes a proposed check, and two measures: human review rounds per merged pull request and the
+repeat-theme rate. The pull request description `super-ship` writes carries the pre-review record.
+The `super-review` panel reference gives a change bound for human review the project's recorded
+review themes as requirements. The apply-findings protocol now checks each finding against the current head, records
+its cause and other locations, and makes one change per cause inside the change under review;
+closure and receipts stay per finding. `research/evals/receiving-feedback/replay/` holds the design
+of a replay on past pull requests and three scripts for it, with tests. No replay has been run, and
+no command computes the measures yet.
+
+## 0.1.196
+
+A judge wrapper that exits 75 (`EX_TEMPFAIL`) now declares its binding temporarily unavailable, so
+a configured `AK_LEARN_JUDGE_FALLBACKS` entry is tried in the same call instead of the capped
+binding being retried. The judge now checks diagnostics on both output streams and ignores
+unrelated JSON fields such as usage counts when identifying availability failures. An error the
+judge cannot parse, or whose shape it does not know, still counts toward the fallback decision.
+
+## 0.1.195
+
+`pack-frontend` carries an advisory `anti-generic-defaults` constraint and
+`references/anti-generic.md`, folded from licensed frontend-taste donors.
+`super-build` runs attach-pack and, when that pack attaches, reads the
+reference before implementing UI. Backend-only changes still skip the pack.
+No new skill and no ninth pack.
 
 ## 0.1.193
 

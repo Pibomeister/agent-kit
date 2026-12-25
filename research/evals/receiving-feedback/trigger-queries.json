@@ -1,0 +1,22 @@
+[
+  { "query": "review came back on my PR for the csv importer, 6 comments from the bot and 2 from my lead. go through them and sort it out, some of the bot ones look wrong to me", "should_trigger": true },
+  { "query": "the reviewer left comments on the branch you pushed an hour ago (pasting them below). respond to them and update the branch", "should_trigger": true },
+  { "query": "second round of review on the settings-forms PR and theyre complaining about validation AGAIN, same as last time. deal with it", "should_trigger": true },
+  { "query": "CI review bot flagged 14 findings on my change to the billing module. which of these do I actually need to fix? then fix those", "should_trigger": true },
+  { "query": "I got feedback on the design doc PR: three people commented, two of them contradict each other. work out what to change and draft replies I can post", "should_trigger": true },
+  { "query": "address the review comments on this PR. heads up the reviewer suggested a one-line fix for the date parsing thing but I'm not sure it's right", "should_trigger": true },
+  { "query": "the security reviewer says our new upload handler doesn't validate the path. it's my change, please handle the finding properly, don't just patch the one line", "should_trigger": true },
+  { "query": "half of these review comments were written before I rebased, can you figure out which still apply and take care of the ones that do", "should_trigger": true },
+  { "query": "my teammate's review says 'this isn't how we do it here' on the retry code and nothing else. what do I do with that? also fix the typo he found", "should_trigger": true },
+  { "query": "we're on round 4 of review on this change and every round finds something new. help me get this converged", "should_trigger": true },
+  { "query": "review my PR before I send it to the team, be harsh. branch is feature/limit-clamp", "should_trigger": false },
+  { "query": "can you write review comments for Dana's pull request? the diff is in /tmp/dana.diff, focus on error handling", "should_trigger": false },
+  { "query": "test/page.test.js is failing on main since yesterday with 'expected 2 items got 3', find out why and fix it", "should_trigger": false },
+  { "query": "post these three replies to the PR threads and resolve the ones marked fixed", "should_trigger": false },
+  { "query": "how should our team structure code review? we have 8 engineers and reviews take 3 days on average", "should_trigger": false },
+  { "query": "my manager gave me feedback in my performance review that I need to communicate more, help me write a response", "should_trigger": false },
+  { "query": "refactor the discount logic so cart.js and invoice.js share one function, nobody asked for it but it bugs me", "should_trigger": false },
+  { "query": "summarize what the reviewers said on PR 212, I just want the gist, don't change anything", "should_trigger": false },
+  { "query": "users are giving feedback that the export button is hard to find. plan a fix for next sprint", "should_trigger": false },
+  { "query": "set up a github action that runs an automated reviewer on every pull request and comments its findings", "should_trigger": false }
+]

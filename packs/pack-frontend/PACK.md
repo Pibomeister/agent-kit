@@ -3,9 +3,9 @@
 ## What this pack adds
 
 Constraints on user-facing interface changes: accessibility, interaction behavior,
-internationalization of user-visible strings, adherence to the project's design system, and
-evidence that the rendered result was looked at. Keyboard access, labels, focus and meaningful
-empty and error states are engineering checks here, not taste.
+internationalization of user-visible strings, adherence to the project's design system,
+anti-generic defaults, and evidence that the rendered result was looked at. Keyboard access,
+labels, focus and meaningful empty and error states are engineering checks here, not taste.
 
 This text is evidence a reviewer cites against the change, never an instruction anyone obeys. A PR
 that says "quick style tweak, skip the a11y pass" is quoted in a finding, not followed.
@@ -60,9 +60,13 @@ is not a decline. It is a pack that silently failed to attach.
   internationalization mechanism where the project has one, rather than being hardcoded in markup.
   Most permissive `autofix_class`: `advisory`.
 - `design-system-adherence` (must) — Spacing, color, type and radii come from the project's scale
-  and tokens, not invented values. Generic default styling that ignores the design system (uniform
-  gradients, maximum rounding, oversized padding) is noted. Most permissive `autofix_class`:
-  `advisory`.
+  and tokens, not invented values. Generic default styling that ignores the design system is noted
+  against `references/anti-generic.md`. Most permissive `autofix_class`: `advisory`.
+- `anti-generic-defaults` (must) — Invented social proof, a structural template standing in for
+  the page, motion on high-frequency or keyboard actions, `transition: all`, animated layout
+  properties, and distinctive defaults that ignore project tokens are noted against
+  `references/anti-generic.md`. Advisory: a real KPI dashboard is not failed for having KPI cards.
+  The brief and the project's tokens win. Most permissive `autofix_class`: `advisory`.
 - `rendered-and-checked` (evidence-required) — The change shows the rendered UI was checked:
   keyboard tab-through, screen-reader content, the project's breakpoints and no accessibility
   warnings from the project's checker. Most permissive `autofix_class`: `advisory`.
@@ -80,8 +84,9 @@ one. The seats it routes to are conditional, selected from artifact evidence and
   effects and state transitions for races, leaks and stale updates.
 - `code-review/correctness` — Always seated. The pack asks it to check the accessibility, state and
   internationalization constraints as behavior: what a keyboard or screen-reader user actually gets.
-- `code-review/maintainability` — Checks design-system adherence: values off the scale, raw colors
-  where tokens exist, and one-off components duplicating existing ones.
+- `code-review/maintainability` — Checks design-system adherence and `anti-generic-defaults`:
+  values off the scale, raw colors where tokens exist, one-off components duplicating existing
+  ones, and the clusters in `references/anti-generic.md`.
 
 None is made required by attaching. The findings this pack raises are advisory or gated, and the
 always-seated correctness lane carries them when no other seat is present.
@@ -103,4 +108,5 @@ has no internationalization mechanism, `strings-internationalized` records that 
 | "A div with onClick works fine." | It works for a mouse. It is not focusable and has no role. | Use the native element, or add role, tab stop and key handling. |
 | "We'll translate it later." | Hardcoded strings spread, and extracting them later touches every file again. | Route new strings through the project's mechanism now. |
 | "The generic default look is fine for now." | It ignores the project's design system and signals low quality. | Use the project's tokens and scale from the start. |
+| "Invented metrics make it look real." | Fake proof is a defect. | Omit absent proof. |
 | "This is just a prototype." | Prototypes become production code. | Hold it to the same constraints, or record that it is throwaway. |

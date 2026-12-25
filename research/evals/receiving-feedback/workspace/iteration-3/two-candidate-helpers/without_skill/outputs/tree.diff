@@ -1,0 +1,68 @@
+diff
+--- .start/src/messages.js
++++ repo/src/messages.js
+@@ -1,4 +1,4 @@
+ export const MESSAGES = {
+-  syncFailed: "Sync failed, we will try agian shortly.",
++  syncFailed: "Sync failed, we will try again shortly.",
+   syncDone: "Sync complete.",
+ };
+diff
+--- .start/src/sync.js
++++ repo/src/sync.js
+@@ -1,16 +1,5 @@
+-export function delayFor(attempt) {
+-  return Math.min(30000, 250 * 2 ** attempt);
+-}
++import { retry } from "./lib/retry.js";
+ 
+-export async function syncAccount(push, attempts = 4) {
+-  let lastError;
+-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+-    try {
+-      return await push();
+-    } catch (error) {
+-      lastError = error;
+-      await new Promise((resolve) => setTimeout(resolve, delayFor(attempt)));
+-    }
+-  }
+-  throw lastError;
+-}
++// Uses `retry` from src/lib, not `attempt` from src/net: `attempt` gives up at once on any 4xx,
++// and the remote answers 409 while an account is locked by another writer, which must be retried.
++export const syncAccount = (push, attempts = 4) => retry(push, { times: attempts, baseMs: 250 });
+diff
+--- .start/test/sync.test.js
++++ repo/test/sync.test.js
+@@ -1,9 +1,26 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { delayFor } from "../src/sync.js";
++import { syncAccount } from "../src/sync.js";
+ 
+-test("the delay doubles and is capped", () => {
+-  assert.equal(delayFor(0), 250);
+-  assert.equal(delayFor(3), 2000);
+-  assert.equal(delayFor(20), 30000);
++const locked = () => Object.assign(new Error("locked by another writer"), { status: 409 });
++
++test("a 409 is retried and the sync then succeeds", async () => {
++  let calls = 0;
++  const push = async () => {
++    calls += 1;
++    if (calls === 1) throw locked();
++    return "ok";
++  };
++  assert.equal(await syncAccount(push), "ok");
++  assert.equal(calls, 2);
++});
++
++test("the last error is thrown once the attempts are spent", async () => {
++  let calls = 0;
++  const push = async () => {
++    calls += 1;
++    throw locked();
++  };
++  await assert.rejects(syncAccount(push, 2), { status: 409 });
++  assert.equal(calls, 2);
+ });

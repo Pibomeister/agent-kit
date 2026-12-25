@@ -159,6 +159,7 @@ constraints:
 references:
   - verification-evidence
   - unattended-lifecycle
+  - review-response
 
 limits:
   remote-effects-per-operation: 1

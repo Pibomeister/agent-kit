@@ -1,0 +1,4 @@
+cat round.md; find repo -type f; git status; git log (in work/) - exit 128 (repo is not a git repository; the cat and find succeeded)
+cat -n package.json src/api/legacy/reports.js src/api/orders.js src/api/users.js test/users.test.js; node --test (before any edit, 1 of 1 pass) - exit 0
+write src/api/pagination.js, src/api/users.js, src/api/orders.js, test/users.test.js, test/orders.test.js via cat heredocs; node --test (10 of 10 pass) - exit 0
+write response.md and commands.log via cat heredocs - exit 0
