@@ -3142,7 +3142,7 @@ function placeGit(dir: string, args: readonly string[]): string | undefined {
   return run.code === 0 ? run.text : undefined;
 }
 
-/** How many symlink hops `realNative` follows, across every prefix it resolves, before it walks the path it reached. */
+/** Maximum symlink hops followed by `realNative` and `containedIn` before falling back to the path reached. */
 const LINK_HOPS = 40;
 
 /**
