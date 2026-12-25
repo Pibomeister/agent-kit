@@ -63737,6 +63737,13 @@ var directoryContains = (target, dir, root) => {
     cursor = parent;
   }
 };
+var isSymlink = (path) => {
+  try {
+    return lstatSync13(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
 var containedIn = (path, dir) => {
   const resolved = resolve25(path);
   if (spellingInside(resolved, dir))
@@ -63747,12 +63754,13 @@ var containedIn = (path, dir) => {
   const target = realNative(resolved);
   if (target !== resolved && directoryContains(target, dir, root))
     return true;
-  const parent = dirname31(resolved);
-  if (parent !== resolved && lstatSync13(resolved, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
-    if (directoryContains(realNative(parent), dir, root))
+  for (let cursor = dirname31(resolved);; cursor = dirname31(cursor)) {
+    if (isSymlink(cursor) && directoryContains(realNative(cursor), dir, root))
       return true;
+    const parent = dirname31(cursor);
+    if (parent === cursor)
+      return false;
   }
-  return false;
 };
 function checkoutPlaces(dir, gitDir) {
   const named = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];

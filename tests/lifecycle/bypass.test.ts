@@ -1736,8 +1736,12 @@ describe("a worker-authored grant is rejected", () => {
     mkdirSync(sub);
     const insideFile = join(sub, "stale.sock");
     writeFileSync(insideFile, "stale");
+    const outsideDir = join(s.home, "outside-dir");
+    mkdirSync(outsideDir);
     const outsideFile = join(s.home, "outside.txt");
     writeFileSync(outsideFile, "outside");
+    const outsideTarget = join(outsideDir, "stale.sock");
+    writeFileSync(outsideTarget, "outside");
 
     const dirAlias = join(s.home, "dir-alias");
     symlinkSync(sub, dirAlias);
@@ -1747,6 +1751,8 @@ describe("a worker-authored grant is rejected", () => {
     symlinkSync(join(s.worktree, "missing", "future.sock"), danglingIntoWorktree);
     const escapeInSub = join(sub, "escape");
     symlinkSync(outsideFile, escapeInSub);
+    const escapeDirInSub = join(sub, "escape-dir");
+    symlinkSync(outsideDir, escapeDirInSub);
     const outsideLink = join(s.home, "outside-link");
     symlinkSync(outsideFile, outsideLink);
 
@@ -1755,18 +1761,45 @@ describe("a worker-authored grant is rejected", () => {
     expect(containedIn(directFileLink, s.worktree)).toBe(true);
     expect(containedIn(danglingIntoWorktree, s.worktree)).toBe(true);
     expect(containedIn(join(dirAlias, "escape"), s.worktree)).toBe(true);
+    expect(containedIn(join(dirAlias, "escape-dir", "stale.sock"), s.worktree)).toBe(true);
     expect(containedIn(outsideFile, s.worktree)).toBe(false);
     expect(containedIn(outsideLink, s.worktree)).toBe(false);
   });
 
-  test("runner serve rejects a socket through a symlinked worktree subdirectory or direct link before unlinking it", async () => {
+  test("containedIn and loadDeclaration do not throw on non-directory prefixes or symlink loops", () => {
+    const s = setup();
+    const regularFile = join(s.home, "regular-file");
+    writeFileSync(regularFile, "not a dir");
+    const enotdirPath = join(regularFile, "decl.json");
+    const loop = join(s.home, "loop");
+    symlinkSync(loop, loop);
+    const eloopPath = join(loop, "decl.json");
+
+    for (const badPath of [enotdirPath, eloopPath]) {
+      expect(containedIn(badPath, s.worktree)).toBe(false);
+      const loaded = loadDeclaration(s.project, {
+        AK_LIFECYCLE_SUPERVISOR: "firstmate",
+        AK_LIFECYCLE_SUPERVISOR_DECLARATION: badPath,
+      });
+      expect(loaded.state).toBe("invalid");
+      if (loaded.state === "invalid") expect(loaded.reason).toContain("cannot be read");
+    }
+  });
+
+  test("runner serve rejects a socket through a symlinked worktree subdirectory, intermediate escape symlink, or direct link before unlinking it", async () => {
     const s = setup();
     const sub = join(s.worktree, "sub");
     mkdirSync(sub);
     const target = join(sub, "stale.sock");
     writeFileSync(target, "keep");
+    const outsideDir = join(s.home, "outside-sock-dir");
+    mkdirSync(outsideDir);
+    const outsideTarget = join(outsideDir, "stale.sock");
+    writeFileSync(outsideTarget, "keep");
     const dirAlias = join(s.home, "alias");
     symlinkSync(sub, dirAlias);
+    const escapeDir = join(sub, "escape-dir");
+    symlinkSync(outsideDir, escapeDir);
     const directLink = join(s.home, "direct.sock");
     symlinkSync(target, directLink);
 
@@ -1778,7 +1811,7 @@ describe("a worker-authored grant is rejected", () => {
     const prevToken = process.env["AK_RUNNER_WORKER_TOKEN"];
     process.env["AK_RUNNER_WORKER_TOKEN"] = "w".repeat(40);
     try {
-      for (const socketPath of [join(dirAlias, "stale.sock"), directLink]) {
+      for (const socketPath of [join(dirAlias, "stale.sock"), join(dirAlias, "escape-dir", "stale.sock"), directLink]) {
         const out: string[] = [];
         const err: string[] = [];
         const code = await runRunner(
@@ -1800,6 +1833,7 @@ describe("a worker-authored grant is rejected", () => {
         expect(code).toBe(1);
         expect(err.join("\n")).toContain("runner socket is inside worker root");
         expect(existsSync(target)).toBe(true);
+        expect(existsSync(outsideTarget)).toBe(true);
       }
       expect(lstatSync(directLink).isSymbolicLink()).toBe(true);
     } finally {

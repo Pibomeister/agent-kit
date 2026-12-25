@@ -3216,6 +3216,14 @@ const directoryContains = (target: string, dir: string, root: { dev: number; ino
   }
 };
 
+const isSymlink = (path: string): boolean => {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Whether `path` is `dir` or below it. Spelling is one name of a directory; symlinks along `path` are
  * resolved before walking ancestors, and any existing ancestor with the same device and inode as `dir`
@@ -3228,11 +3236,11 @@ export const containedIn = (path: string, dir: string): boolean => {
   if (directoryContains(resolved, dir, root)) return true;
   const target = realNative(resolved);
   if (target !== resolved && directoryContains(target, dir, root)) return true;
-  const parent = dirname(resolved);
-  if (parent !== resolved && lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
-    if (directoryContains(realNative(parent), dir, root)) return true;
+  for (let cursor = dirname(resolved); ; cursor = dirname(cursor)) {
+    if (isSymlink(cursor) && directoryContains(realNative(cursor), dir, root)) return true;
+    const parent = dirname(cursor);
+    if (parent === cursor) return false;
   }
-  return false;
 };
 
 /**
