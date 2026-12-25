@@ -4,10 +4,10 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { runRoute } from "../../src/routing/cli.ts";
+import { buildCheckResult, runRoute } from "../../src/routing/cli.ts";
 import { readRoutingRegistry } from "../../src/routing/config.ts";
-import { excludedIds } from "../../src/routing/resolve.ts";
-import { FIXTURE_TABLE } from "./fixture.ts";
+import { excludedIds, summarizeTiers } from "../../src/routing/resolve.ts";
+import { FIXTURE_DISQUALIFIED, FIXTURE_TABLE } from "./fixture.ts";
 import { parseJson, type JsonValue } from "../helpers/json.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
@@ -64,6 +64,7 @@ describe("ak route CLI", () => {
     expect(await runRoute(["check", ...fixtureFlags(), "--json"], c1.io)).toBe(0);
     expect(parseJson(c1.out.join("\n"))).toMatchObject({
       ok: true,
+      active: 6,
       excluded: 2,
       unavailable: 1,
       scenarios: FIXTURE_TABLE.scenarios.length,
@@ -323,5 +324,83 @@ printf '%s\n' '{"providers":[{"provider":"runner-d","state":{"status":"fresh"},"
     writeFileSync(badCfg, JSON.stringify({ schema_version: 1 }), "utf8");
     const c6 = capture();
     expect(await runRoute(["check", "--config", badCfg, "--json"], c6.io)).toBe(1);
+  });
+
+  test("check totals active entries across all keyed tier buckets, including extra buckets", () => {
+    const summary = summarizeTiers(FIXTURE_TABLE, FIXTURE_DISQUALIFIED);
+    const extraEntry = summary.tiers.small[0];
+    if (extraEntry === undefined) throw new Error("expected at least one active entry");
+
+    const baseResult = buildCheckResult(FIXTURE_TABLE, summary);
+    expect(baseResult.active).toBe(6);
+
+    const withExtraBucket = buildCheckResult(FIXTURE_TABLE, {
+      ...summary,
+      tiers: {
+        ...summary.tiers,
+        experimental: [extraEntry, extraEntry],
+      },
+    });
+    expect(withExtraBucket.active).toBe(8);
+  });
+
+  test("select shares --json and --config parsing with argument order and exact error messages", async () => {
+    const [, configPath] = fixtureFlags();
+    if (configPath === undefined) throw new Error("expected fixture config path");
+
+    // --json and --config work before or after --scenario / --tier.
+    const jsonFirst = capture();
+    expect(await runRoute(["select", "--json", "--scenario", "scout", "--config", configPath], jsonFirst.io)).toBe(0);
+    expect(parseJson(jsonFirst.out.join("\n"))).toMatchObject({
+      ok: true,
+      scenario: "scout",
+      selected: { id: "north/small-a" },
+    });
+
+    const configFirst = capture();
+    expect(
+      await runRoute(["select", "--config", configPath, "--tier", "frontier", "--json", "--json"], configFirst.io),
+    ).toBe(0);
+    expect(parseJson(configFirst.out.join("\n"))).toMatchObject({
+      ok: true,
+      tier: "frontier",
+      selected: { id: "west/frontier-c" },
+    });
+
+    // Repeated --config fails with the exact shared error message.
+    const dupConfig = capture();
+    expect(
+      await runRoute(["select", "--config", configPath, "--scenario", "scout", "--config", configPath], dupConfig.io),
+    ).toBe(2);
+    expect(dupConfig.err[0]).toBe("ak route select: --config may only be specified once");
+
+    // Missing, flag-like, or blank --config values fail with the exact shared error message.
+    for (const argv of [
+      ["select", "--scenario", "scout", "--config"],
+      ["select", "--config", "--json", "--scenario", "scout"],
+      ["select", "--config", "   ", "--scenario", "scout"],
+    ]) {
+      const missing = capture();
+      expect(await runRoute(argv, missing.io)).toBe(2);
+      expect(missing.err[0]).toBe("ak route select: --config requires a file path");
+    }
+
+    // Left-to-right argument error order is preserved.
+    const unknownFirst = capture();
+    expect(await runRoute(["select", "--bogus", "--config"], unknownFirst.io)).toBe(2);
+    expect(unknownFirst.err[0]).toBe("ak route select: unknown argument '--bogus'");
+
+    const configErrorFirst = capture();
+    expect(await runRoute(["select", "--config", "--bogus"], configErrorFirst.io)).toBe(2);
+    expect(configErrorFirst.err[0]).toBe("ak route select: --config requires a file path");
+
+    // Common subcommands report the exact same --config errors.
+    const checkDup = capture();
+    expect(await runRoute(["check", "--config", configPath, "--config", configPath], checkDup.io)).toBe(2);
+    expect(checkDup.err[0]).toBe("ak route check: --config may only be specified once");
+
+    const checkMissing = capture();
+    expect(await runRoute(["check", "--config"], checkMissing.io)).toBe(2);
+    expect(checkMissing.err[0]).toBe("ak route check: --config requires a file path");
   });
 });

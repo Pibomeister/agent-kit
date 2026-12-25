@@ -26,26 +26,61 @@ interface RouteIo {
 
 const USAGE = [
   "usage:",
-  "  ak route select (--scenario <id> | --tier <small|mid|frontier>) [--config <file>] [--exclude-family <family>]... [--exclude-model <id>]... [--quota | --quota-file <file>] [--json]",
+  `  ak route select (--scenario <id> | --tier <${ROUTING_TIERS.join("|")}>) [--config <file>] [--exclude-family <family>]... [--exclude-model <id>]... [--quota | --quota-file <file>] [--json]`,
   "  ak route tiers [--config <file>] [--json]",
   "  ak route scenarios [--config <file>] [--json]",
   "  ak route check [--config <file>] [--json]",
 ].join("\n");
 
-interface ParsedSelect {
+interface ParsedCommon {
+  config?: string;
+  json: boolean;
+}
+
+interface ParsedSelect extends ParsedCommon {
   scenario?: string;
   tier?: RoutingTier;
-  config?: string;
   excludeFamilies: string[];
   excludeModels: string[];
   quotaLive: boolean;
   quotaFile?: string;
-  json: boolean;
 }
 
-interface ParsedCommon {
-  config?: string;
-  json: boolean;
+type CommonArgMatch =
+  | { matched: false }
+  | { matched: true; ok: true; nextIndex: number }
+  | { matched: true; ok: false; error: string };
+
+export interface CheckSummary {
+  tiers: Readonly<Record<string, readonly ActiveModelEntry[]>>;
+  excluded: TierSummary["excluded"];
+  unavailable: TierSummary["unavailable"];
+}
+
+export interface CheckResult {
+  ok: true;
+  models: number;
+  active: number;
+  excluded: number;
+  unavailable: number;
+  scenarios: number;
+  completeness: ModelRoutingTable["source"]["completeness"];
+}
+
+export function buildCheckResult(table: ModelRoutingTable, summary: CheckSummary): CheckResult {
+  let active = 0;
+  for (const entries of Object.values(summary.tiers)) {
+    active += entries.length;
+  }
+  return {
+    ok: true,
+    models: table.models.length,
+    active,
+    excluded: summary.excluded.length,
+    unavailable: summary.unavailable.length,
+    scenarios: table.scenarios.length,
+    completeness: table.source.completeness,
+  };
 }
 
 function asTier(value: string): RoutingTier | undefined {
@@ -61,21 +96,32 @@ function nextValue(argv: readonly string[], index: number): string | null {
   return value;
 }
 
+function parseCommonOption(argv: readonly string[], index: number, target: ParsedCommon): CommonArgMatch {
+  const token = argv[index];
+  if (token === "--json") {
+    target.json = true;
+    return { matched: true, ok: true, nextIndex: index };
+  }
+  if (token === "--config") {
+    if (target.config !== undefined) return { matched: true, ok: false, error: "--config may only be specified once" };
+    const value = nextValue(argv, index);
+    if (value === null) return { matched: true, ok: false, error: "--config requires a file path" };
+    target.config = value;
+    return { matched: true, ok: true, nextIndex: index + 1 };
+  }
+  return { matched: false };
+}
+
 function parseCommonArgs(argv: readonly string[]): { ok: true; args: ParsedCommon } | { ok: false; error: string } {
   const args: ParsedCommon = { json: false };
   for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === "--json") {
-      args.json = true;
-    } else if (token === "--config") {
-      if (args.config !== undefined) return { ok: false, error: "--config may only be specified once" };
-      const value = nextValue(argv, i);
-      if (value === null) return { ok: false, error: "--config requires a file path" };
-      args.config = value;
-      i += 1;
-    } else {
-      return { ok: false, error: `unknown argument '${token ?? ""}'` };
+    const common = parseCommonOption(argv, i, args);
+    if (common.matched) {
+      if (!common.ok) return { ok: false, error: common.error };
+      i = common.nextIndex;
+      continue;
     }
+    return { ok: false, error: `unknown argument '${argv[i] ?? ""}'` };
   }
   return { ok: true, args };
 }
@@ -83,22 +129,20 @@ function parseCommonArgs(argv: readonly string[]): { ok: true; args: ParsedCommo
 function parseSelectArgs(argv: readonly string[]): { ok: true; args: ParsedSelect } | { ok: false; error: string } {
   const args: ParsedSelect = { excludeFamilies: [], excludeModels: [], quotaLive: false, json: false };
   for (let i = 0; i < argv.length; i += 1) {
+    const common = parseCommonOption(argv, i, args);
+    if (common.matched) {
+      if (!common.ok) return { ok: false, error: common.error };
+      i = common.nextIndex;
+      continue;
+    }
     const token = argv[i];
-    if (token === "--json") {
-      args.json = true;
-    } else if (token === "--quota") {
+    if (token === "--quota") {
       args.quotaLive = true;
     } else if (token === "--quota-file") {
       if (args.quotaFile !== undefined) return { ok: false, error: "--quota-file may only be specified once" };
       const value = nextValue(argv, i);
       if (value === null) return { ok: false, error: "--quota-file requires a file path" };
       args.quotaFile = value;
-      i += 1;
-    } else if (token === "--config") {
-      if (args.config !== undefined) return { ok: false, error: "--config may only be specified once" };
-      const value = nextValue(argv, i);
-      if (value === null) return { ok: false, error: "--config requires a file path" };
-      args.config = value;
       i += 1;
     } else if (token === "--scenario") {
       if (args.scenario !== undefined) return { ok: false, error: "--scenario may only be specified once" };
@@ -109,7 +153,7 @@ function parseSelectArgs(argv: readonly string[]): { ok: true; args: ParsedSelec
     } else if (token === "--tier") {
       if (args.tier !== undefined) return { ok: false, error: "--tier may only be specified once" };
       const value = nextValue(argv, i);
-      if (value === null) return { ok: false, error: "--tier requires one of: small, mid, frontier" };
+      if (value === null) return { ok: false, error: `--tier requires one of: ${ROUTING_TIERS.join(", ")}` };
       const parsed = asTier(value);
       if (parsed === undefined) {
         return { ok: false, error: `unknown tier '${value}' (expected: ${ROUTING_TIERS.join(", ")})` };
@@ -134,7 +178,7 @@ function parseSelectArgs(argv: readonly string[]): { ok: true; args: ParsedSelec
     return { ok: false, error: "specify either --quota or --quota-file, not both" };
   }
   if (args.scenario === undefined && args.tier === undefined) {
-    return { ok: false, error: "specify either --scenario <id> or --tier <small|mid|frontier>" };
+    return { ok: false, error: `specify either --scenario <id> or --tier <${ROUTING_TIERS.join("|")}>` };
   }
   if (args.scenario !== undefined && args.tier !== undefined) {
     return { ok: false, error: "specify either --scenario or --tier, not both" };
@@ -275,15 +319,7 @@ export async function runRoute(
     try {
       const { table, disqualified } = loadTable(parsed.args.config);
       const summary = summarizeTiers(table, disqualified);
-      const result = {
-        ok: true,
-        models: table.models.length,
-        active: summary.tiers.small.length + summary.tiers.mid.length + summary.tiers.frontier.length,
-        excluded: summary.excluded.length,
-        unavailable: summary.unavailable.length,
-        scenarios: table.scenarios.length,
-        completeness: table.source.completeness,
-      };
+      const result = buildCheckResult(table, summary);
       if (parsed.args.json) io.out(JSON.stringify(result, null, 2));
       else
         io.out(
