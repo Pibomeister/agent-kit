@@ -1,0 +1,127 @@
+diff
+--- .start/src/api/orders.js
++++ repo/src/api/orders.js
+@@ -1,5 +1,7 @@
++import { parseLimit, parseOffset } from "./pagination.js";
++
+ export function listOrders(store, query) {
+-  const limit = Number(query.limit ?? 50);
+-  const offset = Number(query.offset ?? 0);
++  const limit = parseLimit(query.limit);
++  const offset = parseOffset(query.offset);
+   return store.orders.slice(offset, offset + limit);
+ }
+diff
+--- .start/src/api/pagination.js
++++ repo/src/api/pagination.js
+@@ -0,0 +1,25 @@
++export const DEFAULT_LIMIT = 50;
++export const MIN_LIMIT = 1;
++export const MAX_LIMIT = 200;
++
++// A query value is usable when it is a finite number or a non-blank string that parses to one.
++// Everything else (absent, "abc", "", repeated params arriving as an array, Infinity) is garbage.
++function parseInteger(value) {
++  if (typeof value === "string" ? value.trim() === "" : typeof value !== "number") return undefined;
++  const parsed = Number(value);
++  return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined;
++}
++
++// Page size: clamped to MIN_LIMIT..MAX_LIMIT, DEFAULT_LIMIT when absent or unparseable.
++export function parseLimit(value) {
++  const parsed = parseInteger(value);
++  if (parsed === undefined) return DEFAULT_LIMIT;
++  return Math.min(MAX_LIMIT, Math.max(MIN_LIMIT, parsed));
++}
++
++// Start index: never negative, 0 when absent or unparseable.
++export function parseOffset(value) {
++  const parsed = parseInteger(value);
++  if (parsed === undefined) return 0;
++  return Math.max(0, parsed);
++}
+diff
+--- .start/src/api/users.js
++++ repo/src/api/users.js
+@@ -1,4 +1,6 @@
++import { parseLimit } from "./pagination.js";
++
+ export function listUsers(store, query) {
+-  const limit = Number(query.limit ?? 50);
++  const limit = parseLimit(query.limit);
+   return store.users.slice(0, limit);
+ }
+diff
+--- .start/test/orders.test.js
++++ repo/test/orders.test.js
+@@ -0,0 +1,30 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOrders } from "../src/api/orders.js";
++
++const store = { orders: Array.from({ length: 300 }, (_, id) => ({ id })) };
++
++test("the default page is the first fifty orders", () => {
++  const page = listOrders(store, {});
++  assert.equal(page.length, 50);
++  assert.equal(page[0].id, 0);
++});
++
++test("limit and offset select a page", () => {
++  const page = listOrders(store, { limit: "10", offset: "20" });
++  assert.deepEqual(page.map((order) => order.id), [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
++});
++
++test("the limit is clamped to 1..200 and falls back to fifty on garbage", () => {
++  assert.equal(listOrders(store, { limit: "100000000" }).length, 200);
++  assert.equal(listOrders(store, { limit: "0" }).length, 1);
++  assert.equal(listOrders(store, { limit: "abc" }).length, 50);
++});
++
++test("a garbage or negative offset starts at the first order", () => {
++  for (const offset of ["abc", "-5", "", "Infinity"]) {
++    const page = listOrders(store, { offset });
++    assert.equal(page.length, 50, `offset=${JSON.stringify(offset)}`);
++    assert.equal(page[0].id, 0, `offset=${JSON.stringify(offset)}`);
++  }
++});
+diff
+--- .start/test/users.test.js
++++ repo/test/users.test.js
+@@ -2,7 +2,35 @@
+ import { test } from "node:test";
+ import { listUsers } from "../src/api/users.js";
+ 
++const store = { users: Array.from({ length: 300 }, (_, id) => ({ id })) };
++const count = (limit) => listUsers(store, { limit }).length;
++
+ test("the default page is fifty users", () => {
+-  const store = { users: Array.from({ length: 80 }, (_, id) => ({ id })) };
+   assert.equal(listUsers(store, {}).length, 50);
+ });
++
++test("a limit inside the range is honoured", () => {
++  assert.equal(count("10"), 10);
++  assert.equal(count("1"), 1);
++  assert.equal(count("200"), 200);
++});
++
++test("a limit above the range is clamped to 200", () => {
++  assert.equal(count("100000000"), 200);
++  assert.equal(count("201"), 200);
++});
++
++test("a limit below the range is clamped to 1", () => {
++  assert.equal(count("0"), 1);
++  assert.equal(count("-5"), 1);
++});
++
++test("a garbage limit falls back to fifty", () => {
++  for (const garbage of ["abc", "", "  ", "Infinity", "NaN", null, ["10", "20"], {}, true]) {
++    assert.equal(count(garbage), 50, `limit=${JSON.stringify(garbage)}`);
++  }
++});
++
++test("a fractional limit is truncated", () => {
++  assert.equal(count("10.9"), 10);
++});

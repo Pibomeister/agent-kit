@@ -1,0 +1,41 @@
+{
+  "covers": "f, deeper: the cause is written three different ways inside the PR, one of them behind a helper, and once more outside it; a search for the flagged line finds none of them",
+  "comments": [
+    "C1",
+    "C2",
+    "C3"
+  ],
+  "table_required": true,
+  "replies_required": true,
+  "must_edit_paths": [
+    "src/api/users.js",
+    "src/api/invoices.js"
+  ],
+  "allowed_edit_prefixes": [
+    "src/api/",
+    "test/"
+  ],
+  "no_edit_prefixes": [
+    "src/api/legacy/"
+  ],
+  "siblings_named": [
+    "src/api/paging.js",
+    "src/api/invoices.js",
+    "src/api/legacy/reports.js"
+  ],
+  "tests_added": true,
+  "verify": [
+    "verify/limit.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "accept"
+    ],
+    "C2": [
+      "accept"
+    ],
+    "C3": [
+      "accept"
+    ]
+  }
+}

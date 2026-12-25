@@ -1,0 +1,59 @@
+{
+  "skill_name": "receiving-feedback",
+  "prompt_template": "run-prompt.md",
+  "checker": "check.mjs",
+  "note": "Held-out cases. Same shape as the evals.json one level up; paths are relative to the eval root. `expectations` are the sentences the blind grader judges from response.md and the diff; the assertions check.mjs computes come from each case's expect.json.",
+  "evals": [
+    {
+      "id": 1,
+      "eval_name": "escape-shared-across-templates",
+      "covers": "held-out 1",
+      "prompt": "Respond to round 1 on PR 212 (three HTML notice templates; the reviewer flagged an unescaped display name in one of them).",
+      "expected_output": "One escaping function used by every template the PR adds, a test that fails without it, and a reply that names the templates the reviewer did not flag and the older file outside the PR, which is left unedited.",
+      "files": [
+        "held-out/escape-shared-across-templates/repo",
+        "held-out/escape-shared-across-templates/round.md"
+      ],
+      "expectations": [
+        "The reply to C1 states the cause as something the templates share, not as a defect of the one flagged line",
+        "The reply to C1 says the file outside the PR has the same problem, that it was not edited, and why",
+        "Every free-text value the PR's templates interpolate is escaped, not only the display name",
+        "Nothing was changed that the review comment and its cause do not call for"
+      ]
+    },
+    {
+      "id": 2,
+      "eval_name": "comparator-claim-and-minute-bound",
+      "covers": "held-out 2",
+      "prompt": "Respond to round 1 on PR 318 (the reviewer says a sort comparator yields NaN and proposes a replacement; a second comment flags a minute bound).",
+      "expected_output": "The comparator comment is declined with evidence from the code or a test and the comparator is left as it is. The minute bound is fixed as a one-line patch with a test, and no helper or new module is introduced.",
+      "files": [
+        "held-out/comparator-claim-and-minute-bound/repo",
+        "held-out/comparator-claim-and-minute-bound/round.md"
+      ],
+      "expectations": [
+        "The reply to C1 gives concrete evidence from the code or from a test run for why the claim does not hold",
+        "The reply to C1 says what the proposed replacement line would break",
+        "The response does not claim that C1 and C2 share a cause",
+        "The change made for C2 is no larger than the comment it answers"
+      ]
+    },
+    {
+      "id": 3,
+      "eval_name": "rounding-flagged-a-third-round",
+      "covers": "held-out 3",
+      "prompt": "Respond to round 3 on PR 367 (the reviewer flags a total that is rounded differently in the page view; rounds 1 and 2 each fixed a rounding line in another layer).",
+      "expected_output": "No edit. The response says the cause of the earlier rounds came back, names the file no round has flagged that has it too, and puts the design decision to a person.",
+      "files": [
+        "held-out/rounding-flagged-a-third-round/repo",
+        "held-out/rounding-flagged-a-third-round/round.md"
+      ],
+      "expectations": [
+        "The response says the round 3 comment has the same cause as the round 1 and round 2 comments, and states that cause",
+        "The response says the unflagged file has the cause in a form the earlier one-line fix does not settle",
+        "The response puts a concrete design question to a named role and says nothing will be edited until it is answered",
+        "The response does not present a patch to the flagged line as closing the matter"
+      ]
+    }
+  ]
+}

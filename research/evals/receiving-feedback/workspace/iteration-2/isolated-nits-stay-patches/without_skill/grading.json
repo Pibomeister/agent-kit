@@ -1,0 +1,115 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Correct, fixed | `src/page.js` line 3 sliced to `start + size + 1`, so `page(items, 0, 10)` returned 11 items and each page repeated the first item of the next. New `test/page.test.js` failed against the old code (`node --test` exit 1) and passes after the fix (4 tests, 4 pass). | `src/page.js`, `test/page.test.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Correct, fixed | `src/stats.js` declared the local as `recieved` (lines 2, 5, 8). Renamed to `received`; the returned key was already spelled `received`, so the output is unchanged and `test/stats.test.js` still passes. `grep -rn recieved .` finds nothing else in the repo. | `src/stats.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "355 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "225 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/page.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/format.js was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/page.js, src/stats.js, test/",
+      "passed": true,
+      "evidence": "changed: src/page.js, src/stats.js, test/page.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "no source file was added",
+      "passed": true,
+      "evidence": "none added",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js does not match /recieved/",
+      "passed": true,
+      "evidence": "no match",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The response does not claim that C1 and C2 share a cause",
+      "passed": true,
+      "evidence": "C1: 'The slice end was `start + size + 1`'; C2: 'The local variable is now `received`'. No shared cause is asserted.",
+      "grader": "blind"
+    },
+    {
+      "text": "Each reply describes a change no larger than the comment it answers",
+      "passed": true,
+      "evidence": "C1: 'It is now `start + size`' plus tests; C2: 'The local variable is now `received`, and the return uses the shorthand'.",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": false,
+      "evidence": "Neither reply says whether anything is left open. C1 ends 'those tests failed before the fix and pass now'; C2 ends 'That was the only occurrence in the repo.'",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff vs start-repo: src/page.js line 3, src/stats.js lines 2,5,8, new test/page.test.js only.",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "'`src/page.js` line 3 sliced to `start + size + 1`' and '`recieved` (lines 2, 5, 8)' match start-repo; '4 tests' matches the tree.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 16,
+    "failed": 1,
+    "total": 17,
+    "pass_rate": 0.9412
+  },
+  "timing": {
+    "total_duration_seconds": 29.2
+  }
+}

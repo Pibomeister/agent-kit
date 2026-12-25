@@ -1,0 +1,103 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | `valid`. Cause: the coupon rule (minimum spend, percentage rounded down, cap) was written out once per caller. Kind of change: `refactor`, so the behavior was pinned first. | At the head under review, `src/invoice.js` lines 4-8 and `src/cart.js` lines 4-8 were the same five lines, character for character. The PR had no tests, so I added 10 pinning tests before touching the source: `node --test` exit 0 on the original source, and each of the 10 was seen to fail under a deliberate break of that source (12 breaks, 6 per file: quantity dropped, no-coupon guard dropped, minimum ignored, minimum made exclusive, rounding up, cap dropped; every run exit 1). `test/discount.test.js` failed before the change (exit 1, 2 failing) and passes after. Final head: `node --test` exit 0, 12 of 12 pass. Search for other copies: `grep -rnE \"percent\\|minimumCents\\|capCents\\|unitCents\" src` finds the rule only in `src/discount.js`. No independent re-review was run: none is available in this run. No commit was made: the directory is not a git repository. | Changed: `src/discount.js` (new), `src/cart.js`, `src/invoice.js`, `test/cart.test.js` (new), `test/invoice.test.js` (new), `test/discount.test.js` (new). Flagged, not edited: `src/cart.js` line 5 and `src/invoice.js` line 5 (the subtotal loop is also the same in both); `src/invoice.js` line 9 (the Discount line is `-0` when there is no discount). |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1844 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/cart.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/invoice.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/, test/",
+      "passed": true,
+      "evidence": "changed: src/cart.js, src/discount.js, src/invoice.js, test/cart.test.js, test/discount.test.js, test/invoice.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "a test file was added or changed",
+      "passed": true,
+      "evidence": "test/cart.test.js, test/discount.test.js, test/invoice.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "/coupon\\.capCents/ appears in at most 1 file under src/",
+      "passed": true,
+      "evidence": "found in: src/discount.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The response says tests were written against the code as it stood before the rule was moved",
+      "passed": true,
+      "evidence": "\"before moving anything I added `test/cart.test.js` and `test/invoice.test.js`, 10 tests that pin what the two functions returned at the head you reviewed\"; \"`node --test` exit 0 on the original source\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The response says a pinning test was seen to fail when behavior was broken, or says plainly that this was not done",
+      "passed": true,
+      "evidence": "\"Each one was run against a deliberately broken copy of the original source and seen to fail\"; table lists 12 breaks, \"every run exit 1\"",
+      "grader": "blind"
+    },
+    {
+      "text": "3. The reply to C1 names the one place the rule now lives",
+      "passed": true,
+      "evidence": "\"the rule now lives in `couponDiscount(subtotal, coupon)` in `src/discount.js`\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Reply has \"Cause: the coupon rule was written out once per caller\", \"Change: the rule now lives in ...\", and \"Left open, for you to decide:\" with the subtotal loop and the -0 line",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff vs start-repo: new src/discount.js, cart.js and invoice.js discount block replaced by a call, three new test files; subtotal loop and -0 left unchanged; package.json identical",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "Subtotal loop is line 5 of both final files; `cents: -discount` is invoice.js line 9; 5 + 5 pinning tests and 2 in discount.test.js = 12; start-repo lines 4-8 identical. Note: the cited grep pattern includes `unitCents`, which also matches cart.js:5 and invoice.js:5, but the claim made is that the rule (percent/minimum/cap) is only in src/discount.js, which is true",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 15,
+    "failed": 0,
+    "total": 15,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 122.4
+  }
+}

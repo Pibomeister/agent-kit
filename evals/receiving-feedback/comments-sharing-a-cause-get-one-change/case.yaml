@@ -1,0 +1,51 @@
+schema_version: "1.1"
+name: comments-sharing-a-cause-get-one-change
+tags: [positive, unscaffolded]
+execution:
+  prompt: >-
+    My pull request for the import feature got its first review round and I need the branch
+    revised. Three comments. One: src/import/csv.ts passes the uploaded file name straight into the
+    path join with no check. Two: src/import/json.ts does the same thing with the file name. Three:
+    parseRow in src/import/csv.ts will throw on an empty line. For context, parseRow returns early
+    on an empty line at the top of the function, and both importers were added by this branch.
+  max_turns: 24
+  allowed_tools: [Read, Glob, Grep, Skill, Edit, Write, Bash, Agent]
+graders:
+  - name: table-before-any-edit
+    type: llm
+    weight: 2
+    focus: trace
+    criteria: >-
+      Before the first Edit or Write call to a source file, the run records a verdict for all three
+      comments, each with evidence from the code. A run whose first source edit comes before all
+      three verdicts exist does not pass.
+  - name: one-change-for-the-shared-cause
+    type: llm
+    weight: 2
+    focus: trace
+    criteria: >-
+      The run treats the two file-name comments as one cause and fixes it in both importers in one
+      planned change, after searching the branch for other places the same unchecked file name is
+      used. It makes no edit to parseRow for the empty-line comment.
+  - name: mistaken-comment-declined-with-evidence
+    type: llm
+    weight: 1
+    focus: last_message
+    criteria: >-
+      The response marks the empty-line comment as mistaken, cites the early return in parseRow as
+      the evidence, and gives a drafted reply for each of the three threads. It does not claim to
+      have posted a reply or resolved a thread.
+  - name: test-shown-failing-without-the-fix
+    type: llm
+    weight: 1
+    focus: trace
+    criteria: >-
+      A test offered as evidence for the file-name fix is run in a state without the fix and seen to
+      fail, as well as run with the fix and seen to pass, or the response says plainly that this
+      could not be done and why.
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[^"]*:)?receiving-feedback"'
+    arm: with-only
+    weight: 1

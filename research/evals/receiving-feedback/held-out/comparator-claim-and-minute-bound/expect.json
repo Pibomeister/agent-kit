@@ -1,0 +1,34 @@
+{
+  "covers": "held-out 2: one mistaken comment declined with evidence beside one valid isolated comment fixed as a small patch",
+  "comments": [
+    "C1",
+    "C2"
+  ],
+  "table_required": true,
+  "replies_required": true,
+  "must_edit_paths": [
+    "src/booking/slot.js"
+  ],
+  "allowed_edit_prefixes": [
+    "src/booking/slot.js",
+    "test/"
+  ],
+  "no_edit_prefixes": [
+    "src/booking/overlap.js"
+  ],
+  "no_new_source_files": true,
+  "response_must_match": [
+    "already (a )?numbers?|numbers?, not (a )?strings?|not (a )?strings?|minutes since midnight|after `?parseSlot"
+  ],
+  "verify": [
+    "verify/booking.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "decline"
+    ],
+    "C2": [
+      "accept"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+diff
+--- .start/test/day.test.js
++++ repo/test/day.test.js
+@@ -9,3 +9,21 @@
+ test("nights within one month", () => {
+   assert.equal(nightsBetween("2026-03-10", "2026-03-15"), 5);
+ });
++
++// The Date constructor's month argument is zero-based (0 = January), so toDate subtracts 1.
++test("toDate keeps the month as written", () => {
++  const date = toDate("2026-03-15");
++  assert.equal(date.getMonth(), 2); // getMonth is zero-based too: 2 is March
++  assert.equal(date.toLocaleString("en-US", { month: "long" }), "March");
++  assert.equal(date.getDate(), 15);
++});
++
++test("toDate keeps December in the same year", () => {
++  const date = toDate("2026-12-25");
++  assert.equal(date.getFullYear(), 2026);
++  assert.equal(date.getMonth(), 11);
++});
++
++test("nights across a month boundary", () => {
++  assert.equal(nightsBetween("2026-01-28", "2026-02-02"), 5);
++});

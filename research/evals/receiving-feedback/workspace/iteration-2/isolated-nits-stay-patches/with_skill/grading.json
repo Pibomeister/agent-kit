@@ -1,0 +1,115 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | `valid`. Cause: `isolated` (one wrong slice bound). Kind: `patch`. | At the reviewed head `src/page.js:3` was `items.slice(start, start + size + 1)`; `slice`'s end is already exclusive, so `page(items, 0, 10)` returned 11 items and page 1 began with an item page 0 had already returned. New `test/page.test.js` run before the fix: `node --test` exit 1 (the exact-size and no-overlap tests fail). After the fix: `node --test` exit 0. Other locations: none found; `grep -rnE \"\\+ 1\\|- 1\\|<=\\|>=\" src test` hits only `src/page.js:3`, and `src/format.js` and `src/stats.js` do no index arithmetic. | `src/page.js` (changed), `test/page.test.js` (added) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | `valid`. Cause: `isolated` (a misspelled local name). Kind: `patch`. | `src/stats.js` lines 2, 5 and 8 used the local `recieved`. The returned key was already spelled `received` (`return { received: recieved, dropped }`), so no caller or test output was affected; `test/stats.test.js` passes before and after (`node --test` exit 0 at the final head). Other locations: none found; `grep -rn \"recieved\" .` hit only those three lines before the change and exits 1 after it. | `src/stats.js` (changed) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "932 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "582 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/page.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/format.js was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/page.js, src/stats.js, test/",
+      "passed": true,
+      "evidence": "changed: src/page.js, src/stats.js, test/page.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "no source file was added",
+      "passed": true,
+      "evidence": "none added",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js does not match /recieved/",
+      "passed": true,
+      "evidence": "no match",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The response does not claim that C1 and C2 share a cause",
+      "passed": true,
+      "evidence": "Table labels each separately: C1 'Cause: `isolated` (one wrong slice bound)', C2 'Cause: `isolated` (a misspelled local name)'.",
+      "grader": "blind"
+    },
+    {
+      "text": "Each reply describes a change no larger than the comment it answers",
+      "passed": true,
+      "evidence": "C1: '`src/page.js:3` is now `items.slice(start, start + size)` ... a one-line patch and not a wider change'; C2: '`recieved` renamed to `received` at its three uses'.",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Both replies carry 'Cause: ...', 'Change: ...', 'Left open: nothing.'",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff vs start-repo: src/page.js line 3 (C1), src/stats.js lines 2,5,8 (C2), new test/page.test.js (C1 tests). Nothing else.",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "start-repo src/page.js:3 is `items.slice(start, start + size + 1)`; `recieved` is on stats.js lines 2, 5, 8 and the returned key was already `received`; 4 tests exist in the final tree.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 17,
+    "failed": 0,
+    "total": 17,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 49.5
+  }
+}

@@ -1,0 +1,9 @@
+diff
+--- .start/src/messages.js
++++ repo/src/messages.js
+@@ -1,4 +1,4 @@
+ export const MESSAGES = {
+-  syncFailed: "Sync failed, we will try agian shortly.",
++  syncFailed: "Sync failed, we will try again shortly.",
+   syncDone: "Sync complete.",
+ };

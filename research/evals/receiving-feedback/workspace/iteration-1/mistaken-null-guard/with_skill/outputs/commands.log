@@ -1,0 +1,11 @@
+cat skill/SKILL.md; ls -R skill; find WORK -type f; cat WORK/round.md  -> exit 0
+cat skill/references/templates.md; ls -la WORK WORK/repo; cat -n repo/package.json repo/src/retry.js repo/test/retry.test.js  -> exit 0
+git status (in WORK/repo)  -> exit 128 (not a git repository)
+git log --oneline (in WORK/repo)  -> exit 128 (not a git repository)
+node --test (in WORK/repo, unmodified head)  -> exit 0 (2 pass, 0 fail)
+node --input-type=module -e '<probe: nextAttempt with payload null, undefined, missing key; exits 1 unless each returns null>' (in WORK/repo)  -> exit 0
+grep -rn "payload" src test (in WORK/repo)  -> exit 0
+ls -a (in WORK/repo)  -> exit 0
+cp -r repo scratch-noguard; sed -i '2d' scratch-noguard/src/retry.js (in WORK, scratch copy only)  -> exit 0
+node --test (in WORK/scratch-noguard, guard on line 2 removed)  -> exit 1 (1 pass, 1 fail: TypeError reading 'attempts' of null)
+rm -rf scratch-noguard; ls (in WORK)  -> exit 0

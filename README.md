@@ -3,7 +3,7 @@
 One engineering lifecycle, amalgamated from nineteen donors (fifteen MIT-licensed, four Apache-2.0) into a single installable
 catalog — rather than four plugins competing over activation descriptions.
 
-**36 public skills · 8 domain packs · 9 protocols · 39 role prompts · 11 reference packs · 36 schemas**,
+**37 public skills · 8 domain packs · 9 protocols · 39 role prompts · 12 reference packs · 36 schemas**,
 with a validator (`ak`) that makes the catalog self-checking and a packager that emits per-host
 bundles.
 
@@ -409,13 +409,13 @@ supervisor, and merge and deploy are never on it (`docs/decisions/0008-bypass-st
 Every entry is declared in `catalog.yaml`. The validator fails on an entry with no directory and on a
 directory with no entry.
 
-### Skills (36)
+### Skills (37)
 
 | Group | Members |
 |---|---|
 | **Lifecycle** (7) | `super-align` U · `super-bound` U · `super-scout` M · `super-build` M · `super-verify` M · [super-review](skills/super-review/SKILL.md#authority) · `super-ship` U |
 | **Supervisor** (1) | `autopilot` U |
-| **Standalone** (22) | `codebase-design` M · `verify` U · `visual-edit` U · `compound` U · `compound-refresh` U · `ideate` U · `pov` U · `bakeoff` U · `doc-review` M · `receiving-review` U · `diagnose` M · `improve-architecture` U · `doubt-driven` U · `simplify` M · `research` M · `source-driven` M · `deprecate` U · `explain` U · `triage` U · `strategy` U · `product-pulse` U · `writing-skills` U |
+| **Standalone** (23) | `codebase-design` M · `verify` U · `visual-edit` U · `compound` U · `compound-refresh` U · `ideate` U · `pov` U · `bakeoff` U · `doc-review` M · `receiving-review` U · `receiving-feedback` M · `diagnose` M · `improve-architecture` U · `doubt-driven` U · `simplify` M · `research` M · `source-driven` M · `deprecate` U · `explain` U · `triage` U · `strategy` U · `product-pulse` U · `writing-skills` U |
 | **Primitives** (4) | `prototype` M · `handoff` M · `wait-what` M · `wayfind` U |
 | **Operational** (2) | `babysit-pr` U · `ultraqa` U |
 
@@ -447,11 +447,11 @@ Shared phase logic, invoked by skills rather than by humans:
 `learn/reflector`, `learn/consolidator`, `learn/lesson-merger`, `learn/skill-scout`,
 `learn/session-scorer`, `learn/skill-doctor`).
 
-### References (11)
+### References (12)
 
 `codebase-design-vocabulary` · `domain-modeling` · `engineering-principles` · `prose-quality` ·
 `tracker-of-record` · `delegation` · `structural-checks` · `verification-evidence` ·
-`knowledgebase-binding` · `read-economy` · `unattended-lifecycle`. Loaded on demand,
+`knowledgebase-binding` · `read-economy` · `unattended-lifecycle` · `review-response`. Loaded on demand,
 never exposed as slash commands. `structural-checks` is declared at `status: contract`; its body is
 not authored yet.
 

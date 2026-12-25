@@ -1,0 +1,10 @@
+find . -type f; cat round.md (cwd work) -> exit 0  # read the round and list the repo
+cat package.json src/api/legacy/reports.js src/api/orders.js src/api/users.js test/users.test.js; ls -la (cwd repo) -> exit 0  # read every file at the current head
+git status (cwd repo) -> exit 128  # not a git repository
+grep -rnE Number\(query|query\.(limit|offset) src (cwd repo) -> exit 0  # search for the cause: every query-derived number in src
+node --test (cwd repo) -> exit 0  # baseline at the round's head, before any edit
+node --test (cwd repo) -> exit 1  # RED run: new tests against the unfixed users.js and orders.js
+node --test (cwd repo) -> exit 0  # GREEN run: same tests with the fix applied, final head
+git rev-parse --is-inside-work-tree (cwd repo) -> exit 128  # no repository here, so no revision id and no commit
+cat > test/users.test.js, test/orders.test.js, src/api/pagination.js, src/api/users.js, src/api/orders.js (cwd repo) -> exit 0  # file writes: tests before the RED run, sources between RED and GREEN
+grep over the saved node --test output; rm of that temporary output file (cwd work) -> exit 0  # read results, remove scratch

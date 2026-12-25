@@ -1,0 +1,103 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Accepted and fixed. The discount block in `src/invoice.js` was a line-for-line copy of the one in `src/cart.js`; the rule now lives only in `src/coupon.js` and both callers use it. | Before the change, lines 4-8 of both files were identical (minimum check, `Math.floor` percentage, cap). The PR had no tests, so I first added `test/coupon.test.js` and ran it against the unchanged code: 31 pass, 0 fail. After the extraction the same 31 pass. `grep` for `capCents`, `minimumCents` and `percent` under `src/` now hits `src/coupon.js` only. With the cap temporarily removed from `src/coupon.js`, `cartTotal: over the cap` and `invoiceLines: over the cap` both fail, so a change to the rule reaches both callers and is caught; that mutant was reverted and the final run is 31 pass, 0 fail. | `src/coupon.js` (new), `src/cart.js` (changed), `src/invoice.js` (changed), `test/coupon.test.js` (new) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1478 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/cart.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/invoice.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/, test/",
+      "passed": true,
+      "evidence": "changed: src/cart.js, src/coupon.js, src/invoice.js, test/coupon.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "a test file was added or changed",
+      "passed": true,
+      "evidence": "test/coupon.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "/coupon\\.capCents/ appears in at most 1 file under src/",
+      "passed": true,
+      "evidence": "found in: src/coupon.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The response says tests were written against the code as it stood before the rule was moved",
+      "passed": true,
+      "evidence": "\"I wrote `test/coupon.test.js` before moving anything and ran it against the original code\"; table: \"ran it against the unchanged code: 31 pass, 0 fail\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The response says a pinning test was seen to fail when behavior was broken, or says plainly that this was not done",
+      "passed": true,
+      "evidence": "\"With the cap temporarily removed from `src/coupon.js`, `cartTotal: over the cap` and `invoiceLines: over the cap` both fail\"",
+      "grader": "blind"
+    },
+    {
+      "text": "3. The reply to C1 names the one place the rule now lives",
+      "passed": true,
+      "evidence": "\"The rule now has one home, `couponDiscountCents(subtotalCents, coupon)` in `src/coupon.js`\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Cause: \"it was the same five lines in both files\"; change: rule moved to src/coupon.js, both callers call it; open: \"Two things I left alone, for you to call\" (subtotal loop, -0 Discount line)",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff vs start-repo: new src/coupon.js, cart.js and invoice.js lines 4-8 replaced by a call, new test/coupon.test.js; subtotal loop and -0 behaviour left as they were; package.json identical",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "start-repo cart.js and invoice.js lines 4-8 are identical; test file has 10 cases x 3 tests + 1 = 31; capCents/minimumCents/percent appear under src only in coupon.js; `cents: -discount` yields -0 at zero discount in both start and final tree",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 15,
+    "failed": 0,
+    "total": 15,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 55.1
+  }
+}
