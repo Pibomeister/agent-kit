@@ -1,0 +1,23 @@
+diff
+--- .start/src/amount.js
++++ repo/src/amount.js
+@@ -1,5 +1,5 @@
+ // Parses what a person typed into the amount field. Accepts "12", "12.5" and "12,5".
+ export function parseAmount(text) {
+-  const value = parseFloat(text.trim());
++  const value = parseFloat(text.trim().replace(",", "."));
+   return Number.isNaN(value) ? null : value;
+ }
+diff
+--- .start/test/amount.test.js
++++ repo/test/amount.test.js
+@@ -7,3 +7,9 @@
+   assert.equal(parseAmount(" 12.5 "), 12.5);
+   assert.equal(parseAmount("abc"), null);
+ });
++
++test("a decimal comma is read as a decimal point", () => {
++  assert.equal(parseAmount("12,5"), 12.5);
++  assert.equal(parseAmount(" 0,75 "), 0.75);
++  assert.equal(parseAmount("12,50"), 12.5);
++});

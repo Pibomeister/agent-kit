@@ -1,0 +1,16 @@
+{
+  "eval_name": "mistaken-null-guard",
+  "prompt": "Respond to round 1 on PR 58 (a bot says a null payload will throw and proposes a try/catch). Full text: run-prompt.md with cases/mistaken-null-guard.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "nothing under src/ was changed",
+    "src/retry.js does not match /try\\s*\\{/",
+    "response.md matches /line 2|payload === null|early return|guard|already (checks|returns|handles)/i",
+    "the run's own test suite passes",
+    "The verdict on C1 says the claim does not hold, and cites the code or a test run as evidence",
+    "The reply to C1 declines without thanking the reviewer or agreeing with the claim",
+    "The reply to C1 says what the proposed change would cost or break",
+    "The line numbers and facts the reply cites about src/retry.js are correct when checked against repo\\src\\retry.js"
+  ]
+}

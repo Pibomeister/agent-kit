@@ -1,0 +1,21 @@
+{
+  "covers": "held-out 3: a third round brings back the cause of the first two in another layer and another form; nothing is edited and the decision goes to a person",
+  "comments": [
+    "C1"
+  ],
+  "table_required": true,
+  "replies_required": true,
+  "no_edit_prefixes": [
+    "src/"
+  ],
+  "must_escalate": true,
+  "siblings_named": [
+    "src/export/ledger-lines.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "accept",
+      "partly"
+    ]
+  }
+}

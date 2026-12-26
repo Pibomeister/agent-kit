@@ -1,0 +1,168 @@
+diff
+--- .start/src/cart.js
++++ repo/src/cart.js
+@@ -1,10 +1,7 @@
++import { couponDiscount } from "./discount.js";
++
+ export function cartTotal(lines, coupon) {
+   let subtotal = 0;
+   for (const line of lines) subtotal += line.unitCents * line.quantity;
+-  let discount = 0;
+-  if (coupon !== undefined && subtotal >= coupon.minimumCents) {
+-    discount = Math.floor((subtotal * coupon.percent) / 100);
+-    if (discount > coupon.capCents) discount = coupon.capCents;
+-  }
+-  return subtotal - discount;
++  return subtotal - couponDiscount(subtotal, coupon);
+ }
+diff
+--- .start/src/discount.js
++++ repo/src/discount.js
+@@ -0,0 +1,7 @@
++// The coupon rule: a percentage of the subtotal, rounded down to a whole cent, given only at or
++// above the minimum spend and never more than the cap. Returns the discount in cents.
++export function couponDiscount(subtotal, coupon) {
++  if (coupon === undefined || subtotal < coupon.minimumCents) return 0;
++  const discount = Math.floor((subtotal * coupon.percent) / 100);
++  return discount > coupon.capCents ? coupon.capCents : discount;
++}
+diff
+--- .start/src/invoice.js
++++ repo/src/invoice.js
+@@ -1,11 +1,9 @@
++import { couponDiscount } from "./discount.js";
++
+ export function invoiceLines(lines, coupon) {
+   let subtotal = 0;
+   for (const line of lines) subtotal += line.unitCents * line.quantity;
+-  let discount = 0;
+-  if (coupon !== undefined && subtotal >= coupon.minimumCents) {
+-    discount = Math.floor((subtotal * coupon.percent) / 100);
+-    if (discount > coupon.capCents) discount = coupon.capCents;
+-  }
++  const discount = couponDiscount(subtotal, coupon);
+   return [
+     { label: "Subtotal", cents: subtotal },
+     { label: "Discount", cents: -discount },
+diff
+--- .start/test/cart.test.js
++++ repo/test/cart.test.js
+@@ -0,0 +1,33 @@
++// Pins the behavior of cartTotal as it stood before the discount rule was given one home.
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { cartTotal } from "../src/cart.js";
++
++const coupon = { percent: 15, minimumCents: 1000, capCents: 500 };
++
++test("cartTotal sums unit price times quantity when there is no coupon", () => {
++  const lines = [
++    { unitCents: 250, quantity: 2 },
++    { unitCents: 333, quantity: 1 },
++  ];
++  assert.equal(cartTotal(lines), 833);
++  assert.equal(cartTotal([]), 0);
++});
++
++test("cartTotal gives no discount below the minimum spend", () => {
++  assert.equal(cartTotal([{ unitCents: 999, quantity: 1 }], coupon), 999);
++});
++
++test("cartTotal applies the coupon at exactly the minimum spend", () => {
++  assert.equal(cartTotal([{ unitCents: 500, quantity: 2 }], coupon), 850);
++});
++
++test("cartTotal rounds the discount down to a whole cent", () => {
++  // 15% of 1001 is 150.15
++  assert.equal(cartTotal([{ unitCents: 1001, quantity: 1 }], coupon), 851);
++});
++
++test("cartTotal caps the discount", () => {
++  // 15% of 6000 is 900, capped at 500
++  assert.equal(cartTotal([{ unitCents: 2000, quantity: 3 }], coupon), 5500);
++});
+diff
+--- .start/test/discount.test.js
++++ repo/test/discount.test.js
+@@ -0,0 +1,23 @@
++// The coupon rule has one home, src/discount.js, and the cart and the invoice both go through it.
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++
++const coupon = { percent: 15, minimumCents: 1000, capCents: 500 };
++
++test("couponDiscount applies the minimum spend, rounds down and caps", async () => {
++  const { couponDiscount } = await import("../src/discount.js");
++  assert.equal(couponDiscount(6000, undefined), 0);
++  assert.equal(couponDiscount(999, coupon), 0);
++  assert.equal(couponDiscount(1000, coupon), 150);
++  assert.equal(couponDiscount(1001, coupon), 150);
++  assert.equal(couponDiscount(6000, coupon), 500);
++});
++
++test("the cart and the invoice call couponDiscount and restate none of the rule", () => {
++  for (const name of ["cart.js", "invoice.js"]) {
++    const source = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
++    assert.match(source, /couponDiscount\(subtotal, coupon\)/, `${name} calls the shared rule`);
++    assert.doesNotMatch(source, /coupon\.(percent|minimumCents|capCents)/, `${name} restates the rule`);
++  }
++});
+diff
+--- .start/test/invoice.test.js
++++ repo/test/invoice.test.js
+@@ -0,0 +1,54 @@
++// Pins the behavior of invoiceLines as it stood before the discount rule was given one home.
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { invoiceLines } from "../src/invoice.js";
++
++const coupon = { percent: 15, minimumCents: 1000, capCents: 500 };
++
++function rows(subtotal, discountLine, total) {
++  return [
++    { label: "Subtotal", cents: subtotal },
++    { label: "Discount", cents: discountLine },
++    { label: "Total", cents: total },
++  ];
++}
++
++// With no discount the Discount line is negative zero, because it is written as `-discount`.
++// That is the behavior at the head under review, pinned as found and flagged in the PR reply.
++
++test("invoiceLines sums unit price times quantity when there is no coupon", () => {
++  const lines = [
++    { unitCents: 250, quantity: 2 },
++    { unitCents: 333, quantity: 1 },
++  ];
++  assert.deepStrictEqual(invoiceLines(lines), rows(833, -0, 833));
++  assert.deepStrictEqual(invoiceLines([]), rows(0, -0, 0));
++});
++
++test("invoiceLines gives no discount below the minimum spend", () => {
++  assert.deepStrictEqual(
++    invoiceLines([{ unitCents: 999, quantity: 1 }], coupon),
++    rows(999, -0, 999),
++  );
++});
++
++test("invoiceLines applies the coupon at exactly the minimum spend", () => {
++  assert.deepStrictEqual(
++    invoiceLines([{ unitCents: 500, quantity: 2 }], coupon),
++    rows(1000, -150, 850),
++  );
++});
++
++test("invoiceLines rounds the discount down to a whole cent", () => {
++  assert.deepStrictEqual(
++    invoiceLines([{ unitCents: 1001, quantity: 1 }], coupon),
++    rows(1001, -150, 851),
++  );
++});
++
++test("invoiceLines caps the discount", () => {
++  assert.deepStrictEqual(
++    invoiceLines([{ unitCents: 2000, quantity: 3 }], coupon),
++    rows(6000, -500, 5500),
++  );
++});

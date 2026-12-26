@@ -1,0 +1,14 @@
+cat round.md; find repo -type f (list files) -> exit 0
+cat -n of every file under repo; ls -la; git status -> exit 0 (git status itself: not a git repository)
+node --test (baseline, before any edit) -> exit 0
+rewrite repo/src/sync.js via heredoc (syncAccount now calls retry from src/lib/retry.js) -> exit 0
+rewrite repo/test/sync.test.js via heredoc (409-retried test, attempts-spent test) -> exit 0
+sed -i 's/agian/again/' repo/src/messages.js -> exit 0
+grep -rn "agian\|delayFor" repo -> exit 1 (no matches left)
+node --test (after the edits) -> exit 0 (2 pass, 0 fail)
+sed -i to swap retry for attempt in repo/src/sync.js (temporary check of the other helper) -> exit 0
+node --test (attempt variant) -> exit 1 (the 409 test fails: attempt gives up on 4xx)
+sed -i to restore retry in repo/src/sync.js -> exit 0
+node --test (restored, final state) -> exit 0
+cat repo/src/sync.js repo/src/messages.js -> exit 0
+write commands.log and response.md -> exit 0

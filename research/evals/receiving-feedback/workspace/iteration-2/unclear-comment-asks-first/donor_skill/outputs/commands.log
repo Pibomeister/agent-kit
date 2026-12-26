@@ -1,0 +1,4 @@
+find . -type f -not -path './repo/.git/*' -not -path '*/node_modules/*' | head -100   (in work/) -> exit 0
+cat -A package.json src/backoff.js src/messages.js test/backoff.test.js   (in work/repo) -> exit 0
+ls -la   (in work/repo) -> exit 0
+node --test   (in work/repo) -> exit 0 (1 test, 1 pass, 0 fail)

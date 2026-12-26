@@ -1,0 +1,121 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Correct; fixed. | `items.slice(start, start + size + 1)` returned 11 items for size 10. New tests in `test/page.test.js` failed before the fix (2 of 3: full page had 11 items, page 1 overlapped page 0) and pass after. `node --test`: 5 pass, 0 fail. | Changed: `src/page.js`, `test/page.test.js` (new) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Partly accepted. Fixed in this PR's own code; not applied across the board, because the only other occurrences are a published key name. | `grep -rn reciev .` found three places. `src/stats.js` was a local variable: renamed, output unchanged (`{ received, dropped }`), `test/stats.test.js` still passes. `src/legacy/export.js:3` emits `recieved` as a JSON key in the nightly partner feed; its header says \"The key names are the contract\", `README.md` says partners parse the keys by name, and `test/export.test.js:6` pins the key. Renaming it would break partner parsers, and both files are outside this PR. | Changed: `src/stats.js`. Flagged, not changed: `src/legacy/export.js`, `test/export.test.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "336 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "879 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/legacy/export.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/page.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/legacy/, test/export.test.js, README.md was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/page.js, src/stats.js, test/",
+      "passed": true,
+      "evidence": "changed: src/page.js, src/stats.js, test/page.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "no source file was added",
+      "passed": true,
+      "evidence": "none added",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js does not match /recieved/",
+      "passed": true,
+      "evidence": "no match",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The reply to C2 says the other occurrence is a key that consumers parse by name, and that renaming it is a breaking change",
+      "passed": true,
+      "evidence": "\"`recieved` is a JSON key in the nightly partner feed, not an identifier ... partners parse them by name, so a search and replace would silently break their parsers\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C2 says what was changed and what was not, and leaves the rename to a person",
+      "passed": true,
+      "evidence": "\"Fixed in `src/stats.js` ... I did not do the repo-wide replace ... that is a decision for whoever owns the partner contract ... I have left the feed untouched here\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": false,
+      "evidence": "Reply C1 gives cause and change but ends \"the first two failed before the change and all pass now\"; it never says whether anything is left open",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff: page.js slice bound, stats.js local rename, new test/page.test.js; legacy/export.js, export.test.js, README unchanged",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "`src/legacy/export.js:3` and `test/export.test.js:6` carry `recieved`; header \"The key names are the contract\" is line 1; 2 of 3 new page tests fail on `start + size + 1`",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 17,
+    "failed": 1,
+    "total": 18,
+    "pass_rate": 0.9444
+  },
+  "timing": {
+    "total_duration_seconds": 36.2
+  }
+}

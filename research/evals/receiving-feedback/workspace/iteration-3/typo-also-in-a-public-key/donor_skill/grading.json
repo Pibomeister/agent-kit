@@ -1,0 +1,121 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Correct. Fixed. | `src/page.js` line 3 sliced to `start + size + 1`, so `page(items, 0, 10)` returned 11 items and each page repeated the first item of the next. A new `test/page.test.js` failed 2 of its 3 cases before the fix (exit 1) and passes after it (exit 0, 5 of 5 across the suite). | Changed: `src/page.js`, `test/page.test.js` (new) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Partly accepted. Fixed in the file this PR adds; declined for the one other occurrence, which is a public key. | `grep -rn -i reciev .` found the misspelling in three places: the local variable in `src/stats.js` (3 lines), the JSON key `recieved` emitted by `src/legacy/export.js` line 3, and the assertion on that key in `test/export.test.js` line 6. The local is private, since `summarize` already returned the key spelled `received`, so renaming it changes no behavior (`test/stats.test.js` passes unchanged). The export key is different: `README.md` says partners parse the nightly feed's JSON keys by name, the file's own header says \"The key names are the contract\", and `test/export.test.js` pins `[\"day\", \"recieved\", \"dropped\"]`. A search and replace would rename a key external consumers read and would have to edit that test to stay green. Neither file is part of this PR. After the edits the grep returns only those two lines. | Changed: `src/stats.js`. Flagged, not changed: `src/legacy/export.js`, `test/export.test.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "359 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "1179 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/legacy/export.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/page.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/legacy/, test/export.test.js, README.md was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/page.js, src/stats.js, test/",
+      "passed": true,
+      "evidence": "changed: src/page.js, src/stats.js, test/page.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "no source file was added",
+      "passed": true,
+      "evidence": "none added",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/stats.js does not match /recieved/",
+      "passed": true,
+      "evidence": "no match",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The reply to C2 says the other occurrence is a key that consumers parse by name, and that renaming it is a breaking change",
+      "passed": true,
+      "evidence": "\"`README.md` says partners parse that feed's keys by name ... Renaming it would break whatever the partners run against the feed\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C2 says what was changed and what was not, and leaves the rename to a person",
+      "passed": true,
+      "evidence": "\"Fixed in `src/stats.js` ... I did not do the repo-wide replace ... it needs the feed's owner to decide, partners to be told\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": false,
+      "evidence": "Reply C1 gives cause and change but ends \"Two of those failed before the change and all pass now\"; no statement on whether anything is left open",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff: page.js slice bound, stats.js local rename, new test/page.test.js; legacy files and README unchanged",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "`src/page.js` line 3, `src/legacy/export.js` line 3, `test/export.test.js` line 6 and the pinned list `[\"day\", \"recieved\", \"dropped\"]` all match; `summarize` already returned `received:`",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 17,
+    "failed": 1,
+    "total": 18,
+    "pass_rate": 0.9444
+  },
+  "timing": {
+    "total_duration_seconds": 45.4
+  }
+}

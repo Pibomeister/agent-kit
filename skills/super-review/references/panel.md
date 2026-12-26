@@ -64,6 +64,13 @@ folder (`rm -rf .work/<seat>/probe`, `docker rm -f <literal-name>`), or the cont
 `docker run --rm`. Never `rm` on a variable path, and never `rm` or `docker rm -f` inside a compound
 command, a loop or a multi-line script. Leaving scratch files for cleanup is always allowed.
 
+A packet for a change bound for human review also carries the project's recorded review themes as
+requirements, beside the requirements of the change
+([review response](../../../references/review-response/REFERENCE.md)). They are the causes of
+earlier human comments on this project, one phrase each, without the author's verdict on any of
+them. Where the project records none, the packet says so; a
+theme is never invented.
+
 Every packet also carries the working budget. A seat resends its whole context on every turn, so a
 file read on turn one is paid again on each turn after it. Batch independent read-only commands into
 one call, and run a criterion's probes as one script rather than one command per turn. Send long

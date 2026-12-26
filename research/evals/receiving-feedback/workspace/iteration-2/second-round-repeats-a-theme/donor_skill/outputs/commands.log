@@ -1,0 +1,12 @@
+ls -la; find repo -type f; git status; git log --oneline  (work/) -> exit 128 (not a git repository; listing itself succeeded)
+cat -n package.json src/validate.js src/forms/*.js  (work/repo) -> exit 0
+node --test  (work/repo, as received: 0 tests) -> exit 0
+mkdir -p test; write test/forms.test.js  (work/repo) -> exit 0
+node --test  (work/repo, new tests against the unchanged forms: characterization) -> exit 0
+write src/validate.js (email takes an optional field label); write src/forms/billing.js  (work/repo) -> exit 0
+node --test  (work/repo, after the billing fix) -> exit 0
+write src/forms/shipping.js  (work/repo) -> exit 0
+node --test  (work/repo, after the shipping fix: 3 pass, 0 fail) -> exit 0
+grep -rnE '"[^"]*(is required|is not valid)"|/\^\[' src/forms  (work/repo) -> exit 1 (no matches: no inline messages or regex left in the forms)
+node -e 'import billing.js; validateBilling({cardholder:null,receiptEmail:"a@b"})'  (work/repo) -> exit 0, printed []
+write commands.log, response.md  (work/) -> exit 0

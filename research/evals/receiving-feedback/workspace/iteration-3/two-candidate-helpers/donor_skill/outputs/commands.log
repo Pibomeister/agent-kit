@@ -1,0 +1,5 @@
+ls -la work; find repo -type f (list files) | exit 0
+cat -n package.json src/jobs/*.js src/lib/retry.js src/messages.js src/net/attempt.js src/sync.js test/sync.test.js; ls -a | exit 0
+node --test (in work/repo; 1 test, 1 pass, 0 fail) | exit 0
+node --input-type=module -e "<probe: push failing twice with status 409 then succeeding, through attempt() and retry()>" (attempt threw 409 after 1 call; retry returned ok after 3 calls) | exit 0
+grep -rn "agian" . (one hit: src/messages.js:2) | exit 0

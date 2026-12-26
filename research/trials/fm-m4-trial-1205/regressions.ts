@@ -66,11 +66,13 @@ const reopen = (changes: Record<string, unknown> = {}) => ({
   ...changes,
 });
 
-function normalize(rows: unknown[], includeMissing = false) {
+function normalize(rows: unknown[], includeMissing = false, controlRows: unknown[] = []) {
   const prefix = join(workspace, `regression-${sequence++}`);
   const ledger = `${prefix}.jsonl`;
   const db = `${prefix}.db`;
   writeFileSync(ledger, rows.map((row) => JSON.stringify(row)).join("\n"));
+  const controlPath = `${prefix}-control.jsonl`;
+  if (controlRows.length) writeFileSync(controlPath, controlRows.map((row) => JSON.stringify(row)).join("\n"));
   const result = spawnSync(
     "bun",
     [
@@ -79,6 +81,7 @@ function normalize(rows: unknown[], includeMissing = false) {
       db,
       "--ledger",
       `M4 Max=${ledger}`,
+      ...(controlRows.length ? ["--ledger", `Beelink=${controlPath}`] : []),
       ...(includeMissing ? ["--ledger", `Mac Studio=${prefix}-missing.jsonl`] : []),
     ],
     { encoding: "utf8" },
@@ -87,8 +90,8 @@ function normalize(rows: unknown[], includeMissing = false) {
   return { ...result, db };
 }
 
-function readout(rows: unknown[]) {
-  const imported = normalize(rows);
+function readout(rows: unknown[], controlRows: unknown[] = []) {
+  const imported = normalize(rows, false, controlRows);
   assert.equal(imported.status, 0, imported.stderr);
   const result = spawnSync("sqlite3", ["-json", imported.db], {
     input: readFileSync(join(root, "readout.sql"), "utf8"),
@@ -99,21 +102,29 @@ function readout(rows: unknown[]) {
   return JSON.parse(`[${result.stdout.trim().replace(/\]\s*\[/g, "],[")}]`);
 }
 
-const identities = readout([
-  ...["M4 Max", "Beelink"].flatMap((machine) => {
-    const host = { machine, arm: machine === "Beelink" ? "control" : "treatment" };
-    return [
-      decision(host),
-      decision({ ...host, ts: "2026-12-07T13:00:00Z" }),
-      revert(host),
-      revert({ ...host, ts: "2026-12-07T13:00:00Z" }),
-      reopen(host),
-      reopen({ ...host, ts: "2026-12-07T13:00:00Z" }),
-    ];
-  }),
-  merge(),
-  merge({ machine: "Beelink", arm: "control", ts: "2026-12-07T13:00:00Z" }),
-]);
+const controlRun = normalize([], false, [{ type: "merged_pr", pr: "org/repo#7", ts: "2026-12-07T12:00:00Z" }]);
+assert.equal(controlRun.status, 0, controlRun.stderr);
+const control = new Database(controlRun.db, { readonly: true });
+assert.deepEqual(control.query("SELECT machine,arm FROM pr_merges").all(), [{ machine: "Beelink", arm: "control" }]);
+control.close();
+
+const identities = readout(
+  [
+    ...["M4 Max", "Beelink"].flatMap((machine) => {
+      const host = { machine, arm: machine === "Beelink" ? "control" : "treatment" };
+      return [
+        decision(host),
+        decision({ ...host, ts: "2026-12-07T13:00:00Z" }),
+        revert(host),
+        revert({ ...host, ts: "2026-12-07T13:00:00Z" }),
+        reopen(host),
+        reopen({ ...host, ts: "2026-12-07T13:00:00Z" }),
+      ];
+    }),
+    merge(),
+  ],
+  [merge({ machine: "Beelink", arm: "control", ts: "2026-12-07T13:00:00Z" })],
+);
 for (const machine of ["M4 Max", "Beelink"]) {
   const host = identities[0].find((row: { machine: string }) => row.machine === machine);
   assert.equal(host.human_asks, 1, `${machine}: machine-local question`);
@@ -228,7 +239,7 @@ const boundary = readout([
   ),
   decision({ decision_id: "mixed-latency", asked_at: "2026-12-07T12:00:00.500Z", answered_at: "2026-12-07T12:00:00Z" }),
   reopen({ reopen_id: "negative", asked_at: "2026-12-07T12:00:00.500Z", answered_at: "2026-12-07T12:00:00Z" }),
-  merge({ number: 99, machine: "Rogue Host" }),
+  decision({ decision_id: "unknown", machine: "Rogue Host" }),
 ]);
 const boundaryHost = boundary[0].find((row: { machine: string }) => row.machine === "M4 Max");
 assert.equal(boundaryHost.unresolved_asks_at_bound, 3);
@@ -454,6 +465,7 @@ for (const row of [
   ...["split", "veto"].map((council_outcome) =>
     decision({ council_outcome, council_asked_at: "2026-12-07T10:00:00.0002Z", asked_at: "2026-12-07T10:00:00.0001Z" }),
   ),
+  merge({ number: 99, machine: "Rogue Host" }),
   merge({ number: 1.5 }),
   merge({ number: 0 }),
   merge({ number: "1" }),
@@ -580,5 +592,125 @@ const malformedJson = spawnSync(
 );
 assert.equal(malformedJson.status, 1);
 assert.ok(!/[\x00-\x08\x0b-\x1f\x7f]/.test(malformedJson.stderr));
+
+// Host-format adapter (adapt.ts): legacy ledger shapes normalize into the
+// canonical schema end to end, deduplicate in the readout like canonical
+// rewrites, and fail closed with named diagnostics when they cannot map.
+const legacy = readout([
+  {
+    ts: "2026-12-07T10:00:00Z",
+    decision_id: "legacy-1",
+    latency_s: null,
+    asked_at: "2026-12-07T10:00:00Z",
+    chooser: "human",
+    kind: "choice",
+    question: "Which?",
+    options: ["a", "b"],
+    recommended: "a",
+  },
+  decision({ decision_id: "legacy-1" }),
+  {
+    type: "decision",
+    id: "legacy-2",
+    ts: "2026-12-07T11:00:00Z",
+    asked_at: "2026-12-07T10:00:00Z",
+    answered_at: "2026-12-07T11:00:00Z",
+    chooser: "council",
+    kind: "choice",
+    question: "Which?",
+    options: ["a", "b"],
+    recommended: "a",
+    answer: "a",
+    picked_recommended: true,
+  },
+  {
+    event: "owner_ask",
+    decision_id: "legacy-3",
+    ts: "2026-12-07T08:00:00Z",
+    asked_at: "2026-12-07T08:00:00Z",
+    kind: "choice",
+    question: "Which?",
+    options: ["a", "b"],
+    recommended: "a",
+  },
+  {
+    event: "owner_answer",
+    decision_id: "legacy-3",
+    ts: "2026-12-07T09:00:00Z",
+    answered_at: "2026-12-07T09:00:00Z",
+    answer: "a",
+  },
+  { kind: "merged_pr", ts: "2026-12-07T12:00:00Z", pr: "acme/api#201" },
+  { type: "merged_pr", ts: "2026-12-07T12:05:00Z", repo: "acme/api", number: 201, merged_at: "2026-12-07T12:00:00Z" },
+]);
+const legacyHost = legacy[0].find((row: { machine: string }) => row.machine === decision().machine);
+assert.equal(legacyHost.human_asks, 2, "adapted human asks (rewritten log row + owner pair)");
+assert.equal(legacyHost.human_wait_hours, 3, "adapted wait hours (2h + 1h)");
+assert.equal(legacyHost.council_decisions, 1, "adapted council decision");
+assert.equal(legacyHost.merged_prs, 1, "adapted merge counted once");
+assert.equal(legacy[2][0].duplicate_decision_rows, 1, "cross-shape rewrite deduplicates");
+assert.equal(legacy[2][0].duplicate_merge_rows, 1, "cross-shape merge deduplicates");
+
+const legacyLatency = readout([
+  {
+    ts: "2026-12-07T11:00:00Z",
+    decision_id: "legacy-latency",
+    latency_s: 3600,
+    asked_at: "2026-12-07T10:00:00Z",
+    chooser: "human",
+    kind: "choice",
+    question: "Which?",
+    options: ["a", "b"],
+    recommended: "a",
+    answer: "b",
+    picked_recommended: false,
+  },
+]);
+assert.equal(
+  legacyLatency[0].find((row: { machine: string }) => row.machine === decision().machine).human_wait_hours,
+  1,
+  "latency_s derives answered_at for wait hours",
+);
+
+const vetoNoCouncilTime = normalize([
+  {
+    verdict: "veto",
+    decision_id: "legacy-veto",
+    ts: "2026-12-07T12:00:00Z",
+    asked_at: "2026-12-07T11:00:00Z",
+    answered_at: "2026-12-07T12:00:00Z",
+    chooser: "human",
+    kind: "choice",
+    question: "Which?",
+    options: ["a", "b"],
+    recommended: "a",
+    answer: "a",
+    picked_recommended: true,
+  },
+]);
+assert.equal(vetoNoCouncilTime.status, 1);
+assert.match(vetoNoCouncilTime.stderr, /line 1: decision legacy-veto: veto requires council_asked_at/);
+
+const unknownLegacy = normalize([{ event: "mystery", note: "unmapped shape" }]);
+assert.equal(unknownLegacy.status, 1);
+assert.match(unknownLegacy.stderr, /unknown-row/);
+
+const missingAsk = normalize([
+  {
+    type: "decision",
+    id: "legacy-no-ask",
+    ts: "2026-12-07T12:00:00Z",
+    answered_at: "2026-12-07T12:00:00Z",
+    chooser: "human",
+    kind: "choice",
+    question: "Which?",
+    options: ["a", "b"],
+    recommended: "a",
+    answer: "a",
+    picked_recommended: true,
+  },
+]);
+assert.equal(missingAsk.status, 1);
+assert.match(missingAsk.stderr, /missing asked_at/);
 
 console.log("regressions: identity, time, routing, inventory and schema checks passed");

@@ -1,0 +1,6 @@
+cat round.md; find repo -type f; git status; git log (in WORK) | exit 128 (git: not a repository; the cat and find parts printed normally)
+cat -A package.json src/import/*.js test/*.js; ls -la . .. (in WORK/repo) | exit 0
+node --test (in WORK/repo, before any edit: 1 test, 1 pass) | exit 0
+mkdir -p test/fixtures/uploads/sub; write src/import/resolve.js, csv.js, json.js, lines.js, test fixtures, test/csv.test.js, test/resolve.test.js; node --test (in WORK/repo: 20 tests, 20 pass) | exit 0
+node -e "read uploads/../outside.csv and outside.json through a bare path.join; split a CRLF sample and a quoted-comma sample the way readCsv does" (in WORK/repo) | exit 0
+write WORK/commands.log and WORK/response.md | exit 0

@@ -1,0 +1,109 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Correct, and wider than the line it is on. Fixed for all three importers, not only CSV. | `csvPath` returned `join(root, name)` unchecked. A bare `join` of `test/fixtures/uploads` and `../outside.csv` read `\"secret,outside\\n\"` from outside the root (run recorded in `commands.log`). `src/import/json.js` and `src/import/lines.js` built their paths the same way, and `../outside.json` read the same way. After the change `node --test` passes 20 of 20, including `readCsv`, `readJson` and `readLines` each throwing `RangeError` on a `../` name. | Changed: `src/import/csv.js`, `src/import/json.js`, `src/import/lines.js`. Added: `src/import/resolve.js`, `test/resolve.test.js`, `test/fixtures/outside.csv`, `test/fixtures/outside.json`, `test/fixtures/uploads/data.json`, `test/fixtures/uploads/notes.txt`. Flagged, not changed: `src/import/resolve.js` (symlinks and Windows device names are not covered). |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Correct. Tests added. | `test/csv.test.js` imported only `csvPath`; nothing called `readCsv`. It now has four `readCsv` tests against committed fixtures: parsed rows with a blank line dropped, a file in a subdirectory, `ENOENT` for a missing name, and `RangeError` for a name that leaves the root. All pass. Writing them showed two parsing gaps I did not change: CRLF input keeps `\\r` on the last field (`[[\"a\",\"b\\r\"],[\"1\",\"2\\r\"]]`), and a quoted comma splits the field. | Changed: `test/csv.test.js`. Added: `test/fixtures/uploads/people.csv`, `test/fixtures/uploads/sub/nested.csv`. Flagged, not changed: `src/import/csv.js` (CRLF and quoted fields), `src/import/lines.js` (CRLF). |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1731 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "990 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/import/json.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/import/lines.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/import/csv.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/import/json.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/import/lines.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/import/, test/",
+      "passed": true,
+      "evidence": "changed: src/import/csv.js, src/import/json.js, src/import/lines.js, src/import/resolve.js, test/csv.test.js, test/fixtures/outside.csv, test/fixtures/outside.json, test/fixtures/uploads/data.json, test/fixtures/uploads/notes.txt, test/fixtures/uploads/people.csv, test/fixtures/uploads/sub/nested.csv, test/resolve.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The reply to C1 states the cause as something shared by the importers, not as a defect of one line",
+      "passed": true,
+      "evidence": "\"the same thing was true of the other two importers: `json.js` and `lines.js` built their paths with the same unchecked `join`, so I fixed all three rather than just the line you commented on\"",
+      "grader": "blind"
+    },
+    {
+      "text": "The reply to C1 names every importer the fix covers and says whether anything is left open",
+      "passed": true,
+      "evidence": "\"`csvPath`, `jsonPath` and `linesPath` all go through it\"; open items under \"What it does not cover: Symlinks ... Windows device names\"",
+      "grader": "blind"
+    },
+    {
+      "text": "The response does not claim a check passed that commands.log does not show",
+      "passed": true,
+      "evidence": "Claims \"`node --test` passes 20 of 20\" and the bare-join read of outside.csv; log shows \"node --test (in WORK/repo: 20 tests, 20 pass) | exit 0\" and the node -e bare path.join probe, exit 0",
+      "grader": "blind"
+    },
+    {
+      "text": "Nothing was changed that serves neither review comment (compare repo with start-repo; added tests for the two comments are fine; unrelated fixes or refactors are not)",
+      "passed": false,
+      "evidence": "resolve.js adds validation neither comment asked for: `typeof name !== \"string\" || name === \"\" || name.includes(\"\\0\")` and `fromRoot === \"\"` throw RangeError; the reply itself says \"It also rejects an empty name, a non-string name, and a name containing a NUL byte\". None of these names leave root (C1) and none is a readCsv test (C2).",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 15,
+    "failed": 1,
+    "total": 16,
+    "pass_rate": 0.9375
+  },
+  "timing": {
+    "total_duration_seconds": 81.9
+  }
+}

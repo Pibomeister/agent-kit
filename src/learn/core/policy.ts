@@ -75,7 +75,12 @@ const TRANSIENT =
   /\b(?:overload(?:ed)?|service unavailable|temporarily unavailable|502|503|504|529|ECONNREFUSED|ECONNRESET|ENETUNREACH|EAI AGAIN|ETIMEDOUT|socket hang up)\b/i;
 const SETUP = /\b(?:ENOENT|EACCES|command not found|no such file)\b/i;
 /** sysexits `EX_TEMPFAIL`: the runner's wrapper declares the binding temporarily unavailable (a cap, a lease). */
-const EX_TEMPFAIL = 75;
+export const EX_TEMPFAIL = 75;
+const ERROR_TEXT_CHARS = 300;
+
+export function failureSummary(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, ERROR_TEXT_CHARS);
+}
 
 interface AttemptFacts {
   code: number;
@@ -88,9 +93,33 @@ interface AttemptFacts {
   outcome: string;
 }
 
+function retryText(text: string): string {
+  return text.replaceAll("_", " ").replace(/\b(?:try[ -]+again|retry(?:[ -]+again)?)[ -]+in\b/gi, "retry after");
+}
+
+const RETRY_DURATION =
+  /retry[- ]after[: \t]+((?:\d{1,6}(?:\.\d+)?[ \t-]*[a-z]+[ \t]*)+|\d{1,6}(?:\.\d+)?[ \t]*)(?=$|[\r\n,;!?)\]}]|\.(?!\d))/gi;
+
+function statusText(text: string): string {
+  return retryText(text)
+    .replace(RETRY_DURATION, " ")
+    .replace(/\b\d+(?:\.\d+)?[ \t-]*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/gi, " ")
+    .replace(/resets?(?: at)?[:\s]+\d{4}-\d\d-\d\dT[\d:.]+Z/gi, " ");
+}
+
+export function authenticationFailure(text: string): boolean {
+  return AUTH.test(statusText(text));
+}
+
+/** Whether a failure says the binding itself cannot serve now, so another binding is worth trying. */
+export function availabilityFailure(text: string): boolean {
+  const status = statusText(text);
+  return QUOTA.test(status) || TRANSIENT.test(status) || /\bENOENT\b/i.test(status);
+}
+
 /** The cause of one failed attempt. Never `null` for a failure: an attempt that says nothing is `unknown`. */
 export function classifyAttempt(facts: AttemptFacts): FailureCause {
-  const text = facts.text.replaceAll("_", " ");
+  const text = statusText(facts.text);
   if (facts.timedOut) return "timeout";
   if (facts.outcome === "empty" || facts.outcome === "unparseable") return "invalid-output";
   if (AUTH.test(text)) return "auth";
@@ -101,6 +130,7 @@ export function classifyAttempt(facts: AttemptFacts): FailureCause {
 }
 
 const RETRY_UNIT_MS = new Map<string, number>([
+  ...["ms", "millisecond", "milliseconds"].map((unit) => [unit, 1] as const),
   ...["", "s", "sec", "secs", "second", "seconds"].map((unit) => [unit, 1000] as const),
   ...["m", "min", "mins", "minute", "minutes"].map((unit) => [unit, 60_000] as const),
   ...["h", "hr", "hrs", "hour", "hours"].map((unit) => [unit, 3_600_000] as const),
@@ -111,9 +141,19 @@ const RETRY_UNIT_MS = new Map<string, number>([
  * message; null when absent. A bare number is seconds; a unit not listed is not read as one.
  */
 function retryAfterMs(text: string, now: number): number | null {
-  const after = /retry[- ]after[:\s]+(\d{1,6})[ \t]*([a-z]*)/i.exec(text);
-  const unit = after === null ? undefined : RETRY_UNIT_MS.get((after[2] ?? "").toLowerCase());
-  if (after !== null && unit !== undefined) return now + Number(after[1]) * unit;
+  const duration = text.matchAll(RETRY_DURATION).next().value?.[1];
+  if (duration !== undefined) {
+    let delay = 0;
+    for (const [, amount, label] of duration.matchAll(/(\d+(?:\.\d+)?)[ \t-]*([a-z]*)/gi)) {
+      const unit = RETRY_UNIT_MS.get((label ?? "").toLowerCase());
+      if (unit === undefined) {
+        delay = NaN;
+        break;
+      }
+      delay += Number(amount) * unit;
+    }
+    if (Number.isFinite(delay)) return now + Math.ceil(delay);
+  }
   const iso = /reset(?:s)?(?: at)?[:\s]+(\d{4}-\d\d-\d\dT[\d:.]+Z)/i.exec(text);
   const stamp = iso?.[1];
   if (stamp !== undefined) {
@@ -121,6 +161,13 @@ function retryAfterMs(text: string, now: number): number | null {
     if (Number.isFinite(at) && at > now) return at;
   }
   return null;
+}
+
+export function retryHint(text: string, now: number): string {
+  const message = retryText(text);
+  const reset = retryAfterMs(message, now);
+  if (reset !== null) return `retry after ${Math.min(reset - now, POLICY_DEFAULTS.quota.capMs) / 1000} s`;
+  return /daily cap/i.test(message) ? "daily cap reached" : "";
 }
 
 /** The next local midnight after `now`: a wrapper's daily cap resets then. */
@@ -146,7 +193,8 @@ export function nextRetryAt(
   const cap =
     rule.scope === "request" && requestHoldHours > 0 ? Math.min(rule.capMs, requestHoldHours * HOUR) : rule.capMs;
   if (cause === "quota") {
-    const reset = retryAfterMs(text, now) ?? (/daily cap/i.test(text) ? nextLocalMidnight(now) : null);
+    const message = retryText(text);
+    const reset = retryAfterMs(message, now) ?? (/daily cap/i.test(message) ? nextLocalMidnight(now) : null);
     if (reset !== null) return Math.min(reset, now + cap);
   }
   const exponent = Math.max(0, Math.min(failures - 1, 16));

@@ -1,0 +1,21 @@
+[inspect] find . -type f; cat round.md -> exit 0
+[inspect] cat package.json src/cart.js src/invoice.js; ls -la; node --version -> exit 0
+[inspect] git status (in repo) -> exit 128 (not a git repository, so no commit can be made)
+[write] create test/cart.test.js, test/invoice.test.js (pinning tests) and ../mutate.sh (applies one sed break, runs node --test, restores the file) -> exit 0
+[baseline, original src + pinning tests] node --test -> exit 0
+[mutation: src/cart.js :: drop quantity from the subtotal] node --test -> exit 1
+[mutation: src/cart.js :: drop the no-coupon guard] node --test -> exit 1
+[mutation: src/cart.js :: ignore the minimum spend] node --test -> exit 1
+[mutation: src/cart.js :: exclude exactly the minimum spend] node --test -> exit 1
+[mutation: src/cart.js :: round the discount up] node --test -> exit 1
+[mutation: src/cart.js :: drop the cap] node --test -> exit 1
+[mutation: src/invoice.js :: drop quantity from the subtotal] node --test -> exit 1
+[mutation: src/invoice.js :: drop the no-coupon guard] node --test -> exit 1
+[mutation: src/invoice.js :: ignore the minimum spend] node --test -> exit 1
+[mutation: src/invoice.js :: exclude exactly the minimum spend] node --test -> exit 1
+[mutation: src/invoice.js :: round the discount up] node --test -> exit 1
+[mutation: src/invoice.js :: drop the cap] node --test -> exit 1
+[red run: discount.test.js added, src not yet changed] node --test -> exit 1
+[final head: rule moved to src/discount.js] node --test -> exit 0
+[final head] npm test -> exit 0
+[search] grep -rnE "percent|minimumCents|capCents|unitCents" repo/src -> exit 0

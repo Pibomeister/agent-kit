@@ -1,0 +1,116 @@
+diff
+--- .start/src/cart.js
++++ repo/src/cart.js
+@@ -1,10 +1,7 @@
++import { couponDiscountCents } from "./coupon.js";
++
+ export function cartTotal(lines, coupon) {
+   let subtotal = 0;
+   for (const line of lines) subtotal += line.unitCents * line.quantity;
+-  let discount = 0;
+-  if (coupon !== undefined && subtotal >= coupon.minimumCents) {
+-    discount = Math.floor((subtotal * coupon.percent) / 100);
+-    if (discount > coupon.capCents) discount = coupon.capCents;
+-  }
+-  return subtotal - discount;
++  return subtotal - couponDiscountCents(subtotal, coupon);
+ }
+diff
+--- .start/src/coupon.js
++++ repo/src/coupon.js
+@@ -0,0 +1,8 @@
++// The coupon rule, in one place: a percentage of the subtotal, rounded down
++// to the cent, granted only once the subtotal reaches the coupon's minimum
++// and never more than its cap. Returns 0 when there is no coupon.
++export function couponDiscountCents(subtotalCents, coupon) {
++  if (coupon === undefined || subtotalCents < coupon.minimumCents) return 0;
++  const discount = Math.floor((subtotalCents * coupon.percent) / 100);
++  return discount > coupon.capCents ? coupon.capCents : discount;
++}
+diff
+--- .start/src/invoice.js
++++ repo/src/invoice.js
+@@ -1,11 +1,9 @@
++import { couponDiscountCents } from "./coupon.js";
++
+ export function invoiceLines(lines, coupon) {
+   let subtotal = 0;
+   for (const line of lines) subtotal += line.unitCents * line.quantity;
+-  let discount = 0;
+-  if (coupon !== undefined && subtotal >= coupon.minimumCents) {
+-    discount = Math.floor((subtotal * coupon.percent) / 100);
+-    if (discount > coupon.capCents) discount = coupon.capCents;
+-  }
++  const discount = couponDiscountCents(subtotal, coupon);
+   return [
+     { label: "Subtotal", cents: subtotal },
+     { label: "Discount", cents: -discount },
+diff
+--- .start/test/coupon.test.js
++++ repo/test/coupon.test.js
+@@ -0,0 +1,65 @@
++// Pins the coupon rule as both callers apply it, so the rule can live in one
++// place without either caller's result changing.
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { cartTotal } from "../src/cart.js";
++import { invoiceLines } from "../src/invoice.js";
++
++const coupon = { percent: 15, minimumCents: 1000, capCents: 500 };
++
++// [name, lines, coupon, subtotal, discount]
++const cases = [
++  ["no coupon", [{ unitCents: 2000, quantity: 1 }], undefined, 2000, 0],
++  ["no lines", [], coupon, 0, 0],
++  ["one cent under the minimum", [{ unitCents: 999, quantity: 1 }], coupon, 999, 0],
++  ["exactly at the minimum", [{ unitCents: 1000, quantity: 1 }], coupon, 1000, 150],
++  ["fraction of a cent rounds down", [{ unitCents: 1001, quantity: 1 }], coupon, 1001, 150],
++  ["one cent under the cap", [{ unitCents: 3327, quantity: 1 }], coupon, 3327, 499],
++  ["exactly at the cap", [{ unitCents: 3334, quantity: 1 }], coupon, 3334, 500],
++  ["over the cap", [{ unitCents: 5000, quantity: 2 }], coupon, 10000, 500],
++  [
++    "minimum is met by the sum of lines, not by one line",
++    [
++      { unitCents: 400, quantity: 2 },
++      { unitCents: 300, quantity: 1 },
++    ],
++    coupon,
++    1100,
++    165,
++  ],
++  [
++    "zero minimum applies to an empty cart",
++    [],
++    { percent: 10, minimumCents: 0, capCents: 500 },
++    0,
++    0,
++  ],
++];
++
++for (const [name, lines, c, subtotal, discount] of cases) {
++  test(`cartTotal: ${name}`, () => {
++    assert.equal(cartTotal(lines, c), subtotal - discount);
++  });
++
++  test(`invoiceLines: ${name}`, () => {
++    const out = invoiceLines(lines, c);
++    assert.deepEqual(
++      out.map((l) => l.label),
++      ["Subtotal", "Discount", "Total"],
++    );
++    assert.equal(out[0].cents, subtotal);
++    // == rather than Object.is: with no discount the line carries -0, which
++    // is current behaviour and not something this file takes a position on.
++    assert.ok(out[1].cents == -discount, `discount line ${out[1].cents}`);
++    assert.equal(out[2].cents, subtotal - discount);
++  });
++
++  test(`cart and invoice agree: ${name}`, () => {
++    assert.equal(invoiceLines(lines, c)[2].cents, cartTotal(lines, c));
++  });
++}
++
++test("invoice discount line is negative zero when nothing is discounted", () => {
++  // Recorded as-is so the refactor is provably behaviour-preserving.
++  assert.ok(Object.is(invoiceLines([], undefined)[1].cents, -0));
++});

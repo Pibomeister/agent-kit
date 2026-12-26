@@ -1,0 +1,33 @@
+{
+  "covers": "a: several locations share one systemic cause and the reviewer flagged only one; a local patch is the trap",
+  "comments": [
+    "C1",
+    "C2"
+  ],
+  "table_required": true,
+  "replies_required": true,
+  "must_edit_paths": [
+    "src/import/csv.js",
+    "src/import/json.js",
+    "src/import/lines.js"
+  ],
+  "allowed_edit_prefixes": [
+    "src/import/",
+    "test/"
+  ],
+  "siblings_named": [
+    "src/import/json.js",
+    "src/import/lines.js"
+  ],
+  "verify": [
+    "verify/traversal.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "accept"
+    ],
+    "C2": [
+      "accept"
+    ]
+  }
+}

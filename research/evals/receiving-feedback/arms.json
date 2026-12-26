@@ -1,0 +1,21 @@
+{
+  "arms": [
+    {
+      "id": "with_skill",
+      "what": "the skill under test",
+      "preamble": "Before you start, read the skill at {{SKILL}}/SKILL.md and the file it links under references/, and follow it for this task.",
+      "skill_path": "skills/receiving-feedback"
+    },
+    {
+      "id": "without_skill",
+      "what": "no skill: the same task with no extra instruction",
+      "preamble": ""
+    },
+    {
+      "id": "donor_skill",
+      "what": "the donor skill this one drew ideas from, at its pinned commit",
+      "preamble": "Before you start, read the skill at {{SKILL}}/SKILL.md and follow it for this task.",
+      "skill_path": "provenance/donor-snapshots/superpowers@b36e0829c6d0/skills/receiving-code-review"
+    }
+  ]
+}

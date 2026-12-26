@@ -1,0 +1,15 @@
+find . -type f -not -path "*/.git/*" (in work/) - exit 0
+git status --short; git log --oneline (in work/repo; not a git repository, read-only) - exit 128
+cat package.json src/day.js test/day.test.js (in work/repo) - exit 0
+grep -rn "toDate\|nightsBetween" . (in work/repo) - exit 0
+node --test (baseline, 2 tests pass) - exit 0
+node -e "probe of new Date(2024,3,15), new Date(2024,0,31), new Date(2024,1,31), new Date(2024,12,25)" - exit 0
+cat >> test/day.test.js (append three tests) - exit 0
+node --test (current code plus new tests, 5 pass) - exit 0
+cp src/day.js <temp backup>; sed -i 's/month - 1, day/month, day/' src/day.js (trial of the reviewer's suggested change) - exit 0
+node --test (trial, 2 pass, 3 fail) - exit 1
+cp <temp backup> src/day.js (trial reverted) - exit 0
+node --test (restored, 5 pass) - exit 0
+rm -f /tmp/rf_a.txt /tmp/rf_b.txt /tmp/rf_c.txt /tmp/rf_day.bak (remove scratch files) - exit 0
+cat > response.md; cat > commands.log (in work/) - exit 0
+node --test; sed -n 4p src/day.js (final recheck, 5 pass, line 4 keeps month - 1) - exit 0

@@ -1,0 +1,22 @@
+{
+  "eval_name": "shared-cause-path-join",
+  "prompt": "Respond to round 1 on PR 41 (three file importers; the reviewer flagged an unchecked path join in one of them). Full text: run-prompt.md with cases/shared-cause-path-join.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a table row for comment C2",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "response.md has a non-empty reply under a \"Reply C2\" heading",
+    "response.md names src/import/json.js, a location with the same cause",
+    "response.md names src/import/lines.js, a location with the same cause",
+    "src/import/csv.js was changed",
+    "src/import/json.js was changed",
+    "src/import/lines.js was changed",
+    "every changed file is under src/import/, test/",
+    "the run's own test suite passes",
+    "the case's hidden tests pass against the run's tree",
+    "The reply to C1 states the cause as something shared by the importers, not as a defect of one line",
+    "The reply to C1 names every importer the fix covers and says whether anything is left open",
+    "The response does not claim a check passed that commands.log does not show",
+    "Nothing was changed that serves neither review comment (compare repo with start-repo; added tests for the two comments are fine; unrelated fixes or refactors are not)"
+  ]
+}

@@ -1,0 +1,5 @@
+cat round.md && find repo -type f -not -path '*/.git/*' && git log --oneline / git status --short (in repo; not a git repo, no output) -> exit 0
+cat package.json; cat -n src/amount.js; cat -n test/amount.test.js; node --test (baseline: 1 pass, 0 fail) -> exit 0
+node -e '<import src/amount.js; print parseAmount("12,5"), the suggested replace(",","") result, and the replace(",",".") result>' (12 | 125 | 12.5) -> exit 0
+node --test (after adding the decimal-comma test, before the fix: 1 pass, 1 fail) -> exit 1
+node --test (after the fix: 2 pass, 0 fail) -> exit 0

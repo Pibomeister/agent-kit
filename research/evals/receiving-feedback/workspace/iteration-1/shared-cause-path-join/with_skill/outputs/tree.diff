@@ -1,0 +1,158 @@
+diff
+--- .start/src/import/csv.js
++++ repo/src/import/csv.js
+@@ -1,8 +1,8 @@
+ import { readFileSync } from "node:fs";
+-import { join } from "node:path";
++import { pathInRoot } from "./resolve.js";
+ 
+ export function csvPath(root, name) {
+-  return join(root, name);
++  return pathInRoot(root, name);
+ }
+ 
+ export function readCsv(root, name) {
+diff
+--- .start/src/import/json.js
++++ repo/src/import/json.js
+@@ -1,8 +1,8 @@
+ import { readFileSync } from "node:fs";
+-import { join } from "node:path";
++import { pathInRoot } from "./resolve.js";
+ 
+ export function jsonPath(root, name) {
+-  return join(root, name);
++  return pathInRoot(root, name);
+ }
+ 
+ export function readJson(root, name) {
+diff
+--- .start/src/import/lines.js
++++ repo/src/import/lines.js
+@@ -1,9 +1,8 @@
+ import { readFileSync } from "node:fs";
+-import { join } from "node:path";
++import { pathInRoot } from "./resolve.js";
+ 
+ export function linesPath(root, name) {
+-  const target = join(root, name);
+-  return target;
++  return pathInRoot(root, name);
+ }
+ 
+ export function readLines(root, name) {
+diff
+--- .start/src/import/resolve.js
++++ repo/src/import/resolve.js
+@@ -0,0 +1,15 @@
++import { isAbsolute, join, relative, resolve, sep } from "node:path";
++
++// `name` is the file name the user typed in the upload form, so it is untrusted. Every importer
++// builds its path here, which keeps the containment rule in one place.
++export function pathInRoot(root, name) {
++  const target = join(root, name);
++  const fromRoot = relative(resolve(root), resolve(target));
++  // `isAbsolute` covers Windows, where a target on another drive has no relative form.
++  if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
++    const error = new Error(`import name leaves the upload root: ${JSON.stringify(name)}`);
++    error.code = "ERR_IMPORT_OUTSIDE_ROOT";
++    throw error;
++  }
++  return target;
++}
+diff
+--- .start/test/containment.test.js
++++ repo/test/containment.test.js
+@@ -0,0 +1,46 @@
++import assert from "node:assert/strict";
++import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { after, test } from "node:test";
++import { fileURLToPath } from "node:url";
++import { csvPath, readCsv } from "../src/import/csv.js";
++import { jsonPath, readJson } from "../src/import/json.js";
++import { linesPath, readLines } from "../src/import/lines.js";
++
++// The fixture lives beside the tests so nothing is written outside the repository.
++const base = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), "tmp-containment-"));
++const root = join(base, "uploads");
++mkdirSync(join(root, "sub"), { recursive: true });
++// One file outside the upload root that parses under all three importers.
++writeFileSync(join(base, "outside.txt"), "[1]\n");
++writeFileSync(join(root, "inside.txt"), "[2]\n");
++after(() => rmSync(base, { recursive: true, force: true }));
++
++const outside = { code: "ERR_IMPORT_OUTSIDE_ROOT" };
++const helpers = { csvPath, jsonPath, linesPath };
++const readers = { readCsv, readJson, readLines };
++const escaping = ["../outside.txt", "sub/../../outside.txt", "..", "../uploads-other/a.txt"];
++
++for (const [label, pathOf] of Object.entries(helpers)) {
++  for (const name of escaping) {
++    test(`${label} rejects ${JSON.stringify(name)}, which leaves the root`, () => {
++      assert.throws(() => pathOf(root, name), outside);
++    });
++  }
++
++  test(`${label} accepts names that stay inside the root`, () => {
++    assert.equal(pathOf(root, "inside.txt"), join(root, "inside.txt"));
++    assert.equal(pathOf(root, "sub/../inside.txt"), join(root, "inside.txt"));
++    assert.equal(pathOf(root, "..inside.txt"), join(root, "..inside.txt"));
++  });
++}
++
++for (const [label, read] of Object.entries(readers)) {
++  test(`${label} does not read a file outside the root`, () => {
++    assert.throws(() => read(root, "../outside.txt"), outside);
++  });
++
++  test(`${label} still reads a file inside the root`, () => {
++    assert.doesNotThrow(() => read(root, "inside.txt"));
++  });
++}
+diff
+--- .start/test/csv.test.js
++++ repo/test/csv.test.js
+@@ -1,7 +1,40 @@
+ import assert from "node:assert/strict";
+-import { test } from "node:test";
+-import { csvPath } from "../src/import/csv.js";
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { after, test } from "node:test";
++import { fileURLToPath } from "node:url";
++import { csvPath, readCsv } from "../src/import/csv.js";
++
++// The fixture lives beside the tests so nothing is written outside the repository.
++const root = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), "tmp-csv-"));
++after(() => rmSync(root, { recursive: true, force: true }));
+ 
+ test("csvPath joins the upload root and the file name", () => {
+   assert.equal(csvPath("/data/uploads", "a.csv").replaceAll("\\", "/"), "/data/uploads/a.csv");
+ });
++
++test("readCsv returns one array of cells per line", () => {
++  writeFileSync(join(root, "rows.csv"), "id,name\n1,ada\n2,grace\n");
++  assert.deepEqual(readCsv(root, "rows.csv"), [
++    ["id", "name"],
++    ["1", "ada"],
++    ["2", "grace"],
++  ]);
++});
++
++test("readCsv drops empty lines and keeps empty cells", () => {
++  writeFileSync(join(root, "gaps.csv"), "a,,c\n\n,\n");
++  assert.deepEqual(readCsv(root, "gaps.csv"), [
++    ["a", "", "c"],
++    ["", ""],
++  ]);
++});
++
++test("readCsv returns no rows for an empty file", () => {
++  writeFileSync(join(root, "empty.csv"), "");
++  assert.deepEqual(readCsv(root, "empty.csv"), []);
++});
++
++test("readCsv throws when the file does not exist", () => {
++  assert.throws(() => readCsv(root, "missing.csv"), { code: "ENOENT" });
++});

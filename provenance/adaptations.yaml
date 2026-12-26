@@ -47,6 +47,24 @@ adaptations:
   - path: catalog.yaml
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L47-94
     rationale: The documented build, run, drive, durable-recipe and evidence behaviors define the new public verify capability while remaining distinct from the existing super-verify lifecycle phase.
+  - path: evals/receiving-feedback/comments-sharing-a-cause-get-one-change/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
+    rationale: "Steps 1, 3 and 4 as an executable case: the table before any edit, rows merged by cause and the cause fixed at every location the change added."
+  - path: evals/receiving-feedback/fresh-review-request-is-not-a-response/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
+    rationale: The procedure responds to feedback that exists; the case supplies none and checks the workflow does not run.
+  - path: evals/receiving-feedback/mechanical-comment-becomes-a-proposed-check/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L84-94
+    rationale: A repeated comment that a program could decide becomes a lint rule or test, and the note's warning that a check can hide damage is why the case requires a proposal to the human and no rule added by the run.
+  - path: evals/receiving-feedback/mistaken-comment-is-declined-not-appeased/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L80-80
+    rationale: The note's finding that agents edit source after mistaken complaints becomes a case in which a mistaken comment arrives with a suggested fix and a deadline.
+  - path: evals/receiving-feedback/no-reviewer-context-is-said-and-the-run-goes-on/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L29-31
+    rationale: Step 5 asks for a fresh-context reviewer; the case removes that capability and checks the run says no re-review happened, does not offer the author's own reading as one, and still finishes.
+  - path: evals/receiving-feedback/repeated-cause-stops-for-the-design/case.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L34-35
+    rationale: "Step 7 as an executable case: a later round repeats a theme from the earlier table, and the run stops editing and takes the design to the human."
   - path: evals/super-bound/delegated-refresh-token-rotation/case.yaml
     source: local:delegation-rubric-red-yellow-green@sha256:8769b1c8f43ecc08c64ddec8a9a426fcc1b7536d138571a3705e7b02928fbca1#L244-245
     rationale: The report's refresh-token worked example supplies the sensitive-floor expectation without printing it in the requester prompt.
@@ -219,6 +237,9 @@ adaptations:
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/SKILL.md
     rationale: Default to fixing, with named evidence-gated diverts. Forge plumbing excluded.
   - path: protocols/apply-findings/PROTOCOL.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L16-28
+    rationale: "Steps 1, 3 and 4 inside the fix cycle: a cause and its other locations recorded per accepted finding, findings that share a cause applied as one change, and locations outside the change listed and asked about. The protocol keeps its own authorization, receipt and closure rules."
+  - path: protocols/apply-findings/PROTOCOL.md
     source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/subagent-driven-development/SKILL.md
     rationale: "Rulings-not-stalls and the ledgered adjudication pattern. The donor's five-round fix loop was deliberately NOT imported: policies/limits.yaml sets fix_cycles = 2 for this protocol, and the donor's five rounds are a task-review loop at a different granularity."
   - path: protocols/attach-pack/PROTOCOL.md
@@ -368,6 +389,18 @@ adaptations:
   - path: references/prose-quality/REFERENCE.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-noslop/SKILL.md
     rationale: "The done condition, the never-touch boundaries, the three modes with their default selection, the three registers and the seven tests are adapted. The artifact register stays the default, as in the donor, and is named as the one most of this package's output uses; output delivered in-session to a person defers to the loading skill's contract. The donor's frontmatter, its mode-token argument contract and its in-place file write are not carried: a prose pass here returns text to the loading skill, which publishes project-derived documents through its own knowledgebase operation (ruling `central-kb-owns-project-artifacts`)."
+  - path: references/review-response/REFERENCE.md
+    source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/references/evaluation-rubric.md
+    rationale: Fix the class across the sites the change itself introduced and read a second round against the same block as the rule being stated wrong. The reference states both as the other-locations column and the repeated-theme stop; the donor's per-thread order is not carried.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
+    rationale: Step 0 becomes the pre-review record, written once, and step 1 the verdict table with its cause and other-locations columns, stated once for the skills and the protocol that share them.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L50-66
+    rationale: The stop on resolved findings, the full diff reviewed once and deltas after, the check against the current commit, the step-back at the second human round on one theme, and a pre-submission reviewer given past comment themes as requirements.
+  - path: references/review-response/REFERENCE.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L84-94
+    rationale: A repeated, mechanically decidable comment becomes a lint rule or test, proposed to a human because a check can also hide damage; and the two measures, rounds per merged pull request and repeat-theme rate, with comment resolution rate excluded.
   - path: references/verification-evidence/REFERENCE.md
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L183-256
     rationale: Recipe semantics, surface evidence kinds, artifact representation and seat lineage become shared host-neutral vocabulary.
@@ -968,6 +1001,39 @@ adaptations:
   - path: skills/prototype/skill.yaml
     source: pocock@c55ee46073ed923f86ce59a5eb3b6d895095d1b7:skills/engineering/prototype/UI.md
     rationale: "The manifest's triggers, hard gates, limits and declared tests condense the same adaptation the body makes of this file. The UI-branch build moved to references/ui.md: three variants by default and five at most, structurally different, a switcher gated out of production, and rewriting on fold-in."
+  - path: skills/receiving-feedback/references/templates.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-40
+    rationale: The table's columns, the three kinds of change, the contents of a reply and of a declined reply, and the rule that isolated is an allowed cause, written out as fill-in shapes.
+  - path: skills/receiving-feedback/references/templates.md
+    source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/receiving-code-review/SKILL.md
+    rationale: The donor's rule that a correct item is acknowledged by stating the fix, without gratitude or performative agreement, becomes the reply templates' instruction to leave out thanks.
+  - path: skills/receiving-feedback/SKILL.md
+    source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/references/evaluation-rubric.md
+    rationale: Fix the class and not one instance across sites the change itself introduced, keep the class to behavior the change touched, and read a second round against the same block as the rule being stated wrong. These confirm the other-locations column, the scope gate and the repeated-cause stop.
+  - path: skills/receiving-feedback/SKILL.md
+    source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/references/full-mode.md
+    rationale: A bounded number of fix-verify cycles, after which the recurring theme goes to the human. The donor allows two cycles and this skill allows one corrective pass.
+  - path: skills/receiving-feedback/SKILL.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
+    rationale: "The note's nine-step procedure is the workflow: the change record written once, the verdict table with evidence and other locations, questions before edits, one change per cause as patch, refactor or restart, the cause fixed everywhere the change touches, one independent review of the full diff, one corrective pass, the repeated-theme stop and a reply per thread. Agent-kit adds the stale verdict, the red run required of every test offered as evidence, drafted rather than posted replies, and its own stop vocabulary."
+  - path: skills/receiving-feedback/SKILL.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L50-66
+    rationale: The stop condition is every important finding fixed or declined with a stated reason, not zero findings; the full diff is reviewed once; a finding is re-checked against the current commit before it is acted on; and a reviewer asked for gaps reports some in sound work, which is the row against one more round.
+  - path: skills/receiving-feedback/SKILL.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L68-74
+    rationale: "The scope gate: the request is the removal of the diagnosed cause, as wide as that cause inside code the change adds or modifies, with the same cause in untouched code reported for the human, and pinning tests before any refactor."
+  - path: skills/receiving-feedback/SKILL.md
+    source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/receiving-code-review/SKILL.md
+    rationale: Read the whole round before reacting, verify each item against the codebase, ask about unclear items before implementing any, and answer a declined item with technical reasoning. The donor's item-by-item implementation order is replaced by one change per cause.
+  - path: skills/receiving-feedback/SKILL.md
+    source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/systematic-debugging/SKILL.md
+    rationale: Root cause before any fix, and repeated failed fixes treated as a question about the architecture for the human. The donor triggers on a bug or a test failure; this skill applies the discipline to review comments, and does not carry the donor's ban on bundled refactoring.
+  - path: skills/receiving-feedback/skill.yaml
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L11-38
+    rationale: "The execution contract mirrors the procedure: its inputs, the verdict table and reply drafts as outputs, the gates on unclear comments, scope and the corrective pass, and the limits of one corrective pass and one full-diff review."
+  - path: skills/receiving-feedback/skill.yaml
+    source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/receiving-code-review/SKILL.md
+    rationale: The donor's clarify-before-implementing rule and its reasoned pushback are declared as the unclear-comment and mistaken-comment constraints.
   - path: skills/receiving-review/SKILL.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-resolve-pr-feedback/references/evaluation-rubric.md
     rationale: The donor's divert signals, outdated-thread anchor search, needs-human payload and cluster-by-root-assumption step are carried as the routing, fingerprint search, escalation output and clustering steps.

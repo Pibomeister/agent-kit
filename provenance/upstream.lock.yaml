@@ -502,3 +502,17 @@ local_sources:
     license: MIT
     copyright: "Copyright (c) 2026 Eduardo Picazo"
     cited_in_adaptations: true
+  - id: receiving-feedback-research
+    description: >-
+      The owner's research note "Diagnose review comments before editing code", reproduced
+      byte-for-byte. Its procedure (lines 11-38) is the design skills/receiving-feedback adapts. The
+      rest is the evidence behind it and that evidence's limits, with each source marked by how it
+      was read. docs/decisions/0022-receiving-feedback-by-cause.md records the decision it raised.
+    working_copy: research/sources/receiving-feedback-research.md
+    sha256: f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87
+    lines: 102
+    license: MIT
+    copyright: "Copyright (c) 2026 Eduardo Picazo"
+    # skills/receiving-feedback and its eval cases cite the procedure, the stop rule and the scope
+    # rule through anchored `local:` rows.
+    cited_in_adaptations: true

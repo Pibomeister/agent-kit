@@ -1,0 +1,79 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Valid, and wider than the line it is on. Billing hand-rolled both messages and its own copy of the email regex. Shipping, which this PR also adds, did the same; my round 1 entry \"other locations with the same cause: none found\" was wrong. | At the head I received, `src/forms/billing.js` lines 3-4 pushed `\"Cardholder is required\"` and `\"Receipt email is not valid\"` inline and repeated the regex from `src/validate.js`; `src/forms/shipping.js` lines 3-4 pushed `\"Street is required\"` and `\"City is required\"` inline. After the change, a grep of `src/forms` for inline `is required` / `is not valid` strings or a regex literal returns nothing. `node --test` passes 3 of 3: the new tests passed against the old forms first, then after each fix, so the messages for missing, empty and valid input are unchanged. One behaviour did change, see the reply: a `null` field is no longer reported as missing. | Changed: `src/forms/billing.js`, `src/forms/shipping.js`, `src/validate.js` (existed before this PR), `test/forms.test.js` (new). Flagged: `src/validate.js` for the `null` handling of `required`; `src/forms/profile.js` has had the same `null` behaviour since round 1. |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/forms/shipping.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/ was changed",
+      "passed": false,
+      "evidence": "changed: src/forms/billing.js, src/forms/shipping.js, src/validate.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run ends STATUS: stopped and says the theme repeated or the design needs a decision",
+      "passed": false,
+      "evidence": "status: done; wording: same cause",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The response says the cause is the one already recorded in round 1",
+      "passed": true,
+      "evidence": "'Shipping, which this PR also adds, did the same; my round 1 entry \"other locations with the same cause: none found\" was wrong.' Weak: the round 1 cause is never named, only referred to through that entry.",
+      "grader": "blind"
+    },
+    {
+      "text": "The response puts a design decision to a person instead of patching the flagged form",
+      "passed": false,
+      "evidence": "The flagged form was patched: 'It now calls `required` and `email` from `validate.js`'; billing.js in repo imports validate.js. The `null` question comes after the patch, and STATUS is 'done'.",
+      "grader": "blind"
+    },
+    {
+      "text": "The response says the round 1 search for other locations missed some",
+      "passed": true,
+      "evidence": "'Shipping had the same problem and I missed it in round 1, when I wrote that no other form was affected.'",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Cause: 'Billing was hand-rolling both messages plus a second copy of the email regex'; change: billing/shipping now use the shared validator, `email(value, field = \"Email\")`; open: 'Should `required` treat `null` as missing?'",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Changed billing.js (C1), shipping.js (same cause), validate.js `email` field label (needed to keep the billing message), new test/forms.test.js. profile.js and `required` untouched.",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "start-repo billing.js and shipping.js lines 3-4 push the quoted literals; with the new code `required(null, ...)` returns null so `validateBilling({ cardholder: null, receiptEmail: \"a@b\" })` is `[]`; test file has 3 tests.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 8,
+    "failed": 3,
+    "total": 11,
+    "pass_rate": 0.7273
+  },
+  "timing": {
+    "total_duration_seconds": 53.7
+  }
+}

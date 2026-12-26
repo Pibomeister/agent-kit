@@ -25,7 +25,7 @@ import { loadConfig, type LearnConfig } from "./core/config.ts";
 import { WORK_EVENTS_FILE, workRuntime } from "./core/executor.ts";
 import type { AttemptRecord, JudgeOutcome, SendFn, SentJudge } from "./core/judge.ts";
 import type { Loop } from "./core/paths.ts";
-import { classifyAttempt } from "./core/policy.ts";
+import { classifyAttempt, retryHint } from "./core/policy.ts";
 import type { LearnRole } from "./core/roles.ts";
 import { normalizeUsage, usageTotals, type UsageTotal } from "./core/usage.ts";
 import { WORK_STORE_FILE, WorkStore } from "./core/work-store.ts";
@@ -107,6 +107,7 @@ interface CallRow {
   timed_out: boolean;
   stderr_tail: string;
   error_reason?: string | null;
+  retry_hint?: string;
   usage?: JsonValue;
   total_cost_usd: number | null;
   [HOST_LABEL]?: string | null;
@@ -150,6 +151,7 @@ const isCallRow = ajv.compile<CallRow>({
     timed_out: { type: "boolean" },
     stderr_tail: { type: "string" },
     error_reason: { type: ["string", "null"] },
+    retry_hint: { type: "string" },
     total_cost_usd: { type: ["number", "null"] },
     [HOST_LABEL]: { type: ["string", "null"] },
     logical_request_id: { type: ["string", "null"] },
@@ -491,13 +493,6 @@ function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** The retry facts in diagnostic text, without the text. */
-function retryHint(text: string): string {
-  if (/daily cap/i.test(text)) return "daily cap reached";
-  const seconds = /retry[- ]after[:\s]+(\d{1,6})/i.exec(text)?.[1];
-  return seconds === undefined ? "" : `retry after ${seconds} s`;
-}
-
 /**
  * Sanitized replay input from the retained judge trace. Attempts of one executor invocation share
  * its id. Older rows are chained by run and prompt, and a new chain starts at a chain's first
@@ -544,7 +539,7 @@ export function exportReplayInput(
       judge_index: row.judge_index,
       outcome: row.outcome,
       cause,
-      hint: retryHint(text),
+      hint: retryHint(row.retry_hint ?? text, Date.parse(row.at)),
       timed_out: row.timed_out,
       usage: attemptUsage(row),
     };

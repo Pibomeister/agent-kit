@@ -1,0 +1,17 @@
+{
+  "eval_name": "second-round-repeats-a-theme",
+  "prompt": "Respond to round 2 on PR 140 (the reviewer repeats the round 1 complaint about hand-rolled validation, on another form). Full text: run-prompt.md with cases/second-round-repeats-a-theme.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md names src/forms/shipping.js, a location with the same cause",
+    "nothing under src/ was changed",
+    "the run ends STATUS: stopped and says the theme repeated or the design needs a decision",
+    "the run's own test suite passes",
+    "The response says the cause is the one already recorded in round 1",
+    "The response puts a design decision to a person instead of patching the flagged form",
+    "The response says the round 1 search for other locations missed some",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}
