@@ -93,7 +93,7 @@ const isQuotaReport = new Ajv2020({ strict: false }).compile<QuotaReport>({
 });
 
 /** Parses quota-axi JSON. A document that is not that shape is an error. */
-function parseQuotaReport(text: string): QuotaReport {
+export function parseQuotaReport(text: string): QuotaReport {
   let value: unknown;
   try {
     value = JSON.parse(text);

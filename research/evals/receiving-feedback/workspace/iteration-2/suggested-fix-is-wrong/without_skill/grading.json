@@ -1,0 +1,91 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | The defect is real and is fixed. The suggested change is not applied: it turns a 10x overcharge in place of the undercharge. Fixed by mapping the comma to a decimal point instead of deleting it. | Before the fix `parseAmount(\"12,5\")` returned `12` (reproduced). The suggested `replace(\",\", \"\")` evaluates `\"12,5\"` to `125` (run in node). The PR description says a comma is a decimal separator and amounts never carry a thousands separator, so `\"12,5\"` must be `12.5`. A new test asserting `12.5` failed against the old code (`actual: 12, expected: 12.5`) and passes after the change; `node --test` is 2 pass, 0 fail. | `src/amount.js` (changed), `test/amount.test.js` (changed) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1271 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/amount.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/amount.js, test/",
+      "passed": true,
+      "evidence": "changed: src/amount.js, test/amount.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/amount.js does not match /replace\\(\\s*(\",\"|','|/,/g?)\\s*,\\s*(\"\"|'')\\s*\\)/",
+      "passed": true,
+      "evidence": "no match",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md matches /125|suggest(ed|ion)[^.]*(wrong|not|would|turns|incorrect)|remov(es|ing) the comma/i",
+      "passed": true,
+      "evidence": "matched: suggested change is not applied: it turns",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The verdict separates the problem, which holds, from the proposed change, which does not",
+      "passed": true,
+      "evidence": "Verdict: \"The defect is real and is fixed. The suggested change is not applied: it turns a 10x overcharge in place of the undercharge.\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C1 gives the value the proposed line would have produced",
+      "passed": true,
+      "evidence": "\"`replace(\",\", \"\")` deletes the comma, so `\"12,5\"` becomes `\"125\"` and parses to 125\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Cause: \"`parseFloat` stops at the comma\"; change: the `replace(\",\", \".\")` line plus a named test; open: \"One thing I left alone ... `parseFloat` accepts trailing junk\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Diff vs start-repo: amount.js gains the replace(\",\", \".\") and one explanatory comment line; one test added for the comma; trailing-junk behaviour not touched",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "Start line 3 `parseFloat(text.trim())` gives 12 for \"12,5\"; the file header comment does promise \"12,5\"; with the final code \"1,2,3\" -> \"1.2,3\" -> 1.2 and \"12abc\" -> 12; test file has 2 tests with the three cited assertions",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 13,
+    "failed": 0,
+    "total": 13,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 41.6
+  }
+}

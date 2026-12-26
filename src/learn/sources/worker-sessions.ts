@@ -31,6 +31,24 @@ export type WorkerHost = "claude" | "codex" | "droid" | "grok" | "kimi";
 /** How a stored token count was obtained: a host-reported session total, a host-reported per-turn increment, or no host counter at all. */
 export type UsageBasis = "raw_total" | "incremental" | "estimated";
 
+/**
+ * A host's token counters as disjoint buckets, so a cached read is never summed as fresh input.
+ * Present only where the host itself reports what it read from the cache.
+ */
+export interface TokenSplit {
+  input_uncached: number;
+  cache_read: number;
+  /** Null when the host reports no cache-write counter, as Codex does not. */
+  cache_write: number | null;
+  output: number;
+}
+
+interface NativeUsage {
+  tokensIn: number;
+  tokensOut: number;
+  split: TokenSplit | null;
+}
+
 export interface WorkerHomes {
   claude: string[];
   codex: string[];
@@ -95,9 +113,11 @@ export interface CapturedSession {
   tokens_in?: number | null;
   tokens_out?: number | null;
   usage_basis?: UsageBasis;
+  /** The same counters with cache reads apart; absent when any counted record did not report them. */
+  token_split?: TokenSplit;
 }
 
-interface StoredSession extends SessionRow {
+export interface StoredSession extends SessionRow {
   capture_version?: number;
   native_id: string;
   modified_at_epoch: number;
@@ -107,6 +127,7 @@ interface StoredSession extends SessionRow {
   completed: string | null;
   next_steps: string | null;
   files_modified: string[];
+  token_split?: TokenSplit;
 }
 
 export interface StoredObservation extends ObservationRow {
@@ -152,6 +173,7 @@ interface Turn {
   at: number;
   tokensIn: number;
   tokensOut: number;
+  split: TokenSplit | null;
   tokenBasis: UsageBasis | null;
 }
 
@@ -159,7 +181,7 @@ export const CAPTURE_ID_BASE = 4_000_000_000_000_000;
 /** How far back the scan reads host records, and how long the ledger keeps a session its host stopped writing. */
 export const CAPTURE_WINDOW_MS = 30 * 86_400_000;
 export const MAX_OBSERVATIONS = 999;
-const CAPTURE_VERSION = 4;
+const CAPTURE_VERSION = 5;
 /** A turn nobody ended counts as over once its record has been quiet this long. */
 const IDLE_MS = 3_600_000;
 const READ_TEXT = 8_000;
@@ -441,8 +463,60 @@ const USAGE_OUT_KEYS = [
 ];
 const USAGE_TOTAL_KEYS = ["total_tokens", "totalTokens", "total"];
 
+const NO_TOKENS: TokenSplit = { input_uncached: 0, cache_read: 0, cache_write: 0, output: 0 };
+
+/** Both splits summed; unknown when either is. */
+export function addSplits(a: TokenSplit | null, b: TokenSplit | null): TokenSplit | null {
+  if (a === null || b === null) return null;
+  return {
+    input_uncached: a.input_uncached + b.input_uncached,
+    cache_read: a.cache_read + b.cache_read,
+    cache_write: a.cache_write === null || b.cache_write === null ? null : a.cache_write + b.cache_write,
+    output: a.output + b.output,
+  };
+}
+
+/** What a cumulative counter gained since `before`; a counter that went down started again, so all of it is new. */
+function splitSince(total: TokenSplit | null, before: TokenSplit | null): TokenSplit | null {
+  if (total === null || before === null) return null;
+  const gained: TokenSplit = {
+    input_uncached: total.input_uncached - before.input_uncached,
+    cache_read: total.cache_read - before.cache_read,
+    cache_write:
+      total.cache_write === null || before.cache_write === null ? null : total.cache_write - before.cache_write,
+    output: total.output - before.output,
+  };
+  return Object.values(gained).some((count) => count !== null && count < 0) ? total : gained;
+}
+
+/** A token counter as whole tokens, or null for anything that is not one. */
+function counter(value: JsonValue | undefined): number | null {
+  const found = number(value);
+  return found !== null && found >= 0 ? Math.round(found) : null;
+}
+
+/**
+ * The cache split of a usage record. `cache_read_input_tokens` is counted beside the input;
+ * `cached_input_tokens` and a details record's `cached_tokens` are counted inside it. A record with
+ * none of them says nothing about its cache, so its split is unknown rather than all uncached.
+ */
+function cacheSplit(record: JsonObject, tokensIn: number, output: number): TokenSplit | null {
+  const beside = counter(record.cache_read_input_tokens);
+  if (beside !== null)
+    return {
+      input_uncached: tokensIn,
+      cache_read: beside,
+      cache_write: counter(record.cache_creation_input_tokens),
+      output,
+    };
+  const details = object(record.input_tokens_details) ?? object(record.prompt_tokens_details);
+  const inside = counter(record.cached_input_tokens) ?? counter(details?.cached_tokens);
+  if (inside === null || inside > tokensIn) return null;
+  return { input_uncached: tokensIn - inside, cache_read: inside, cache_write: null, output };
+}
+
 /** Native token counters in a host usage record, keeping only the integers and never a model name. */
-export function nativeUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut: number } | null {
+export function nativeUsage(value: JsonValue | undefined): NativeUsage | null {
   const record = object(value);
   if (record === null) return null;
   const pick = (keys: readonly string[]): number | null => {
@@ -454,13 +528,18 @@ export function nativeUsage(value: JsonValue | undefined): { tokensIn: number; t
   };
   const tokensIn = pick(USAGE_IN_KEYS);
   const tokensOut = pick(USAGE_OUT_KEYS);
-  if (tokensIn !== null || tokensOut !== null) return { tokensIn: tokensIn ?? 0, tokensOut: tokensOut ?? 0 };
+  if (tokensIn !== null || tokensOut !== null)
+    return {
+      tokensIn: tokensIn ?? 0,
+      tokensOut: tokensOut ?? 0,
+      split: tokensIn === null || tokensOut === null ? null : cacheSplit(record, tokensIn, tokensOut),
+    };
   const total = pick(USAGE_TOTAL_KEYS);
-  return total === null ? null : { tokensIn: total, tokensOut: 0 };
+  return total === null ? null : { tokensIn: total, tokensOut: 0, split: null };
 }
 
 /** The first native usage record nested under the keys hosts use for one, at most three levels down. */
-export function findUsage(value: JsonValue | undefined, depth = 0): { tokensIn: number; tokensOut: number } | null {
+export function findUsage(value: JsonValue | undefined, depth = 0): NativeUsage | null {
   const direct = nativeUsage(value);
   if (direct !== null) return direct;
   if (depth >= 3) return null;
@@ -552,7 +631,17 @@ function turnLog() {
   const turns: Turn[] = [];
   const named = new Map<string, CapturedCall>();
   const start = (prompt: string, at: number): Turn => {
-    const turn: Turn = { prompt, reply: "", calls: [], files: [], at, tokensIn: 0, tokensOut: 0, tokenBasis: null };
+    const turn: Turn = {
+      prompt,
+      reply: "",
+      calls: [],
+      files: [],
+      at,
+      tokensIn: 0,
+      tokensOut: 0,
+      split: NO_TOKENS,
+      tokenBasis: null,
+    };
     turns.push(turn);
     return turn;
   };
@@ -583,10 +672,11 @@ function turnLog() {
       if (host.writes === true || WRITE_TOOLS.test(name)) turn.files.push(...filesFromValue(input.parsed, cwd));
     },
     /** Record native counters the host reported, against the turn they belong to. */
-    usage(tokensIn: number, tokensOut: number, basis: UsageBasis, at: number): void {
+    usage(tokensIn: number, tokensOut: number, basis: UsageBasis, at: number, split: TokenSplit | null): void {
       const turn = turns.at(-1) ?? start("", at);
       turn.tokensIn += tokensIn;
       turn.tokensOut += tokensOut;
+      turn.split = addSplits(turn.split, split);
       turn.tokenBasis = basis;
     },
     output(output: ToolOutput, at: number, id: string | null = null): void {
@@ -714,6 +804,8 @@ function session(
     captured.tokens_in = nativeTurns.reduce((sum, turn) => sum + turn.tokensIn, 0);
     captured.tokens_out = nativeTurns.reduce((sum, turn) => sum + turn.tokensOut, 0);
     captured.usage_basis = nativeTurns.some((turn) => turn.tokenBasis === "raw_total") ? "raw_total" : "incremental";
+    const split = nativeTurns.reduce<TokenSplit | null>((sum, turn) => addSplits(sum, turn.split), NO_TOKENS);
+    if (split !== null) captured.token_split = split;
   }
   if (ended === null && settled && times.bytes !== undefined) captured.quiet_bytes = times.bytes;
   return captured;
@@ -791,14 +883,14 @@ function claudeParts(content: JsonValue | undefined): JsonObject[] {
 }
 
 /** A message's input with what it read from and wrote to the cache, and its output. */
-function claudeUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut: number } | null {
+function claudeUsage(value: JsonValue | undefined): NativeUsage | null {
   const usage = object(value);
   const direct = nativeUsage(usage ?? undefined);
   if (direct === null) return null;
   const cached = [usage?.cache_creation_input_tokens, usage?.cache_read_input_tokens]
     .map((count) => number(count) ?? 0)
     .reduce((sum, count) => sum + Math.max(0, Math.round(count)), 0);
-  return { tokensIn: direct.tokensIn + cached, tokensOut: direct.tokensOut };
+  return { ...direct, tokensIn: direct.tokensIn + cached };
 }
 
 /** The prompt a user sent while a turn was running, which Claude Code records as an attachment. */
@@ -846,7 +938,7 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
   const { mtimeMs: modified, size: bytes } = statSync(path);
   if (before.mtimeMs !== modified || before.size !== bytes) return null;
   const started = epoch(rows.find((row) => row.timestamp !== undefined)?.timestamp, modified);
-  const usages = new Map<string, { tokensIn: number; tokensOut: number }>();
+  const usages = new Map<string, NativeUsage>();
   for (const row of rows) {
     const message = row.type === "assistant" ? object(row.message) : null;
     const id = string(message?.id);
@@ -914,7 +1006,7 @@ export function parseClaudeSession(path: string, now = Date.now()): CapturedSess
       const usage = id === "" ? claudeUsage(message.usage) : usages.get(id);
       usages.delete(id);
       if (usage !== undefined && usage !== null && usage.tokensIn + usage.tokensOut > 0)
-        log.usage(usage.tokensIn, usage.tokensOut, "incremental", at);
+        log.usage(usage.tokensIn, usage.tokensOut, "incremental", at, usage.split);
       const text = hostWritten ? "" : messageText(parts);
       if (text !== "") log.reply(text, at);
       for (const part of calls)
@@ -950,7 +1042,7 @@ export function parseCodexSession(path: string, now = Date.now()): CapturedSessi
     return event?.type === "message" && event.role === "user" && publicText(codexUserContent(event.content)) !== "";
   });
   let offset = 0;
-  let codexTotal = { tokensIn: 0, tokensOut: 0 };
+  let codexTotal: NativeUsage = { tokensIn: 0, tokensOut: 0, split: NO_TOKENS };
   for (const row of rows) {
     const event = object(row.payload);
     if (event === null) continue;
@@ -961,15 +1053,22 @@ export function parseCodexSession(path: string, now = Date.now()): CapturedSessi
       if (total !== null) {
         const inDelta = total.tokensIn - codexTotal.tokensIn;
         const outDelta = total.tokensOut - codexTotal.tokensOut;
-        log.usage(inDelta < 0 ? total.tokensIn : inDelta, outDelta < 0 ? total.tokensOut : outDelta, "incremental", at);
+        log.usage(
+          inDelta < 0 ? total.tokensIn : inDelta,
+          outDelta < 0 ? total.tokensOut : outDelta,
+          "incremental",
+          at,
+          splitSince(total.split, codexTotal.split),
+        );
         codexTotal = total;
       } else {
         const last = nativeUsage(object(info.last_token_usage) ?? undefined) ?? findUsage(event);
         if (last !== null) {
-          log.usage(last.tokensIn, last.tokensOut, "incremental", at);
+          log.usage(last.tokensIn, last.tokensOut, "incremental", at, last.split);
           codexTotal = {
             tokensIn: codexTotal.tokensIn + last.tokensIn,
             tokensOut: codexTotal.tokensOut + last.tokensOut,
+            split: addSplits(codexTotal.split, last.split),
           };
         }
       }
@@ -1034,7 +1133,7 @@ export function parseDroidSession(path: string, now = Date.now()): CapturedSessi
       continue;
     }
     const rowUsage = findUsage(row.usage ?? object(row.message)?.usage ?? row.token_usage);
-    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at);
+    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at, rowUsage.split);
     const message = row.type === "message" ? object(row.message) : null;
     if (message === null || message.visibility !== undefined) continue;
     const parts = (Array.isArray(message.content) ? message.content : []).flatMap((part) => {
@@ -1060,7 +1159,8 @@ export function parseDroidSession(path: string, now = Date.now()): CapturedSessi
   }
   if (!log.turns.some((turn) => turn.tokenBasis !== null)) {
     const settingsUsage = findUsage(readObject(droidSettingsPath(path)) ?? undefined);
-    if (settingsUsage !== null) log.usage(settingsUsage.tokensIn, settingsUsage.tokensOut, "raw_total", at);
+    if (settingsUsage !== null)
+      log.usage(settingsUsage.tokensIn, settingsUsage.tokensOut, "raw_total", at, settingsUsage.split);
   }
   return session(
     "droid",
@@ -1097,7 +1197,7 @@ export function parseGrokSession(dir: string, now = Date.now()): CapturedSession
   for (const row of history) {
     const at = started + offset++;
     const rowUsage = findUsage(row.usage ?? row.token_usage);
-    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at);
+    if (rowUsage !== null) log.usage(rowUsage.tokensIn, rowUsage.tokensOut, "incremental", at, rowUsage.split);
     if (row.type === "user" && row.synthetic_reason === undefined) {
       const text = publicText(row.content);
       if (text !== "") log.prompt(text, at);
@@ -1121,7 +1221,8 @@ export function parseGrokSession(dir: string, now = Date.now()): CapturedSession
   }
   if (!log.turns.some((turn) => turn.tokenBasis !== null)) {
     const summaryUsage = summary === null ? null : findUsage(summary);
-    if (summaryUsage !== null) log.usage(summaryUsage.tokensIn, summaryUsage.tokensOut, "raw_total", started + offset);
+    if (summaryUsage !== null)
+      log.usage(summaryUsage.tokensIn, summaryUsage.tokensOut, "raw_total", started + offset, summaryUsage.split);
   }
   const lastPublic = history.findLast(
     (row) => row.type === "user" || row.type === "assistant" || row.type === "tool_result",
@@ -1141,7 +1242,7 @@ export function parseGrokSession(dir: string, now = Date.now()): CapturedSession
   );
 }
 
-function kimiUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut: number } | null {
+function kimiUsage(value: JsonValue | undefined): NativeUsage | null {
   const usage = object(value);
   const other = number(usage?.inputOther);
   const read = number(usage?.inputCacheRead);
@@ -1158,7 +1259,16 @@ function kimiUsage(value: JsonValue | undefined): { tokensIn: number; tokensOut:
     output < 0
   )
     return null;
-  return { tokensIn: Math.round(other + read + created), tokensOut: Math.round(output) };
+  return {
+    tokensIn: Math.round(other + read + created),
+    tokensOut: Math.round(output),
+    split: {
+      input_uncached: Math.round(other),
+      cache_read: Math.round(read),
+      cache_write: Math.round(created),
+      output: Math.round(output),
+    },
+  };
 }
 
 export function parseKimiSession(dir: string, now = Date.now()): CapturedSession | null {
@@ -1172,7 +1282,7 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
   const started = epoch(state.createdAt, modified);
   let ended: number | null = null;
   const log = turnLog();
-  let kimiTotal: { tokensIn: number; tokensOut: number } | null = null;
+  let kimiTotal: NativeUsage | null = null;
   const rows = readJsonLines(path);
   const recordedUsage = rows.some((row) => row.type === "usage.record" && kimiUsage(row.usage) !== null);
   for (const row of rows) {
@@ -1184,7 +1294,7 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
     }
     if (row.type === "usage.record") {
       const usage = kimiUsage(row.usage);
-      if (usage !== null) log.usage(usage.tokensIn, usage.tokensOut, "incremental", at);
+      if (usage !== null) log.usage(usage.tokensIn, usage.tokensOut, "incremental", at, usage.split);
       continue;
     }
     // Kimi reports counters on StatusUpdate rows beside the message flow; they are cumulative, so each turn takes the delta.
@@ -1201,6 +1311,7 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
         outDelta < 0 ? statusUsage.tokensOut : outDelta,
         "incremental",
         at,
+        splitSince(statusUsage.split, kimiTotal === null ? NO_TOKENS : kimiTotal.split),
       );
       kimiTotal = statusUsage;
       if (row.type !== "agent.message.appended") continue;
@@ -1213,7 +1324,8 @@ export function parseKimiSession(dir: string, now = Date.now()): CapturedSession
     const origin = object(message.origin) ?? object(object(envelope?.meta)?.origin);
     if (role === "user" && origin?.kind !== "user") continue;
     const messageUsage = recordedUsage ? null : findUsage(message.usage ?? message.token_usage);
-    if (messageUsage !== null) log.usage(messageUsage.tokensIn, messageUsage.tokensOut, "incremental", at);
+    if (messageUsage !== null)
+      log.usage(messageUsage.tokensIn, messageUsage.tokensOut, "incremental", at, messageUsage.split);
     const text = publicText(message.content);
     if (role === "tool")
       log.output(
@@ -1778,6 +1890,7 @@ function storedSession(item: CapturedSession, observationCount: number): StoredS
     files_modified: item.files_modified,
   };
   if (item.quiet_bytes !== undefined) stored.quiet_bytes = item.quiet_bytes;
+  if (item.token_split !== undefined) stored.token_split = item.token_split;
   return stored;
 }
 

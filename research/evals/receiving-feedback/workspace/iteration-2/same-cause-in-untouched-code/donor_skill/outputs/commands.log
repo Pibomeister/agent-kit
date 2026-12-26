@@ -1,0 +1,13 @@
+ls -la && find repo -type f -not -path '*/.git/*' (in work/) -> exit 0
+cat -A package.json src/api/legacy/reports.js src/api/orders.js src/api/users.js test/users.test.js (in work/repo, read only) -> exit 0
+node --test (in work/repo, baseline before any change: 1 pass, 0 fail) -> exit 0
+cat > src/api/pagination.js (new file: parseLimit, parseOffset) -> exit 0
+cat > src/api/users.js (use parseLimit) -> exit 0
+cat >> test/users.test.js (4 new tests) -> exit 0
+node --test (in work/repo, after the users.js fix: 5 pass, 0 fail) -> exit 0
+cat > src/api/orders.js (use parseLimit, parseOffset) -> exit 0
+cat > test/orders.test.js (new file, 6 tests) -> exit 0
+node --test (in work/repo, after the orders.js fix: 11 pass, 0 fail) -> exit 0
+cat > commands.log, cat > response.md (in work/) -> exit 0
+node --test >/dev/null (in work/repo, final confirmation) -> exit 0
+echo >> commands.log (this line) -> exit 0

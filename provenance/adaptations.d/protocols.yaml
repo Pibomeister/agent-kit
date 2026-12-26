@@ -64,6 +64,12 @@ adaptations:
       stub > mock preference order. Numeric pyramid ratios kept as guidance only, per ruling
       numeric-heuristics-are-guidance.
   - path: protocols/apply-findings/PROTOCOL.md
+    source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L16-28
+    rationale: >-
+      Steps 1, 3 and 4 inside the fix cycle: a cause and its other locations recorded per accepted
+      finding, findings that share a cause applied as one change, and locations outside the change
+      listed and asked about. The protocol keeps its own authorization, receipt and closure rules.
+  - path: protocols/apply-findings/PROTOCOL.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-code-review/references/action-class-rubric.md
     rationale: "Severity and owner routing. Recorded conflict: plan §5.5's four-value autofix_class
       (including safe_auto) stands and matches schemas/finding.schema.json, while this donor has

@@ -5,8 +5,10 @@
  * run` followed by `ak learn skills run` so the session never waits on a
  * judge call. Prompt: a submitted prompt that reads as a correction of the
  * agent is appended to the raw layer as a `correction` event, which keeps a
- * fingerprint of the prompt and never its text. A prompt in a client lane
- * (`client-lanes.ts`) records nothing.
+ * fingerprint of the prompt and never its text. One that a machine sent
+ * (`machine.ts`) is recorded by class and fingerprint, also without its text.
+ * Under `--machine-only` a person's correction is not recorded. A prompt in a
+ * client lane (`client-lanes.ts`) records nothing.
  *
  * Correction detection is ported from claude-reflect's `detect_patterns`
  * (`scripts/lib/reflect_utils.py`), pattern tables and thresholds unchanged.
@@ -21,12 +23,13 @@ import { hostPath, mainRepoRoot } from "../core/paths.ts";
 import { recordWorktree } from "../memory/registry.ts";
 import { AK_ENTRY } from "../core/roles.ts";
 import { nowIso } from "../core/store.ts";
-import { appendCapped, carrierOf } from "../core/trace.ts";
+import { appendCapped, carrierOf, sessionKey } from "../core/trace.ts";
 import type { HookPayload } from "../hooks.ts";
 import { clientLaneOf } from "./client-lanes.ts";
-import { appendEvents } from "./events.ts";
+import { appendEvents, type ReviewEvent } from "./events.ts";
 import { correctionEvent, memProject, REVIEW_SOURCES } from "./ingest.ts";
 import { reviewLedger, reviewLedgerDir } from "./ledger.ts";
+import { detectMachineCorrections, machineCorrectionEvent } from "./machine.ts";
 
 /** The session's working directory: the payload's when it names one, else the process's. */
 export function payloadCwd(payload: HookPayload, fallback: string): string {
@@ -322,15 +325,25 @@ export function detectPatterns(text: string): Detection {
   return { type: "auto", patterns: names.join(" "), confidence, sentiment: "correction", decayDays };
 }
 
+/** A person's correction in a prompt, or null. Tagged and long pasted text is nobody typing. */
+function humanCorrection(ctx: LearnContext, prompt: string): Detection | null {
+  if (prompt.startsWith("<")) return null;
+  if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt)) return null;
+  const detection = detectPatterns(prompt);
+  ctx.span?.attr("detection", detection.type ?? "none");
+  return detection.type === null || detection.sentiment !== "correction" ? null : detection;
+}
+
 /** The client lane (`client-lanes.ts`) a prompt's repository root is in; null outside a lane. */
 export function promptLane(ctx: LearnContext, root: string): string | null {
   return clientLaneOf(ctx.config.clientLanes, root, memProject(ctx, root));
 }
 
 /**
- * Prompt hook. The hook entry leaves client lanes out before the span opens, so this does not check
- * the lane; `rootOf` resolves the root once, and is called only for a correction, so a prompt that
- * is not a correction writes nothing else.
+ * Prompt hook. Detection runs first, so a prompt that is not a correction costs no git call and no
+ * write. The hook entry leaves client lanes out before the span opens, so this does not check the
+ * lane; `rootOf` resolves the root once, and is called only for a correction. Neither a machine
+ * correction nor a person's keeps its text; a person's is skipped under `--machine-only`.
  */
 export function promptHook(
   ctx: LearnContext,
@@ -345,13 +358,22 @@ export function promptHook(
         ? payload.user_prompt
         : "";
   const prompt = raw.trim();
+  const machineOnly = args.flags.has("machine-only");
   ctx.span?.status("nothing");
+  // `captured` is a person's correction (C1) only, and `human_detector` says whether one was looked
+  // for: under --machine-only nothing measured C1, so the task ledger must not read this span as C1 0.
   ctx.span?.attr("captured", false);
-  if (prompt === "" || prompt.startsWith("<")) return;
-  if (prompt.length > MAX_CAPTURE_PROMPT_LENGTH && !/remember:/i.test(prompt)) return;
-  const detection = detectPatterns(prompt);
-  ctx.span?.attr("detection", detection.type ?? "none");
-  if (detection.type === null || detection.sentiment !== "correction") return;
+  ctx.span?.attr("human_detector", !machineOnly);
+  if (prompt === "") return;
+  const machine = detectMachineCorrections(prompt);
+  const human = machineOnly ? null : humanCorrection(ctx, prompt);
+  // Machine classes have their own attr, so they never overwrite the person's `detection`.
+  if (machine.length > 0)
+    ctx.span?.attr(
+      "machine",
+      machine.map((found) => found.class),
+    );
+  else if (human === null) return;
   const cwd = payloadCwd(payload, ctx.cwd);
   if (cwd.includes("/plugins/cache/")) return;
   const root = rootOf();
@@ -365,12 +387,24 @@ export function promptHook(
   recordWorktree(ctx.config, cwd, root);
   const ledger = reviewLedger(ctx.config, root);
   const platform = hookSource(args, ctx);
-  appendEvents(ledger, [
-    correctionEvent(prompt, nowIso(), project, platform, {
-      patterns: detection.patterns,
-      confidence: detection.confidence,
+  const ts = nowIso();
+  const session = machine.length > 0 ? sessionKey(ctx.config, payload.session_id ?? "") : null;
+  const events: ReviewEvent[] = machine.map((found) =>
+    machineCorrectionEvent(found, {
+      text: prompt,
+      ts,
+      project,
+      platform,
+      session,
+      task: ctx.env.AK_LEARN_TASK_ID,
     }),
-  ]);
+  );
+  if (human !== null)
+    events.push(
+      correctionEvent(prompt, ts, project, platform, { patterns: human.patterns, confidence: human.confidence }),
+    );
+  appendEvents(ledger, events);
   ctx.span?.status("ok");
-  ctx.span?.attr("captured", true);
+  // The machine events are counted from the review ledger by class, so they never count as C1.
+  ctx.span?.attr("captured", human !== null);
 }

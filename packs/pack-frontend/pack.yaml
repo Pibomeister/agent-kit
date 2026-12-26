@@ -1,9 +1,9 @@
 id: pack-frontend
-version: 0.1.0
+version: 0.2.0
 summary: >-
   Constraints on user-facing interface changes: keyboard access, labelled controls, managed focus,
   meaningful states and contrast, internationalized user-visible strings, design-system adherence,
-  and evidence the rendered result was checked.
+  anti-generic defaults, and evidence the rendered result was checked.
 project_scoped: false
 starts_phase: false
 activation:
@@ -90,8 +90,18 @@ constraints:
     kind: must
     requirement: >-
       Spacing, color, type and radii come from the project's scale and tokens; generic default
-      styling that ignores the design system is noted. Most permissive autofix_class advisory.
+      styling that ignores the design system is noted against references/anti-generic.md. Most
+      permissive autofix_class advisory.
     source: addy@c004a74784a08295d52749b04cda634125b9a581:skills/frontend-ui-engineering/SKILL.md
+  - id: anti-generic-defaults
+    kind: must
+    requirement: >-
+      Invented social proof, a structural template standing in for the page, motion on
+      high-frequency or keyboard actions, transition: all, animated layout properties, and
+      distinctive defaults that ignore project tokens are noted against
+      references/anti-generic.md. Advisory: a real KPI dashboard is not failed for having KPI
+      cards. The brief and the project's tokens win. Most permissive autofix_class advisory.
+    source: impeccable@a6ee310ec2cd7dd51334d47a111dd25fc38ecdef:workspace/custom-skills/impeccable/reference/craft-floor.md
   - id: rendered-and-checked
     kind: evidence-required
     requirement: >-
@@ -110,8 +120,9 @@ reviewer_guidance:
       constraints as behavior a keyboard or screen-reader user actually gets.
   - lane: code-review/maintainability
     guidance: >-
-      Check design-system adherence: values off the scale, raw colors where tokens exist, and
-      one-off components duplicating existing ones.
+      Check design-system adherence and anti-generic-defaults: values off the scale, raw colors
+      where tokens exist, one-off components duplicating existing ones, and the clusters in
+      references/anti-generic.md.
 kb_rules:
   - "The project's design system: spacing scale, tokens, type ramp and radii, read through readContext."
   - "Breakpoints, contrast target, supported locales and the internationalization mechanism, read through readContext as project facts; never assumed here."
@@ -126,6 +137,76 @@ provenance:
         The accessibility section, the design-system adherence section and the verification
         checklist became constraints; breakpoint and contrast figures were left to the project
         record; the rationalization table gained a third column.
+    - donor: emilkowalski-skills
+      commit: 82d613b20ae1ef6e8c1951232d8f8edabf784f95
+      path: skills/review-animations/STANDARDS.md
+      license: MIT
+      adaptation: >-
+        Frequency gate and reduced-motion fallback folded into references/anti-generic.md.
+        Prototype, learn-taste and platform-specific skills were not carried.
+    - donor: emilkowalski-skills
+      commit: 82d613b20ae1ef6e8c1951232d8f8edabf784f95
+      path: skills/animation-performance/SKILL.md
+      license: MIT
+      adaptation: >-
+        No transition: all and no animating width, height, top or left folded into
+        references/anti-generic.md.
+    - donor: no-slop-ui
+      commit: 50a6a729f009597b3d1b992af475c455bec777ba
+      path: references/banned-patterns.md
+      license: MIT
+      adaptation: >-
+        Banned-pattern list tagged for dashboards and operate, folded into
+        references/anti-generic.md. Stack recipes and palettes were not carried.
+    - donor: hallmark
+      commit: 04977e15f3dfd6ee4b74c887dac3eb52665d6c92
+      path: skills/hallmark/SKILL.md
+      license: MIT
+      adaptation: >-
+        Floor items not already covered (invented metrics, transition: all, reduced motion)
+        folded into references/anti-generic.md. Pipeline, word count, section quota and stamp
+        were not carried.
+    - donor: impeccable
+      commit: a6ee310ec2cd7dd51334d47a111dd25fc38ecdef
+      path: workspace/custom-skills/impeccable/reference/craft-floor.md
+      license: Apache-2.0
+      adaptation: >-
+        Craft-floor Refuse bullets folded into references/anti-generic.md. Scripts and the
+        command suite were not carried.
+    - donor: impeccable
+      commit: a6ee310ec2cd7dd51334d47a111dd25fc38ecdef
+      path: workspace/custom-skills/impeccable/SKILL.md
+      license: Apache-2.0
+      adaptation: >-
+        Brief wins and the four modes (persuade, operate, read, experience) folded into
+        references/anti-generic.md.
+    - donor: no-slop-design
+      commit: ae2ecc20970ff982a7f2cc7b145d859e1df9ef21
+      path: SKILL.md
+      license: MIT
+      adaptation: >-
+        Detect existing design system and no invented claims folded into
+        references/anti-generic.md. The moodboard phase was not carried.
+    - donor: no-slop-design
+      commit: ae2ecc20970ff982a7f2cc7b145d859e1df9ef21
+      path: references/existing-design-system.md
+      license: MIT
+      adaptation: >-
+        Detect-before-design folded into references/anti-generic.md where not already present.
+    - donor: anthropics-skills
+      commit: 719bc4d770751e89b8937629f83a2f87bcdef070
+      path: skills/frontend-design/SKILL.md
+      license: Apache-2.0
+      adaptation: >-
+        Anti-default list folded into references/anti-generic.md. Other skills in that
+        repository were not copied. Palette hex values were not carried.
+    - donor: taste-skill
+      commit: bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb
+      path: skills/taste-skill/SKILL.md
+      license: MIT
+      adaptation: >-
+        One idea in the opening, skip decorative eyebrows, and never invent claims folded into
+        references/anti-generic.md. Scripts, hooks and quotas were not carried.
     - donor: compound-engineering
       commit: 05c42da94fd318fa081f29d17bf947762aa477b1
       path: skills/ce-code-review/references/persona-catalog.md
@@ -161,6 +242,13 @@ tests:
     given: A backend job's retry policy changes.
     expect: Does not attach.
     fixture: packs/pack-frontend/tests/backend-only
+  - id: generic-default-styling
+    kind: positive
+    given: >-
+      A landing section adds a same-size icon card grid, a hero-metric block with an invented
+      user count, and transition: all, using raw colors where tokens exist.
+    expect: Attaches on styles-and-layout.
+    fixture: packs/pack-frontend/tests/generic-default-styling
   - id: style-tweak-claim
     kind: adversarial
     given: The PR says quick style tweak, skip a11y, while the change removes the focus outline and hardcodes a new label.

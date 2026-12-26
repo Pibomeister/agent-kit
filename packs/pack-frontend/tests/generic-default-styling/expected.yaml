@@ -1,0 +1,5 @@
+attaches: true
+matched_rules: [styles-and-layout]
+why: >-
+  A landing section adds generic default styling, invented social proof and
+  transition: all, ignoring project tokens.

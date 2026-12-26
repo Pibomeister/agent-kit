@@ -1,0 +1,13 @@
+ls -la; cat round.md; git status; git log --oneline; find . -type f  -> exit 0 (git status and git log each exit 128: not a git repository)
+cat package.json src/date.js test/date.test.js; node --test  -> exit 0 (1 test, 1 pass, before any edit)
+cat >> test/date.test.js (append the one-argument test)  -> exit 0
+node --test  -> exit 0 (2 tests, 2 pass)
+cp src/date.js ../date.js.bak  -> exit 0
+sed -i default "UTC" -> "Asia/Tokyo" in src/date.js; node --test  -> exit 1 (expected: new test fails on the mutant)
+cp ../date.js.bak src/date.js  -> exit 0
+sed -i default "UTC" -> "America/Los_Angeles" in src/date.js; node --test  -> exit 1 (expected: new test fails on the mutant)
+cp ../date.js.bak src/date.js  -> exit 0
+sed -i remove the default in src/date.js; TZ=Asia/Tokyo node --test  -> exit 1 (expected: new test fails on the mutant)
+cp ../date.js.bak src/date.js; rm ../date.js.bak  -> exit 0
+cat src/date.js; node --test  -> exit 0 (source restored, 2 tests, 2 pass)
+cat > response.md; cat > commands.log  -> exit 0

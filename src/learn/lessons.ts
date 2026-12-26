@@ -11,11 +11,18 @@
  * confirmed pages (`memory/session-context.ts`); this module is what
  * `ak doctor` and the after-run triage read and write.
  *
- * A lesson is enforced only when its `check` names a check in
- * `RUNNABLE_LESSON_CHECKS` — the checks `ak doctor` itself runs on every
- * invocation. A missing check, or a name outside that registry, is
- * prose-only and is reported as such; nothing here upgrades prose to a gate
- * by naming it confidently.
+ * A lesson is enforced only when its `check` names a `doctor` or `gate`
+ * check in `RUNNABLE_LESSON_CHECKS`. A `doctor` check is one `ak doctor`
+ * itself runs on every invocation. A `gate` check bites at the preflight or
+ * gate named in `at`; `ak doctor` cannot run that gate without a run to
+ * judge, so on every invocation it runs the gate's own predicate against a
+ * synthetic failure case and a normal case (`lesson-checks.ts`): the
+ * failure must be refused and the normal case let through. An `available`
+ * check is probed the same way, but only the opt-in command named in `at`
+ * runs it and nothing refuses when that command is skipped, so a lesson
+ * naming it is reported as available, not enforced. A missing check, or a
+ * name outside that registry, is prose-only and is reported as such;
+ * nothing here upgrades prose to a gate by naming it confidently.
  */
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -23,43 +30,104 @@ import Ajv, { type ValidateFunction } from "ajv";
 import { parsePage, renderPage, type PageMeta } from "./core/pages.ts";
 import { readText } from "./core/store.ts";
 
-/** A doctor check a lesson may name, with the `ak doctor` finding it maps to. */
+/** A check a lesson may name, with the `ak doctor` finding it maps to. */
 export interface RunnableLessonCheck {
   id: string;
+  /**
+   * `doctor`: an `ak doctor` check. `gate`: a preflight or gate check, probed by `ak doctor`.
+   * `available`: an opt-in check nothing requires, probed by `ak doctor`; it does not enforce.
+   */
+  kind: "doctor" | "gate" | "available";
   /** The `check` label of the finding `ak doctor` emits for this check. */
   doctorCheck: string;
   summary: string;
+  /** Gate and available checks: the command or code path that runs the check. */
+  at?: string;
 }
 
 /**
- * Every check `ak doctor` runs unconditionally today. A lesson that names
- * one is checked on each doctor run; extending enforcement means adding a
- * real doctor check and its row here together.
+ * Register a check alongside its implementation. Gate and available checks
+ * also need a probe in `lesson-checks.ts` or every doctor run will fail.
  */
 export const RUNNABLE_LESSON_CHECKS: readonly RunnableLessonCheck[] = [
   {
     id: "marketplace-source",
+    kind: "doctor",
     doctorCheck: "marketplace source",
     summary: "the host marketplace resolves to the published bundle",
   },
-  { id: "plugin-enabled", doctorCheck: "plugin", summary: "ak is installed and enabled in the host" },
-  { id: "project-enablement", doctorCheck: "project enablement", summary: "ak is enabled for this project" },
-  { id: "tracker-binding", doctorCheck: "tracker binding", summary: "the project tracker binding parses" },
+  {
+    id: "plugin-enabled",
+    kind: "doctor",
+    doctorCheck: "plugin",
+    summary: "ak is installed and enabled in the host",
+  },
+  {
+    id: "project-enablement",
+    kind: "doctor",
+    doctorCheck: "project enablement",
+    summary: "ak is enabled for this project",
+  },
+  {
+    id: "tracker-binding",
+    kind: "doctor",
+    doctorCheck: "tracker binding",
+    summary: "the project tracker binding parses",
+  },
   {
     id: "tracker-token",
+    kind: "doctor",
     doctorCheck: "tracker token",
     summary: "the tracker token exists, is owner-only, gitignored and untracked",
   },
-  { id: "linearis-version", doctorCheck: "linearis", summary: "the project-local linearis is the pinned version" },
+  {
+    id: "linearis-version",
+    kind: "doctor",
+    doctorCheck: "linearis",
+    summary: "the project-local linearis is the pinned version",
+  },
   {
     id: "knowledgebase-binding",
+    kind: "doctor",
     doctorCheck: "knowledgebase binding",
     summary: "the project reaches its knowledgebase",
   },
   {
     id: "semantic-lint-key",
+    kind: "doctor",
     doctorCheck: "semantic lint",
     summary: "the semantic-lint key file is present and owner-only",
+  },
+  {
+    id: "strict-final-verdict",
+    kind: "gate",
+    doctorCheck: "lesson check strict-final-verdict",
+    summary:
+      "a verdict is read only from one final VERDICT field in an exact enum; a missing, repeated or non-final field fails closed to REJECT",
+    at: "src/verdict.ts failClosedAdversarialVerdict, which ak council seats consume",
+  },
+  {
+    id: "exact-head-receipts",
+    kind: "gate",
+    doctorCheck: "lesson check exact-head-receipts",
+    summary: "ak lifecycle check refuses verify and review-readiness records that do not match the exact current head",
+    at: "ak lifecycle check and, outside unattended policy, ak lifecycle record --gate ship-preflight for runner-owned stores without a run record or tickets declaring evidence (validated Firstmate children are exempt unless structured checks are required)",
+  },
+  {
+    id: "verified-stop",
+    kind: "available",
+    doctorCheck: "lesson check verified-stop",
+    summary:
+      "a stop is verified only when every named pid is gone and every named branch is still at its head from the stop",
+    at: "ak lifecycle stop-verify",
+  },
+  {
+    id: "unpublished-commit-age",
+    kind: "available",
+    doctorCheck: "lesson check unpublished-commit-age",
+    summary:
+      "the oldest commit on HEAD unreachable from local origin-tracking refs is overdue past the limit (30 minutes by default). Run git fetch origin first",
+    at: "ak lifecycle lanes unpublished",
   },
 ];
 
@@ -101,10 +169,13 @@ export function readLessons(dir: string): LessonRecord[] {
     });
 }
 
+/** `enforced`: a doctor or gate check guards it. `available`: an opt-in check exists. `prose-only`: no runnable check. */
+type LessonState = "enforced" | "available" | "prose-only";
+
 export interface LessonCoverage {
   lesson: LessonRecord;
-  enforced: boolean;
-  /** Why the lesson is enforced, or why it is prose-only. */
+  state: LessonState;
+  /** Why the lesson is enforced, only available, or prose-only. */
   reason: string;
   /** The registry row the lesson's check names, when it names one. */
   runnable?: RunnableLessonCheck;
@@ -118,8 +189,7 @@ function liveLessons(lessons: readonly LessonRecord[]): LessonRecord[] {
 }
 
 /**
- * Coverage for every live lesson. Superseded and conflicting lessons are
- * history: they are neither enforced nor prose-only, so they are omitted.
+ * Coverage excludes superseded and conflicting lessons because they are history.
  */
 export function classifyLessons(lessons: readonly LessonRecord[]): LessonCoverage[] {
   return liveLessons(lessons).flatMap((lesson): LessonCoverage[] => {
@@ -127,7 +197,7 @@ export function classifyLessons(lessons: readonly LessonRecord[]): LessonCoverag
       return [
         {
           lesson,
-          enforced: false,
+          state: "prose-only",
           reason: "prose-only: no check named; add a check field naming a runnable doctor check",
         },
       ];
@@ -136,18 +206,24 @@ export function classifyLessons(lessons: readonly LessonRecord[]): LessonCoverag
       return [
         {
           lesson,
-          enforced: false,
+          state: "prose-only",
           reason: `prose-only: check '${lesson.check}' is not a runnable doctor check`,
         },
       ];
-    return [
-      {
-        lesson,
-        enforced: true,
-        reason: `enforced by ak doctor check '${runnable.id}' (${runnable.summary})`,
-        runnable,
-      },
-    ];
+    if (runnable.kind === "available")
+      return [
+        {
+          lesson,
+          state: "available",
+          reason: `available, not enforced: opt-in at ${runnable.at ?? "its command"}, which nothing requires (check '${runnable.id}': ${runnable.summary})`,
+          runnable,
+        },
+      ];
+    const where =
+      runnable.kind === "gate"
+        ? `at ${runnable.at ?? "its gate"} (check '${runnable.id}': `
+        : `by ak doctor check '${runnable.id}' (`;
+    return [{ lesson, state: "enforced", reason: `enforced ${where}${runnable.summary})`, runnable }];
   });
 }
 
@@ -162,9 +238,10 @@ export interface LessonFinding {
 /**
  * One finding per live lesson, then a summary. An enforced lesson passes
  * unless the doctor run it rides on reports its check as FAIL, in which
- * case the lesson finding fails too: that is the gate biting. Prose-only
- * lessons warn and never fail the run on their own — legacy prose is a
- * backlog to convert, not a breakage. No lessons at all is one warning
+ * case the lesson finding fails too: that is the gate biting. An available
+ * lesson warns, since nothing requires its check, and fails when that
+ * check's probe fails. Prose-only lessons warn and never fail the run on
+ * their own — legacy prose is a backlog to convert, not a breakage. No lessons at all is one warning
  * naming the absence, never silence.
  */
 export function lessonsFindings(
@@ -182,7 +259,7 @@ export function lessonsFindings(
     ];
   const findings: LessonFinding[] = coverage.map((row) => {
     const label = `${row.lesson.id}: ${row.lesson.statement || "(no statement)"}`;
-    if (!row.enforced)
+    if (row.state === "prose-only")
       return {
         level: "WARN",
         check: "lessons coverage",
@@ -198,7 +275,15 @@ export function lessonsFindings(
         level: "FAIL",
         check: "lessons coverage",
         detail: `${label} — ${row.reason}; that check currently FAILs`,
-        remedy: "Fix the failing doctor check above; the lesson stays enforced while it fails.",
+        remedy: `Fix the failing doctor check above; the lesson stays ${row.state} while it fails.`,
+      };
+    if (row.state === "available")
+      return {
+        level: "WARN",
+        check: "lessons coverage",
+        detail: `${label} — ${row.reason}${row.lesson.issue === "" ? "" : `; issue ${row.lesson.issue}`}`,
+        remedy:
+          "Wire the check into a gate or preflight that refuses the failure, then mark its registry row a gate check.",
       };
     return {
       level: "PASS",
@@ -207,17 +292,18 @@ export function lessonsFindings(
       remedy: "No action needed.",
     };
   });
-  const enforced = coverage.filter((row) => row.enforced).length;
+  const count = (state: LessonState) => coverage.filter((row) => row.state === state).length;
+  const enforced = count("enforced");
   const failing = findings.some((finding) => finding.level === "FAIL");
   findings.push({
     level: failing ? "FAIL" : enforced === coverage.length ? "PASS" : "WARN",
     check: "lessons coverage",
-    detail: `${coverage.length} lesson(s): ${enforced} enforced, ${coverage.length - enforced} prose-only`,
+    detail: `${coverage.length} lesson(s): ${enforced} enforced, ${count("available")} available, ${count("prose-only")} prose-only`,
     remedy: failing
-      ? "Fix the failing doctor checks that guard the enforced lessons above."
+      ? "Fix the failing doctor checks that guard the lessons above."
       : enforced === coverage.length
         ? "No action needed."
-        : "Convert prose-only lessons by naming a runnable doctor check, or record why they stay prose.",
+        : "Wire available checks into a gate, and convert prose-only lessons by naming a runnable check or record why they stay prose.",
   });
   return findings;
 }

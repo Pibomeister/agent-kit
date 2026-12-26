@@ -1,0 +1,12 @@
+cat round.md; find repo -type f; git status; git log (repo is not a git repository) -> exit 128
+cat -A package.json src/cart.js src/invoice.js -> exit 0
+mkdir -p test; write test/coupon.test.js -> exit 0
+node --test (new tests against the unchanged src, 31 pass / 0 fail) -> exit 0
+write src/coupon.js, src/cart.js, src/invoice.js -> exit 0
+node --test (after the extraction, 31 pass / 0 fail) -> exit 0
+cp src/coupon.js ../coupon.bak; sed -i (temporary mutant: cap removed from src/coupon.js) -> exit 0
+node --test (mutant, 29 pass / 2 fail: "cartTotal: over the cap", "invoiceLines: over the cap") -> exit 1
+cp ../coupon.bak src/coupon.js (mutant reverted) -> exit 0
+node --test (final tree, 31 pass / 0 fail) -> exit 0
+grep -rn "capCents|minimumCents|percent" src (hits only in src/coupon.js) -> exit 0
+rm -f pre.txt post.txt mut.txt final.txt coupon.bak (scratch output in work/) -> exit 0

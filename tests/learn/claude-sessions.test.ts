@@ -169,6 +169,7 @@ describe("Claude Code transcript parser", () => {
       // Three messages: the first spans two rows that repeat its usage.
       tokens_in: 100 + 100 + 110,
       tokens_out: 5 + 7 + 11,
+      token_split: { input_uncached: 13, cache_read: 260, cache_write: 37, output: 23 },
       usage_basis: "incremental",
     });
     expect(session.observations.map((row) => row.type)).toEqual(["error"]);
@@ -189,6 +190,7 @@ describe("Claude Code transcript parser", () => {
       }),
     ]);
     expect([session.tokens_in, session.tokens_out]).toEqual([10, 9]);
+    expect(session.token_split).toEqual({ input_uncached: 4, cache_read: 6, cache_write: null, output: 9 });
   });
 
   test("only the result's flag decides a failure, and results join the call they name", () => {

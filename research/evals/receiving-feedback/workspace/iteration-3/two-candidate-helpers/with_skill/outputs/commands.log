@@ -1,0 +1,11 @@
+ls / find over work (list files) -> exit 0
+git status --short (in repo) -> exit 128 (not a git repository)
+git log --oneline (in repo) -> exit 128 (not a git repository)
+cat of every file under repo -> exit 0
+node --test (before any edit) -> exit 0
+grep -rn "agian" . (before the fix) -> exit 0 (1 match: src/messages.js:2)
+grep -rnE "retry\(|attempt\(|setTimeout" src test -> exit 0
+sed -i 's/try agian shortly/try again shortly/' src/messages.js -> exit 0
+grep -rn "agian" . (after the fix) -> exit 1 (no match)
+cat src/messages.js -> exit 0
+node --test (after the fix) -> exit 0 (1 test, 1 pass)

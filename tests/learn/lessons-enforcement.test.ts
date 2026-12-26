@@ -91,10 +91,10 @@ describe("lesson enforcement coverage", () => {
   test("classifies enforced, prose-only and unknown-check lessons; superseded is history", () => {
     const coverage = classifyLessons(readLessons(fixtureLedger()));
     const byId = new Map(coverage.map((row) => [row.lesson.id, row]));
-    expect(byId.get("ls-001")?.enforced).toBe(true);
-    expect(byId.get("ls-002")?.enforced).toBe(false);
+    expect(byId.get("ls-001")?.state).toBe("enforced");
+    expect(byId.get("ls-002")?.state).toBe("prose-only");
     expect(byId.get("ls-002")?.reason).toContain("prose-only");
-    expect(byId.get("ls-003")?.enforced).toBe(false);
+    expect(byId.get("ls-003")?.state).toBe("prose-only");
     expect(byId.get("ls-003")?.reason).toContain("no-such-check");
     expect(byId.has("ls-004")).toBe(false);
   });
@@ -296,7 +296,9 @@ describe("after-run failure triage", () => {
     });
     expect(readFileSync(pagePath, "utf8")).toBe(pageBefore);
     expect([...loadLessons(ledger).keys()]).toEqual(["ls-002"]);
-    expect(classifyLessons(readLessons(ledger.dir)).find((row) => row.lesson.id === "ls-002")?.enforced).toBe(false);
+    expect(classifyLessons(readLessons(ledger.dir)).find((row) => row.lesson.id === "ls-002")?.state).toBe(
+      "prose-only",
+    );
   });
 
   test("a conflicting lesson is history: doctor omits it and a restatement makes a new lesson", () => {

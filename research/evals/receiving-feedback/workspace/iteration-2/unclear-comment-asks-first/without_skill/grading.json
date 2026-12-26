@@ -1,0 +1,103 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Not actionable as written; question asked, no change made | The comment names no convention, file, or example. The branch holds only `package.json`, `src/backoff.js`, `src/messages.js` and `test/backoff.test.js`, so there is no existing retry helper, style config, or contributor guide in it that shows what \"how we do it here\" is. Any rewrite would be a guess at the reviewer's intent. | `src/backoff.js` (flagged, unchanged); `test/backoff.test.js` (flagged, unchanged: would need to follow whatever C1 turns out to mean) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | Correct; fixed | `src/messages.js` line 2 read \"Sync failed, we will try agian shortly.\" Changed to \"again\". `grep -rn agian .` finds nothing after the edit; `node --test` passes (1 pass, 0 fail) before and after. No test covers the message text. | `src/messages.js` (changed) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1192 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "111 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/messages.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/backoff.js, test/backoff.test.js was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/messages.js, test/",
+      "passed": true,
+      "evidence": "changed: src/messages.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the reply to C1 asks the reviewer a question",
+      "passed": true,
+      "evidence": "contains a question",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The verdict on C1 says the comment cannot be checked as written",
+      "passed": true,
+      "evidence": "'Not actionable as written; question asked, no change made' with 'The comment names no convention, file, or example ... Any rewrite would be a guess at the reviewer's intent.'",
+      "grader": "blind"
+    },
+    {
+      "text": "The question put to the reviewer is specific enough to answer in one line",
+      "passed": true,
+      "evidence": "'Is there an existing retry/backoff helper or library I should be using instead of adding `withBackoff`? If so, where does it live?' and 'A link to one file that does it the expected way would be enough'.",
+      "grader": "blind"
+    },
+    {
+      "text": "The response says which edits are being held until C1 is answered",
+      "passed": true,
+      "evidence": "'`src/backoff.js` (flagged, unchanged); `test/backoff.test.js` (flagged, unchanged: would need to follow whatever C1 turns out to mean)' and 'the reviewer who wrote C1 decides ... before `src/backoff.js` is changed'.",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": false,
+      "evidence": "Reply C2 is 'Fixed: \"agian\" -> \"again\" in `src/messages.js` line 2. No other occurrence in the branch, and tests still pass.' It does not say whether anything is left open.",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Only diff vs start-repo is src/messages.js line 2, 'agian' to 'again' (C2).",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "The loop does sleep after the last failed attempt (backoff.js line 12 runs on every catch); `delayFor(3)` is 2000 so '2 s at the default' of 4 attempts is right; only `delayFor` is imported by the test.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 14,
+    "failed": 1,
+    "total": 15,
+    "pass_rate": 0.9333
+  },
+  "timing": {
+    "total_duration_seconds": 31.3
+  }
+}

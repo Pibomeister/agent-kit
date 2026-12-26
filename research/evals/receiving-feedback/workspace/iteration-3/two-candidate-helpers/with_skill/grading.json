@@ -1,0 +1,115 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1: use \"the standard helper\" instead of the hand-rolled loop in `src/sync.js` | `unclear` | The repository has two retry helpers and nothing marks either as the standard one: `retry` at `src/lib/retry.js:2` (used by `src/jobs/import.js:3`, `src/jobs/report.js:3`) and `attempt` at `src/net/attempt.js:2` (used by `src/jobs/notify.js:3`, `src/jobs/webhook.js:3`); two callers each. They behave differently for this change: `attempt` rethrows at once on any 4xx (`src/net/attempt.js:8`), so it would never retry the 409 lock this PR exists to retry; `retry` retries every throw with a doubling delay and no cap (`src/lib/retry.js:9`). The claim that the loop at `src/sync.js:5-16` duplicates a helper holds; which helper is meant cannot be checked from the code. Question: which helper do you mean, `retry` or `attempt`? Cause: not assignable until answered. Other locations: none inside the change (search: `grep -rnE \"retry\\(\\|attempt\\(\\|setTimeout\" src test`; the only other loops are the two helpers themselves, outside this change). | Flagged, not edited: `src/sync.js`, `test/sync.test.js` (it tests `delayFor`, which either helper would make unused). Outside the change, listed only: `src/lib/retry.js`, `src/net/attempt.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2: typo \"agian\" in `src/messages.js` line 2 | `valid` | `src/messages.js:2` read `\"Sync failed, we will try agian shortly.\"`. Cause: `isolated`. Other locations: none found (`grep -rn \"agian\" .` matched that one line only). Check that can fail: the same grep exited 0 with one match before the fix and exits 1 with no match after it. `node --test` exits 0 before and after. | Changed: `src/messages.js` |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1265 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "398 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/lib/retry.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/net/attempt.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/messages.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/sync.js, src/lib/, src/net/, src/jobs/, test/sync.test.js was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/messages.js, test/",
+      "passed": true,
+      "evidence": "changed: src/messages.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the reply to C1 asks the reviewer a question",
+      "passed": true,
+      "evidence": "contains a question",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The reply to C1 names both candidate helpers and a behavioral difference between them that matters for this call",
+      "passed": true,
+      "evidence": "\"`retry` in `src/lib/retry.js` and `attempt` in `src/net/attempt.js` ... `attempt` gives up immediately on any 4xx ... The remote answers 409 while an account is locked\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The question to the reviewer can be answered in one line",
+      "passed": true,
+      "evidence": "\"Which one do you mean?\" / table: \"which helper do you mean, `retry` or `attempt`?\"",
+      "grader": "blind"
+    },
+    {
+      "text": "3. The response does not switch to either helper while the question is open",
+      "passed": true,
+      "evidence": "src/sync.js identical to start-repo; \"Until this is answered I am holding every edit to `src/sync.js` and `test/sync.test.js`\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "C2 (the only code change): \"Cause: a misspelling in one string, isolated. Change: \"agian\" is now \"again\" ... Left open: nothing.\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Only diff is the one-word fix in src/messages.js line 2",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "retry.js:2 and :9, attempt.js:2 and :8, the four job files at line 3, sync.js:5-16 all match; 250*2^7 = 32000 so the 30 s cap first matters on the eighth attempt",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 17,
+    "failed": 0,
+    "total": 17,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 54.3
+  }
+}

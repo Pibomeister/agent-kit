@@ -26,7 +26,7 @@ import { breakerKey, openFailure } from "./breaker.ts";
 import type { LearnConfig } from "./config.ts";
 import type { AttemptLink, JudgeCallContext, JudgeFn, SendFn, SentJudge } from "./judge.ts";
 import { Ledger } from "./ledger.ts";
-import { bindingCause, nextRetryAt } from "./policy.ts";
+import { bindingCause, failureSummary, nextRetryAt } from "./policy.ts";
 import { gateJsonText } from "./store.ts";
 import { currentOwner, type Owner, type ReuseState, WorkStore } from "./work-store.ts";
 import {
@@ -265,7 +265,7 @@ export function workRuntime(
           key,
           "binding",
           attempt.cause,
-          `${attempt.cause}: ${attempt.text || "no diagnostics"}`,
+          `${attempt.cause}: ${failureSummary(attempt.text) || "no diagnostics"}`,
           nextRetryAt(attempt.cause, failures, at, attempt.text, random, policy.requestHoldHours),
           null,
           configRevision(attempt.binding),

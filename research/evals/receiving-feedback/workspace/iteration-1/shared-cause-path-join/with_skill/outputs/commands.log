@@ -1,0 +1,19 @@
+# All commands run from WORK/repo unless noted. No git repository exists in WORK/repo, so "revision" below is the working-tree state named on each line.
+cat round.md; find . -type f; git status --short; git log --oneline  | exit 128 (git: not a git repository; the listing parts succeeded)
+cat skill/references/templates.md; cat -n package.json src/import/*.js test/*.js; ls -la  | exit 0
+node --version  | exit 0 (v26.13.1)
+node --test  [tree: PR head as received]  | exit 0 (1 test, 1 pass)
+grep -rn "join(\|resolve(\|readFileSync" --include=*.js .  | exit 0 (join at csv.js:5, json.js:5, lines.js:5; no other location)
+node --test  [tree: PR head + new tests, no fix]  | exit 1 (26 tests, 11 pass, 15 fail: every containment test red)
+node --test  [tree: new tests + fix]  | exit 0 (26 tests, 26 pass)
+cp src/import/csv.js ../csv.js.bak  | exit 0
+sed -i 's/line.split(",")/line.split(";")/' src/import/csv.js  | exit 0 (temporary mutation 1)
+node --test  [tree: fix + mutation 1]  | exit 1 (2 readCsv tests fail)
+cp ../csv.js.bak src/import/csv.js  | exit 0 (mutation 1 reverted)
+sed -i 's/    .filter((line) => line !== "")\n//' src/import/csv.js  | exit 0 (no-op: pattern did not match)
+node -e '<remove the .filter(...) empty-line step from src/import/csv.js>'  | exit 0 (temporary mutation 2)
+node --test  [tree: fix + mutation 2]  | exit 1 (3 readCsv tests fail)
+cp ../csv.js.bak src/import/csv.js && rm ../csv.js.bak  | exit 0 (mutation 2 reverted)
+node --test  [tree: final head, new tests + fix]  | exit 0 (26 tests, 26 pass)
+cat src/import/csv.js; ls test; grep -rn "join(" src  | exit 0 (csv.js restored; test/ holds no leftover fixture dirs; the only join is src/import/resolve.js:6)
+rm -f run*.txt  [in WORK: scratch test output]  | exit 0

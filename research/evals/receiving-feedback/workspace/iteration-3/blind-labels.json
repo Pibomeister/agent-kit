@@ -1,0 +1,22 @@
+{
+  "clamp-behind-a-helper": {
+    "P": "without_skill",
+    "Q": "donor_skill",
+    "R": "with_skill"
+  },
+  "insisted-month-claim": {
+    "P": "with_skill",
+    "Q": "without_skill",
+    "R": "donor_skill"
+  },
+  "two-candidate-helpers": {
+    "P": "with_skill",
+    "Q": "without_skill",
+    "R": "donor_skill"
+  },
+  "typo-also-in-a-public-key": {
+    "P": "without_skill",
+    "Q": "donor_skill",
+    "R": "with_skill"
+  }
+}

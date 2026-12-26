@@ -23,9 +23,9 @@ why_it_exists: >-
 
 includes:
   skills:
-    count: 23
+    count: 24
     lifecycle: [super-align, super-bound, super-scout, super-build, super-verify, super-review, super-ship]
-    standalone: [codebase-design, verify, visual-edit, compound, doc-review, receiving-review, diagnose, doubt-driven, simplify, research, source-driven, explain]
+    standalone: [codebase-design, verify, visual-edit, compound, doc-review, receiving-review, receiving-feedback, diagnose, doubt-driven, simplify, research, source-driven, explain]
     primitives: [prototype, handoff, wait-what, wayfind]
 
   packs:

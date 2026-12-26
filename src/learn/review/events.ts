@@ -14,6 +14,14 @@ import { EVENTS_FILE } from "./ledger.ts";
 /** A finding raises a problem; a resolution answers one; a correction is a user correcting the agent. */
 export type EventKind = "finding" | "resolution" | "correction";
 
+/**
+ * What a machine correction is: a stall nag (C2), a reminder about an unanswered question (C3), a
+ * supervisor's hold or stop (C4), or a review finding raised again (C6). `machine.ts` detects them.
+ * It is the detectors' share of the schema's C1-C7 `class`, which the task ledger counts: C1 is a
+ * person's correction, and no machine detector writes C5 or C7.
+ */
+export type MachineClass = "C2" | "C3" | "C4" | "C6";
+
 export interface ReviewEvent {
   /** The collector or authored record that supplied this event. */
   source: string;
@@ -40,8 +48,24 @@ export interface ReviewEvent {
   /** For a correction: the detector's matched pattern names and confidence. */
   patterns?: string;
   confidence?: number;
-  /** For a correction: `textFingerprint` of its text, which is never stored. */
+  /** For a finding: the review round it was raised in, as the commit reviewed or the review run. */
+  round?: string;
+  /** Set on a machine correction only, whose `text` is always empty. */
+  class?: MachineClass;
+  /** For a machine correction: the item or task it is about, when known. */
+  task_id?: string;
+  /**
+   * For a correction: `textFingerprint` of its text, which is never stored. For a machine correction:
+   * a hash of the text it was detected in. For a repeated finding: the finding's fingerprint.
+   */
   fingerprint?: string;
+  /** For a repeated finding: the hash of the finding that first said it. */
+  repeats?: string;
+}
+
+/** A correction detected in machine text. It has no text to classify, so no judge is shown it. */
+export function isMachineCorrection(event: ReviewEvent): boolean {
+  return event.class !== undefined;
 }
 
 /** sha1 over `source NUL key`, first 16 hex digits. Stable across runs, so re-ingesting is a no-op. */

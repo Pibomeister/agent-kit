@@ -1,0 +1,422 @@
+[
+  {
+    "script": "metrics.mjs",
+    "name": "unmerged pull requests are measured",
+    "find": "if (!isMerged) continue;",
+    "replace": ""
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a round nobody asked a change in counts as a round",
+    "find": "if (record.change_requests > 0) asked += 1;",
+    "replace": "asked += 1;"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "at most one is read as at most two",
+    "find": "if (asked <= 1) atMostOne += 1;",
+    "replace": "if (asked <= 2) atMostOne += 1;"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "at most one is read as none",
+    "find": "if (asked <= 1) atMostOne += 1;",
+    "replace": "if (asked < 1) atMostOne += 1;"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "the repeat rate is taken over rounds",
+    "find": "repeat_theme_rate: ratio(repeats, valid)",
+    "replace": "repeat_theme_rate: ratio(repeats, humanRounds)"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "the round rate is taken over all pull requests",
+    "find": "rounds_per_merged_pr: ratio(humanRounds, merged)",
+    "replace": "rounds_per_merged_pr: ratio(humanRounds, prs.size)"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "repeats may exceed valid",
+    "find": "if (record.repeats > record.valid) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "valid may exceed the comments",
+    "find": "if (record.valid > record.change_requests) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a round may be recorded twice",
+    "find": "if (seen.rounds.has(record.round)) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a pull request may be merged and not merged",
+    "find": "if (seen.merged !== record.merged) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "round zero is accepted",
+    "find": "record.round < 1) refuse",
+    "replace": "record.round < 0) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a fractional round is accepted",
+    "find": "if (!Number.isInteger(record.round) || record.round < 1) refuse",
+    "replace": "if (record.round < 1) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "counts are not checked",
+    "find": "if (!count(record[key])) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a negative count is accepted",
+    "find": "const count = (value) => Number.isInteger(value) && value >= 0;",
+    "replace": "const count = (value) => Number.isInteger(value);"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "merged is not checked",
+    "find": "if (record.merged !== true && record.merged !== false) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a missing merged reads as not merged",
+    "find": "if (record.merged !== true && record.merged !== false) refuse",
+    "replace": "if (record.merged !== undefined && record.merged !== true && record.merged !== false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "pr is not checked",
+    "find": "if (record === null || Array.isArray(record) || String(record.pr ?? \"\").trim() === \"\") refuse",
+    "replace": "if (record === null || Array.isArray(record)) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a blank pr is accepted",
+    "find": "String(record.pr ?? \"\").trim() === \"\") refuse",
+    "replace": "String(record.pr ?? \"\") === \"\") refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a missing round is accepted",
+    "find": "if (!rounds.has(round)) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a line that is not JSON is skipped",
+    "find": "refuse(`${at}: not JSON`);",
+    "replace": "continue;"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the leak check refuses nothing",
+    "find": "if (leaked.length > 0) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the merged commit is not a secret",
+    "find": "for (const sha of [hidden.merged_sha, ...hidden.later_heads]) {",
+    "replace": "for (const sha of hidden.later_heads) {"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "later heads are not secrets",
+    "find": "for (const sha of [hidden.merged_sha, ...hidden.later_heads]) {",
+    "replace": "for (const sha of [hidden.merged_sha]) {"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "only the first later head is a secret",
+    "find": "for (const sha of [hidden.merged_sha, ...hidden.later_heads]) {",
+    "replace": "for (const sha of [hidden.merged_sha, ...hidden.later_heads.slice(0, 1)]) {"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a commit is matched only in full",
+    "find": "if (givenRaw.includes(lower(sha).slice(0, SHORT_SHA))) leaked.push",
+    "replace": "if (givenRaw.includes(lower(sha))) leaked.push"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a commit is matched only in its own case",
+    "find": "if (givenRaw.includes(lower(sha).slice(0, SHORT_SHA))) leaked.push",
+    "replace": "if (given.join(\"\\n\").includes(sha.slice(0, SHORT_SHA))) leaked.push"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "later comment ids are not secrets",
+    "find": "if (comment.id.length >= LONG_ID && givenRaw.includes(lower(comment.id))) leaked.push",
+    "replace": "if (false) leaked.push"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a later id is matched only in its own case",
+    "find": "givenRaw.includes(lower(comment.id))",
+    "replace": "given.join(\"\\n\").includes(comment.id)"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "later comment text is not a secret",
+    "find": "if (givenWords.includes(` ${body.slice(start, start + size).join(\" \")} `)) {",
+    "replace": "if (false) {"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "later text is compared with the encoded file",
+    "find": "const givenWords = ` ${words(given.join(\"\\n\")).join(\" \")} `;",
+    "replace": "const givenWords = ` ${words(JSON.stringify(visible)).join(\" \")} `;"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "later text is matched only as a whole comment",
+    "find": "const size = Math.min(SHINGLE, body.length);",
+    "replace": "const size = body.length;"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "only the start of a later comment is compared",
+    "find": "for (let start = 0; start + size <= body.length; start += 1) {",
+    "replace": "for (let start = 0; start < 1; start += 1) {"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "later text is matched only with its punctuation and case",
+    "find": "const words = (value) => lower(value).split(/[^\\p{L}\\p{N}]+/u).filter((word) => word !== \"\");",
+    "replace": "const words = (value) => String(value).split(\" \").filter((word) => word !== \"\");"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a four-word later comment goes unchecked",
+    "find": "const SHORTEST_CHECKED = 4;",
+    "replace": "const SHORTEST_CHECKED = 5;"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a short later comment is checked as text",
+    "find": "const SHORTEST_CHECKED = 4;",
+    "replace": "const SHORTEST_CHECKED = 1;"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "short comments are not counted",
+    "find": "unchecked += 1;",
+    "replace": ""
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the last round may be replayed",
+    "find": "round >= rounds.length) refuse",
+    "replace": "round > rounds.length) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a fractional round argument is accepted",
+    "find": "if (!Number.isInteger(round) || round < 1 || round >= rounds.length) refuse",
+    "replace": "if (!(round >= 1) || round >= rounds.length) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "one round is enough",
+    "find": "if (rounds.length < 2) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the shown round is hidden too",
+    "find": "rounds.slice(round).flatMap",
+    "replace": "rounds.slice(round - 1).flatMap"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "round one is always the one shown",
+    "find": "const shown = rounds[round - 1];",
+    "replace": "const shown = rounds[0];"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a comment id may repeat",
+    "find": "if (ids.has(text(comment.id))) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a round may have no comments",
+    "find": "entry.comments.length === 0) refuse",
+    "replace": "false) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a round may have no head",
+    "find": "if (text(entry.head) === \"\") refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a comment may lack an id",
+    "find": "if (text(comment.id) === \"\" || text(comment.body) === \"\") refuse",
+    "replace": "if (text(comment.body) === \"\") refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a comment may lack a body",
+    "find": "if (text(comment.id) === \"\" || text(comment.body) === \"\") refuse",
+    "replace": "if (text(comment.id) === \"\") refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the merged commit may be missing",
+    "find": "text(record.merged_sha) === \"\") refuse",
+    "replace": "false) refuse"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a numeric id stays a number",
+    "find": "const shape = (comment) => ({ id: text(comment.id),",
+    "replace": "const shape = (comment) => ({ id: comment.id,"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the given round is not recorded for the scorer",
+    "find": "given: visible.comments.map((comment) => comment.id),",
+    "replace": "given: [],"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the merged commit is written into the visible file",
+    "find": "head: text(shown.head),",
+    "replace": "head: text(shown.head), merged_sha: text(record.merged_sha),"
+  },
+  {
+    "script": "score.mjs",
+    "name": "an invented later comment is credited",
+    "find": "if (!allowed.has(id)) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "siblings are credited without the comment",
+    "find": "const siblings = listed(run, \"siblings_resolved\", resolved,",
+    "replace": "const siblings = listed(run, \"siblings_resolved\", given,"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a given comment may be any comment",
+    "find": "const resolved = listed(run, \"resolved\", given,",
+    "replace": "const resolved = listed(run, \"resolved\", new Set([...given, ...later]),"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a later comment may be a given one",
+    "find": "const answered = listed(run, \"answered\", later,",
+    "replace": "const answered = listed(run, \"answered\", new Set([...given, ...later]),"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a list that is not a list reads as empty",
+    "find": "if (!Array.isArray(run[key])) refuse(`label ${run.label}: ${key} must be a list`);\n  const found = new Set(run[key].map(String));",
+    "replace": "const found = new Set((Array.isArray(run[key]) ? run[key] : []).map(String));"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a label needs no procedure",
+    "find": "if (procedure === undefined) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a label may be judged twice",
+    "find": "if (seen.has(run.label)) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a label may go unjudged",
+    "find": "if (!seen.has(label)) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a case may hide nothing",
+    "find": "if (later.size === 0) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a case may name no given comments",
+    "find": "if (given.size === 0) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a judgement may hold no runs",
+    "find": "if (runs.length === 0) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "tests_pass is not checked",
+    "find": "if (run.tests_pass !== true && run.tests_pass !== false) refuse",
+    "replace": "if (false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a missing tests_pass reads as failed",
+    "find": "if (run.tests_pass !== true && run.tests_pass !== false) refuse",
+    "replace": "if (run.tests_pass !== undefined && run.tests_pass !== true && run.tests_pass !== false) refuse"
+  },
+  {
+    "script": "score.mjs",
+    "name": "every run's tests count as passing",
+    "find": "if (run.tests_pass) total.tests_pass += 1;",
+    "replace": "total.tests_pass += 1;"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a later comment named twice counts twice",
+    "find": "total.answered += answered.size;",
+    "replace": "total.answered += run.answered.length;"
+  },
+  {
+    "script": "score.mjs",
+    "name": "a given comment named twice counts twice",
+    "find": "total.resolved += resolved.size;",
+    "replace": "total.resolved += run.resolved.length;"
+  },
+  {
+    "script": "score.mjs",
+    "name": "siblings are counted as resolved comments",
+    "find": "total.siblings += siblings.size;",
+    "replace": "total.siblings += resolved.size;"
+  },
+  {
+    "script": "score.mjs",
+    "name": "the share is not divided by the runs",
+    "find": "Number((part / (runCount * size)).toFixed(4))",
+    "replace": "Number((part / size).toFixed(4))"
+  },
+  {
+    "script": "score.mjs",
+    "name": "given shares are taken over the later comments",
+    "find": "given_resolved: share(total.resolved, total.runs, given.size),",
+    "replace": "given_resolved: share(total.resolved, total.runs, later.size),"
+  },
+  {
+    "script": "score.mjs",
+    "name": "the letter decides the arm",
+    "find": "const procedure = labels.get(run.label);",
+    "replace": "const procedure = run.label === \"A\" || run.label === \"C\" ? \"new\" : labels.get(run.label);"
+  }
+]

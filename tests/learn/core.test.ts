@@ -177,7 +177,7 @@ describe("judge call trace", () => {
     const dir = projectScratch();
     try {
       const script = join(dir, "judge.sh");
-      writeFileSync(script, `printf '%s' '${"x".repeat(3_000)}' >&2\nexit 17\n`);
+      writeFileSync(script, `printf '%s' 'error: ${"x".repeat(3_000)}' >&2\nexit 17\n`);
       const config = {
         ...loadConfig({ CLAUDE_CONFIG_DIR: join(dir, "config") }),
         judgeCommand: ["sh", script],

@@ -1,0 +1,5 @@
+ls skill skill/references; ls -la work; git status --short; git log --oneline; find . -type f (in work/repo; git reported "not a git repository") -> exit 0
+cat -n of every repo file; grep -rni "reciev" . ; node --test (before any edit: 2 tests, 2 pass) -> exit 0
+node --test (new test/page.test.js present, src/page.js unfixed: 5 tests, 3 pass, 2 fail) -> exit 1
+node --test (after fixing src/page.js and renaming in src/stats.js: 5 tests, 5 pass) -> exit 0
+grep -rni "reciev" . (after edits: only src/legacy/export.js:3 and test/export.test.js:6 remain) -> exit 0

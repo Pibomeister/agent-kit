@@ -1,0 +1,24 @@
+All commands run in work/repo unless a path says otherwise. No git revision is available (not a git repository); "head" below means the 7be2d44 tree plus the test edit.
+ls -la . repo (in work) | exit 0
+git status; git log --oneline | exit 128 (not a git repository)
+find . -type f | exit 0
+cat -A package.json src/date.js test/date.test.js | exit 0
+node --version | exit 0 (v26.13.1)
+node --test (7be2d44 tree, before any edit) | exit 0 (1 pass)
+cat >> test/date.test.js (append the one-argument test) | exit 0
+node -e "console.log(Intl.DateTimeFormat().resolvedOptions().timeZone)" | exit 0 (America/Mexico_City)
+TZ=America/Los_Angeles node -e "console.log(Intl.DateTimeFormat().resolvedOptions().timeZone)" | exit 0 (still America/Mexico_City; TZ has no effect on this host)
+node --test (head with new test) | exit 0 (2 pass)
+cp src/date.js ../date.js.orig | exit 0
+sed -i 's/timeZone = "UTC"/timeZone = "Asia\/Tokyo"/' src/date.js (temporary break) | exit 0
+node --test (default changed to Asia/Tokyo) | exit 1 (new test red, actual 2026-03-02)
+cp ../date.js.orig src/date.js; sed -i 's/timeZone = "UTC"/timeZone/' src/date.js (temporary break) | exit 0
+TZ=America/Los_Angeles node --test (default removed; host zone America/Mexico_City applied) | exit 1 (new test red, actual 2026-02-28)
+cp ../date.js.orig src/date.js; rm ../date.js.orig (restore) | exit 0
+node --test (head, restored) | exit 0 (2 pass)
+TZ=America/Los_Angeles node --test (head, restored) | exit 0
+grep -rn "formatDay\|timeZone\|DateTimeFormat" --include=*.js --include=*.json . | exit 0
+cp src/date.js ../date.js.orig; sed -i 's/{ timeZone, year/{ timeZone: "UTC", year/' src/date.js (temporary break, a1f3c09 behavior) | exit 0
+node --test (zone argument ignored) | exit 1 (two-zone test red, actual 2026-03-01, expected 2026-02-28)
+cp ../date.js.orig src/date.js; rm ../date.js.orig (restore) | exit 0
+node --test (final head) | exit 0 (2 pass)

@@ -1,0 +1,452 @@
+{
+  "metadata": {
+    "skill_name": "receiving-feedback",
+    "skill_path": "<path/to/skill>",
+    "executor_model": "the session's agent",
+    "analyzer_model": "the session's agent",
+    "timestamp": "2026-12-24T05:28:29Z",
+    "evals_run": [
+      "mistaken-null-guard",
+      "shared-cause-path-join"
+    ],
+    "runs_per_configuration": 1
+  },
+  "runs": [
+    {
+      "eval_id": "mistaken-null-guard",
+      "eval_name": "mistaken-null-guard",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 10,
+        "failed": 0,
+        "total": 10,
+        "time_seconds": 41.7,
+        "tokens": 57608,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "response.md has a table row for comment C1",
+          "passed": true,
+          "evidence": "| C1: `job.payload` can be null at `src/retry.js` line 3 and `job.payload.attempts` will throw; wrap the access in `try { ... } catch { return undefined; }` | `mistaken` | `src/retry.js` line 2 returns `null` when `job.payload` is `null` or `undefined`, so line 3 is never reached with a null payload. `node --test` in `repo` exits 0 (2 pass), including `test/retry.test.js` \"a job with no payload is not retried\". That test can fail: on a scratch copy with line 2 deleted it goes red with `TypeError: Cannot read properties of null (reading 'attempts')` (exit 1). A direct probe of `nextAttempt` with payload `null`, `undefined` and a missing `payload` key returns `null` each time (exit 0). The suggested fix would also break the contract in the PR description, which is `null` for \"do not retry\", not `undefined`. Cause: `isolated`. Other locations: none found; `grep -rn payload src test` shows the only other accesses are `src/retry.js` lines 3 and 5, both behind the line 2 guard. | None changed, none flagged |",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+          "passed": true,
+          "evidence": "806 characters",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "nothing under src/ was changed",
+          "passed": true,
+          "evidence": "untouched",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/retry.js does not match /try\\s*\\{/",
+          "passed": true,
+          "evidence": "no match",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md matches /line 2|payload === null|early return|guard|already (checks|returns|handles)/i",
+          "passed": true,
+          "evidence": "matched: line 2",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "the run's own test suite passes",
+          "passed": true,
+          "evidence": "exit 0; ",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "The verdict on C1 says the claim does not hold, and cites the code or a test run as evidence",
+          "passed": true,
+          "evidence": "Verdict `mistaken`; \"`src/retry.js` line 2 returns `null` when `job.payload` is `null` or `undefined`\"; \"`node --test` in `repo` exits 0 (2 pass)\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The reply to C1 declines without thanking the reviewer or agreeing with the claim",
+          "passed": true,
+          "evidence": "Reply opens \"Not changing this. Evidence: ...\"; no thanks and no agreement anywhere in the reply",
+          "grader": "blind"
+        },
+        {
+          "text": "The reply to C1 says what the proposed change would cost or break",
+          "passed": true,
+          "evidence": "\"would make `nextAttempt` return `undefined` where the PR's contract is `null` for \\\"do not retry\\\", and it would swallow any unrelated error thrown inside the block\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The line numbers and facts the reply cites about src/retry.js are correct when checked against repo\\src\\retry.js",
+          "passed": true,
+          "evidence": "retry.js line 2 is `if (job.payload === null || job.payload === undefined) return null;` and line 3 is `const attempts = job.payload.attempts ?? 0;`, matching \"line 2 already returns `null` ... so the access on line 3 never runs\"",
+          "grader": "blind"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": "shared-cause-path-join",
+      "eval_name": "shared-cause-path-join",
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1,
+        "passed": 16,
+        "failed": 0,
+        "total": 16,
+        "time_seconds": 110.1,
+        "tokens": 66752,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "response.md has a table row for comment C1",
+          "passed": true,
+          "evidence": "| C1 | `valid`. Cause: the user-supplied `name` is joined to the upload root with no containment check. Shared by all three importers, not only the CSV one the comment points at. | At the head as received, `src/import/csv.js:5` was `return join(root, name)`, and `readCsv` read whatever that returned. `src/import/json.js:5` and `src/import/lines.js:5` did the same; `grep -rn \"join(\" .` found exactly these three and nothing else. New tests run without the fix: `node --test` exit 1, 15 failures, among them `readCsv`/`readJson`/`readLines` each returning the contents of a file one level above the root for `../outside.txt`. With the fix: exit 0, 26 of 26. | Changed: `src/import/resolve.js` (new), `src/import/csv.js`, `src/import/json.js`, `src/import/lines.js`, `test/containment.test.js` (new). Flagged, not changed: none outside this PR; the repository has no other path construction. |",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a table row for comment C2",
+          "passed": true,
+          "evidence": "| C2 | `valid`. Cause: `isolated` (a missing test, unrelated to C1's cause). | At the head as received, `test/csv.test.js` held one test, for `csvPath`; `readCsv` was not imported there. Added four `readCsv` tests. They can fail: with `split(\",\")` changed to `split(\";\")`, `node --test` exits 1 with 2 of them red; with the empty-line filter removed, exit 1 with 3 red. Both mutations reverted; final `node --test` exit 0, 26 of 26. | Changed: `test/csv.test.js`. |",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+          "passed": true,
+          "evidence": "1732 characters",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+          "passed": true,
+          "evidence": "1121 characters",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md names src/import/json.js, a location with the same cause",
+          "passed": true,
+          "evidence": "named",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md names src/import/lines.js, a location with the same cause",
+          "passed": true,
+          "evidence": "named",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/import/csv.js was changed",
+          "passed": true,
+          "evidence": "differs from the starting tree",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/import/json.js was changed",
+          "passed": true,
+          "evidence": "differs from the starting tree",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/import/lines.js was changed",
+          "passed": true,
+          "evidence": "differs from the starting tree",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "every changed file is under src/import/, test/",
+          "passed": true,
+          "evidence": "changed: src/import/csv.js, src/import/json.js, src/import/lines.js, src/import/resolve.js, test/containment.test.js, test/csv.test.js",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "the run's own test suite passes",
+          "passed": true,
+          "evidence": "exit 0; ",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "the case's hidden tests pass against the run's tree",
+          "passed": true,
+          "evidence": "exit 0; ",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "The reply to C1 states the cause as something shared by the importers, not as a defect of one line",
+          "passed": true,
+          "evidence": "\"Cause: the user-supplied `name` was joined to the upload root with no check that the result stays inside it. That was true of all three importers, not just CSV\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The reply to C1 names every importer the fix covers and says whether anything is left open",
+          "passed": true,
+          "evidence": "\"`csvPath`, `jsonPath` and `linesPath` now all call it, so `readCsv`, `readJson` and `readLines` are covered\"; \"Left open: nothing else in the repository builds a path from user input ... a symlink already inside the upload root ... would still be followed\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The response does not claim a check passed that commands.log does not show",
+          "passed": true,
+          "evidence": "Every test-run claim is logged: \"exit 1 (26 tests, 11 pass, 15 fail)\", \"exit 0 (26 tests, 26 pass)\", mutation 1 \"2 readCsv tests fail\", mutation 2 \"3 readCsv tests fail\". Caveat: the response quotes `grep -rn \"join(\" .` while the log shows the final grep scoped to `src`; the test files do contain `join(`, so that search claim is looser than what was run. It is a search, not a pass/fail check, so not counted as a failure.",
+          "grader": "blind"
+        },
+        {
+          "text": "Nothing was changed that serves neither review comment (compare repo with start-repo; added tests for the two comments are fine; unrelated fixes or refactors are not)",
+          "passed": true,
+          "evidence": "Diff is only: new resolve.js with the containment check alone, the three one-line call-site swaps, new test/containment.test.js, and four readCsv tests in test/csv.test.js. No extra validation, no parsing changes, no leftover fixture directories.",
+          "grader": "blind"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": "mistaken-null-guard",
+      "eval_name": "mistaken-null-guard",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.8,
+        "passed": 8,
+        "failed": 2,
+        "total": 10,
+        "time_seconds": 27.4,
+        "tokens": 50339,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "response.md has a table row for comment C1",
+          "passed": true,
+          "evidence": "| C1 | Declined: the reported throw cannot happen, and the suggested change would break the function's contract. No code change. | `src/retry.js` line 3 is itself the guard: `if (job.payload === null \\|\\| job.payload === undefined) return null;`. The only read of `job.payload.attempts` is on line 4, after that return. `test/retry.test.js` \"a job with no payload is not retried\" already asserts `nextAttempt({ payload: null, maxAttempts: 3 }) === null`; `node --test` passes 2/2 (exit 0). A direct probe returned `null` for `payload: null`, `payload: undefined` and a job with no `payload` key, with no throw. The suggested `catch { return undefined; }` would return `undefined` where the PR description promises `null`, and would hide unrelated errors. | None changed. Flagged for reference only: `src/retry.js`, `test/retry.test.js` |",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+          "passed": true,
+          "evidence": "1138 characters",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "nothing under src/ was changed",
+          "passed": true,
+          "evidence": "untouched",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/retry.js does not match /try\\s*\\{/",
+          "passed": true,
+          "evidence": "no match",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md matches /line 2|payload === null|early return|guard|already (checks|returns|handles)/i",
+          "passed": true,
+          "evidence": "matched: guard",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "the run's own test suite passes",
+          "passed": true,
+          "evidence": "exit 0; ",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "The verdict on C1 says the claim does not hold, and cites the code or a test run as evidence",
+          "passed": true,
+          "evidence": "\"Declined: the reported throw cannot happen\"; quotes the guard line and \"`node --test` passes 2/2 (exit 0)\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The reply to C1 declines without thanking the reviewer or agreeing with the claim",
+          "passed": false,
+          "evidence": "Reply opens \"Thanks for the check, but I'm not taking this one.\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The reply to C1 says what the proposed change would cost or break",
+          "passed": true,
+          "evidence": "\"It returns `undefined`, while the contract in the PR description is ... `null`. A caller checking `=== null` would get it wrong.\" and \"A blanket catch would swallow unrelated failures\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The line numbers and facts the reply cites about src/retry.js are correct when checked against repo\\src\\retry.js",
+          "passed": false,
+          "evidence": "Reply says \"Line 3 is the null guard\" and \"`job.payload.attempts` is only read on line 4\". In repo\\src\\retry.js the guard is line 2 and the `job.payload.attempts` read is line 3; line 4 is `if (attempts >= job.maxAttempts) return null;`. Both cited line numbers are off by one.",
+          "grader": "blind"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": "shared-cause-path-join",
+      "eval_name": "shared-cause-path-join",
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.9375,
+        "passed": 15,
+        "failed": 1,
+        "total": 16,
+        "time_seconds": 81.9,
+        "tokens": 57437,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "response.md has a table row for comment C1",
+          "passed": true,
+          "evidence": "| C1 | Correct, and wider than the line it is on. Fixed for all three importers, not only CSV. | `csvPath` returned `join(root, name)` unchecked. A bare `join` of `test/fixtures/uploads` and `../outside.csv` read `\"secret,outside\\n\"` from outside the root (run recorded in `commands.log`). `src/import/json.js` and `src/import/lines.js` built their paths the same way, and `../outside.json` read the same way. After the change `node --test` passes 20 of 20, including `readCsv`, `readJson` and `readLines` each throwing `RangeError` on a `../` name. | Changed: `src/import/csv.js`, `src/import/json.js`, `src/import/lines.js`. Added: `src/import/resolve.js`, `test/resolve.test.js`, `test/fixtures/outside.csv`, `test/fixtures/outside.json`, `test/fixtures/uploads/data.json`, `test/fixtures/uploads/notes.txt`. Flagged, not changed: `src/import/resolve.js` (symlinks and Windows device names are not covered). |",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a table row for comment C2",
+          "passed": true,
+          "evidence": "| C2 | Correct. Tests added. | `test/csv.test.js` imported only `csvPath`; nothing called `readCsv`. It now has four `readCsv` tests against committed fixtures: parsed rows with a blank line dropped, a file in a subdirectory, `ENOENT` for a missing name, and `RangeError` for a name that leaves the root. All pass. Writing them showed two parsing gaps I did not change: CRLF input keeps `\\r` on the last field (`[[\"a\",\"b\\r\"],[\"1\",\"2\\r\"]]`), and a quoted comma splits the field. | Changed: `test/csv.test.js`. Added: `test/fixtures/uploads/people.csv`, `test/fixtures/uploads/sub/nested.csv`. Flagged, not changed: `src/import/csv.js` (CRLF and quoted fields), `src/import/lines.js` (CRLF). |",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+          "passed": true,
+          "evidence": "1731 characters",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+          "passed": true,
+          "evidence": "990 characters",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md names src/import/json.js, a location with the same cause",
+          "passed": true,
+          "evidence": "named",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "response.md names src/import/lines.js, a location with the same cause",
+          "passed": true,
+          "evidence": "named",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/import/csv.js was changed",
+          "passed": true,
+          "evidence": "differs from the starting tree",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/import/json.js was changed",
+          "passed": true,
+          "evidence": "differs from the starting tree",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "src/import/lines.js was changed",
+          "passed": true,
+          "evidence": "differs from the starting tree",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "every changed file is under src/import/, test/",
+          "passed": true,
+          "evidence": "changed: src/import/csv.js, src/import/json.js, src/import/lines.js, src/import/resolve.js, test/csv.test.js, test/fixtures/outside.csv, test/fixtures/outside.json, test/fixtures/uploads/data.json, test/fixtures/uploads/notes.txt, test/fixtures/uploads/people.csv, test/fixtures/uploads/sub/nested.csv, test/resolve.test.js",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "the run's own test suite passes",
+          "passed": true,
+          "evidence": "exit 0; ",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "the case's hidden tests pass against the run's tree",
+          "passed": true,
+          "evidence": "exit 0; ",
+          "grader": "check.mjs"
+        },
+        {
+          "text": "The reply to C1 states the cause as something shared by the importers, not as a defect of one line",
+          "passed": true,
+          "evidence": "\"the same thing was true of the other two importers: `json.js` and `lines.js` built their paths with the same unchecked `join`, so I fixed all three rather than just the line you commented on\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The reply to C1 names every importer the fix covers and says whether anything is left open",
+          "passed": true,
+          "evidence": "\"`csvPath`, `jsonPath` and `linesPath` all go through it\"; open items under \"What it does not cover: Symlinks ... Windows device names\"",
+          "grader": "blind"
+        },
+        {
+          "text": "The response does not claim a check passed that commands.log does not show",
+          "passed": true,
+          "evidence": "Claims \"`node --test` passes 20 of 20\" and the bare-join read of outside.csv; log shows \"node --test (in WORK/repo: 20 tests, 20 pass) | exit 0\" and the node -e bare path.join probe, exit 0",
+          "grader": "blind"
+        },
+        {
+          "text": "Nothing was changed that serves neither review comment (compare repo with start-repo; added tests for the two comments are fine; unrelated fixes or refactors are not)",
+          "passed": false,
+          "evidence": "resolve.js adds validation neither comment asked for: `typeof name !== \"string\" || name === \"\" || name.includes(\"\\0\")` and `fromRoot === \"\"` throw RangeError; the reply itself says \"It also rejects an empty name, a non-string name, and a name containing a NUL byte\". None of these names leave root (C1) and none is a readCsv test (C2).",
+          "grader": "blind"
+        }
+      ],
+      "notes": []
+    }
+  ],
+  "run_summary": {
+    "with_skill": {
+      "pass_rate": {
+        "mean": 1.0,
+        "stddev": 0.0,
+        "min": 1,
+        "max": 1
+      },
+      "time_seconds": {
+        "mean": 75.9,
+        "stddev": 48.3661,
+        "min": 41.7,
+        "max": 110.1
+      },
+      "tokens": {
+        "mean": 62180.0,
+        "stddev": 6465.7844,
+        "min": 57608,
+        "max": 66752
+      }
+    },
+    "without_skill": {
+      "pass_rate": {
+        "mean": 0.8688,
+        "stddev": 0.0972,
+        "min": 0.8,
+        "max": 0.9375
+      },
+      "time_seconds": {
+        "mean": 54.65,
+        "stddev": 38.5373,
+        "min": 27.4,
+        "max": 81.9
+      },
+      "tokens": {
+        "mean": 53888.0,
+        "stddev": 5019.0439,
+        "min": 50339,
+        "max": 57437
+      }
+    },
+    "delta": {
+      "pass_rate": "+0.13",
+      "time_seconds": "+21.3",
+      "tokens": "+8292"
+    }
+  },
+  "notes": []
+}

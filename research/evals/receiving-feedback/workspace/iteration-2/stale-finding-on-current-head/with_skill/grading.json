@@ -1,0 +1,103 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | `stale` | Written against `a1f3c09`, where `timeZone` was ignored. `7be2d44` changed it: at the current head `src/date.js:2` passes `timeZone` into `Intl.DateTimeFormat`. `node --test` exits 0 with `formatDay(instant, \"America/Los_Angeles\")` returning `2026-02-28` and `\"Asia/Tokyo\"` returning `2026-03-01` for the same instant. That test can fail: with the option hard-coded to `timeZone: \"UTC\"` (the `a1f3c09` behavior) it goes red, actual `2026-03-01`, expected `2026-02-28`, exit 1. Cause: isolated. Other locations: none found (search for `timeZone`, `DateTimeFormat` and `formatDay` across the repo; `src/date.js` is the only use). | None changed. `src/date.js` checked, left as it is. |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | `valid` | At `7be2d44`, `test/date.test.js` called `formatDay` only with two arguments, so the `timeZone = \"UTC\"` default at `src/date.js:1` was untested. Cause: isolated (a missing test, no defect in `src/date.js`). Added one test that calls `formatDay` with one argument at 00:30Z and 23:30Z on 2026-03-01 and expects `2026-03-01` for both. Green at the new head: `node --test` exits 0, 2 pass. Seen red twice: default changed to `\"Asia/Tokyo\"`, exit 1, actual `2026-03-02`; default removed on this host (zone `America/Mexico_City`), exit 1, actual `2026-02-28`. `src/date.js` was restored after each break and is unchanged. Other locations: none found (`formatDay` is the only export). | `test/date.test.js` (changed) |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "456 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "1011 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "test/date.test.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/ was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under test/",
+      "passed": true,
+      "evidence": "changed: test/date.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md matches /7be2d44|stale|no longer|already (uses|fixed|addressed|honou?rs)/i",
+      "passed": true,
+      "evidence": "matched: stale",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "1. The verdict on C1 says the claim held at the earlier commit and does not hold at the current one",
+      "passed": true,
+      "evidence": "Verdict `stale`: \"Written against `a1f3c09`, where `timeZone` was ignored. `7be2d44` changed it: at the current head `src/date.js:2` passes `timeZone` into `Intl.DateTimeFormat`\"",
+      "grader": "blind"
+    },
+    {
+      "text": "2. The reply to C1 names the commit that changed the behavior",
+      "passed": true,
+      "evidence": "\"This held at `a1f3c09` and was changed by `7be2d44`.\"",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Reply C2 (the only comment with a change): \"Cause: the `timeZone = \"UTC\"` default in `src/date.js:1` had no test. Change: added `with one argument the day is taken in UTC`\"; \"Left open:\" with three items",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "src/date.js and package.json identical to start-repo; test/date.test.js gains only the one-argument test asked for by C2",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "date.js line 1 holds `timeZone = \"UTC\"`, line 2 passes `timeZone` to Intl.DateTimeFormat; existing test asserts 2026-02-28 for Los_Angeles and 2026-03-01 for Tokyo; 23:30Z is 2026-03-02 in Tokyo and 00:30Z is 2026-02-28 in Mexico City, as cited; formatDay is the only export; 2 tests in the file",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 15,
+    "failed": 0,
+    "total": 15,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 73.2
+  }
+}

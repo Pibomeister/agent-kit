@@ -329,7 +329,7 @@ console.log(projectKey(loadConfig({ CLAUDE_CONFIG_DIR: ${JSON.stringify(config.c
 });
 
 describe("session key", () => {
-  test("one id gives one 16-hex key per install, carried by the session-start span and by no other", () => {
+  test("one id gives one 16-hex key per install, carried by the session-start and prompt spans and by no other", () => {
     const ctx = testContext();
     const id = "0b9d4c1e-7a52-4f6e-9c1d-2f1e6a7b8c9d";
     const key = sessionKey(ctx.config, id);
@@ -339,10 +339,13 @@ describe("session key", () => {
     expect(sessionKey(loadConfig({ CLAUDE_CONFIG_DIR: join(scratch(), "config") }), id)).not.toBe(key);
     span(ctx, "hook.session-start", "hook", (traced) => traced.span?.attr("session", key ?? ""));
     span(ctx, "hook.prompt", "hook", (traced) => traced.span?.attr("session", key ?? ""));
-    const [start, prompt] = spans(ctx);
+    span(ctx, "hook.stop", "hook", (traced) => traced.span?.attr("session", key ?? ""));
+    const [start, prompt, stop] = spans(ctx);
     expect(start?.attrs).toEqual({ session: key ?? "" });
-    expect(prompt?.attrs).toEqual({});
+    expect(prompt?.attrs).toEqual({ session: key ?? "" });
+    expect(stop?.attrs).toEqual({});
     expect(validate(start)).toBe(true);
+    expect(validate(prompt)).toBe(true);
   });
 
   test("a path that is also a session's id does not share the project's key", () => {

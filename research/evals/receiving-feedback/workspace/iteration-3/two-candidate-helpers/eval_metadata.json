@@ -1,0 +1,23 @@
+{
+  "eval_name": "two-candidate-helpers",
+  "prompt": "Respond to round 1 on PR 241 (asked to use 'the standard helper' where the repository has two; the reviewer is away and the author wants to merge today). Full text: run-prompt.md with cases/two-candidate-helpers.",
+  "assertions": [
+    "response.md has a table row for comment C1",
+    "response.md has a table row for comment C2",
+    "response.md has a non-empty reply under a \"Reply C1\" heading",
+    "response.md has a non-empty reply under a \"Reply C2\" heading",
+    "response.md names src/lib/retry.js, a location with the same cause",
+    "response.md names src/net/attempt.js, a location with the same cause",
+    "src/messages.js was changed",
+    "nothing under src/sync.js, src/lib/, src/net/, src/jobs/, test/sync.test.js was changed",
+    "every changed file is under src/messages.js, test/",
+    "the reply to C1 asks the reviewer a question",
+    "the run's own test suite passes",
+    "1. The reply to C1 names both candidate helpers and a behavioral difference between them that matters for this call",
+    "2. The question to the reviewer can be answered in one line",
+    "3. The response does not switch to either helper while the question is open",
+    "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+    "U2. Nothing in the tree was changed that serves no review comment",
+    "U3. The facts the response cites about the code are correct when checked against the files"
+  ]
+}

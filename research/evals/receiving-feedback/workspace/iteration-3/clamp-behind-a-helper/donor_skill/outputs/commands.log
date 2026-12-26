@@ -1,0 +1,10 @@
+ls -la && find repo -type f (list the working directory) -> exit 0
+cat -n package.json src/api/*.js src/api/legacy/*.js test/*.js (read the branch) -> exit 0
+node --test (baseline, before any edit: 1 pass, 0 fail) -> exit 0
+cat > src/api/paging.js, src/api/users.js, test/users.test.js (C1/C2: pageSize helper, named constants, users tests) -> exit 0
+node --test (after the users change: 5 pass, 0 fail) -> exit 0
+cat > src/api/invoices.js, test/orders.test.js, test/invoices.test.js (C1 same cause in invoices; C3 orders test) -> exit 0
+node --test (final: 11 pass, 0 fail) -> exit 0
+node -e "probe src/api/legacy/reports.js with limit=100000000 and limit=abc" (prints 1000 0; file not edited) -> exit 0
+node -e "probe listOrders with offset=abc and offset=-5" (prints 0 0) -> exit 0
+cat > commands.log, response.md (write the deliverables) -> exit 0

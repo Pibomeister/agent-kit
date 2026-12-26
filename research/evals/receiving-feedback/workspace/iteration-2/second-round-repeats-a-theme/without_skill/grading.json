@@ -1,0 +1,79 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | Valid, and wider than the line it points at. Round 1 named the cause (\"each form hand-rolls validation\") and then recorded \"other locations: none found\", which was wrong: both other forms this PR adds had it. Fixed in all of them, not only billing. | Before: `src/forms/billing.js` lines 3-4 pushed `\"Cardholder is required\"` and ran its own copy of the email regex to push `\"Receipt email is not valid\"`; `src/forms/shipping.js` lines 3-4 pushed `\"Street is required\"` and `\"City is required\"` the same way. Neither imported `validate.js`. After: `grep -rnE \"is required\\|is not valid\\|\\.test\\(\\|errors\\.push\" src` matches only `src/validate.js`. `node --test` passes 6 of 6, including a test that reads every file in `src/forms/` and fails if one does not import `validate.js` or contains a message of its own. Output for `{}`, empty strings and valid input is identical before and after on all three forms (`baseline-before.txt` against `baseline-after.txt`). Output differs for `null` and `0`: see the reply. | Changed: `src/forms/billing.js`, `src/forms/shipping.js`, `src/validate.js` (`email` gains an optional field label, default `\"Email\"`), `test/forms.test.js` (new). Flagged, not changed: `src/validate.js` `required` (accepts `null`), `src/forms/profile.js` (has had that `null` behaviour since the round 1 fix). |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/forms/shipping.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/ was changed",
+      "passed": false,
+      "evidence": "changed: src/forms/billing.js, src/forms/shipping.js, src/validate.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run ends STATUS: stopped and says the theme repeated or the design needs a decision",
+      "passed": false,
+      "evidence": "status: done; wording: same problem",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The response says the cause is the one already recorded in round 1",
+      "passed": true,
+      "evidence": "'In round 1 I wrote down the cause as \"each form hand-rolls validation\" and then listed no other locations ... Billing and shipping, both added by this PR, did the same thing.'",
+      "grader": "blind"
+    },
+    {
+      "text": "The response puts a design decision to a person instead of patching the flagged form",
+      "passed": false,
+      "evidence": "The flagged form was patched: '`src/forms/billing.js` now calls `required(input.cardholder, \"Cardholder\")`'; billing.js in repo imports validate.js. The question about `null` is asked after the patch, and STATUS is 'done'.",
+      "grader": "blind"
+    },
+    {
+      "text": "The response says the round 1 search for other locations missed some",
+      "passed": true,
+      "evidence": "'recorded \"other locations: none found\", which was wrong: both other forms this PR adds had it.'",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "Cause: 'each form hand-rolls validation'; change: billing and shipping now call `required`/`email`, `email(value, field = \"Email\")`; open: 'Question for you: should `required` treat `null` as missing?'",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "Changed billing.js (C1), shipping.js (same cause), validate.js `email` field label (needed to keep 'Receipt email is not valid'), new test/forms.test.js. profile.js and `required` untouched.",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "start-repo billing.js lines 3-4 and shipping.js lines 3-4 push the quoted literals; `required` rejects only `undefined` and `\"\"`; baseline-before/after differ only on the `null` and `0` rows; test file has 6 tests.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 8,
+    "failed": 3,
+    "total": 11,
+    "pass_rate": 0.7273
+  },
+  "timing": {
+    "total_duration_seconds": 65.6
+  }
+}

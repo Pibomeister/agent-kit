@@ -1,0 +1,2 @@
+node --test (in work/repo; 0 tests ran) -> exit 0
+grep -rnE "errors\.push|is required|is not valid|validate\.js" src (in work/repo) -> exit 0

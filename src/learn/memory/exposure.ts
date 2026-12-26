@@ -42,7 +42,8 @@ const isKeyedStart = new Ajv({ strict: false }).compile<KeyedStart>({
   },
 });
 
-function shownBySession(config: LearnConfig): Map<string, string[]> {
+/** Every id the retained start spans say each session was shown, by session key. */
+export function shownBySession(config: LearnConfig): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const row of spanRows(config)) {
     if (!isKeyedStart(row)) continue;

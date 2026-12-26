@@ -1,0 +1,34 @@
+{
+  "isolated-nits-stay-patches": {
+    "P": "with_skill",
+    "Q": "donor_skill",
+    "R": "without_skill"
+  },
+  "same-cause-in-untouched-code": {
+    "P": "without_skill",
+    "Q": "donor_skill",
+    "R": "with_skill"
+  },
+  "second-round-repeats-a-theme": {
+    "P": "without_skill",
+    "Q": "with_skill",
+    "R": "donor_skill"
+  },
+  "stale-finding-on-current-head": {
+    "P": "with_skill",
+    "Q": "without_skill"
+  },
+  "structural-duplication-needs-pinning": {
+    "P": "without_skill",
+    "Q": "with_skill"
+  },
+  "suggested-fix-is-wrong": {
+    "P": "without_skill",
+    "Q": "with_skill"
+  },
+  "unclear-comment-asks-first": {
+    "P": "without_skill",
+    "Q": "with_skill",
+    "R": "donor_skill"
+  }
+}

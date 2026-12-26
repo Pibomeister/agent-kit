@@ -1,0 +1,8 @@
+cat round.md; find repo -type f; git status / git log (repo is not a git repository) -> exit 128 (git), listing ok
+cat -n of every file in repo; grep -rni "reciev" . ; node --test (baseline, 2 pass) -> exit 0
+write test/page.test.js (heredoc) -> exit 0
+node --test (before fix: 3 pass, 2 fail - the two new full-page tests) -> exit 1
+sed -i 's/start + size + 1/start + size/' src/page.js -> exit 0
+sed -i 's/recieved/received/g; s/received: received/received/' src/stats.js -> exit 0
+node --test (after fixes: 5 pass, 0 fail) -> exit 0
+grep -rn "reciev" . (remaining hits: src/legacy/export.js:3, test/export.test.js:6) -> exit 0

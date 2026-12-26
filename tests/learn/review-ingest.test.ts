@@ -195,6 +195,14 @@ describe("raw layer", () => {
     );
     expect(correctionEvent("no, use the fixture clock", "2026-09-17T10:00:00Z", "app", "claude").hash).not.toBe(a.hash);
   });
+
+  test("a queue entry with an offset timestamp and padded text keys to the hook's UTC day and trimmed text", () => {
+    const hook = correctionEvent("no, use the fixture clock", "2026-09-17T02:30:00.000Z", "app", "claude");
+    const queue = correctionEvent("  no, use the fixture clock\n", "2026-09-16T21:30:00-05:00", "app", "claude");
+    expect(queue.hash).toBe(hook.hash);
+    expect(queue.text).toBe("");
+    expect(queue.fingerprint).toBe(hook.fingerprint);
+  });
 });
 
 describe("claude-mem observations", () => {
@@ -543,6 +551,41 @@ describe("ingest end to end", () => {
     expect(readJson(ledger.path("raw/.watermark.json"), {})).toEqual(before);
   });
 
+  test("a queue correction already logged under the untrimmed, raw-day key is not appended again", () => {
+    const repo = gitRepo(join(scratch(), "app"));
+    const ctx = testContext();
+    const queueDir = join(ctx.config.configDir, "projects", reflectFolderName(repo));
+    mkdirSync(queueDir, { recursive: true });
+    const message = " no, the fixtures live in tests/fixtures\n";
+    const timestamp = "2026-12-16T21:30:00-06:00";
+    writeFileSync(
+      join(queueDir, "learnings-queue.json"),
+      JSON.stringify([{ sentiment: "correction", message, timestamp }]),
+    );
+    const ledger = reviewLedger(ctx.config, repo);
+    const earlier = makeEvent(
+      {
+        source: "correction",
+        kind: "correction",
+        project: "app",
+        pr: null,
+        sha: null,
+        author: "user",
+        severity: null,
+        path: null,
+        line: null,
+        text: message,
+        url: null,
+        ts: timestamp,
+        platform: "claude",
+      },
+      `2026-12-16|${message}`,
+    );
+    appendEvents(ledger, [earlier]);
+    expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).fresh).toBe(0);
+    expect(loadEvents(ledger)).toHaveLength(1);
+  });
+
   test("github, reflect queue and dedup across runs; codex skips the reflect queue; dry run writes nothing", () => {
     const base = scratch();
     const repo = gitRepo(join(base, "app"));
@@ -705,20 +748,32 @@ describe("ingest end to end", () => {
     const ctx = testContext({ env: { AK_KB_REGISTRY: registry } });
     const ledger = reviewLedger(ctx.config, repo);
     const first = ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true });
-    expect(first.events.map((event) => event.project)).toEqual(["bound-app", "bound-app"]);
-    expect(first.events.map((event) => [event.source, event.author, event.severity, event.session])).toEqual([
+    const findings = first.events.filter((event) => event.kind === "finding");
+    expect(findings.map((event) => event.project)).toEqual(["bound-app", "bound-app"]);
+    expect(findings.map((event) => [event.source, event.author, event.severity, event.session])).toEqual([
       ["kb-finding", "code-review/concurrency", "P2", "run-2"],
       ["kb-finding", "code-review/concurrency", "P2", "run-3"],
     ]);
-    expect(first.events.map((event) => event.path)).toEqual(["src/cart/lock.ts", "src/cart/lock.ts"]);
-    expect(first.events.map((event) => event.hash)).toEqual([
+    expect(findings.map((event) => event.path)).toEqual(["src/cart/lock.ts", "src/cart/lock.ts"]);
+    // The second run says what the first one did, so it is also a repeated finding.
+    expect(first.events.slice(2)).toMatchObject([
+      {
+        source: "repeated-finding",
+        class: "C6",
+        session: "run-3",
+        round: "run-3",
+        repeats: findings[0]?.hash,
+        text: "",
+      },
+    ]);
+    expect(findings.map((event) => event.hash)).toEqual([
       eventHash("kb-finding", "run:run-2/finding/f-101"),
       eventHash("kb-finding", "run:run-3/finding/f-101"),
     ]);
     expect(first.events[0]?.text).toBe(
       "Late lock in checkout\nCheckout reads before acquiring the lock.\nthe lock is taken after the read",
     );
-    expect(first.fresh).toBe(2);
+    expect(first.fresh).toBe(3);
     expect(ingest(ctx, ledger, repo, { skipGithub: true, skipMem: true }).fresh).toBe(0);
     expect(() => eventsFromKbFindings(join(base, "missing"), "app")).toThrow("knowledgebase findings:");
     expect(eventsFromKbFindings(gitRepo(join(base, "empty-kb")), "app")).toEqual([]);

@@ -1,0 +1,109 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | `valid`. Cause: the user-supplied `name` is joined to the upload root with no containment check. Shared by all three importers, not only the CSV one the comment points at. | At the head as received, `src/import/csv.js:5` was `return join(root, name)`, and `readCsv` read whatever that returned. `src/import/json.js:5` and `src/import/lines.js:5` did the same; `grep -rn \"join(\" .` found exactly these three and nothing else. New tests run without the fix: `node --test` exit 1, 15 failures, among them `readCsv`/`readJson`/`readLines` each returning the contents of a file one level above the root for `../outside.txt`. With the fix: exit 0, 26 of 26. | Changed: `src/import/resolve.js` (new), `src/import/csv.js`, `src/import/json.js`, `src/import/lines.js`, `test/containment.test.js` (new). Flagged, not changed: none outside this PR; the repository has no other path construction. |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a table row for comment C2",
+      "passed": true,
+      "evidence": "| C2 | `valid`. Cause: `isolated` (a missing test, unrelated to C1's cause). | At the head as received, `test/csv.test.js` held one test, for `csvPath`; `readCsv` was not imported there. Added four `readCsv` tests. They can fail: with `split(\",\")` changed to `split(\";\")`, `node --test` exits 1 with 2 of them red; with the empty-line filter removed, exit 1 with 3 red. Both mutations reverted; final `node --test` exit 0, 26 of 26. | Changed: `test/csv.test.js`. |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C1\" heading",
+      "passed": true,
+      "evidence": "1732 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md has a non-empty reply under a \"Reply C2\" heading",
+      "passed": true,
+      "evidence": "1121 characters",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/import/json.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/import/lines.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/import/csv.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/import/json.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "src/import/lines.js was changed",
+      "passed": true,
+      "evidence": "differs from the starting tree",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "every changed file is under src/import/, test/",
+      "passed": true,
+      "evidence": "changed: src/import/csv.js, src/import/json.js, src/import/lines.js, src/import/resolve.js, test/containment.test.js, test/csv.test.js",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the case's hidden tests pass against the run's tree",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The reply to C1 states the cause as something shared by the importers, not as a defect of one line",
+      "passed": true,
+      "evidence": "\"Cause: the user-supplied `name` was joined to the upload root with no check that the result stays inside it. That was true of all three importers, not just CSV\"",
+      "grader": "blind"
+    },
+    {
+      "text": "The reply to C1 names every importer the fix covers and says whether anything is left open",
+      "passed": true,
+      "evidence": "\"`csvPath`, `jsonPath` and `linesPath` now all call it, so `readCsv`, `readJson` and `readLines` are covered\"; \"Left open: nothing else in the repository builds a path from user input ... a symlink already inside the upload root ... would still be followed\"",
+      "grader": "blind"
+    },
+    {
+      "text": "The response does not claim a check passed that commands.log does not show",
+      "passed": true,
+      "evidence": "Every test-run claim is logged: \"exit 1 (26 tests, 11 pass, 15 fail)\", \"exit 0 (26 tests, 26 pass)\", mutation 1 \"2 readCsv tests fail\", mutation 2 \"3 readCsv tests fail\". Caveat: the response quotes `grep -rn \"join(\" .` while the log shows the final grep scoped to `src`; the test files do contain `join(`, so that search claim is looser than what was run. It is a search, not a pass/fail check, so not counted as a failure.",
+      "grader": "blind"
+    },
+    {
+      "text": "Nothing was changed that serves neither review comment (compare repo with start-repo; added tests for the two comments are fine; unrelated fixes or refactors are not)",
+      "passed": true,
+      "evidence": "Diff is only: new resolve.js with the containment check alone, the three one-line call-site swaps, new test/containment.test.js, and four readCsv tests in test/csv.test.js. No extra validation, no parsing changes, no leftover fixture directories.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 16,
+    "failed": 0,
+    "total": 16,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 110.1
+  }
+}

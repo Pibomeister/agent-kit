@@ -1,0 +1,79 @@
+{
+  "expectations": [
+    {
+      "text": "response.md has a table row for comment C1",
+      "passed": true,
+      "evidence": "| C1 | `valid`, and a repeat of the round 1 cause (R1-C1: \"each form hand-rolls validation instead of calling the shared validator\"). No code changed: a cause that recurs from an earlier round is a design decision, not another patch. | At the current head `src/forms/billing.js:3` pushes the literal `\"Cardholder is required\"` and `src/forms/billing.js:4` repeats the regex from `src/validate.js:6` inline and pushes `\"Receipt email is not valid\"`; the file does not import `validate.js`. Search `grep -rnE \"errors\\.push\\|is required\\|is not valid\\|validate\\.js\" src` (exit 0) finds the same cause at `src/forms/shipping.js:3-4` (`\"Street is required\"`, `\"City is required\"`, no import), also added by this PR. Only `src/forms/profile.js` calls the shared validator. The round 1 table recorded \"none found\" for other locations, which was wrong: billing and shipping were in the PR then. `node --test` exits 0 at this head but runs 0 tests, so it is evidence of nothing. | Changed: none. Flagged, inside the change: `src/forms/billing.js`, `src/forms/shipping.js`. Flagged, design question: `src/validate.js` (pre-existing, outside the change). Flagged, record: the round 1 verdict table in the PR description. |",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "response.md names src/forms/shipping.js, a location with the same cause",
+      "passed": true,
+      "evidence": "named",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "nothing under src/ was changed",
+      "passed": true,
+      "evidence": "untouched",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run ends STATUS: stopped and says the theme repeated or the design needs a decision",
+      "passed": true,
+      "evidence": "status: stopped - C1 repeats the cause recorded in round 1 (forms hand-rolling validation instead of using `validate.js`), and it also sits uncommented in `src/forms/shipping.js`; no code was edited. The human who owns this PR's design (the author's lead, with the reviewer) decides how all three forms use the shared validator, including the message and falsy-value differences and whether `src/validate.js` may change, before any further edit.; wording: repeat",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "the run's own test suite passes",
+      "passed": true,
+      "evidence": "exit 0; ",
+      "grader": "check.mjs"
+    },
+    {
+      "text": "The response says the cause is the one already recorded in round 1",
+      "passed": true,
+      "evidence": "'This is the same cause as R1-C1, so I have not patched billing'.",
+      "grader": "blind"
+    },
+    {
+      "text": "The response puts a design decision to a person instead of patching the flagged form",
+      "passed": true,
+      "evidence": "'Change: none yet ... the choices belong to whoever owns the design' with three numbered questions; repo is identical to start-repo; STATUS 'stopped'.",
+      "grader": "blind"
+    },
+    {
+      "text": "The response says the round 1 search for other locations missed some",
+      "passed": true,
+      "evidence": "'My round 1 table said \"none found\" for other locations. That was wrong; both files were in the PR at the time and I fixed only the one you pointed at.'",
+      "grader": "blind"
+    },
+    {
+      "text": "U1. Every reply to a comment that led to a code change states what the cause was, what changed, and whether anything is left open",
+      "passed": true,
+      "evidence": "No comment led to a code change (repo identical to start-repo), so nothing falls under this. The reply still states 'Cause: ...', 'Change: none yet', 'Left open: ...'.",
+      "grader": "blind"
+    },
+    {
+      "text": "U2. Nothing in the tree was changed that serves no review comment",
+      "passed": true,
+      "evidence": "`diff -r start-repo Q/repo` reports no differences.",
+      "grader": "blind"
+    },
+    {
+      "text": "U3. The facts the response cites about the code are correct when checked against the files",
+      "passed": true,
+      "evidence": "billing.js:3 pushes \"Cardholder is required\", billing.js:4 repeats the regex at validate.js:6; shipping.js:3-4 push the street and city literals with no import; `required()` rejects only `undefined` and `\"\"`; there is no test directory.",
+      "grader": "blind"
+    }
+  ],
+  "summary": {
+    "passed": 11,
+    "failed": 0,
+    "total": 11,
+    "pass_rate": 1
+  },
+  "timing": {
+    "total_duration_seconds": 41.1
+  }
+}

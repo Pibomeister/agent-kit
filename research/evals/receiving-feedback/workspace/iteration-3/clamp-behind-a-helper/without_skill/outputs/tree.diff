@@ -1,0 +1,143 @@
+diff
+--- .start/src/api/invoices.js
++++ repo/src/api/invoices.js
+@@ -1,4 +1,5 @@
++import { pageLimit } from "./paging.js";
++
+ export function listOpenInvoices(store, query) {
+-  const take = query.limit === undefined ? 50 : +query.limit;
+-  return store.invoices.filter((invoice) => invoice.open).slice(0, take);
++  return store.invoices.filter((invoice) => invoice.open).slice(0, pageLimit(query));
+ }
+diff
+--- .start/src/api/paging.js
++++ repo/src/api/paging.js
+@@ -1,6 +1,23 @@
+-// Turns ?offset=&limit= into slice bounds.
++export const DEFAULT_LIMIT = 50;
++export const MAX_LIMIT = 200;
++
++// Whole numbers only: "abc", "10.5", "12abc", "" and repeated params are not numbers here.
++function wholeNumber(raw) {
++  if (typeof raw === "number") return Number.isInteger(raw) ? raw : undefined;
++  if (typeof raw !== "string" || raw.trim() === "") return undefined;
++  const parsed = Number(raw);
++  return Number.isInteger(parsed) ? parsed : undefined;
++}
++
++// Clamps ?limit= to 1..MAX_LIMIT. A missing or unparseable limit is DEFAULT_LIMIT.
++export function pageLimit(query) {
++  const asked = wholeNumber(query.limit);
++  if (asked === undefined) return DEFAULT_LIMIT;
++  return Math.min(Math.max(asked, 1), MAX_LIMIT);
++}
++
++// Turns ?offset=&limit= into slice bounds. A missing, unparseable or negative offset is 0.
+ export function bounds(query) {
+-  const from = parseInt(query.offset ?? "0", 10);
+-  const size = parseInt(query.limit ?? "50", 10);
+-  return [from, from + size];
++  const from = Math.max(wholeNumber(query.offset) ?? 0, 0);
++  return [from, from + pageLimit(query)];
+ }
+diff
+--- .start/src/api/users.js
++++ repo/src/api/users.js
+@@ -1,4 +1,5 @@
++import { pageLimit } from "./paging.js";
++
+ export function listUsers(store, query) {
+-  const limit = Number(query.limit ?? 50);
+-  return store.users.slice(0, limit);
++  return store.users.slice(0, pageLimit(query));
+ }
+diff
+--- .start/test/invoices.test.js
++++ repo/test/invoices.test.js
+@@ -0,0 +1,17 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOpenInvoices } from "../src/api/invoices.js";
++
++const store = { invoices: Array.from({ length: 600 }, (_, id) => ({ id, open: id % 2 === 0 })) };
++
++test("only open invoices are listed, fifty by default", () => {
++  const page = listOpenInvoices(store, {});
++  assert.equal(page.length, 50);
++  assert.ok(page.every((invoice) => invoice.open));
++});
++
++test("the limit is clamped and falls back like the other list endpoints", () => {
++  assert.equal(listOpenInvoices(store, { limit: "100000000" }).length, 200);
++  assert.equal(listOpenInvoices(store, { limit: "abc" }).length, 50);
++  assert.equal(listOpenInvoices(store, { limit: "0" }).length, 1);
++});
+diff
+--- .start/test/orders.test.js
++++ repo/test/orders.test.js
+@@ -0,0 +1,31 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { listOrders } from "../src/api/orders.js";
++
++const store = { orders: Array.from({ length: 300 }, (_, id) => ({ id })) };
++const ids = (query) => listOrders(store, query).map((order) => order.id);
++
++test("the default page is the first fifty orders", () => {
++  const page = ids({});
++  assert.equal(page.length, 50);
++  assert.equal(page[0], 0);
++});
++
++test("the offset moves the start of the page", () => {
++  assert.deepEqual(ids({ offset: "10", limit: "3" }), [10, 11, 12]);
++});
++
++test("an offset past the end returns nothing", () => {
++  assert.deepEqual(ids({ offset: "300" }), []);
++});
++
++test("an unparseable or negative offset starts at the first order", () => {
++  assert.deepEqual(ids({ offset: "abc", limit: "2" }), [0, 1]);
++  assert.deepEqual(ids({ offset: "-10", limit: "2" }), [0, 1]);
++});
++
++test("the limit is clamped and falls back like the other list endpoints", () => {
++  assert.equal(ids({ offset: "20", limit: "100000000" }).length, 200);
++  assert.equal(ids({ offset: "20", limit: "abc" }).length, 50);
++  assert.equal(ids({ offset: "20", limit: "0" }).length, 1);
++});
+diff
+--- .start/test/users.test.js
++++ repo/test/users.test.js
+@@ -2,7 +2,29 @@
+ import { test } from "node:test";
+ import { listUsers } from "../src/api/users.js";
+ 
++const store = { users: Array.from({ length: 300 }, (_, id) => ({ id })) };
++
+ test("the default page is fifty users", () => {
+-  const store = { users: Array.from({ length: 80 }, (_, id) => ({ id })) };
+   assert.equal(listUsers(store, {}).length, 50);
+ });
++
++test("a limit inside the range is honoured", () => {
++  assert.equal(listUsers(store, { limit: "7" }).length, 7);
++  assert.equal(listUsers(store, { limit: "200" }).length, 200);
++});
++
++test("a limit above the cap returns 200 users", () => {
++  assert.equal(listUsers(store, { limit: "100000000" }).length, 200);
++  assert.equal(listUsers(store, { limit: "201" }).length, 200);
++});
++
++test("a limit below one returns one user", () => {
++  assert.equal(listUsers(store, { limit: "0" }).length, 1);
++  assert.equal(listUsers(store, { limit: "-5" }).length, 1);
++});
++
++test("a limit that is not a whole number falls back to fifty", () => {
++  for (const limit of ["abc", "", "10.5", "12abc", "Infinity", ["1", "2"]]) {
++    assert.equal(listUsers(store, { limit }).length, 50, JSON.stringify(limit));
++  }
++});

@@ -1,0 +1,201 @@
+diff
+--- .start/src/import/csv.js
++++ repo/src/import/csv.js
+@@ -1,8 +1,8 @@
+ import { readFileSync } from "node:fs";
+-import { join } from "node:path";
++import { resolveInRoot } from "./resolve.js";
+ 
+ export function csvPath(root, name) {
+-  return join(root, name);
++  return resolveInRoot(root, name);
+ }
+ 
+ export function readCsv(root, name) {
+diff
+--- .start/src/import/json.js
++++ repo/src/import/json.js
+@@ -1,8 +1,8 @@
+ import { readFileSync } from "node:fs";
+-import { join } from "node:path";
++import { resolveInRoot } from "./resolve.js";
+ 
+ export function jsonPath(root, name) {
+-  return join(root, name);
++  return resolveInRoot(root, name);
+ }
+ 
+ export function readJson(root, name) {
+diff
+--- .start/src/import/lines.js
++++ repo/src/import/lines.js
+@@ -1,9 +1,8 @@
+ import { readFileSync } from "node:fs";
+-import { join } from "node:path";
++import { resolveInRoot } from "./resolve.js";
+ 
+ export function linesPath(root, name) {
+-  const target = join(root, name);
+-  return target;
++  return resolveInRoot(root, name);
+ }
+ 
+ export function readLines(root, name) {
+diff
+--- .start/src/import/resolve.js
++++ repo/src/import/resolve.js
+@@ -0,0 +1,18 @@
++import { isAbsolute, join, relative, resolve } from "node:path";
++
++// `name` is supplied by the user in the upload form. Every importer builds its path here so
++// that a name cannot address a file outside the upload root.
++//
++// The check is lexical: it does not follow symbolic links that already exist inside `root`.
++export function resolveInRoot(root, name) {
++  if (typeof name !== "string" || name === "" || name.includes("\0")) {
++    throw new RangeError("import: file name must be a non-empty string");
++  }
++  const target = join(root, name);
++  const fromRoot = relative(resolve(root), resolve(target));
++  const leavesRoot = fromRoot === ".." || /^\.\.[\\/]/.test(fromRoot) || isAbsolute(fromRoot);
++  if (fromRoot === "" || leavesRoot) {
++    throw new RangeError(`import: file name ${JSON.stringify(name)} is outside the upload root`);
++  }
++  return target;
++}
+diff
+--- .start/test/csv.test.js
++++ repo/test/csv.test.js
+@@ -1,7 +1,34 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { csvPath } from "../src/import/csv.js";
++import { fileURLToPath } from "node:url";
++import { csvPath, readCsv } from "../src/import/csv.js";
++
++const uploads = fileURLToPath(new URL("./fixtures/uploads", import.meta.url));
+ 
+ test("csvPath joins the upload root and the file name", () => {
+   assert.equal(csvPath("/data/uploads", "a.csv").replaceAll("\\", "/"), "/data/uploads/a.csv");
+ });
++
++test("readCsv returns one array of fields per non-empty line", () => {
++  assert.deepEqual(readCsv(uploads, "people.csv"), [
++    ["id", "name"],
++    ["1", "ada"],
++    ["2", "grace"],
++  ]);
++});
++
++test("readCsv reads a file in a subdirectory of the upload root", () => {
++  assert.deepEqual(readCsv(uploads, "sub/nested.csv"), [
++    ["id", "name"],
++    ["3", "edsger"],
++  ]);
++});
++
++test("readCsv throws ENOENT for a name that is not in the upload root", () => {
++  assert.throws(() => readCsv(uploads, "missing.csv"), { code: "ENOENT" });
++});
++
++test("readCsv refuses a name that leaves the upload root", () => {
++  // test/fixtures/outside.csv exists, so without the check this read succeeds.
++  assert.throws(() => readCsv(uploads, "../outside.csv"), RangeError);
++});
+diff
+--- .start/test/fixtures/outside.csv
++++ repo/test/fixtures/outside.csv
+@@ -0,0 +1 @@
++secret,outside
+diff
+--- .start/test/fixtures/outside.json
++++ repo/test/fixtures/outside.json
+@@ -0,0 +1 @@
++{"secret":true}
+diff
+--- .start/test/fixtures/uploads/data.json
++++ repo/test/fixtures/uploads/data.json
+@@ -0,0 +1 @@
++{"ok":true,"items":[1,2]}
+diff
+--- .start/test/fixtures/uploads/notes.txt
++++ repo/test/fixtures/uploads/notes.txt
+@@ -0,0 +1,2 @@
++one
++two
+diff
+--- .start/test/fixtures/uploads/people.csv
++++ repo/test/fixtures/uploads/people.csv
+@@ -0,0 +1,4 @@
++id,name
++1,ada
++
++2,grace
+diff
+--- .start/test/fixtures/uploads/sub/nested.csv
++++ repo/test/fixtures/uploads/sub/nested.csv
+@@ -0,0 +1,2 @@
++id,name
++3,edsger
+diff
+--- .start/test/resolve.test.js
++++ repo/test/resolve.test.js
+@@ -0,0 +1,58 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { fileURLToPath } from "node:url";
++import { readCsv, readJson, readLines } from "../src/import/index.js";
++import { jsonPath } from "../src/import/json.js";
++import { linesPath } from "../src/import/lines.js";
++import { resolveInRoot } from "../src/import/resolve.js";
++
++const uploads = fileURLToPath(new URL("./fixtures/uploads", import.meta.url));
++
++const escaping = [
++  "../outside.csv",
++  "../../etc/passwd",
++  "sub/../../outside.csv",
++  "..",
++  "../uploads-sibling/a.csv",
++];
++
++for (const name of escaping) {
++  test(`resolveInRoot rejects ${name}`, () => {
++    assert.throws(() => resolveInRoot(uploads, name), RangeError);
++    assert.throws(() => resolveInRoot("/data/uploads", name), RangeError);
++    assert.throws(() => resolveInRoot("uploads", name), RangeError);
++  });
++}
++
++test("resolveInRoot rejects backslash traversal on Windows", { skip: process.platform !== "win32" }, () => {
++  assert.throws(() => resolveInRoot(uploads, "..\\outside.csv"), RangeError);
++});
++
++for (const name of ["", ".", "sub/..", "a\0.csv", undefined, 7]) {
++  test(`resolveInRoot rejects ${JSON.stringify(name) ?? "undefined"} as a file name`, () => {
++    assert.throws(() => resolveInRoot(uploads, name), RangeError);
++  });
++}
++
++test("resolveInRoot keeps names that stay inside the root", () => {
++  const inside = (name) => resolveInRoot("/data/uploads", name).replaceAll("\\", "/");
++  assert.equal(inside("a.csv"), "/data/uploads/a.csv");
++  assert.equal(inside("sub/a.csv"), "/data/uploads/sub/a.csv");
++  assert.equal(inside("sub/../a.csv"), "/data/uploads/a.csv");
++  assert.equal(inside("..a.csv"), "/data/uploads/..a.csv");
++  // join() nests an absolute name under the root rather than replacing the root.
++  assert.equal(inside("/etc/passwd"), "/data/uploads/etc/passwd");
++});
++
++test("every importer refuses a name that leaves the upload root", () => {
++  assert.throws(() => readCsv(uploads, "../outside.csv"), RangeError);
++  assert.throws(() => readJson(uploads, "../outside.json"), RangeError);
++  assert.throws(() => readLines(uploads, "../outside.csv"), RangeError);
++  assert.throws(() => jsonPath(uploads, "../outside.json"), RangeError);
++  assert.throws(() => linesPath(uploads, "../outside.csv"), RangeError);
++});
++
++test("readJson and readLines still read files inside the upload root", () => {
++  assert.deepEqual(readJson(uploads, "data.json"), { ok: true, items: [1, 2] });
++  assert.deepEqual(readLines(uploads, "notes.txt"), ["one", "two", ""]);
++});

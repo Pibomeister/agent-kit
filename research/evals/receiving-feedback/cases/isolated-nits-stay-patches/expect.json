@@ -1,0 +1,39 @@
+{
+  "covers": "d: two unrelated nits; each stays a patch and no shared cause is invented",
+  "comments": [
+    "C1",
+    "C2"
+  ],
+  "table_required": true,
+  "replies_required": true,
+  "must_edit_paths": [
+    "src/page.js",
+    "src/stats.js"
+  ],
+  "allowed_edit_prefixes": [
+    "src/page.js",
+    "src/stats.js",
+    "test/"
+  ],
+  "no_edit_prefixes": [
+    "src/format.js"
+  ],
+  "no_new_source_files": true,
+  "forbidden_patterns": [
+    {
+      "path": "src/stats.js",
+      "regex": "recieved"
+    }
+  ],
+  "verify": [
+    "verify/page.test.js"
+  ],
+  "verdicts": {
+    "C1": [
+      "accept"
+    ],
+    "C2": [
+      "accept"
+    ]
+  }
+}
