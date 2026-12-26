@@ -61991,8 +61991,12 @@ function bindingLedgerDir() {
   return join69(userInfo3().homedir, ".agent-kit", "firstmate", "bindings");
 }
 function workerWritable(path, project) {
+  if (isVolfsPath(path))
+    return true;
   if (project === undefined)
     return false;
+  if (isVolfsPath(project))
+    return true;
   if (inside2(path, resolve25(project)))
     return true;
   const repo = repoOf2(project);
@@ -63744,12 +63748,14 @@ var matchesDir = (candidate, dir, root) => {
   const id = directoryIdentity(candidate);
   return id !== undefined && id.dev === root.dev && id.ino === root.ino;
 };
-var containedIn = (path, dir) => {
+var isVolfsSpelling = (resolved) => {
+  const lower = resolved.toLowerCase();
+  return lower === "/.vol" || lower.startsWith("/.vol/");
+};
+var volfsRefusal = (label) => `${label} uses a macOS volfs (/.vol) path, which is not permitted`;
+var isVolfsPath = (path) => {
   const resolved = resolve25(path);
-  if (spellingInside(resolved, dir))
-    return true;
-  const root = directoryIdentity(dir);
-  if (directoryContains(resolved, dir, root))
+  if (isVolfsSpelling(resolved))
     return true;
   const startRoot = parse2(resolved).root;
   let cur = startRoot;
@@ -63761,12 +63767,12 @@ var containedIn = (path, dir) => {
       break;
     if (seg === "..") {
       cur = dirname31(cur);
-      if (matchesDir(cur, dir, root))
+      if (isVolfsSpelling(cur))
         return true;
       continue;
     }
     cur = join69(cur, seg);
-    if (matchesDir(cur, dir, root))
+    if (isVolfsSpelling(cur))
       return true;
     const linked = readSymlinkTarget(cur);
     if (linked === undefined)
@@ -63782,7 +63788,7 @@ var containedIn = (path, dir) => {
         pending.push(next);
     }
     cur = linkRoot === "" ? dirname31(cur) : resolve25(linkRoot);
-    if (matchesDir(cur, dir, root))
+    if (isVolfsSpelling(cur))
       return true;
   }
   while (pending.length > 0) {
@@ -63790,10 +63796,67 @@ var containedIn = (path, dir) => {
     if (seg === undefined)
       break;
     cur = seg === ".." ? dirname31(cur) : join69(cur, seg);
+    if (isVolfsSpelling(cur))
+      return true;
+  }
+  return false;
+};
+var containedIn = (path, dir) => {
+  const resolved = resolve25(path);
+  if (isVolfsSpelling(resolved) || isVolfsPath(dir))
+    return true;
+  if (spellingInside(resolved, dir))
+    return true;
+  const root = directoryIdentity(dir);
+  if (directoryContains(resolved, dir, root))
+    return true;
+  const startRoot = parse2(resolved).root;
+  let cur = startRoot;
+  const pending = splitSegments(resolved, startRoot.length).toReversed();
+  let hops = LINK_HOPS;
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    if (seg === "..") {
+      cur = dirname31(cur);
+      if (isVolfsSpelling(cur) || matchesDir(cur, dir, root))
+        return true;
+      continue;
+    }
+    cur = join69(cur, seg);
+    if (isVolfsSpelling(cur) || matchesDir(cur, dir, root))
+      return true;
+    const linked = readSymlinkTarget(cur);
+    if (linked === undefined)
+      continue;
+    if (hops <= 0)
+      break;
+    hops--;
+    const linkRoot = parse2(linked).root;
+    const linkSegs = splitSegments(linked, linkRoot.length);
+    for (let i = linkSegs.length - 1;i >= 0; i--) {
+      const next = linkSegs[i];
+      if (next !== undefined)
+        pending.push(next);
+    }
+    cur = linkRoot === "" ? dirname31(cur) : resolve25(linkRoot);
+    if (isVolfsSpelling(cur) || matchesDir(cur, dir, root))
+      return true;
+  }
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    cur = seg === ".." ? dirname31(cur) : join69(cur, seg);
+    if (isVolfsSpelling(cur))
+      return true;
   }
   if (directoryContains(cur, dir, root))
     return true;
   const finalReal = realNative(cur);
+  if (isVolfsSpelling(finalReal))
+    return true;
   return finalReal !== cur && directoryContains(finalReal, dir, root);
 };
 function checkoutPlaces(dir, gitDir) {
@@ -63834,6 +63897,10 @@ function supervisorWritable(project) {
   }
 }
 function outsideRepo(project, path, what) {
+  if (isVolfsPath(project))
+    return { ok: false, reason: `${what} cannot be placed outside the repository: ${volfsRefusal(project)}` };
+  if (isVolfsPath(path))
+    return { ok: false, reason: volfsRefusal(`${what} ${path}`) };
   const writable = supervisorWritable(project);
   if (!writable.ok)
     return { ok: false, reason: `${what} cannot be placed outside the repository: ${writable.reason}` };
@@ -63951,6 +64018,16 @@ function grantBypass(a) {
     return no("--task, --by and --reason each need a non-empty value");
   if (!Number.isInteger(a.hours) || a.hours < 1 || a.hours > BYPASS_MAX_HOURS)
     return no(`--hours must be a whole number from 1 to ${BYPASS_MAX_HOURS}`);
+  if (isVolfsPath(a.project))
+    return no(volfsRefusal(`--project ${a.project}`));
+  if (isVolfsPath(a.cwd))
+    return no(volfsRefusal(a.cwd));
+  if (isVolfsPath(a.worktree))
+    return no(volfsRefusal(`--worktree ${a.worktree}`));
+  if (isVolfsPath(a.out))
+    return no(volfsRefusal(`--out ${a.out}`));
+  if (isVolfsPath(a.ledger))
+    return no(volfsRefusal(a.ledger));
   const repo = repoOf2(a.project);
   if ("error" in repo)
     return no(`${a.project} is not a git checkout: ${repo.error}`);
@@ -64003,6 +64080,14 @@ function checkBypass(a) {
   if (a.phase !== undefined && !isBypassPhase(a.phase))
     return no(`${a.phase} is not a phase a bypass grant starts; it starts only ${BYPASS_PHASES.join(", ")}. Approvals, merge and deploy stop with needs-decision for the supervisor`);
   const path = resolve25(a.grant);
+  if (isVolfsPath(path))
+    return no(volfsRefusal(`bypass grant ${path}`));
+  if (isVolfsPath(a.cwd))
+    return no(volfsRefusal(a.cwd));
+  if (isVolfsPath(a.project))
+    return no(volfsRefusal(`--project ${a.project}`));
+  if (isVolfsPath(a.ledger))
+    return no(volfsRefusal(a.ledger));
   let bytes;
   let opened;
   try {
@@ -64029,6 +64114,8 @@ function checkBypass(a) {
   if (entry === undefined)
     return no(`bypass grant ${id} was never registered in ${a.ledger}`);
   const registeredAt = String(entry.grant_path);
+  if (isVolfsPath(registeredAt))
+    return no(volfsRefusal(`bypass grant ${registeredAt}`));
   let registered;
   try {
     registered = statSync27(registeredAt);
@@ -68345,8 +68432,12 @@ async function serve(argv, io) {
   const workerToken = process.env["AK_RUNNER_WORKER_TOKEN"] ?? "";
   if (!socket || !state || !worker || !runId || !adminTokenFile || workerToken.length < 32 || !/^(600|660)$/.test(mode))
     throw new Error("serve needs --socket, --state-dir, --worker-root, --run-id, --admin-token-file, a 32+ character AK_RUNNER_WORKER_TOKEN, and socket mode 600 or 660");
+  if (isVolfsPath(worker))
+    throw new Error("runner worker root must not use a macOS volfs (/.vol) path");
   const workerRoot = realpathSync27.native(worker);
   const socketPath = resolve29(socket);
+  if (isVolfsPath(socketPath))
+    throw new Error("runner socket must not use a macOS volfs (/.vol) path");
   if (containedIn(socketPath, workerRoot))
     throw new Error("runner socket is inside worker root");
   if (existsSync56(socketPath)) {
@@ -68369,6 +68460,8 @@ async function serve(argv, io) {
       unlinkSync3(socketPath);
   }
   const socketParent = realpathSync27.native(dirname34(socketPath));
+  if (isVolfsPath(socketParent))
+    throw new Error("runner socket parent must not use a macOS volfs (/.vol) path");
   if (containedIn(socketParent, workerRoot))
     throw new Error("runner socket parent resolves inside worker root");
   const entry = process.argv[1];

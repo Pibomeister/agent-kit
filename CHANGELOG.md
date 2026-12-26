@@ -21,6 +21,7 @@ or final target inside the worktree counts. The runner `serve` socket check
 uses the same containment test. A grant, supervisor file or runner socket
 reached through a directory alias or traversing a symlink through the worktree
 is now refused.
+Paths using or traversing macOS volfs (`/.vol`) spellings are refused outright at every containment and runner socket check.
 Supervisors should reissue any bypass grant issued before 0.1.200 because the upgraded check can reject it.
 
 ## 0.1.199
