@@ -14,13 +14,13 @@ import { copyWritable, processScratch } from "./helpers/process-tmp.ts";
  * by id, must fail under at least one of them.
  */
 
-const source = join(import.meta.dir, "..", "research", "evals", "receiving-feedback");
-const checker = join(source, "check.mjs");
+const sourceDir = join(import.meta.dir, "..", "research", "evals", "receiving-feedback");
+const checker = join(sourceDir, "check.mjs");
 const scratch = processScratch("rf-evals-");
 const base = join(scratch, "fixture");
-copyWritable(join(source, "cases"), join(base, "cases"));
-copyWritable(join(source, "held-out"), join(base, "held-out"));
-copyWritable(join(source, "evals.json"), join(base, "evals.json"));
+copyWritable(join(sourceDir, "cases"), join(base, "cases"));
+copyWritable(join(sourceDir, "held-out"), join(base, "held-out"));
+copyWritable(join(sourceDir, "evals.json"), join(base, "evals.json"));
 
 interface Graded {
   id: string;
