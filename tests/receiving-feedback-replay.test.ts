@@ -1,7 +1,7 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { copyWritable, processScratch } from "./helpers/process-tmp.ts";
 
 /**
  * The replay scripts under research/evals/receiving-feedback/replay need no model: one computes
@@ -19,8 +19,7 @@ import { join } from "node:path";
 const replay = join(import.meta.dir, "..", "research", "evals", "receiving-feedback", "replay");
 const SCRIPTS = ["metrics.mjs", "prepare.mjs", "score.mjs"] as const;
 type Script = (typeof SCRIPTS)[number];
-const scratch = mkdtempSync(join(tmpdir(), "rf-replay-"));
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const scratch = processScratch("rf-replay-");
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -697,7 +696,7 @@ describe("replay scripts: every weakened guard is noticed", () => {
       expect(source.split(mutation.find).length - 1).toBe(1);
       const dir = join(scratch, `mutant-${index}`);
       mkdirSync(dir);
-      for (const script of SCRIPTS) cpSync(join(replay, script), join(dir, script));
+      for (const script of SCRIPTS) copyWritable(join(replay, script), join(dir, script));
       writeFileSync(
         join(dir, mutation.script),
         source.replace(mutation.find, () => mutation.replace),

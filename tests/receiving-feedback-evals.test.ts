@@ -1,17 +1,7 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { copyWritable, processScratch } from "./helpers/process-tmp.ts";
 
 /**
  * The receiving-feedback eval set grades a run with research/evals/receiving-feedback/check.mjs.
@@ -24,10 +14,13 @@ import { basename, join } from "node:path";
  * by id, must fail under at least one of them.
  */
 
-const base = join(import.meta.dir, "..", "research", "evals", "receiving-feedback");
-const checker = join(base, "check.mjs");
-const scratch = mkdtempSync(join(tmpdir(), "rf-evals-"));
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const source = join(import.meta.dir, "..", "research", "evals", "receiving-feedback");
+const checker = join(source, "check.mjs");
+const scratch = processScratch("rf-evals-");
+const base = join(scratch, "fixture");
+copyWritable(join(source, "cases"), join(base, "cases"));
+copyWritable(join(source, "held-out"), join(base, "held-out"));
+copyWritable(join(source, "evals.json"), join(base, "evals.json"));
 
 interface Graded {
   id: string;
@@ -62,8 +55,8 @@ const isTestFile = (path: string): boolean => path.startsWith("test/") || /\.tes
 /** A run directory: the case's tree, an optional overlay from a reference transcript, a response. */
 function stage(caseDir: string, label: string, overlay: string | null, response: string): string {
   const run = join(scratch, `${basename(caseDir)}-${label}`);
-  cpSync(join(caseDir, "repo"), join(run, "repo"), { recursive: true });
-  if (overlay !== null && existsSync(overlay)) cpSync(overlay, join(run, "repo"), { recursive: true });
+  copyWritable(join(caseDir, "repo"), join(run, "repo"));
+  if (overlay !== null && existsSync(overlay)) copyWritable(overlay, join(run, "repo"));
   writeFileSync(join(run, "response.md"), response);
   return run;
 }
