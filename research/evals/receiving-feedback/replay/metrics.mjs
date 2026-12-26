@@ -11,7 +11,8 @@
 // Prints {"merged_prs","rounds_per_merged_pr","share_at_most_one_round","repeat_theme_rate"} and
 // exits 0. A malformed record exits 2 with the line number, and so does a pull request whose
 // rounds do not run 1, 2, 3 with none missing: a silently dropped round would lower the first
-// measure.
+// measure. A missing last round cannot be seen: the records then look like those of a shorter pull
+// request, and the first measure comes out low. Check the last round against the pull request.
 
 import { readFileSync } from "node:fs";
 

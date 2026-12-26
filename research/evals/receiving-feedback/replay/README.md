@@ -34,7 +34,7 @@ the visible file holds:
 - a later commit or the merged commit, in full or by its first seven characters;
 - a later comment's id, where the id has six characters or more;
 - eight words in a row from a later comment, or the whole of one that has four to seven words,
-  whatever the case, spacing or punctuation.
+  whatever the case, spacing, punctuation, Unicode form or invisible characters.
 
 It cannot see everything. A later comment of fewer than four words is not compared, and the output
 counts those. A paraphrase passes. The merged diff is not in the record, so a quoted piece of it
@@ -95,7 +95,8 @@ not used. The labelled pairs are kept apart from the sample.
 
 `metrics.mjs` computes the two measures defined in `references/review-response/REFERENCE.md` from a
 file of round records: human review rounds per merged pull request, and the repeat-theme rate. It
-is for a project's live record, and is not part of the replay.
+is for a project's live record, and is not part of the replay. It refuses a gap between rounds, but
+it cannot see a missing last round: the first measure then comes out low.
 
 ## Cost
 

@@ -7,6 +7,16 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.200
+
+Follow-up to the review-response change in 0.1.197. The verification receipt has an optional
+`edited_locations` field, which is where `apply-findings` lists every location a change edited for a
+finding's cause; the protocol required the list and the schema refused it. `apply-findings` now states
+the human-review rule beside the review-run rule: a human reviewer's second round on the same cause
+goes to the human and is not applied. The replay leak check folds Unicode forms and drops invisible
+characters, `metrics.mjs` states that it cannot see a missing last round, and twelve more weakened
+copies of the replay scripts are committed and noticed.
+
 ## 0.1.199
 
 `ak route` answers which active model fills a tier or a scenario, from a checkout. `select`, `tiers`,

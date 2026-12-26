@@ -23508,6 +23508,12 @@ var init_verification_schema = __esm(() => {
         description: "Set when the receipt exists to close a finding. Closure is a property of this evidence plus a policy rule saying the evidence suffices for that finding, never of a reviewer's confidence or a classifier's output, and the closer is never the author of the change (plan 5.5, ruling `closure-requires-independent-verification`, release scenario 3). A changed patch does not inherit this receipt: 'source_revision' binds it and 'invalidation' records when it stops applying.",
         $ref: "common.schema.json#/$defs/artifact_ref"
       },
+      edited_locations: {
+        description: "Every location the change edited for the cause of the finding this receipt closes, the finding's own location included, each at the revision the receipt describes. The checks cover all of them; an edit no receipt lists is unverified (protocol `apply-findings`).",
+        type: "array",
+        minItems: 1,
+        items: { $ref: "common.schema.json#/$defs/code_location" }
+      },
       reason: {
         description: "Why the check did not produce a result. Mandatory for 'not-run', 'not-applicable' and 'inconclusive': these are recorded outcomes, not gaps to be read past (plan 5.6).",
         $ref: "common.schema.json#/$defs/nonempty_string"
@@ -55727,7 +55733,7 @@ function formatStatus(status3) {
 
 // src/lifecycle/verification-schema.ts
 var validate = validate20;
-var schema31 = { $schema: "https://json-schema.org/draft/2020-12/schema", $id: "https://agent-kit.local/schemas/verification.schema.json", title: "Verification receipt", description: "Plan 5.6. One receipt: the command or probe, its exit status, the relevant output or artifact digest, the code revision, the environment identity, and the acceptance criteria it supports or, where none were supplied, a statement saying so. The five outcomes are tracked as distinct members of 'status' \u2014 'passed', 'failed', 'not-run', 'not-applicable' and 'inconclusive' \u2014 so an unproven result never collapses into a pass. An agent's prose description of green tests is not a receipt: 'notes' is explicitly non-authoritative, a passing command receipt must carry exit status 0 together with an output digest, and no free-text field can stand in for either (release scenario 10). A receipt is bound to a revision, so a later code change leaves it visibly stale rather than silently green.", type: "object", required: ["kind", "environment"], properties: { schema: { const: "verification" }, status: { description: "The outcome, tracked separately for each case. 'not-run' means it did not execute; 'not-applicable' means it does not apply to this change; 'inconclusive' means it ran and settled nothing. None of the last three is a pass, and none may be reported as one (plan 5.6).", enum: ["passed", "failed", "not-run", "not-applicable", "inconclusive"] }, kind: { enum: ["command", "probe", "manual"] }, check: { description: "The ticket verification id this receipt executed. Optional for compatibility; the evidence-bearing lifecycle gate requires it and refuses an id the ticket does not declare.", $ref: "common.schema.json#/$defs/kebab_id" }, recipe: { description: "The content-addressed verification recipe executed for this receipt. A changed id or hash makes the receipt stale for a ticket check bound to the earlier recipe.", $ref: "common.schema.json#/$defs/artifact_ref" }, evidence_kind: { $ref: "common.schema.json#/$defs/evidence_kind" }, verifier_seat: { description: "The independently assigned seat lineage for gate-eligible runtime evidence. Host-only freshness is recorded honestly and is not a runner attestation.", type: "object", additionalProperties: false, required: ["id", "implementer_seat", "isolation", "attestation"], properties: { id: { $ref: "common.schema.json#/$defs/artifact_id" }, implementer_seat: { $ref: "common.schema.json#/$defs/artifact_id" }, isolation: { enum: ["runner-attested", "host-unattested"] }, attestation: { oneOf: [{ $ref: "common.schema.json#/$defs/artifact_ref" }, { type: "null" }] } }, allOf: [{ if: { properties: { isolation: { const: "runner-attested" } }, required: ["isolation"] }, then: { properties: { attestation: { $ref: "common.schema.json#/$defs/artifact_ref" } } }, else: { properties: { attestation: { type: "null" } } } }] }, api_response: { description: "The observed backend response. The body digest binds the complete response body; an excerpt does not replace it.", type: "object", additionalProperties: false, required: ["status", "body_digest"], properties: { status: { type: "integer", minimum: 100, maximum: 599 }, body_digest: { $ref: "common.schema.json#/$defs/hash" } } }, command: { description: "The command as executed. Recorded as an argument vector so it is reproducible rather than paraphrased.", type: "object", additionalProperties: false, required: ["argv"], properties: { argv: { type: "array", minItems: 1, items: { $ref: "common.schema.json#/$defs/nonempty_string" } }, cwd: { $ref: "common.schema.json#/$defs/repo_path" }, started_at: { $ref: "common.schema.json#/$defs/timestamp" }, duration_ms: { type: "integer", minimum: 0 } } }, probe: { description: "A non-command check: an assertion against a running system, an inspection, a measurement.", type: "object", additionalProperties: false, required: ["name", "target"], properties: { name: { $ref: "common.schema.json#/$defs/nonempty_string" }, target: { $ref: "common.schema.json#/$defs/nonempty_string" }, parameters: { type: "object" }, observed: { type: "string" } } }, manual: { description: "A human check. It still carries a human's identity and what they did, because 'someone looked at it' is not evidence either (plan 5.6). A manual receipt cannot be produced by an agent on a human's behalf.", type: "object", additionalProperties: false, required: ["performed_by", "procedure"], properties: { performed_by: { const: "human" }, procedure: { $ref: "common.schema.json#/$defs/nonempty_string" }, observed: { $ref: "common.schema.json#/$defs/nonempty_string" }, at: { $ref: "common.schema.json#/$defs/timestamp" } } }, exit_status: { description: "The process exit status. This is the receipt for a command check; nothing narrative substitutes for it (plan 5.6, release scenario 10).", type: "integer" }, exit_disagreement: { description: "Records the one case where the process exit and the behavioral verdict disagree: a command exited 0 while its digested output conclusively reports failure. The verdict comes from that output, whose relevant quote is retained here; exit_status remains the raw observation.", type: "object", additionalProperties: false, required: ["verdict_from", "output_reports"], properties: { verdict_from: { const: "output" }, output_reports: { $ref: "common.schema.json#/$defs/nonempty_string" } } }, output_digest: { description: "Digest of the relevant output or produced artifact. Required for every outcome that actually ran, so a result can be re-checked rather than believed.", $ref: "common.schema.json#/$defs/hash" }, output_excerpt: { description: "An excerpt for a reader's convenience. Never the evidence; the digest is.", type: "string" }, artifacts: { description: "Files produced by the check, each with its digest.", type: "array", items: { type: "object", additionalProperties: false, required: ["path", "digest"], properties: { path: { $ref: "common.schema.json#/$defs/repo_path" }, digest: { $ref: "common.schema.json#/$defs/hash" }, kind: { enum: ["log", "report", "coverage", "artifact", "screenshot", "trace", "response"] } } } }, source_revision: { description: "Narrowed from the envelope: a receipt always names the code revision it describes, and null is not admissible. A receipt whose revision is no longer the head is stale evidence, which is how a code change invalidates older green results (plan 5.2, release scenario 10).", $ref: "common.schema.json#/$defs/revision_ref" }, environment: { description: "Environment and configuration identity (plan 5.6). Test execution belongs in the appropriate isolated environment, and repository test code does not get production secrets by default: a production-credentialed run carries an explicit human approval.", type: "object", additionalProperties: false, required: ["id", "isolated", "secrets_policy"], properties: { id: { $ref: "common.schema.json#/$defs/kebab_id" }, isolated: { type: "boolean" }, secrets_policy: { enum: ["none", "test-only", "production-approved"] }, approval: { $ref: "common.schema.json#/$defs/approval" }, image_digest: { $ref: "common.schema.json#/$defs/hash" }, toolchain: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "version"], properties: { name: { $ref: "common.schema.json#/$defs/nonempty_string" }, version: { $ref: "common.schema.json#/$defs/nonempty_string" } } } }, config_digest: { $ref: "common.schema.json#/$defs/hash" } }, allOf: [{ description: "Production credentials are a sensitive action and are never available by default (plan 7.2).", if: { properties: { secrets_policy: { const: "production-approved" } }, required: ["secrets_policy"] }, then: { required: ["approval"], properties: { approval: { properties: { authority: { const: "explicit" } } } } } }] }, supports: { description: "The acceptance criteria this receipt supports, by ticket AC id. A receipt that supports nothing is not part of the acceptance-to-evidence matrix (plan 2.1, 5.6).", type: "array", minItems: 1, items: { type: "string", pattern: "^AC-[0-9]+$" } }, no_criteria: { description: "Carried in place of 'supports' when the check was run with no acceptance criteria supplied. It says so and names what was verified instead. Such a receipt is still bound to its revision and environment, and it is outside the acceptance-to-evidence matrix: it supports no criterion and no gate may count it toward one.", $ref: "common.schema.json#/$defs/nonempty_string" }, ticket: { $ref: "common.schema.json#/$defs/artifact_ref" }, finding: { description: "Set when the receipt exists to close a finding. Closure is a property of this evidence plus a policy rule saying the evidence suffices for that finding, never of a reviewer's confidence or a classifier's output, and the closer is never the author of the change (plan 5.5, ruling `closure-requires-independent-verification`, release scenario 3). A changed patch does not inherit this receipt: 'source_revision' binds it and 'invalidation' records when it stops applying.", $ref: "common.schema.json#/$defs/artifact_ref" }, reason: { description: "Why the check did not produce a result. Mandatory for 'not-run', 'not-applicable' and 'inconclusive': these are recorded outcomes, not gaps to be read past (plan 5.6).", $ref: "common.schema.json#/$defs/nonempty_string" }, invalidation: { description: "Recorded when this receipt stops describing the current state: the code changed, the environment changed, or a QA mutation invalidated it (plan 8, release scenarios 10 and 19). The receipt is not rewritten; it is marked and superseded by a new one at the new revision. 'base-changed' is the verification half of a deliberate baseline reset: when architecture, requirements, the comparison base or the affected surface moves materially, the receipts bound to the old base are invalidated along with the approvals they supported and re-earned in the new scope's own first pass, rather than carried into an unbounded third delta loop (ruling `delta-baseline-reset-not-third-loop`).", type: "object", additionalProperties: false, required: ["reason", "at"], properties: { reason: { enum: ["code-changed", "environment-changed", "dependency-changed", "mutation", "base-changed"] }, at: { $ref: "common.schema.json#/$defs/timestamp" }, superseding_revision: { $ref: "common.schema.json#/$defs/revision_ref" }, evidence: { $ref: "common.schema.json#/$defs/evidence_ref" } }, "x-validator-rule": "verification.receipt-stale-when-revision-differs-from-head" }, notes: { description: "Narrative only, and explicitly not evidence. An agent's description of a green run is not a receipt: a receipt carries the command or probe, its exit status, the output digest, the revision and the environment identity, which is what the required members and the branches below pin down (plan 5.6, release scenario 10, ruling `closure-requires-independent-verification`). No policy may read this field.", type: "string", "x-validator-rule": "verification.prose-never-substitutes-for-exit-status-and-digest" }, weakened_checks: { description: "Plan 7.5. Recorded when a check was skipped, an assertion weakened, a threshold lowered or coverage removed. This is never something CI repair may do on its own: each entry requires a separate decision, and a passing check obtained by deleting an assertion is a failure of the run, not a pass (release scenario 19).", type: "array", items: { type: "object", additionalProperties: false, required: ["what", "decision"], properties: { what: { enum: ["check-skipped", "assertion-weakened", "threshold-lowered", "coverage-removed"] }, detail: { $ref: "common.schema.json#/$defs/nonempty_string" }, decision: { description: "The decision artifact that authorized it. There is no unauthorized form of this entry.", $ref: "common.schema.json#/$defs/artifact_ref" } } }, "x-validator-rule": "verification.weakened-check-requires-its-own-decision" } }, unevaluatedProperties: false, allOf: [{ $ref: "common.schema.json#/$defs/envelope" }, { description: "A receipt names the criteria it supports, or states that none were supplied. It never does both and never does neither.", oneOf: [{ required: ["supports"] }, { required: ["no_criteria"] }] }, { description: "A command check records the command it ran.", if: { properties: { kind: { const: "command" } }, required: ["kind"] }, then: { required: ["command"] } }, { description: "A probe check records the probe.", if: { properties: { kind: { const: "probe" } }, required: ["kind"] }, then: { required: ["probe"] } }, { description: "A manual check records who performed it and how.", if: { properties: { kind: { const: "manual" } }, required: ["kind"] }, then: { required: ["manual"] } }, { description: "A check that ran carries a digest of its relevant output. This is the half of the receipt that survives the session (plan 5.6).", if: { properties: { status: { enum: ["passed", "failed", "inconclusive"] } }, required: ["status"] }, then: { required: ["output_digest"] } }, { description: "A passing command receipt carries exit status 0. This is the structural form of 'a classifier cannot turn missing proof into passed' (plan 5.6, release scenario 10).", if: { properties: { kind: { const: "command" }, status: { const: "passed" } }, required: ["kind", "status"] }, then: { required: ["exit_status"], properties: { exit_status: { const: 0 } } } }, { description: "A failing command receipt carries the status it actually exited with. When that status is zero, the receipt also records that its behavioral verdict comes from output that reports failure.", if: { properties: { kind: { const: "command" }, status: { const: "failed" } }, required: ["kind", "status"] }, then: { required: ["exit_status"], if: { properties: { exit_status: { const: 0 } }, required: ["exit_status"] }, then: { required: ["exit_disagreement"] } } }, { description: "Nothing ran, so there is no exit status and no output digest to report. Claiming either would be manufacturing evidence; the reason is what the receipt carries instead (plan 5.6).", if: { properties: { status: { enum: ["not-run", "not-applicable"] } }, required: ["status"] }, then: { required: ["reason"], not: { anyOf: [{ required: ["exit_status"] }, { required: ["output_digest"] }] } } }, { description: "An inconclusive check ran and settled nothing. It says so, and it is never counted toward acceptance (plan 5.6).", if: { properties: { status: { const: "inconclusive" } }, required: ["status"] }, then: { required: ["reason"] } }, { description: "An exit disagreement is only meaningful for a failed command whose raw exit status was zero.", if: { required: ["exit_disagreement"] }, then: { required: ["kind", "status", "exit_status"], properties: { kind: { const: "command" }, status: { const: "failed" }, exit_status: { const: 0 } } } }, { description: "Surface evidence is emitted by the verifier role and binds both its recipe and seat lineage. Older receipts without an evidence kind remain compatible for tickets that declare no surface requirement.", if: { required: ["evidence_kind"] }, then: { required: ["recipe", "verifier_seat"], properties: { created_by: { properties: { role: { const: "verifier" } }, required: ["role"] } } } }, { if: { properties: { evidence_kind: { const: "api-response" } }, required: ["evidence_kind"] }, then: { required: ["api_response", "artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "response" } }, required: ["kind"] } } } } }, { if: { properties: { evidence_kind: { const: "rendered-screenshot" } }, required: ["evidence_kind"] }, then: { required: ["artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "screenshot" } }, required: ["kind"] } } } } }, { if: { properties: { evidence_kind: { const: "trace" } }, required: ["evidence_kind"] }, then: { required: ["artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "trace" } }, required: ["kind"] } } } } }, { if: { properties: { evidence_kind: { const: "log" } }, required: ["evidence_kind"] }, then: { required: ["artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "log" } }, required: ["kind"] } } } } }] };
+var schema31 = { $schema: "https://json-schema.org/draft/2020-12/schema", $id: "https://agent-kit.local/schemas/verification.schema.json", title: "Verification receipt", description: "Plan 5.6. One receipt: the command or probe, its exit status, the relevant output or artifact digest, the code revision, the environment identity, and the acceptance criteria it supports or, where none were supplied, a statement saying so. The five outcomes are tracked as distinct members of 'status' \u2014 'passed', 'failed', 'not-run', 'not-applicable' and 'inconclusive' \u2014 so an unproven result never collapses into a pass. An agent's prose description of green tests is not a receipt: 'notes' is explicitly non-authoritative, a passing command receipt must carry exit status 0 together with an output digest, and no free-text field can stand in for either (release scenario 10). A receipt is bound to a revision, so a later code change leaves it visibly stale rather than silently green.", type: "object", required: ["kind", "environment"], properties: { schema: { const: "verification" }, status: { description: "The outcome, tracked separately for each case. 'not-run' means it did not execute; 'not-applicable' means it does not apply to this change; 'inconclusive' means it ran and settled nothing. None of the last three is a pass, and none may be reported as one (plan 5.6).", enum: ["passed", "failed", "not-run", "not-applicable", "inconclusive"] }, kind: { enum: ["command", "probe", "manual"] }, check: { description: "The ticket verification id this receipt executed. Optional for compatibility; the evidence-bearing lifecycle gate requires it and refuses an id the ticket does not declare.", $ref: "common.schema.json#/$defs/kebab_id" }, recipe: { description: "The content-addressed verification recipe executed for this receipt. A changed id or hash makes the receipt stale for a ticket check bound to the earlier recipe.", $ref: "common.schema.json#/$defs/artifact_ref" }, evidence_kind: { $ref: "common.schema.json#/$defs/evidence_kind" }, verifier_seat: { description: "The independently assigned seat lineage for gate-eligible runtime evidence. Host-only freshness is recorded honestly and is not a runner attestation.", type: "object", additionalProperties: false, required: ["id", "implementer_seat", "isolation", "attestation"], properties: { id: { $ref: "common.schema.json#/$defs/artifact_id" }, implementer_seat: { $ref: "common.schema.json#/$defs/artifact_id" }, isolation: { enum: ["runner-attested", "host-unattested"] }, attestation: { oneOf: [{ $ref: "common.schema.json#/$defs/artifact_ref" }, { type: "null" }] } }, allOf: [{ if: { properties: { isolation: { const: "runner-attested" } }, required: ["isolation"] }, then: { properties: { attestation: { $ref: "common.schema.json#/$defs/artifact_ref" } } }, else: { properties: { attestation: { type: "null" } } } }] }, api_response: { description: "The observed backend response. The body digest binds the complete response body; an excerpt does not replace it.", type: "object", additionalProperties: false, required: ["status", "body_digest"], properties: { status: { type: "integer", minimum: 100, maximum: 599 }, body_digest: { $ref: "common.schema.json#/$defs/hash" } } }, command: { description: "The command as executed. Recorded as an argument vector so it is reproducible rather than paraphrased.", type: "object", additionalProperties: false, required: ["argv"], properties: { argv: { type: "array", minItems: 1, items: { $ref: "common.schema.json#/$defs/nonempty_string" } }, cwd: { $ref: "common.schema.json#/$defs/repo_path" }, started_at: { $ref: "common.schema.json#/$defs/timestamp" }, duration_ms: { type: "integer", minimum: 0 } } }, probe: { description: "A non-command check: an assertion against a running system, an inspection, a measurement.", type: "object", additionalProperties: false, required: ["name", "target"], properties: { name: { $ref: "common.schema.json#/$defs/nonempty_string" }, target: { $ref: "common.schema.json#/$defs/nonempty_string" }, parameters: { type: "object" }, observed: { type: "string" } } }, manual: { description: "A human check. It still carries a human's identity and what they did, because 'someone looked at it' is not evidence either (plan 5.6). A manual receipt cannot be produced by an agent on a human's behalf.", type: "object", additionalProperties: false, required: ["performed_by", "procedure"], properties: { performed_by: { const: "human" }, procedure: { $ref: "common.schema.json#/$defs/nonempty_string" }, observed: { $ref: "common.schema.json#/$defs/nonempty_string" }, at: { $ref: "common.schema.json#/$defs/timestamp" } } }, exit_status: { description: "The process exit status. This is the receipt for a command check; nothing narrative substitutes for it (plan 5.6, release scenario 10).", type: "integer" }, exit_disagreement: { description: "Records the one case where the process exit and the behavioral verdict disagree: a command exited 0 while its digested output conclusively reports failure. The verdict comes from that output, whose relevant quote is retained here; exit_status remains the raw observation.", type: "object", additionalProperties: false, required: ["verdict_from", "output_reports"], properties: { verdict_from: { const: "output" }, output_reports: { $ref: "common.schema.json#/$defs/nonempty_string" } } }, output_digest: { description: "Digest of the relevant output or produced artifact. Required for every outcome that actually ran, so a result can be re-checked rather than believed.", $ref: "common.schema.json#/$defs/hash" }, output_excerpt: { description: "An excerpt for a reader's convenience. Never the evidence; the digest is.", type: "string" }, artifacts: { description: "Files produced by the check, each with its digest.", type: "array", items: { type: "object", additionalProperties: false, required: ["path", "digest"], properties: { path: { $ref: "common.schema.json#/$defs/repo_path" }, digest: { $ref: "common.schema.json#/$defs/hash" }, kind: { enum: ["log", "report", "coverage", "artifact", "screenshot", "trace", "response"] } } } }, source_revision: { description: "Narrowed from the envelope: a receipt always names the code revision it describes, and null is not admissible. A receipt whose revision is no longer the head is stale evidence, which is how a code change invalidates older green results (plan 5.2, release scenario 10).", $ref: "common.schema.json#/$defs/revision_ref" }, environment: { description: "Environment and configuration identity (plan 5.6). Test execution belongs in the appropriate isolated environment, and repository test code does not get production secrets by default: a production-credentialed run carries an explicit human approval.", type: "object", additionalProperties: false, required: ["id", "isolated", "secrets_policy"], properties: { id: { $ref: "common.schema.json#/$defs/kebab_id" }, isolated: { type: "boolean" }, secrets_policy: { enum: ["none", "test-only", "production-approved"] }, approval: { $ref: "common.schema.json#/$defs/approval" }, image_digest: { $ref: "common.schema.json#/$defs/hash" }, toolchain: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "version"], properties: { name: { $ref: "common.schema.json#/$defs/nonempty_string" }, version: { $ref: "common.schema.json#/$defs/nonempty_string" } } } }, config_digest: { $ref: "common.schema.json#/$defs/hash" } }, allOf: [{ description: "Production credentials are a sensitive action and are never available by default (plan 7.2).", if: { properties: { secrets_policy: { const: "production-approved" } }, required: ["secrets_policy"] }, then: { required: ["approval"], properties: { approval: { properties: { authority: { const: "explicit" } } } } } }] }, supports: { description: "The acceptance criteria this receipt supports, by ticket AC id. A receipt that supports nothing is not part of the acceptance-to-evidence matrix (plan 2.1, 5.6).", type: "array", minItems: 1, items: { type: "string", pattern: "^AC-[0-9]+$" } }, no_criteria: { description: "Carried in place of 'supports' when the check was run with no acceptance criteria supplied. It says so and names what was verified instead. Such a receipt is still bound to its revision and environment, and it is outside the acceptance-to-evidence matrix: it supports no criterion and no gate may count it toward one.", $ref: "common.schema.json#/$defs/nonempty_string" }, ticket: { $ref: "common.schema.json#/$defs/artifact_ref" }, finding: { description: "Set when the receipt exists to close a finding. Closure is a property of this evidence plus a policy rule saying the evidence suffices for that finding, never of a reviewer's confidence or a classifier's output, and the closer is never the author of the change (plan 5.5, ruling `closure-requires-independent-verification`, release scenario 3). A changed patch does not inherit this receipt: 'source_revision' binds it and 'invalidation' records when it stops applying.", $ref: "common.schema.json#/$defs/artifact_ref" }, edited_locations: { description: "Every location the change edited for the cause of the finding this receipt closes, the finding's own location included, each at the revision the receipt describes. The checks cover all of them; an edit no receipt lists is unverified (protocol `apply-findings`).", type: "array", minItems: 1, items: { $ref: "common.schema.json#/$defs/code_location" } }, reason: { description: "Why the check did not produce a result. Mandatory for 'not-run', 'not-applicable' and 'inconclusive': these are recorded outcomes, not gaps to be read past (plan 5.6).", $ref: "common.schema.json#/$defs/nonempty_string" }, invalidation: { description: "Recorded when this receipt stops describing the current state: the code changed, the environment changed, or a QA mutation invalidated it (plan 8, release scenarios 10 and 19). The receipt is not rewritten; it is marked and superseded by a new one at the new revision. 'base-changed' is the verification half of a deliberate baseline reset: when architecture, requirements, the comparison base or the affected surface moves materially, the receipts bound to the old base are invalidated along with the approvals they supported and re-earned in the new scope's own first pass, rather than carried into an unbounded third delta loop (ruling `delta-baseline-reset-not-third-loop`).", type: "object", additionalProperties: false, required: ["reason", "at"], properties: { reason: { enum: ["code-changed", "environment-changed", "dependency-changed", "mutation", "base-changed"] }, at: { $ref: "common.schema.json#/$defs/timestamp" }, superseding_revision: { $ref: "common.schema.json#/$defs/revision_ref" }, evidence: { $ref: "common.schema.json#/$defs/evidence_ref" } }, "x-validator-rule": "verification.receipt-stale-when-revision-differs-from-head" }, notes: { description: "Narrative only, and explicitly not evidence. An agent's description of a green run is not a receipt: a receipt carries the command or probe, its exit status, the output digest, the revision and the environment identity, which is what the required members and the branches below pin down (plan 5.6, release scenario 10, ruling `closure-requires-independent-verification`). No policy may read this field.", type: "string", "x-validator-rule": "verification.prose-never-substitutes-for-exit-status-and-digest" }, weakened_checks: { description: "Plan 7.5. Recorded when a check was skipped, an assertion weakened, a threshold lowered or coverage removed. This is never something CI repair may do on its own: each entry requires a separate decision, and a passing check obtained by deleting an assertion is a failure of the run, not a pass (release scenario 19).", type: "array", items: { type: "object", additionalProperties: false, required: ["what", "decision"], properties: { what: { enum: ["check-skipped", "assertion-weakened", "threshold-lowered", "coverage-removed"] }, detail: { $ref: "common.schema.json#/$defs/nonempty_string" }, decision: { description: "The decision artifact that authorized it. There is no unauthorized form of this entry.", $ref: "common.schema.json#/$defs/artifact_ref" } } }, "x-validator-rule": "verification.weakened-check-requires-its-own-decision" } }, unevaluatedProperties: false, allOf: [{ $ref: "common.schema.json#/$defs/envelope" }, { description: "A receipt names the criteria it supports, or states that none were supplied. It never does both and never does neither.", oneOf: [{ required: ["supports"] }, { required: ["no_criteria"] }] }, { description: "A command check records the command it ran.", if: { properties: { kind: { const: "command" } }, required: ["kind"] }, then: { required: ["command"] } }, { description: "A probe check records the probe.", if: { properties: { kind: { const: "probe" } }, required: ["kind"] }, then: { required: ["probe"] } }, { description: "A manual check records who performed it and how.", if: { properties: { kind: { const: "manual" } }, required: ["kind"] }, then: { required: ["manual"] } }, { description: "A check that ran carries a digest of its relevant output. This is the half of the receipt that survives the session (plan 5.6).", if: { properties: { status: { enum: ["passed", "failed", "inconclusive"] } }, required: ["status"] }, then: { required: ["output_digest"] } }, { description: "A passing command receipt carries exit status 0. This is the structural form of 'a classifier cannot turn missing proof into passed' (plan 5.6, release scenario 10).", if: { properties: { kind: { const: "command" }, status: { const: "passed" } }, required: ["kind", "status"] }, then: { required: ["exit_status"], properties: { exit_status: { const: 0 } } } }, { description: "A failing command receipt carries the status it actually exited with. When that status is zero, the receipt also records that its behavioral verdict comes from output that reports failure.", if: { properties: { kind: { const: "command" }, status: { const: "failed" } }, required: ["kind", "status"] }, then: { required: ["exit_status"], if: { properties: { exit_status: { const: 0 } }, required: ["exit_status"] }, then: { required: ["exit_disagreement"] } } }, { description: "Nothing ran, so there is no exit status and no output digest to report. Claiming either would be manufacturing evidence; the reason is what the receipt carries instead (plan 5.6).", if: { properties: { status: { enum: ["not-run", "not-applicable"] } }, required: ["status"] }, then: { required: ["reason"], not: { anyOf: [{ required: ["exit_status"] }, { required: ["output_digest"] }] } } }, { description: "An inconclusive check ran and settled nothing. It says so, and it is never counted toward acceptance (plan 5.6).", if: { properties: { status: { const: "inconclusive" } }, required: ["status"] }, then: { required: ["reason"] } }, { description: "An exit disagreement is only meaningful for a failed command whose raw exit status was zero.", if: { required: ["exit_disagreement"] }, then: { required: ["kind", "status", "exit_status"], properties: { kind: { const: "command" }, status: { const: "failed" }, exit_status: { const: 0 } } } }, { description: "Surface evidence is emitted by the verifier role and binds both its recipe and seat lineage. Older receipts without an evidence kind remain compatible for tickets that declare no surface requirement.", if: { required: ["evidence_kind"] }, then: { required: ["recipe", "verifier_seat"], properties: { created_by: { properties: { role: { const: "verifier" } }, required: ["role"] } } } }, { if: { properties: { evidence_kind: { const: "api-response" } }, required: ["evidence_kind"] }, then: { required: ["api_response", "artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "response" } }, required: ["kind"] } } } } }, { if: { properties: { evidence_kind: { const: "rendered-screenshot" } }, required: ["evidence_kind"] }, then: { required: ["artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "screenshot" } }, required: ["kind"] } } } } }, { if: { properties: { evidence_kind: { const: "trace" } }, required: ["evidence_kind"] }, then: { required: ["artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "trace" } }, required: ["kind"] } } } } }, { if: { properties: { evidence_kind: { const: "log" } }, required: ["evidence_kind"] }, then: { required: ["artifacts"], properties: { artifacts: { contains: { properties: { kind: { const: "log" } }, required: ["kind"] } } } } }] };
 var schema74 = { description: "Runtime evidence vocabulary selected by a project recipe and required per ticket check. It is not a universal instruction to collect every kind.", enum: ["rendered-screenshot", "user-path-trial", "trace", "log", "api-response", "dry-run", "smoke-test"] };
 var schema34 = { description: "Artifact schemas that carry the envelope.", enum: ["project", "ticket", "dossier", "finding", "review", "cold-read", "behavior-contract", "verification", "verification-recipe", "charter", "decision", "event", "lesson", "handoff-record", "evaluation", "map", "plan-record", "ship-evidence", "run-ledger", "trail", "trail-audit"] };
 var pattern4 = new RegExp("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", "u");
@@ -57624,11 +57630,250 @@ function validate46(data, { instancePath = "", parentData, parentDataProperty, r
   return errors2 === 0;
 }
 validate46.evaluated = { props: true, dynamicProps: false, dynamicItems: false };
-var schema105 = { description: "Pointer to supporting evidence: an artifact, a KB fact or an external URL, with a digest when the content can change.", type: "object", additionalProperties: false, required: ["ref"], properties: { ref: { $ref: "#/$defs/nonempty_string" }, kind: { enum: ["artifact", "kb-fact", "code", "receipt", "url", "transcript"] }, hash: { $ref: "#/$defs/hash" }, note: { type: "string" } } };
-function validate53(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+var schema103 = { type: "object", additionalProperties: false, required: ["revision", "path"], properties: { repo: { $ref: "#/$defs/nonempty_string" }, revision: { $ref: "#/$defs/revision" }, path: { $ref: "#/$defs/repo_path" }, symbol: { type: ["string", "null"] }, line_range: { $ref: "#/$defs/line_range" } } };
+var pattern31 = new RegExp("^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\s].*$", "u");
+function validate52(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
   let vErrors = null;
   let errors2 = 0;
-  const evaluated0 = validate53.evaluated;
+  const evaluated0 = validate52.evaluated;
+  if (evaluated0.dynamicProps) {
+    evaluated0.props = undefined;
+  }
+  if (evaluated0.dynamicItems) {
+    evaluated0.items = undefined;
+  }
+  if (data && typeof data == "object" && !Array.isArray(data)) {
+    if (data.revision === undefined) {
+      const err0 = { instancePath, schemaPath: "#/required", keyword: "required", params: { missingProperty: "revision" }, message: "must have required property '" + "revision" + "'" };
+      if (vErrors === null) {
+        vErrors = [err0];
+      } else {
+        vErrors.push(err0);
+      }
+      errors2++;
+    }
+    if (data.path === undefined) {
+      const err1 = { instancePath, schemaPath: "#/required", keyword: "required", params: { missingProperty: "path" }, message: "must have required property '" + "path" + "'" };
+      if (vErrors === null) {
+        vErrors = [err1];
+      } else {
+        vErrors.push(err1);
+      }
+      errors2++;
+    }
+    for (const key0 in data) {
+      if (!(key0 === "repo" || key0 === "revision" || key0 === "path" || key0 === "symbol" || key0 === "line_range")) {
+        const err2 = { instancePath, schemaPath: "#/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key0 }, message: "must NOT have additional properties" };
+        if (vErrors === null) {
+          vErrors = [err2];
+        } else {
+          vErrors.push(err2);
+        }
+        errors2++;
+      }
+    }
+    if (data.repo !== undefined) {
+      let data0 = data.repo;
+      if (typeof data0 === "string") {
+        if (func1(data0) < 1) {
+          const err3 = { instancePath: instancePath + "/repo", schemaPath: "#/$defs/nonempty_string/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" };
+          if (vErrors === null) {
+            vErrors = [err3];
+          } else {
+            vErrors.push(err3);
+          }
+          errors2++;
+        }
+        if (!pattern6.test(data0)) {
+          const err4 = { instancePath: instancePath + "/repo", schemaPath: "#/$defs/nonempty_string/pattern", keyword: "pattern", params: { pattern: "\\S" }, message: 'must match pattern "' + "\\S" + '"' };
+          if (vErrors === null) {
+            vErrors = [err4];
+          } else {
+            vErrors.push(err4);
+          }
+          errors2++;
+        }
+      } else {
+        const err5 = { instancePath: instancePath + "/repo", schemaPath: "#/$defs/nonempty_string/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+        if (vErrors === null) {
+          vErrors = [err5];
+        } else {
+          vErrors.push(err5);
+        }
+        errors2++;
+      }
+    }
+    if (data.revision !== undefined) {
+      let data1 = data.revision;
+      if (typeof data1 === "string") {
+        if (!pattern14.test(data1)) {
+          const err6 = { instancePath: instancePath + "/revision", schemaPath: "#/$defs/revision/pattern", keyword: "pattern", params: { pattern: "^[0-9a-f]{40}([0-9a-f]{24})?$" }, message: 'must match pattern "' + "^[0-9a-f]{40}([0-9a-f]{24})?$" + '"' };
+          if (vErrors === null) {
+            vErrors = [err6];
+          } else {
+            vErrors.push(err6);
+          }
+          errors2++;
+        }
+      } else {
+        const err7 = { instancePath: instancePath + "/revision", schemaPath: "#/$defs/revision/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+        if (vErrors === null) {
+          vErrors = [err7];
+        } else {
+          vErrors.push(err7);
+        }
+        errors2++;
+      }
+    }
+    if (data.path !== undefined) {
+      let data2 = data.path;
+      if (typeof data2 === "string") {
+        if (func1(data2) < 1) {
+          const err8 = { instancePath: instancePath + "/path", schemaPath: "#/$defs/repo_path/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" };
+          if (vErrors === null) {
+            vErrors = [err8];
+          } else {
+            vErrors.push(err8);
+          }
+          errors2++;
+        }
+        if (!pattern31.test(data2)) {
+          const err9 = { instancePath: instancePath + "/path", schemaPath: "#/$defs/repo_path/pattern", keyword: "pattern", params: { pattern: "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\s].*$" }, message: 'must match pattern "' + "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\s].*$" + '"' };
+          if (vErrors === null) {
+            vErrors = [err9];
+          } else {
+            vErrors.push(err9);
+          }
+          errors2++;
+        }
+      } else {
+        const err10 = { instancePath: instancePath + "/path", schemaPath: "#/$defs/repo_path/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+        if (vErrors === null) {
+          vErrors = [err10];
+        } else {
+          vErrors.push(err10);
+        }
+        errors2++;
+      }
+    }
+    if (data.symbol !== undefined) {
+      let data3 = data.symbol;
+      if (typeof data3 !== "string" && data3 !== null) {
+        const err11 = { instancePath: instancePath + "/symbol", schemaPath: "#/properties/symbol/type", keyword: "type", params: { type: schema103.properties.symbol.type }, message: "must be string,null" };
+        if (vErrors === null) {
+          vErrors = [err11];
+        } else {
+          vErrors.push(err11);
+        }
+        errors2++;
+      }
+    }
+    if (data.line_range !== undefined) {
+      let data4 = data.line_range;
+      if (data4 && typeof data4 == "object" && !Array.isArray(data4)) {
+        if (data4.start === undefined) {
+          const err12 = { instancePath: instancePath + "/line_range", schemaPath: "#/$defs/line_range/required", keyword: "required", params: { missingProperty: "start" }, message: "must have required property '" + "start" + "'" };
+          if (vErrors === null) {
+            vErrors = [err12];
+          } else {
+            vErrors.push(err12);
+          }
+          errors2++;
+        }
+        if (data4.end === undefined) {
+          const err13 = { instancePath: instancePath + "/line_range", schemaPath: "#/$defs/line_range/required", keyword: "required", params: { missingProperty: "end" }, message: "must have required property '" + "end" + "'" };
+          if (vErrors === null) {
+            vErrors = [err13];
+          } else {
+            vErrors.push(err13);
+          }
+          errors2++;
+        }
+        for (const key1 in data4) {
+          if (!(key1 === "start" || key1 === "end")) {
+            const err14 = { instancePath: instancePath + "/line_range", schemaPath: "#/$defs/line_range/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key1 }, message: "must NOT have additional properties" };
+            if (vErrors === null) {
+              vErrors = [err14];
+            } else {
+              vErrors.push(err14);
+            }
+            errors2++;
+          }
+        }
+        if (data4.start !== undefined) {
+          let data5 = data4.start;
+          if (!(typeof data5 == "number" && (!(data5 % 1) && !isNaN(data5)) && isFinite(data5))) {
+            const err15 = { instancePath: instancePath + "/line_range/start", schemaPath: "#/$defs/line_range/properties/start/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
+            if (vErrors === null) {
+              vErrors = [err15];
+            } else {
+              vErrors.push(err15);
+            }
+            errors2++;
+          }
+          if (typeof data5 == "number" && isFinite(data5)) {
+            if (data5 < 1 || isNaN(data5)) {
+              const err16 = { instancePath: instancePath + "/line_range/start", schemaPath: "#/$defs/line_range/properties/start/minimum", keyword: "minimum", params: { comparison: ">=", limit: 1 }, message: "must be >= 1" };
+              if (vErrors === null) {
+                vErrors = [err16];
+              } else {
+                vErrors.push(err16);
+              }
+              errors2++;
+            }
+          }
+        }
+        if (data4.end !== undefined) {
+          let data6 = data4.end;
+          if (!(typeof data6 == "number" && (!(data6 % 1) && !isNaN(data6)) && isFinite(data6))) {
+            const err17 = { instancePath: instancePath + "/line_range/end", schemaPath: "#/$defs/line_range/properties/end/type", keyword: "type", params: { type: "integer" }, message: "must be integer" };
+            if (vErrors === null) {
+              vErrors = [err17];
+            } else {
+              vErrors.push(err17);
+            }
+            errors2++;
+          }
+          if (typeof data6 == "number" && isFinite(data6)) {
+            if (data6 < 1 || isNaN(data6)) {
+              const err18 = { instancePath: instancePath + "/line_range/end", schemaPath: "#/$defs/line_range/properties/end/minimum", keyword: "minimum", params: { comparison: ">=", limit: 1 }, message: "must be >= 1" };
+              if (vErrors === null) {
+                vErrors = [err18];
+              } else {
+                vErrors.push(err18);
+              }
+              errors2++;
+            }
+          }
+        }
+      } else {
+        const err19 = { instancePath: instancePath + "/line_range", schemaPath: "#/$defs/line_range/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+        if (vErrors === null) {
+          vErrors = [err19];
+        } else {
+          vErrors.push(err19);
+        }
+        errors2++;
+      }
+    }
+  } else {
+    const err20 = { instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+    if (vErrors === null) {
+      vErrors = [err20];
+    } else {
+      vErrors.push(err20);
+    }
+    errors2++;
+  }
+  validate52.errors = vErrors;
+  return errors2 === 0;
+}
+validate52.evaluated = { props: true, dynamicProps: false, dynamicItems: false };
+var schema110 = { description: "Pointer to supporting evidence: an artifact, a KB fact or an external URL, with a digest when the content can change.", type: "object", additionalProperties: false, required: ["ref"], properties: { ref: { $ref: "#/$defs/nonempty_string" }, kind: { enum: ["artifact", "kb-fact", "code", "receipt", "url", "transcript"] }, hash: { $ref: "#/$defs/hash" }, note: { type: "string" } } };
+function validate55(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
+  let vErrors = null;
+  let errors2 = 0;
+  const evaluated0 = validate55.evaluated;
   if (evaluated0.dynamicProps) {
     evaluated0.props = undefined;
   }
@@ -57690,7 +57935,7 @@ function validate53(data, { instancePath = "", parentData, parentDataProperty, r
     if (data.kind !== undefined) {
       let data1 = data.kind;
       if (!(data1 === "artifact" || data1 === "kb-fact" || data1 === "code" || data1 === "receipt" || data1 === "url" || data1 === "transcript")) {
-        const err5 = { instancePath: instancePath + "/kind", schemaPath: "#/properties/kind/enum", keyword: "enum", params: { allowedValues: schema105.properties.kind.enum }, message: "must be equal to one of the allowed values" };
+        const err5 = { instancePath: instancePath + "/kind", schemaPath: "#/properties/kind/enum", keyword: "enum", params: { allowedValues: schema110.properties.kind.enum }, message: "must be equal to one of the allowed values" };
         if (vErrors === null) {
           vErrors = [err5];
         } else {
@@ -57741,11 +57986,10 @@ function validate53(data, { instancePath = "", parentData, parentDataProperty, r
     }
     errors2++;
   }
-  validate53.errors = vErrors;
+  validate55.errors = vErrors;
   return errors2 === 0;
 }
-validate53.evaluated = { props: true, dynamicProps: false, dynamicItems: false };
-var pattern31 = new RegExp("^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\s].*$", "u");
+validate55.evaluated = { props: true, dynamicProps: false, dynamicItems: false };
 var pattern49 = new RegExp("^AC-[0-9]+$", "u");
 function validate20(data, { instancePath = "", parentData, parentDataProperty, rootData = data, dynamicAnchors = {} } = {}) {
   let vErrors = null;
@@ -59319,6 +59563,7 @@ function validate20(data, { instancePath = "", parentData, parentDataProperty, r
       props0.no_criteria = true;
       props0.ticket = true;
       props0.finding = true;
+      props0.edited_locations = true;
       props0.reason = true;
       props0.invalidation = true;
       props0.notes = true;
@@ -60889,11 +61134,11 @@ function validate20(data, { instancePath = "", parentData, parentDataProperty, r
         errors2 = vErrors.length;
       }
     }
-    if (data.reason !== undefined) {
-      let data97 = data.reason;
-      if (typeof data97 === "string") {
-        if (func1(data97) < 1) {
-          const err224 = { instancePath: instancePath + "/reason", schemaPath: "common.schema.json#/$defs/nonempty_string/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" };
+    if (data.edited_locations !== undefined) {
+      let data97 = data.edited_locations;
+      if (Array.isArray(data97)) {
+        if (data97.length < 1) {
+          const err224 = { instancePath: instancePath + "/edited_locations", schemaPath: "#/properties/edited_locations/minItems", keyword: "minItems", params: { limit: 1 }, message: "must NOT have fewer than 1 items" };
           if (vErrors === null) {
             vErrors = [err224];
           } else {
@@ -60901,30 +61146,37 @@ function validate20(data, { instancePath = "", parentData, parentDataProperty, r
           }
           errors2++;
         }
-        if (!pattern6.test(data97)) {
-          const err225 = { instancePath: instancePath + "/reason", schemaPath: "common.schema.json#/$defs/nonempty_string/pattern", keyword: "pattern", params: { pattern: "\\S" }, message: 'must match pattern "' + "\\S" + '"' };
-          if (vErrors === null) {
-            vErrors = [err225];
-          } else {
-            vErrors.push(err225);
+        const len8 = data97.length;
+        for (let i8 = 0;i8 < len8; i8++) {
+          if (!validate52(data97[i8], { instancePath: instancePath + "/edited_locations/" + i8, parentData: data97, parentDataProperty: i8, rootData, dynamicAnchors })) {
+            vErrors = vErrors === null ? validate52.errors : vErrors.concat(validate52.errors);
+            errors2 = vErrors.length;
           }
-          errors2++;
         }
       } else {
-        const err226 = { instancePath: instancePath + "/reason", schemaPath: "common.schema.json#/$defs/nonempty_string/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+        const err225 = { instancePath: instancePath + "/edited_locations", schemaPath: "#/properties/edited_locations/type", keyword: "type", params: { type: "array" }, message: "must be array" };
         if (vErrors === null) {
-          vErrors = [err226];
+          vErrors = [err225];
         } else {
-          vErrors.push(err226);
+          vErrors.push(err225);
         }
         errors2++;
       }
     }
-    if (data.invalidation !== undefined) {
-      let data98 = data.invalidation;
-      if (data98 && typeof data98 == "object" && !Array.isArray(data98)) {
-        if (data98.reason === undefined) {
-          const err227 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/required", keyword: "required", params: { missingProperty: "reason" }, message: "must have required property '" + "reason" + "'" };
+    if (data.reason !== undefined) {
+      let data99 = data.reason;
+      if (typeof data99 === "string") {
+        if (func1(data99) < 1) {
+          const err226 = { instancePath: instancePath + "/reason", schemaPath: "common.schema.json#/$defs/nonempty_string/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" };
+          if (vErrors === null) {
+            vErrors = [err226];
+          } else {
+            vErrors.push(err226);
+          }
+          errors2++;
+        }
+        if (!pattern6.test(data99)) {
+          const err227 = { instancePath: instancePath + "/reason", schemaPath: "common.schema.json#/$defs/nonempty_string/pattern", keyword: "pattern", params: { pattern: "\\S" }, message: 'must match pattern "' + "\\S" + '"' };
           if (vErrors === null) {
             vErrors = [err227];
           } else {
@@ -60932,52 +61184,52 @@ function validate20(data, { instancePath = "", parentData, parentDataProperty, r
           }
           errors2++;
         }
-        if (data98.at === undefined) {
-          const err228 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/required", keyword: "required", params: { missingProperty: "at" }, message: "must have required property '" + "at" + "'" };
+      } else {
+        const err228 = { instancePath: instancePath + "/reason", schemaPath: "common.schema.json#/$defs/nonempty_string/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+        if (vErrors === null) {
+          vErrors = [err228];
+        } else {
+          vErrors.push(err228);
+        }
+        errors2++;
+      }
+    }
+    if (data.invalidation !== undefined) {
+      let data100 = data.invalidation;
+      if (data100 && typeof data100 == "object" && !Array.isArray(data100)) {
+        if (data100.reason === undefined) {
+          const err229 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/required", keyword: "required", params: { missingProperty: "reason" }, message: "must have required property '" + "reason" + "'" };
           if (vErrors === null) {
-            vErrors = [err228];
+            vErrors = [err229];
           } else {
-            vErrors.push(err228);
+            vErrors.push(err229);
           }
           errors2++;
         }
-        for (const key9 in data98) {
-          if (!(key9 === "reason" || key9 === "at" || key9 === "superseding_revision" || key9 === "evidence")) {
-            const err229 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key9 }, message: "must NOT have additional properties" };
-            if (vErrors === null) {
-              vErrors = [err229];
-            } else {
-              vErrors.push(err229);
-            }
-            errors2++;
-          }
-        }
-        if (data98.reason !== undefined) {
-          let data99 = data98.reason;
-          if (!(data99 === "code-changed" || data99 === "environment-changed" || data99 === "dependency-changed" || data99 === "mutation" || data99 === "base-changed")) {
-            const err230 = { instancePath: instancePath + "/invalidation/reason", schemaPath: "#/properties/invalidation/properties/reason/enum", keyword: "enum", params: { allowedValues: schema31.properties.invalidation.properties.reason.enum }, message: "must be equal to one of the allowed values" };
-            if (vErrors === null) {
-              vErrors = [err230];
-            } else {
-              vErrors.push(err230);
-            }
-            errors2++;
-          }
-        }
-        if (data98.at !== undefined) {
-          let data100 = data98.at;
-          if (typeof data100 === "string") {
-            if (!formats0.validate(data100)) {
-              const err231 = { instancePath: instancePath + "/invalidation/at", schemaPath: "common.schema.json#/$defs/timestamp/format", keyword: "format", params: { format: "date-time" }, message: 'must match format "' + "date-time" + '"' };
-              if (vErrors === null) {
-                vErrors = [err231];
-              } else {
-                vErrors.push(err231);
-              }
-              errors2++;
-            }
+        if (data100.at === undefined) {
+          const err230 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/required", keyword: "required", params: { missingProperty: "at" }, message: "must have required property '" + "at" + "'" };
+          if (vErrors === null) {
+            vErrors = [err230];
           } else {
-            const err232 = { instancePath: instancePath + "/invalidation/at", schemaPath: "common.schema.json#/$defs/timestamp/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+            vErrors.push(err230);
+          }
+          errors2++;
+        }
+        for (const key9 in data100) {
+          if (!(key9 === "reason" || key9 === "at" || key9 === "superseding_revision" || key9 === "evidence")) {
+            const err231 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key9 }, message: "must NOT have additional properties" };
+            if (vErrors === null) {
+              vErrors = [err231];
+            } else {
+              vErrors.push(err231);
+            }
+            errors2++;
+          }
+        }
+        if (data100.reason !== undefined) {
+          let data101 = data100.reason;
+          if (!(data101 === "code-changed" || data101 === "environment-changed" || data101 === "dependency-changed" || data101 === "mutation" || data101 === "base-changed")) {
+            const err232 = { instancePath: instancePath + "/invalidation/reason", schemaPath: "#/properties/invalidation/properties/reason/enum", keyword: "enum", params: { allowedValues: schema31.properties.invalidation.properties.reason.enum }, message: "must be equal to one of the allowed values" };
             if (vErrors === null) {
               vErrors = [err232];
             } else {
@@ -60986,140 +61238,162 @@ function validate20(data, { instancePath = "", parentData, parentDataProperty, r
             errors2++;
           }
         }
-        if (data98.superseding_revision !== undefined) {
-          if (!validate44(data98.superseding_revision, { instancePath: instancePath + "/invalidation/superseding_revision", parentData: data98, parentDataProperty: "superseding_revision", rootData, dynamicAnchors })) {
+        if (data100.at !== undefined) {
+          let data102 = data100.at;
+          if (typeof data102 === "string") {
+            if (!formats0.validate(data102)) {
+              const err233 = { instancePath: instancePath + "/invalidation/at", schemaPath: "common.schema.json#/$defs/timestamp/format", keyword: "format", params: { format: "date-time" }, message: 'must match format "' + "date-time" + '"' };
+              if (vErrors === null) {
+                vErrors = [err233];
+              } else {
+                vErrors.push(err233);
+              }
+              errors2++;
+            }
+          } else {
+            const err234 = { instancePath: instancePath + "/invalidation/at", schemaPath: "common.schema.json#/$defs/timestamp/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+            if (vErrors === null) {
+              vErrors = [err234];
+            } else {
+              vErrors.push(err234);
+            }
+            errors2++;
+          }
+        }
+        if (data100.superseding_revision !== undefined) {
+          if (!validate44(data100.superseding_revision, { instancePath: instancePath + "/invalidation/superseding_revision", parentData: data100, parentDataProperty: "superseding_revision", rootData, dynamicAnchors })) {
             vErrors = vErrors === null ? validate44.errors : vErrors.concat(validate44.errors);
             errors2 = vErrors.length;
           }
         }
-        if (data98.evidence !== undefined) {
-          if (!validate53(data98.evidence, { instancePath: instancePath + "/invalidation/evidence", parentData: data98, parentDataProperty: "evidence", rootData, dynamicAnchors })) {
-            vErrors = vErrors === null ? validate53.errors : vErrors.concat(validate53.errors);
+        if (data100.evidence !== undefined) {
+          if (!validate55(data100.evidence, { instancePath: instancePath + "/invalidation/evidence", parentData: data100, parentDataProperty: "evidence", rootData, dynamicAnchors })) {
+            vErrors = vErrors === null ? validate55.errors : vErrors.concat(validate55.errors);
             errors2 = vErrors.length;
           }
         }
       } else {
-        const err233 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+        const err235 = { instancePath: instancePath + "/invalidation", schemaPath: "#/properties/invalidation/type", keyword: "type", params: { type: "object" }, message: "must be object" };
         if (vErrors === null) {
-          vErrors = [err233];
+          vErrors = [err235];
         } else {
-          vErrors.push(err233);
+          vErrors.push(err235);
         }
         errors2++;
       }
     }
     if (data.notes !== undefined) {
       if (typeof data.notes !== "string") {
-        const err234 = { instancePath: instancePath + "/notes", schemaPath: "#/properties/notes/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+        const err236 = { instancePath: instancePath + "/notes", schemaPath: "#/properties/notes/type", keyword: "type", params: { type: "string" }, message: "must be string" };
         if (vErrors === null) {
-          vErrors = [err234];
+          vErrors = [err236];
         } else {
-          vErrors.push(err234);
+          vErrors.push(err236);
         }
         errors2++;
       }
     }
     if (data.weakened_checks !== undefined) {
-      let data104 = data.weakened_checks;
-      if (Array.isArray(data104)) {
-        const len8 = data104.length;
-        for (let i8 = 0;i8 < len8; i8++) {
-          let data105 = data104[i8];
-          if (data105 && typeof data105 == "object" && !Array.isArray(data105)) {
-            if (data105.what === undefined) {
-              const err235 = { instancePath: instancePath + "/weakened_checks/" + i8, schemaPath: "#/properties/weakened_checks/items/required", keyword: "required", params: { missingProperty: "what" }, message: "must have required property '" + "what" + "'" };
+      let data106 = data.weakened_checks;
+      if (Array.isArray(data106)) {
+        const len9 = data106.length;
+        for (let i9 = 0;i9 < len9; i9++) {
+          let data107 = data106[i9];
+          if (data107 && typeof data107 == "object" && !Array.isArray(data107)) {
+            if (data107.what === undefined) {
+              const err237 = { instancePath: instancePath + "/weakened_checks/" + i9, schemaPath: "#/properties/weakened_checks/items/required", keyword: "required", params: { missingProperty: "what" }, message: "must have required property '" + "what" + "'" };
               if (vErrors === null) {
-                vErrors = [err235];
+                vErrors = [err237];
               } else {
-                vErrors.push(err235);
+                vErrors.push(err237);
               }
               errors2++;
             }
-            if (data105.decision === undefined) {
-              const err236 = { instancePath: instancePath + "/weakened_checks/" + i8, schemaPath: "#/properties/weakened_checks/items/required", keyword: "required", params: { missingProperty: "decision" }, message: "must have required property '" + "decision" + "'" };
+            if (data107.decision === undefined) {
+              const err238 = { instancePath: instancePath + "/weakened_checks/" + i9, schemaPath: "#/properties/weakened_checks/items/required", keyword: "required", params: { missingProperty: "decision" }, message: "must have required property '" + "decision" + "'" };
               if (vErrors === null) {
-                vErrors = [err236];
+                vErrors = [err238];
               } else {
-                vErrors.push(err236);
+                vErrors.push(err238);
               }
               errors2++;
             }
-            for (const key10 in data105) {
+            for (const key10 in data107) {
               if (!(key10 === "what" || key10 === "detail" || key10 === "decision")) {
-                const err237 = { instancePath: instancePath + "/weakened_checks/" + i8, schemaPath: "#/properties/weakened_checks/items/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key10 }, message: "must NOT have additional properties" };
+                const err239 = { instancePath: instancePath + "/weakened_checks/" + i9, schemaPath: "#/properties/weakened_checks/items/additionalProperties", keyword: "additionalProperties", params: { additionalProperty: key10 }, message: "must NOT have additional properties" };
                 if (vErrors === null) {
-                  vErrors = [err237];
+                  vErrors = [err239];
                 } else {
-                  vErrors.push(err237);
+                  vErrors.push(err239);
                 }
                 errors2++;
               }
             }
-            if (data105.what !== undefined) {
-              let data106 = data105.what;
-              if (!(data106 === "check-skipped" || data106 === "assertion-weakened" || data106 === "threshold-lowered" || data106 === "coverage-removed")) {
-                const err238 = { instancePath: instancePath + "/weakened_checks/" + i8 + "/what", schemaPath: "#/properties/weakened_checks/items/properties/what/enum", keyword: "enum", params: { allowedValues: schema31.properties.weakened_checks.items.properties.what.enum }, message: "must be equal to one of the allowed values" };
+            if (data107.what !== undefined) {
+              let data108 = data107.what;
+              if (!(data108 === "check-skipped" || data108 === "assertion-weakened" || data108 === "threshold-lowered" || data108 === "coverage-removed")) {
+                const err240 = { instancePath: instancePath + "/weakened_checks/" + i9 + "/what", schemaPath: "#/properties/weakened_checks/items/properties/what/enum", keyword: "enum", params: { allowedValues: schema31.properties.weakened_checks.items.properties.what.enum }, message: "must be equal to one of the allowed values" };
                 if (vErrors === null) {
-                  vErrors = [err238];
+                  vErrors = [err240];
                 } else {
-                  vErrors.push(err238);
+                  vErrors.push(err240);
                 }
                 errors2++;
               }
             }
-            if (data105.detail !== undefined) {
-              let data107 = data105.detail;
-              if (typeof data107 === "string") {
-                if (func1(data107) < 1) {
-                  const err239 = { instancePath: instancePath + "/weakened_checks/" + i8 + "/detail", schemaPath: "common.schema.json#/$defs/nonempty_string/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" };
+            if (data107.detail !== undefined) {
+              let data109 = data107.detail;
+              if (typeof data109 === "string") {
+                if (func1(data109) < 1) {
+                  const err241 = { instancePath: instancePath + "/weakened_checks/" + i9 + "/detail", schemaPath: "common.schema.json#/$defs/nonempty_string/minLength", keyword: "minLength", params: { limit: 1 }, message: "must NOT have fewer than 1 characters" };
                   if (vErrors === null) {
-                    vErrors = [err239];
+                    vErrors = [err241];
                   } else {
-                    vErrors.push(err239);
+                    vErrors.push(err241);
                   }
                   errors2++;
                 }
-                if (!pattern6.test(data107)) {
-                  const err240 = { instancePath: instancePath + "/weakened_checks/" + i8 + "/detail", schemaPath: "common.schema.json#/$defs/nonempty_string/pattern", keyword: "pattern", params: { pattern: "\\S" }, message: 'must match pattern "' + "\\S" + '"' };
+                if (!pattern6.test(data109)) {
+                  const err242 = { instancePath: instancePath + "/weakened_checks/" + i9 + "/detail", schemaPath: "common.schema.json#/$defs/nonempty_string/pattern", keyword: "pattern", params: { pattern: "\\S" }, message: 'must match pattern "' + "\\S" + '"' };
                   if (vErrors === null) {
-                    vErrors = [err240];
+                    vErrors = [err242];
                   } else {
-                    vErrors.push(err240);
+                    vErrors.push(err242);
                   }
                   errors2++;
                 }
               } else {
-                const err241 = { instancePath: instancePath + "/weakened_checks/" + i8 + "/detail", schemaPath: "common.schema.json#/$defs/nonempty_string/type", keyword: "type", params: { type: "string" }, message: "must be string" };
+                const err243 = { instancePath: instancePath + "/weakened_checks/" + i9 + "/detail", schemaPath: "common.schema.json#/$defs/nonempty_string/type", keyword: "type", params: { type: "string" }, message: "must be string" };
                 if (vErrors === null) {
-                  vErrors = [err241];
+                  vErrors = [err243];
                 } else {
-                  vErrors.push(err241);
+                  vErrors.push(err243);
                 }
                 errors2++;
               }
             }
-            if (data105.decision !== undefined) {
-              if (!validate40(data105.decision, { instancePath: instancePath + "/weakened_checks/" + i8 + "/decision", parentData: data105, parentDataProperty: "decision", rootData, dynamicAnchors })) {
+            if (data107.decision !== undefined) {
+              if (!validate40(data107.decision, { instancePath: instancePath + "/weakened_checks/" + i9 + "/decision", parentData: data107, parentDataProperty: "decision", rootData, dynamicAnchors })) {
                 vErrors = vErrors === null ? validate40.errors : vErrors.concat(validate40.errors);
                 errors2 = vErrors.length;
               }
             }
           } else {
-            const err242 = { instancePath: instancePath + "/weakened_checks/" + i8, schemaPath: "#/properties/weakened_checks/items/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+            const err244 = { instancePath: instancePath + "/weakened_checks/" + i9, schemaPath: "#/properties/weakened_checks/items/type", keyword: "type", params: { type: "object" }, message: "must be object" };
             if (vErrors === null) {
-              vErrors = [err242];
+              vErrors = [err244];
             } else {
-              vErrors.push(err242);
+              vErrors.push(err244);
             }
             errors2++;
           }
         }
       } else {
-        const err243 = { instancePath: instancePath + "/weakened_checks", schemaPath: "#/properties/weakened_checks/type", keyword: "type", params: { type: "array" }, message: "must be array" };
+        const err245 = { instancePath: instancePath + "/weakened_checks", schemaPath: "#/properties/weakened_checks/type", keyword: "type", params: { type: "array" }, message: "must be array" };
         if (vErrors === null) {
-          vErrors = [err243];
+          vErrors = [err245];
         } else {
-          vErrors.push(err243);
+          vErrors.push(err245);
         }
         errors2++;
       }
@@ -61127,22 +61401,22 @@ function validate20(data, { instancePath = "", parentData, parentDataProperty, r
     if (props0 !== true) {
       for (const key11 in data) {
         if (!props0 || !props0[key11]) {
-          const err244 = { instancePath, schemaPath: "#/unevaluatedProperties", keyword: "unevaluatedProperties", params: { unevaluatedProperty: key11 }, message: "must NOT have unevaluated properties" };
+          const err246 = { instancePath, schemaPath: "#/unevaluatedProperties", keyword: "unevaluatedProperties", params: { unevaluatedProperty: key11 }, message: "must NOT have unevaluated properties" };
           if (vErrors === null) {
-            vErrors = [err244];
+            vErrors = [err246];
           } else {
-            vErrors.push(err244);
+            vErrors.push(err246);
           }
           errors2++;
         }
       }
     }
   } else {
-    const err245 = { instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" };
+    const err247 = { instancePath, schemaPath: "#/type", keyword: "type", params: { type: "object" }, message: "must be object" };
     if (vErrors === null) {
-      vErrors = [err245];
+      vErrors = [err247];
     } else {
-      vErrors.push(err245);
+      vErrors.push(err247);
     }
     errors2++;
   }

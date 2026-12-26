@@ -154,6 +154,42 @@ const metricsChecks: Check[] = [
   },
   {
     script: "metrics.mjs",
+    name: "a blank line between records is skipped",
+    problem: (dir) =>
+      printed(metrics(dir, `${lines([round("a", 1, [1, 1, 0])])}\n\n${lines([round("a", 2, [1, 1, 1])])}\n`), {
+        merged_prs: 1,
+        rounds_per_merged_pr: 2,
+        share_at_most_one_round: 0,
+        repeat_theme_rate: 0.5,
+      }),
+  },
+  {
+    script: "metrics.mjs",
+    name: "a pull request named with padding is the same pull request",
+    problem: (dir) =>
+      printed(metrics(dir, lines([round("a", 1, [1, 1, 0]), round(" a ", 2, [1, 1, 1])])), {
+        merged_prs: 1,
+        rounds_per_merged_pr: 2,
+        share_at_most_one_round: 0,
+        repeat_theme_rate: 0.5,
+      }),
+  },
+  {
+    script: "metrics.mjs",
+    name: "a missing last round passes unseen, and the header says so",
+    problem: (dir) => {
+      const source = readFileSync(join(dir, "metrics.mjs"), "utf8");
+      if (!source.includes("A missing last round cannot be seen")) return "the header does not state the limit";
+      return printed(metrics(dir, lines([round("a", 1, [1, 1, 0])])), {
+        merged_prs: 1,
+        rounds_per_merged_pr: 1,
+        share_at_most_one_round: 1,
+        repeat_theme_rate: 0,
+      });
+    },
+  },
+  {
+    script: "metrics.mjs",
     name: "refuses a line that is not JSON",
     problem: (dir) => refusedWith(metrics(dir, "not json"), "line 1: not JSON"),
   },
@@ -226,6 +262,7 @@ function refusesToWrite(dir: string, record: Json, roundArg: string, message: st
 const QUOTED = 'Why is "limit" read twice here before the clamp is applied to it?';
 const BROKEN = "The retry loop\nnever backs off.\nIt should wait\nlonger after each\nfailure, with a cap.";
 const SLASHED = "The pattern \\d+ also matches the empty prefix of a longer run here.";
+const COMPOSED = "The r\u00e9sum\u00e9 parser drops the caf\u00e9 row when it is empty.";
 const READABLE = "hidden material is readable";
 
 const prepareRefusals: [string, Json, string, string][] = [
@@ -294,6 +331,55 @@ const prepareRefusals: [string, Json, string, string][] = [
     hiding({ id: "c2", body: SLASHED }, `Earlier: ${SLASHED}`),
     "1",
     "the text of comment c2",
+  ],
+  [
+    "a later comment quoted in the visible path",
+    pr([
+      { head: "2222222aaaaaaa", comments: [{ id: "c1", path: LATER, body: "This clamps to the wrong bound." }] },
+      ...ROUNDS.slice(1),
+    ]),
+    "1",
+    "the text of comment thread-0002",
+  ],
+  [
+    "exactly eight words in a row from a later comment",
+    saying("I see the same clamp is repeated in the export, I think."),
+    "1",
+    "the text of comment thread-0002",
+  ],
+  [
+    "a later comment whose accents are stored in another form",
+    hiding({ id: "c2", body: COMPOSED }, `Earlier: ${COMPOSED.normalize("NFD")}`),
+    "1",
+    "the text of comment c2",
+  ],
+  [
+    "a later comment with an invisible character inside a word",
+    saying(`Earlier: ${LATER.replaceAll("p", "p\u200b")}`),
+    "1",
+    "the text of comment thread-0002",
+  ],
+  [
+    "a later comment named by an id of six characters",
+    hiding({ id: "note-7", body: LATER }, "See note-7 for the rest."),
+    "1",
+    "the id of comment note-7",
+  ],
+  [
+    "a comment id used twice with different padding",
+    pr([...ROUNDS.slice(0, 1), { head: "3333333bbbbbbb", comments: [{ id: " c1 ", body: LATER }] }]),
+    "1",
+    "comment c1 appears twice",
+  ],
+  ["a record named after the merged commit", { ...RECORD, id: "fix-9999999ddddddd" }, "1", "commit 9999999"],
+  [
+    "a later head recorded in upper case and named in lower case",
+    pr([
+      { head: "2222222aaaaaaa", comments: [{ id: "c1", body: "Superseded by abcdef1 as far as I can tell." }] },
+      { head: "ABCDEF1BBBBBBB", comments: [{ id: "c2", body: LATER }] },
+    ]),
+    "1",
+    "commit ABCDEF1",
   ],
   ["a visible head equal to the merged commit", { ...RECORD, merged_sha: "2222222aaaaaaa" }, "1", "commit 2222222"],
   ["the merged commit named in full", saying("Fixed for good in 9999999ddddddd, see there."), "1", "commit 9999999"],
@@ -414,6 +500,19 @@ const prepareChecks: Check[] = [
         "1",
         "the text of comment c2",
       ),
+  },
+  {
+    script: "prepare.mjs",
+    name: "an accented letter does not split a word, so a three-word comment stays unchecked",
+    problem: (dir) => {
+      const ran = prepare(dir, hiding({ id: "c2", body: "R\u00e9sum\u00e9 parser typo" }, "This is unrelated."), "1");
+      return printed(ran, {
+        case: "sample-12-round-1",
+        visible_comments: 1,
+        hidden_comments: 1,
+        unchecked_short_comments: 1,
+      });
+    },
   },
   {
     script: "prepare.mjs",
@@ -618,6 +717,27 @@ const scoreChecks: Check[] = [
           },
         },
       ),
+  },
+  {
+    script: "score.mjs",
+    name: "reads numeric comment ids as text",
+    problem: (dir) => {
+      const hidden = { case: "x", given: ["11"], later: [{ round: 2, id: "22", body: LATER }] };
+      const judgedRun = { label: "A", resolved: [11], siblings_resolved: ["11"], answered: [22], tests_pass: true };
+      return printed(scoreCase(dir, hidden, one(judgedRun), { A: "new" }), {
+        case: "x",
+        given_comments: 1,
+        later_comments: 1,
+        old: NO_RUNS,
+        new: {
+          runs: 1,
+          given_resolved: 1,
+          given_resolved_with_siblings: 1,
+          answered_ahead: 1,
+          runs_with_passing_tests: 1,
+        },
+      });
+    },
   },
   {
     script: "score.mjs",
