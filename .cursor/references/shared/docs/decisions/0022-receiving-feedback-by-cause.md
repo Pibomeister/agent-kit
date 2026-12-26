@@ -103,7 +103,7 @@ reference link.
    holds the design for replaying 20 to 30 past pull requests with later comments hidden, the old
    procedure against the new and a blind judge, and the scripts that prepare a blinded case and
    score a judgement. The score reads the given round, its sibling locations and the later comments.
-   The scripts' tests rerun a committed list of 70 weakened copies and require each to be noticed.
+   The scripts' tests rerun a committed list of weakened copies and require each to be noticed.
    No replay has been paid for.
 
 ## What does not change

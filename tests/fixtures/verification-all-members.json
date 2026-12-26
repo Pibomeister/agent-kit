@@ -149,6 +149,14 @@
     "observed": "Healthy",
     "at": "2026-09-19T09:00:00Z"
   },
+  "edited_locations": [
+    {
+      "repo": "example-org/example-service",
+      "revision": "1111111111111111111111111111111111111111",
+      "path": "src/loader/read.ts",
+      "symbol": "readAll"
+    }
+  ],
   "reason": "The command output reports a failed assertion.",
   "exit_disagreement": {
     "verdict_from": "output",

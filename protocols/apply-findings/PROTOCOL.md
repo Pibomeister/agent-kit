@@ -43,7 +43,8 @@ authority of its own and never widens the authority it was called with (ruling
   (`policies/review.yaml` `continuity`). The seat that closes a finding sees the old finding and
   the new revision; independence is from the author, never amnesia (ruling
   `reviewer-continuity-not-amnesia`).
-- The cause table the earlier cycle returned, when this is not the first cycle.
+- The cause table the earlier cycle returned, when this is not the first cycle. For a human
+  reviewer's comments, also the verdict tables of earlier rounds on this change.
 - The snapshot: comparison base, reviewed head and input hashes.
 - The verification command and environment the receipts will bind to.
 
@@ -63,7 +64,9 @@ actionable the finding looks, or from the fact that some later workflow might ap
    repository for other locations with the same cause, marked inside or outside the change (the
    verdict table: [review response](../../references/review-response/REFERENCE.md)). A finding the
    delta pass reopened is applied like any other; mark its cause as reopened where the earlier
-   cycle's table holds it.
+   cycle's table holds it. A human reviewer's comments follow the human-review rule instead: a cause
+   other than `isolated` that an earlier round's table holds is not applied, and goes to the human
+   as a design decision with both tables.
 5. Merge the findings that share a cause and order the causes. Where two would write the same file
    or symbol, serialize them.
 6. For each cause: state the one intended change and apply it at every location inside code the
@@ -72,8 +75,9 @@ actionable the finding looks, or from the fact that some later workflow might ap
    the human and are not edited; listing them does not block the run. An adjacent improvement noticed while applying is reported
    under a noticed-but-not-touching heading, never applied.
 7. Run the affected tests and checks for each finding the change answers, producing one
-   `schemas/verification.schema.json` receipt per finding, bound to the new revision. The receipt
-   lists every location the change edited for that finding's cause, and its checks cover them.
+   `schemas/verification.schema.json` receipt per finding, bound to the new revision. The receipt's
+   `edited_locations` lists every location the change edited for that finding's cause, and its
+   checks cover them.
 8. If a receipt fails, revert that change and re-report its findings with the failure as
    evidence. An unverified fix is not finished, and the tree is not left red.
 9. Hand each finding to an independent seat for closure. The applier does not close its own work.
@@ -104,14 +108,15 @@ with one, apply.
 Gate: the cause sets the scope, inside the change. One change per cause reaches every location in
 code the change under review adds or modifies and no location outside it. `isolated` is an allowed
 cause: a shared one is recorded only where one change would repair every finding that names it. An
-edit at a location no receipt lists is unverified and is reverted.
+edit at a location no receipt's `edited_locations` lists is unverified and is reverted.
 
 Gate: at most two fix-and-verify cycles follow the first pass. The third stops with an explicit
 blocked-or-replan decision and the open findings attached (ruling `two-fix-cycles-then-stop`). A
 cause other than `isolated` that both cycles reopened is named there as the design question; a
-cause reopened once is fixed in the second cycle, not escalated.
+cause reopened once is fixed in the second cycle, not escalated. These are cycles inside a review
+run; a human reviewer's second round on the same cause stops at step 4.
 
-Gate: exactly four conditions justify blocking on a human rather than recording a ruling and
+Gate: apart from the stops in steps 2 and 4 and the reversal guard above, exactly four conditions justify blocking on a human rather than recording a ruling and
 continuing — an irreversible or destructive operation, a security-sensitive action, a side effect
 outside the isolated workspace, or a plan broken enough that every path forward is a guess.
 Everything else gets a recorded ruling; a stall is not a safe default.
@@ -149,7 +154,8 @@ protocol does not commit, push, comment or resolve threads.
 - `complete`: every eligible finding was applied and verified, or reverted and re-reported, and
   nothing eligible remains in the queue.
 - `needs-input`: a finding lacks `authorization_ref`, a settled-decision reversal cleared both
-  halves of the guard, or one of the four hard-stop conditions was reached.
+  halves of the guard, a human reviewer raised the same cause in a second round, or one of the four
+  hard-stop conditions was reached.
 - `cap-reached`: the second fix cycle finished with findings still open. Returns the cap object,
   the open findings and their evidence, and any cause both cycles reopened.
 - `failed`: the verification command cannot run, so no receipt can bind.

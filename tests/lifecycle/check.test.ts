@@ -1199,6 +1199,8 @@ describe("ak lifecycle check, standalone", () => {
     ["environment.config_digest", { environment: { ...environment, config_digest: 7 } }],
     ["ticket.schema", { ticket: { ...reference, id: "sticky-malformed" } }],
     ["finding.schema", { finding: reference }],
+    ["edited_locations with none listed", { edited_locations: [] }],
+    ["edited_locations without a revision", { edited_locations: [{ path: "src/a.js" }] }],
     ["recipe.schema", { recipe: reference }],
     ["notes", { notes: null }],
     ["probe.observed", { probe: { name: "health", target: "service", observed: 7 } }],
