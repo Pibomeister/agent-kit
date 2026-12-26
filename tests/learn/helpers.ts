@@ -78,7 +78,8 @@ const projectScratchBase =
  * A fixture project that discovery must find. On macOS use the native user
  * temporary directory, outside managed gate paths even when TMPDIR is /tmp.
  * On Linux use shared-memory scratch: discovery skips /tmp and managed
- * worktrees. Remove with `removeProjectScratch`.
+ * worktrees. Other platforms use the user home directory. Remove with
+ * `removeProjectScratch`.
  */
 export function projectScratch(): string {
   if (!isAbsolute(projectScratchBase)) throw new Error("Project scratch needs an absolute parent directory");

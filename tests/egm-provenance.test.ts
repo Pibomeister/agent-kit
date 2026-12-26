@@ -24,7 +24,8 @@
  * and is out of scope. A free-text claim with no identity token is
  * review's job. Every pin is checked by equality at its parsed location.
  * Every pinned byte is read by one reader from HEAD, the index, and the
- * worktree; the reader returns those agreed raw bytes. Any layer that
+ * worktree (or from the exported file directly in a git-free sealed
+ * export); the reader returns those agreed raw bytes. Any layer that
  * differs is red. HEAD and the index must agree on mode 100644. FILE_HASHES
  * hash the raw bytes. OVERLAY_COPIES compare the raw bytes. Text pins
  * decode from the same bytes. Second readers (loadDonors, loadCatalog,
@@ -39,9 +40,11 @@
  * object, including via a \\u escape, is red. A \\u escape that changes
  * bytes in a pinned JSON value is red. A pinned file starting with U+FEFF
  * is red. The identity scan reads committed blob bytes (`git ls-files -s`
- * and `git cat-file blob`), not the working tree. Gitlinks (mode 160000)
- * are skipped. `node_modules` is skipped only as a directory segment
- * (`node_modules/`), not as a basename. The isolation-review-context
+ * and `git cat-file blob`), not the working tree, or walks the exported
+ * files when `.git` is absent (skipping `.donors`, `.work`, `dist`,
+ * `.git`, and `node_modules` directories or symlinks). Gitlinks (mode
+ * 160000) are skipped. `node_modules` is skipped only as a directory
+ * segment (`node_modules/`), not as a basename. The isolation-review-context
  * table row occurs once after whitespace fold and lies inside the
  * adapters/cursor/CONTRACT.md hashed interior.
  */

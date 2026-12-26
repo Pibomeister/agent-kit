@@ -178,7 +178,7 @@ describe("the repository's tool configs", () => {
     const run = ratchet(root);
     expect(run.status).toBe(1);
     const floatingLines = run.out.split("\n").flatMap((line) => {
-      const match = /^src\/a\.ts:(\d+):\d+ typescript\(no-floating-promises\)\b/.exec(line);
+      const match = /^src\/a\.ts:(\d+):\d+ typescript\(no-floating-promises\)(?:\s|$)/.exec(line);
       return match?.[1] === undefined ? [] : [Number(match[1])];
     });
     expect(floatingLines).toEqual([2]);

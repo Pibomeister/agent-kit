@@ -12,9 +12,12 @@
  * - `processDir()` is the directory, with one canonical spelling. The first
  *   call creates it and registers its removal on exit.
  * - `processScratch(prefix)` is a fresh child of it, for one fixture.
+ * - `makeWritable(path)`, `copyWritable(source, dest)` and `removeTree(path)`
+ *   relax modes on scratch copies taken from read-only source trees so tests
+ *   can edit and remove them.
  *
- * Nothing here lists a directory: finding leaks from earlier runs is not a
- * test's job.
+ * Nothing here lists the temporary parent: finding leaks from earlier runs is
+ * not a test's job.
  */
 import { chmodSync, cpSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
