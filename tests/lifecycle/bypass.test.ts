@@ -12,15 +12,17 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { parse } from "yaml";
 
@@ -28,13 +30,17 @@ import { loadCatalog } from "../../src/catalog/load.ts";
 import {
   BYPASS_PHASES,
   checkBypass,
+  containedIn,
   defaultEvidenceDir,
+  grantBypass,
+  loadDeclaration,
   main,
   readRecords,
   takeSnapshot,
   type GateRecord,
 } from "../../src/lifecycle/gate.ts";
 import { GATE_FILE, planBundle } from "../../src/packaging/plan.ts";
+import { runRunner } from "../../src/runner/cli.ts";
 import { artifactHash } from "../../src/util/hash.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
 import { makeTree } from "../helpers/tree.ts";
@@ -115,6 +121,14 @@ function setup() {
   return { project, worktree, home, ledger, grantPath: join(home, "data", "T-1", "bypass.json") };
 }
 
+function linkedTarget(s: ReturnType<typeof setup>) {
+  const subdir = join(s.worktree, "subdir");
+  mkdirSync(subdir);
+  symlinkSync(subdir, join(s.home, "alias"));
+  symlinkSync("../target", join(subdir, "link"));
+  return join(s.home, "alias", "link");
+}
+
 function akAt(now: () => Date, cwd: string, ledger: string, ...argv: string[]) {
   const out: string[] = [];
   const err: string[] = [];
@@ -139,6 +153,20 @@ const caseSensitiveTmp = (() => {
   writeFileSync(join(probe, "a"), "");
   return !existsSync(join(probe, "A"));
 })();
+
+/** Whether NFC and NFD spellings of one directory name are the same path on this volume. */
+const unicodeAliases = (() => {
+  const probe = dir("ak-bypass-uni-");
+  mkdirSync(join(probe, "caf\u00e9"));
+  return existsSync(join(probe, "cafe\u0301"));
+})();
+
+/** Point the registered grant at `stored`, whose bytes are `text`. */
+function storeGrant(s: ReturnType<typeof setup>, stored: string, text: string) {
+  const id = grantId(s.ledger);
+  const sha = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  writeFileSync(join(s.ledger, `${id}.json`), JSON.stringify({ grant_id: id, grant_path: stored, grant_sha256: sha }));
+}
 
 /** A clock a day and an hour on, past a default grant's expiry. */
 const dayLater = () => new Date(Date.now() + 25 * 3_600_000);
@@ -1486,6 +1514,796 @@ describe("a worker-authored grant is rejected", () => {
     expect(JSON.parse(readFileSync(join(s.ledger, `${grantId(s.ledger)}.json`), "utf8"))).toMatchObject({ issued });
   });
 
+  test("a '..'-prefixed folder name inside the worktree is treated as inside by the bypass checks", () => {
+    const s = setup();
+    mkdirSync(join(s.worktree, "..x"), { recursive: true });
+    const out = join(s.worktree, "..x", "bypass.json");
+    const issued = grantFrom(s, s.home, out);
+    expect(issued.code).toBe(1);
+    expect(issued.err).toContain("is inside");
+    expect(existsSync(out)).toBe(false);
+    expect(entries(s.ledger)).toEqual([]);
+
+    const g = granted();
+    mkdirSync(join(g.worktree, "..x"), { recursive: true });
+    const id = grantId(g.ledger);
+    const inside = join(g.worktree, "..x", "bypass.json");
+    const text = readFileSync(g.grantPath, "utf8");
+    writeFileSync(inside, text);
+    const sha = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+    writeFileSync(
+      join(g.ledger, `${id}.json`),
+      JSON.stringify({ grant_id: id, grant_path: realpathSync(inside), grant_sha256: sha }),
+    );
+    const checked = ak(
+      g.worktree,
+      g.ledger,
+      "bypass",
+      "check",
+      "--grant",
+      inside,
+      "--task",
+      "T-1",
+      "--phase",
+      "super-align",
+    );
+    expect(checked.code).toBe(1);
+    expect(checked.err).toContain("which the worker can write");
+  });
+
+  // Runs wherever two spellings name one path. A case-sensitive volume cannot show the defect, so the
+  // test skips there and says so. It is not skipped because the run is CI.
+  // Node runs the bundled gate. The harness passes the fixture ledger into main: the CLI entrypoint
+  // would otherwise use the account ledger, and a failing containment guard would register there.
+  test.skipIf(caseSensitiveTmp)(
+    "a case-variant spelling of a path inside the worktree is treated as inside on a case-insensitive volume",
+    () => {
+      const s = setup();
+      const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
+      const out = join(variant, "bypass.json");
+      const r = nodeGrant(s, [
+        "bypass",
+        "grant",
+        "--task",
+        "T-1",
+        "--by",
+        "captain",
+        "--reason",
+        "r",
+        "--out",
+        out,
+        "--project",
+        s.project,
+        "--worktree",
+        s.worktree,
+      ]);
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr.toString()).toContain("is inside");
+      expect(entries(s.ledger)).toEqual([]);
+      expect(existsSync(out)).toBe(false);
+      expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    },
+    30_000,
+  );
+
+  test.skipIf(caseSensitiveTmp)("a case-variant grant path stored by an older ledger is refused on check", () => {
+    const s = granted();
+    const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
+    const inside = join(s.worktree, "bypass.json");
+    const text = readFileSync(s.grantPath, "utf8");
+    writeFileSync(inside, text);
+    const stored = join(variant, "BYPASS.json");
+    expect(existsSync(stored)).toBe(true);
+    storeGrant(s, stored, text);
+    const checked = ak(
+      s.worktree,
+      s.ledger,
+      "bypass",
+      "check",
+      "--grant",
+      stored,
+      "--task",
+      "T-1",
+      "--phase",
+      "super-align",
+    );
+    expect(checked.code).toBe(1);
+    expect(checked.err).toContain("which the worker can write");
+  });
+
+  test.skipIf(caseSensitiveTmp)(
+    "a case-variant cwd is still the worktree, and an inside grant checked from it is refused",
+    () => {
+      const s = granted();
+      const variant = `${s.worktree.slice(0, -"task".length)}TASK`;
+      expect(existsSync(variant)).toBe(true);
+      const fromVariant = grantFrom(s, variant, join(s.home, "from-variant.json"));
+      expect(fromVariant.code).toBe(1);
+      expect(fromVariant.err).toContain("task checkout");
+      const inside = join(s.worktree, "bypass.json");
+      const text = readFileSync(s.grantPath, "utf8");
+      writeFileSync(inside, text);
+      const stored = join(variant, "BYPASS.json");
+      storeGrant(s, stored, text);
+      const checked = ak(
+        variant,
+        s.ledger,
+        "bypass",
+        "check",
+        "--grant",
+        stored,
+        "--task",
+        "T-1",
+        "--phase",
+        "super-align",
+      );
+      expect(checked.code).toBe(1);
+      expect(checked.err).toContain("which the worker can write");
+    },
+  );
+
+  test.skipIf(!unicodeAliases)(
+    "a Unicode spelling of a path inside the worktree is treated as inside (skipped where NFC and NFD are different paths)",
+    () => {
+      const s = granted();
+      const composed = join(dirname(s.worktree), "caf\u00e9");
+      git(s.project, "worktree", "add", "-q", "-b", "uni", composed);
+      const decomposed = join(dirname(s.worktree), "cafe\u0301");
+      expect(existsSync(decomposed)).toBe(true);
+      const inside = join(composed, "bypass.json");
+      const text = readFileSync(s.grantPath, "utf8");
+      writeFileSync(inside, text);
+      const stored = join(decomposed, "bypass.json");
+      expect(statSync(stored).ino).toBe(statSync(inside).ino);
+      const repoLine = text.match(/"repo": "[^"]*"/)?.[0];
+      const rewritten = text.replace(
+        `"worktree": ${JSON.stringify(realpathSync(s.worktree))}`,
+        `"worktree": ${JSON.stringify(realpathSync(composed))}`,
+      );
+      writeFileSync(inside, rewritten);
+      expect(rewritten.match(/"repo": "[^"]*"/)?.[0]).toBe(repoLine);
+      storeGrant(s, stored, rewritten);
+      const checked = ak(
+        composed,
+        s.ledger,
+        "bypass",
+        "check",
+        "--grant",
+        stored,
+        "--task",
+        "T-1",
+        "--phase",
+        "super-align",
+        "--project",
+        composed,
+      );
+      expect(checked.code).toBe(1);
+      expect(checked.err).toContain("which the worker can write");
+    },
+  );
+
+  test("grantBypass rejects a missing target reached through a directory alias and a relative parent link", () => {
+    const s = setup();
+    const issued = grantBypass({
+      ...s,
+      cwd: s.home,
+      task: "T-1",
+      by: "supervisor",
+      reason: "start task",
+      hours: 1,
+      out: linkedTarget(s),
+    });
+    expect(issued.ok).toBe(false);
+    if (!issued.ok) expect(issued.reason).toContain("is inside");
+    expect(existsSync(join(s.worktree, "target"))).toBe(false);
+    expect(existsSync(join(s.home, "target"))).toBe(false);
+  });
+
+  test("grantBypass follows a `..` after a linked segment inside a dangling link's target", () => {
+    const s = setup();
+    mkdirSync(join(s.worktree, "sub"));
+    symlinkSync(join(s.worktree, "sub"), join(s.home, "w"));
+    symlinkSync("w/../bypass.json", join(s.home, "out"));
+    const issued = grantBypass({
+      ...s,
+      cwd: s.home,
+      task: "T-1",
+      by: "supervisor",
+      reason: "start task",
+      hours: 1,
+      out: join(s.home, "out"),
+    });
+    expect(issued.ok).toBe(false);
+    if (!issued.ok) expect(issued.reason).toContain("is inside");
+    expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    expect(existsSync(join(s.home, "bypass.json"))).toBe(false);
+  });
+
+  test("loadDeclaration rejects an existing target reached through a directory alias and a relative parent link", () => {
+    const s = setup();
+    writeFileSync(join(s.worktree, "target"), "{}");
+    const loaded = loadDeclaration(s.project, {
+      AK_LIFECYCLE_SUPERVISOR: "firstmate",
+      AK_LIFECYCLE_SUPERVISOR_DECLARATION: linkedTarget(s),
+    });
+    expect(loaded.state).toBe("invalid");
+    if (loaded.state === "invalid") expect(loaded.reason).toContain("is inside the repository");
+  });
+
+  test("containedIn resolves symlinks directly for subdirectory aliases, direct links, dangling links, and links inside aliased subdirs", () => {
+    const s = setup();
+    const sub = join(s.worktree, "sub");
+    mkdirSync(sub);
+    const insideFile = join(sub, "stale.sock");
+    writeFileSync(insideFile, "stale");
+    const outsideDir = join(s.home, "outside-dir");
+    mkdirSync(outsideDir);
+    const outsideFile = join(s.home, "outside.txt");
+    writeFileSync(outsideFile, "outside");
+    const outsideTarget = join(outsideDir, "stale.sock");
+    writeFileSync(outsideTarget, "outside");
+
+    const dirAlias = join(s.home, "dir-alias");
+    symlinkSync(sub, dirAlias);
+    const directFileLink = join(s.home, "direct-file");
+    symlinkSync(insideFile, directFileLink);
+    const danglingIntoWorktree = join(s.home, "dangling-into");
+    symlinkSync(join(s.worktree, "missing", "future.sock"), danglingIntoWorktree);
+    const escapeInSub = join(sub, "escape");
+    symlinkSync(outsideFile, escapeInSub);
+    const escapeDirInSub = join(sub, "escape-dir");
+    symlinkSync(outsideDir, escapeDirInSub);
+    const chainedDirInWt = join(s.worktree, "chained-sub");
+    symlinkSync(outsideDir, chainedDirInWt);
+    const chainedAlias = join(s.home, "chained-alias");
+    symlinkSync(chainedDirInWt, chainedAlias);
+    const chainedLeafInSub = join(sub, "chained-leaf");
+    symlinkSync(outsideTarget, chainedLeafInSub);
+    const chainedDirect = join(s.home, "chained-direct");
+    symlinkSync(chainedLeafInSub, chainedDirect);
+    const outsideLink = join(s.home, "outside-link");
+    symlinkSync(outsideFile, outsideLink);
+
+    expect(containedIn(join(dirAlias, "stale.sock"), s.worktree)).toBe(true);
+    expect(containedIn(join(dirAlias, "missing", "future.sock"), s.worktree)).toBe(true);
+    expect(containedIn(directFileLink, s.worktree)).toBe(true);
+    expect(containedIn(danglingIntoWorktree, s.worktree)).toBe(true);
+    expect(containedIn(join(dirAlias, "escape"), s.worktree)).toBe(true);
+    expect(containedIn(join(dirAlias, "escape-dir", "stale.sock"), s.worktree)).toBe(true);
+    expect(containedIn(join(chainedAlias, "stale.sock"), s.worktree)).toBe(true);
+    expect(containedIn(chainedDirect, s.worktree)).toBe(true);
+    expect(containedIn(outsideFile, s.worktree)).toBe(false);
+    expect(containedIn(outsideLink, s.worktree)).toBe(false);
+  });
+
+  test("grantBypass, loadDeclaration, and checkBypass reject paths traversing worker-controlled escape symlinks", () => {
+    const s = setup();
+    const sub = join(s.worktree, "sub");
+    mkdirSync(sub);
+    const dirAlias = join(s.home, "dir-alias");
+    symlinkSync(sub, dirAlias);
+
+    const victimOut = join(s.home, "victim-out.json");
+    const escapeOut = join(sub, "escape-out");
+    symlinkSync(victimOut, escapeOut);
+    for (const outPath of [escapeOut, join(dirAlias, "escape-out")]) {
+      const issued = grantBypass({
+        ...s,
+        cwd: s.home,
+        task: "T-1",
+        by: "supervisor",
+        reason: "start task",
+        hours: 1,
+        out: outPath,
+      });
+      expect(issued.ok).toBe(false);
+      if (!issued.ok) expect(issued.reason).toContain("is inside");
+      expect(existsSync(victimOut)).toBe(false);
+    }
+
+    const outsideDecl = join(s.home, "decl.json");
+    writeFileSync(outsideDecl, "{}");
+    const escapeDecl = join(sub, "escape-decl");
+    symlinkSync(outsideDecl, escapeDecl);
+    for (const declPath of [escapeDecl, join(dirAlias, "escape-decl")]) {
+      const loaded = loadDeclaration(s.project, {
+        AK_LIFECYCLE_SUPERVISOR: "firstmate",
+        AK_LIFECYCLE_SUPERVISOR_DECLARATION: declPath,
+      });
+      expect(loaded.state).toBe("invalid");
+      if (loaded.state === "invalid") expect(loaded.reason).toContain("is inside the repository");
+    }
+
+    const g = granted();
+    const gSub = join(g.worktree, "sub");
+    mkdirSync(gSub);
+    const escapeGrant = join(gSub, "escape-grant");
+    symlinkSync(g.grantPath, escapeGrant);
+    storeGrant(g, escapeGrant, readFileSync(g.grantPath, "utf8"));
+    const checked = checkBypass({
+      grant: g.grantPath,
+      task: "T-1",
+      phase: "super-align",
+      cwd: g.worktree,
+      project: g.worktree,
+      ledger: g.ledger,
+    });
+    expect(checked.ok).toBe(false);
+    if (!checked.ok) expect(checked.reason).toContain("which the worker can write");
+  });
+
+  test("containedIn and loadDeclaration do not throw on non-directory prefixes or symlink loops", () => {
+    const s = setup();
+    const regularFile = join(s.home, "regular-file");
+    writeFileSync(regularFile, "not a dir");
+    const enotdirPath = join(regularFile, "decl.json");
+    const loop = join(s.home, "loop");
+    symlinkSync(loop, loop);
+    const eloopPath = join(loop, "decl.json");
+
+    for (const badPath of [enotdirPath, eloopPath]) {
+      expect(containedIn(badPath, s.worktree)).toBe(false);
+      const loaded = loadDeclaration(s.project, {
+        AK_LIFECYCLE_SUPERVISOR: "firstmate",
+        AK_LIFECYCLE_SUPERVISOR_DECLARATION: badPath,
+      });
+      expect(loaded.state).toBe("invalid");
+      if (loaded.state === "invalid") expect(loaded.reason).toContain("cannot be read");
+    }
+  });
+
+  test("runner serve rejects a socket through a symlinked worktree subdirectory, intermediate or chained escape symlink, or direct link before unlinking it", async () => {
+    const s = setup();
+    const sub = join(s.worktree, "sub");
+    mkdirSync(sub);
+    const target = join(sub, "stale.sock");
+    writeFileSync(target, "keep");
+    const outsideDir = join(s.home, "outside-sock-dir");
+    mkdirSync(outsideDir);
+    const outsideTarget = join(outsideDir, "stale.sock");
+    writeFileSync(outsideTarget, "keep");
+    const dirAlias = join(s.home, "alias");
+    symlinkSync(sub, dirAlias);
+    const escapeDir = join(sub, "escape-dir");
+    symlinkSync(outsideDir, escapeDir);
+    const chainedSub = join(s.worktree, "chained-sub");
+    symlinkSync(outsideDir, chainedSub);
+    const chainedAlias = join(s.home, "chained-alias");
+    symlinkSync(chainedSub, chainedAlias);
+    const chainedLeaf = join(sub, "chained-leaf.sock");
+    symlinkSync(outsideTarget, chainedLeaf);
+    const chainedDirect = join(s.home, "chained-direct.sock");
+    symlinkSync(chainedLeaf, chainedDirect);
+    const directLink = join(s.home, "direct.sock");
+    symlinkSync(target, directLink);
+
+    const stateDir = join(s.home, "runner-state");
+    mkdirSync(stateDir, { recursive: true });
+    const adminTokenFile = join(s.home, "admin.token");
+    writeFileSync(adminTokenFile, "a".repeat(40));
+
+    const prevToken = process.env["AK_RUNNER_WORKER_TOKEN"];
+    process.env["AK_RUNNER_WORKER_TOKEN"] = "w".repeat(40);
+    try {
+      for (const socketPath of [
+        join(dirAlias, "stale.sock"),
+        join(dirAlias, "escape-dir", "stale.sock"),
+        join(chainedAlias, "stale.sock"),
+        chainedDirect,
+        directLink,
+      ]) {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await runRunner(
+          [
+            "serve",
+            "--socket",
+            socketPath,
+            "--state-dir",
+            stateDir,
+            "--worker-root",
+            s.worktree,
+            "--run-id",
+            "R-1",
+            "--admin-token-file",
+            adminTokenFile,
+          ],
+          { out: (line) => out.push(line), err: (line) => err.push(line) },
+        );
+        expect(code).toBe(1);
+        expect(err.join("\n")).toContain("runner socket is inside worker root");
+        expect(existsSync(target)).toBe(true);
+        expect(existsSync(outsideTarget)).toBe(true);
+      }
+      expect(lstatSync(directLink).isSymbolicLink()).toBe(true);
+      expect(lstatSync(chainedDirect).isSymbolicLink()).toBe(true);
+    } finally {
+      if (prevToken === undefined) Reflect.deleteProperty(process.env, "AK_RUNNER_WORKER_TOKEN");
+      else process.env["AK_RUNNER_WORKER_TOKEN"] = prevToken;
+    }
+  });
+
+  test("a deep missing tail beneath a dangling symlink into the worktree still resolves as inside", () => {
+    const s = setup();
+    const link = join(s.home, "dangling-wt");
+    symlinkSync(join(s.worktree, "missing-dir"), link);
+    const deep = join(link, ...Array.from({ length: 45 }, (_, i) => `d${i + 1}`), "bypass.json");
+
+    expect(containedIn(deep, s.worktree)).toBe(true);
+
+    const issued = grantBypass({
+      ...s,
+      cwd: s.home,
+      task: "T-1",
+      by: "supervisor",
+      reason: "start task",
+      hours: 1,
+      out: deep,
+    });
+    expect(issued.ok).toBe(false);
+    if (!issued.ok) expect(issued.reason).toContain("is inside");
+    expect(existsSync(join(s.worktree, "missing-dir"))).toBe(false);
+
+    const loaded = loadDeclaration(s.project, {
+      AK_LIFECYCLE_SUPERVISOR: "firstmate",
+      AK_LIFECYCLE_SUPERVISOR_DECLARATION: deep,
+    });
+    expect(loaded.state).toBe("invalid");
+    if (loaded.state === "invalid") expect(loaded.reason).toContain("is inside the repository");
+  });
+
+  test("a symlink used as --out is judged by the path the write would land on", () => {
+    const s = setup();
+    const link = join(s.home, "land-inside.json");
+    symlinkSync(join(s.worktree, "bypass.json"), link);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    const issued = grantFrom(s, s.home, link);
+    expect(issued.code).toBe(1);
+    expect(issued.err).toContain("is inside");
+    expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    expect(existsSync(link)).toBe(false);
+  });
+
+  // /System/Volumes/Data is a macOS firmlink: the same directories under another spelling.
+  // Other systems have no such alias, so the test skips there.
+  test.skipIf(process.platform !== "darwin")(
+    "a macOS data-volume alias of a path inside the worktree is treated as inside (skipped off macOS: no /System/Volumes/Data firmlink)",
+    () => {
+      const s = setup();
+      const real = realpathSync(s.worktree);
+      // join() drops a leading absolute segment, so the firmlink prefix is concatenated.
+      const alias = `/System/Volumes/Data${real}`;
+      expect(existsSync(alias)).toBe(true);
+      const here = statSync(real);
+      const there = statSync(alias);
+      expect(there.dev).toBe(here.dev);
+      expect(there.ino).toBe(here.ino);
+      // Bun's realpath collapses this firmlink. Node, which runs the bundled gate, keeps the alias spelling.
+      const out = `${alias}/bypass.json`;
+      const issued = nodeGrant(s, [
+        "bypass",
+        "grant",
+        "--task",
+        "T-1",
+        "--by",
+        "captain",
+        "--reason",
+        "r",
+        "--out",
+        out,
+        "--project",
+        s.project,
+        "--worktree",
+        s.worktree,
+      ]);
+      expect(issued.exitCode).toBe(1);
+      expect(issued.stderr.toString()).toContain("is inside");
+      expect(existsSync(join(s.worktree, "bypass.json"))).toBe(false);
+    },
+  );
+
+  // macOS volfs (`/.vol/<dev>/<ino>`) addresses any file or folder by device and inode; Node's
+  // realpathSync returns ENOENT for it, so containment and runner checks must refuse it outright.
+  test.skipIf(process.platform !== "darwin")(
+    "grant --out refuses macOS /.vol/<dev>/<ino> paths for a folder and a file inside the worktree (skipped off macOS)",
+    () => {
+      const s = setup();
+      const sub = join(s.worktree, "sub");
+      mkdirSync(sub);
+      const existing = join(sub, "existing.json");
+      writeFileSync(existing, '{"keep":true}\n');
+      const stSub = statSync(sub);
+      const stFile = statSync(existing);
+      const volSub = `/.vol/${stSub.dev}/${stSub.ino}`;
+      const volFile = `/.vol/${stFile.dev}/${stFile.ino}`;
+      const volLink = join(s.home, "vol-link");
+      symlinkSync(volSub, volLink);
+      expect(existsSync(volSub)).toBe(true);
+      expect(existsSync(volFile)).toBe(true);
+
+      for (const out of [`${volSub}/bypass.json`, volFile, join(volLink, "bypass.json")]) {
+        const issued = nodeGrant(s, [
+          "bypass",
+          "grant",
+          "--task",
+          "T-1",
+          "--by",
+          "captain",
+          "--reason",
+          "r",
+          "--out",
+          out,
+          "--project",
+          s.project,
+          "--worktree",
+          s.worktree,
+        ]);
+        expect(issued.exitCode).toBe(1);
+        expect(existsSync(join(sub, "bypass.json"))).toBe(false);
+        expect(issued.stderr.toString()).toContain("volfs");
+      }
+      expect(entries(s.ledger)).toEqual([]);
+      expect(readFileSync(existing, "utf8")).toBe('{"keep":true}\n');
+    },
+  );
+
+  test.skipIf(process.platform !== "darwin")(
+    "grant cwd and --worktree refuse macOS /.vol/<dev>/<ino> paths for a folder and a file inside the worktree (skipped off macOS)",
+    () => {
+      const s = setup();
+      const sub = join(s.worktree, "sub");
+      mkdirSync(sub);
+      const existing = join(sub, "existing.json");
+      writeFileSync(existing, "keep\n");
+      const stWt = statSync(s.worktree);
+      const stSub = statSync(sub);
+      const stFile = statSync(existing);
+      const volWt = `/.vol/${stWt.dev}/${stWt.ino}`;
+      const volSub = `/.vol/${stSub.dev}/${stSub.ino}`;
+      const volFile = `/.vol/${stFile.dev}/${stFile.ino}`;
+      expect(existsSync(volSub)).toBe(true);
+      expect(existsSync(volFile)).toBe(true);
+
+      for (const badCwd of [volSub, volFile]) {
+        const issued = nodeGrant(
+          s,
+          [
+            "bypass",
+            "grant",
+            "--task",
+            "T-1",
+            "--by",
+            "captain",
+            "--reason",
+            "r",
+            "--out",
+            s.grantPath,
+            "--project",
+            s.project,
+            "--worktree",
+            s.worktree,
+          ],
+          badCwd,
+        );
+        expect(issued.exitCode).toBe(1);
+        expect(issued.stderr.toString()).toContain("volfs");
+      }
+
+      const viaVolWorktree = grantBypass({
+        ...s,
+        cwd: s.home,
+        task: "T-1",
+        by: "captain",
+        reason: "r",
+        hours: 1,
+        out: s.grantPath,
+        worktree: volWt,
+      });
+      expect(viaVolWorktree.ok).toBe(false);
+      if (!viaVolWorktree.ok) expect(viaVolWorktree.reason).toContain("volfs");
+
+      expect(entries(s.ledger)).toEqual([]);
+      expect(existsSync(s.grantPath)).toBe(false);
+    },
+  );
+
+  test.skipIf(process.platform !== "darwin")(
+    "containedIn, workerWritable (openRun), loadDeclaration and checkBypass refuse macOS /.vol/<dev>/<ino> paths for a folder and a file inside the worktree under node (skipped off macOS)",
+    () => {
+      const s = granted();
+      const sub = join(s.worktree, "sub");
+      mkdirSync(sub);
+      const decl = join(sub, "decl.json");
+      const obligations = [
+        "launch-and-watch",
+        "validation-gate",
+        "independent-review",
+        "seat-separation",
+        "head-bound-evidence",
+        "disclosure",
+      ].map((key): [string, string] => [key, `how the supervisor meets ${key}`]);
+      writeFileSync(
+        decl,
+        `${JSON.stringify({
+          contract: "agent-kit/supervisor-contract@1",
+          supervisor: "firstmate",
+          obligations: Object.fromEntries(obligations),
+        })}\n`,
+      );
+      const insideGrant = join(sub, "bypass.json");
+      const grantText = readFileSync(s.grantPath, "utf8");
+      writeFileSync(insideGrant, grantText);
+      const ticket = join(s.home, "ticket.json");
+      writeFileSync(ticket, '{"id":"T-1"}\n');
+      const binding = join(sub, "binding.json");
+      writeFileSync(
+        binding,
+        JSON.stringify({ schema: "firstmate-binding", run_id: "R-1", evidence: { location: join(s.home, "ev") } }),
+      );
+
+      const stSub = statSync(sub);
+      const stDecl = statSync(decl);
+      const stGrant = statSync(insideGrant);
+      const stBinding = statSync(binding);
+      const volSub = `/.vol/${stSub.dev}/${stSub.ino}`;
+      const volDecl = `/.vol/${stDecl.dev}/${stDecl.ino}`;
+      const volGrant = `/.vol/${stGrant.dev}/${stGrant.ino}`;
+      const volBinding = `/.vol/${stBinding.dev}/${stBinding.ino}`;
+      const volLink = join(s.home, "vol-link");
+      symlinkSync(volSub, volLink);
+
+      storeGrant(s, `${volSub}/bypass.json`, grantText);
+
+      const script = bundledGateScript();
+      const probe = Bun.spawnSync(
+        [
+          "node",
+          "--input-type=module",
+          "-e",
+          [
+            `import { containedIn, loadDeclaration, checkBypass, openRun } from ${JSON.stringify(script)};`,
+            "const cfg = JSON.parse(process.env.AK_VOL_PROBE);",
+            "const declSub = loadDeclaration(cfg.project, { AK_LIFECYCLE_SUPERVISOR: 'firstmate', AK_LIFECYCLE_SUPERVISOR_DECLARATION: `${cfg.volSub}/decl.json` });",
+            "const declFile = loadDeclaration(cfg.project, { AK_LIFECYCLE_SUPERVISOR: 'firstmate', AK_LIFECYCLE_SUPERVISOR_DECLARATION: cfg.volDecl });",
+            "const checkVolArg = checkBypass({ grant: cfg.volGrant, task: 'T-1', phase: 'super-align', cwd: cfg.worktree, project: cfg.worktree, ledger: cfg.ledger });",
+            "const checkVolLedger = checkBypass({ grant: cfg.insideGrant, task: 'T-1', phase: 'super-align', cwd: cfg.worktree, project: cfg.worktree, ledger: cfg.ledger });",
+            "const openVolSub = openRun({ dir: cfg.evDir, project: cfg.worktree, ticket: cfg.ticket, binding: `${cfg.volSub}/binding.json` });",
+            "const openVolFile = openRun({ dir: cfg.evDir, project: cfg.worktree, ticket: cfg.ticket, binding: cfg.volBinding });",
+            "for (const [k, v] of [",
+            "  ['containedSub', String(containedIn(cfg.volSub, cfg.worktree))],",
+            "  ['containedSubChild', String(containedIn(`${cfg.volSub}/bypass.json`, cfg.worktree))],",
+            "  ['containedFile', String(containedIn(cfg.volDecl, cfg.worktree))],",
+            "  ['containedLink', String(containedIn(`${cfg.volLink}/bypass.json`, cfg.worktree))],",
+            "  ['declSub', `${declSub.state}:${declSub.reason ?? ''}`],",
+            "  ['declFile', `${declFile.state}:${declFile.reason ?? ''}`],",
+            "  ['checkVolArg', `${checkVolArg.ok}:${checkVolArg.reason ?? ''}`],",
+            "  ['checkVolLedger', `${checkVolLedger.ok}:${checkVolLedger.reason ?? ''}`],",
+            "  ['openVolSub', `${openVolSub.ok}:${openVolSub.reason ?? ''}`],",
+            "  ['openVolFile', `${openVolFile.ok}:${openVolFile.reason ?? ''}`],",
+            "]) console.log(`${k}=${v}`);",
+          ].join("\n"),
+        ],
+        {
+          cwd: s.home,
+          env: {
+            ...process.env,
+            AK_VOL_PROBE: JSON.stringify({
+              project: s.project,
+              worktree: s.worktree,
+              ledger: s.ledger,
+              evDir: join(s.home, "ev"),
+              ticket,
+              insideGrant,
+              volSub,
+              volDecl,
+              volGrant,
+              volBinding,
+              volLink,
+            }),
+          },
+        },
+      );
+      expect(probe.exitCode).toBe(0);
+      const values = new Map(
+        probe.stdout
+          .toString()
+          .trim()
+          .split("\n")
+          .map((line): [string, string] => {
+            const sep = line.indexOf("=");
+            return [line.slice(0, sep), line.slice(sep + 1)];
+          }),
+      );
+      expect(values.get("containedSub")).toBe("true");
+      expect(values.get("containedSubChild")).toBe("true");
+      expect(values.get("containedFile")).toBe("true");
+      expect(values.get("containedLink")).toBe("true");
+      expect(values.get("declSub")).toStartWith("invalid:");
+      expect(values.get("declSub")).toContain("volfs");
+      expect(values.get("declFile")).toStartWith("invalid:");
+      expect(values.get("declFile")).toContain("volfs");
+      expect(values.get("checkVolArg")).toStartWith("false:");
+      expect(values.get("checkVolArg")).toContain("volfs");
+      expect(values.get("checkVolLedger")).toStartWith("false:");
+      expect(values.get("checkVolLedger")).toContain("volfs");
+      expect(values.get("openVolSub")).toStartWith("false:");
+      expect(values.get("openVolSub")).toContain("worker-writable");
+      expect(values.get("openVolFile")).toStartWith("false:");
+      expect(values.get("openVolFile")).toContain("worker-writable");
+    },
+  );
+
+  test.skipIf(process.platform !== "darwin")(
+    "runner serve refuses macOS /.vol/<dev>/<ino> socket paths for a folder and a file inside the worker root before unlinking (skipped off macOS)",
+    async () => {
+      const s = setup();
+      const sub = join(s.worktree, "sub");
+      mkdirSync(sub);
+      const stale = join(sub, "stale.sock");
+      writeFileSync(stale, "keep");
+      const outsideDir = join(s.home, "outside-vol-sock");
+      mkdirSync(outsideDir);
+      const outsideStale = join(outsideDir, "stale.sock");
+      writeFileSync(outsideStale, "keep");
+      const escapeDir = join(sub, "escape-dir");
+      symlinkSync(outsideDir, escapeDir);
+      const escapeFile = join(sub, "escape-file.sock");
+      symlinkSync(outsideStale, escapeFile);
+
+      const stSub = statSync(sub);
+      const stStale = statSync(stale);
+      const stEscapeFile = lstatSync(escapeFile);
+      const volSub = `/.vol/${stSub.dev}/${stSub.ino}`;
+      const volFile = `/.vol/${stStale.dev}/${stStale.ino}`;
+      const volEscapeFile = `/.vol/${stEscapeFile.dev}/${stEscapeFile.ino}`;
+      const volLink = join(s.home, "vol-sock-link");
+      symlinkSync(volSub, volLink);
+
+      const stateDir = join(s.home, "runner-vol-state");
+      mkdirSync(stateDir, { recursive: true });
+      const adminTokenFile = join(s.home, "admin-vol.token");
+      writeFileSync(adminTokenFile, "a".repeat(40));
+
+      const prevToken = process.env["AK_RUNNER_WORKER_TOKEN"];
+      process.env["AK_RUNNER_WORKER_TOKEN"] = "w".repeat(40);
+      try {
+        for (const socketPath of [
+          `${volSub}/escape-dir/stale.sock`,
+          volEscapeFile,
+          `${volSub}/stale.sock`,
+          volFile,
+          join(volLink, "stale.sock"),
+        ]) {
+          const out: string[] = [];
+          const err: string[] = [];
+          const code = await runRunner(
+            [
+              "serve",
+              "--socket",
+              socketPath,
+              "--state-dir",
+              stateDir,
+              "--worker-root",
+              s.worktree,
+              "--run-id",
+              "R-1",
+              "--admin-token-file",
+              adminTokenFile,
+            ],
+            { out: (line) => out.push(line), err: (line) => err.push(line) },
+          );
+          expect(code).toBe(1);
+          expect(existsSync(stale)).toBe(true);
+          expect(existsSync(outsideStale)).toBe(true);
+          expect(err.join("\n")).toContain("volfs");
+        }
+      } finally {
+        if (prevToken === undefined) Reflect.deleteProperty(process.env, "AK_RUNNER_WORKER_TOKEN");
+        else process.env["AK_RUNNER_WORKER_TOKEN"] = prevToken;
+      }
+    },
+  );
+
   test("grant refuses to write inside the worktree or the git directory", () => {
     const s = setup();
     for (const out of [
@@ -1543,6 +2361,35 @@ function bundledGateScript(): string {
   writeFileSync(script, bundled.contents);
   cachedGateScript = script;
   return script;
+}
+
+/** Node harness: call the bundled gate's exported main with the fixture ledger, never the account one. */
+function nodeGrant(s: ReturnType<typeof setup>, argv: string[], cwd = s.home) {
+  const script = bundledGateScript();
+  const harness = join(dirname(script), "ledger-harness.mjs");
+  writeFileSync(
+    harness,
+    [
+      'import { main } from "./ak-gate.mjs";',
+      "const ledger = process.env.AK_TEST_LEDGER;",
+      "const cwd = process.env.AK_TEST_CWD;",
+      'if (ledger === undefined || ledger === "" || cwd === undefined || cwd === "") {',
+      '  console.error("harness: AK_TEST_LEDGER and AK_TEST_CWD are required");',
+      "  process.exit(2);",
+      "}",
+      "process.exitCode = main(",
+      "  process.argv.slice(2),",
+      "  { out: (line) => console.log(line), err: (line) => console.error(line) },",
+      "  cwd,",
+      "  ledger,",
+      ");",
+      "",
+    ].join("\n"),
+  );
+  return Bun.spawnSync(["node", harness, ...argv], {
+    cwd: s.home,
+    env: { ...process.env, AK_TEST_LEDGER: s.ledger, AK_TEST_CWD: cwd },
+  });
 }
 
 // Plans the claude-code bundle and spawns two `node ak-gate.mjs` subprocesses.

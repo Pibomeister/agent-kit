@@ -52498,6 +52498,7 @@ import {
   openSync as openSync6,
   readdirSync as readdirSync20,
   readFileSync as readFileSync53,
+  readlinkSync as readlinkSync7,
   realpathSync as realpathSync20,
   renameSync as renameSync11,
   rmSync as rmSync24,
@@ -52506,7 +52507,7 @@ import {
   writeFileSync as writeFileSync23
 } from "fs";
 import { hostname as hostname3, tmpdir as tmpdir6, userInfo as userInfo3 } from "os";
-import { basename as basename27, dirname as dirname31, isAbsolute as isAbsolute21, join as join69, relative as relative15, resolve as resolve25, sep as sep14 } from "path";
+import { basename as basename27, dirname as dirname31, isAbsolute as isAbsolute21, join as join69, parse as parse2, relative as relative15, resolve as resolve25, sep as sep14 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 
 // src/lifecycle/protected-export.ts
@@ -61984,30 +61985,24 @@ function readRunRecord(dir, run3) {
   return value;
 }
 function inside2(child, parent) {
-  const rel = relative15(parent, child);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute21(rel);
+  return containedIn(child, parent);
 }
 function bindingLedgerDir() {
   return join69(userInfo3().homedir, ".agent-kit", "firstmate", "bindings");
 }
-function realExisting(path) {
-  const at = resolve25(path);
-  try {
-    return existsSync54(at) ? realpathSync20(at) : at;
-  } catch {
-    return at;
-  }
-}
 function workerWritable(path, project) {
+  if (isVolfsPath(path))
+    return true;
   if (project === undefined)
     return false;
-  const at = realExisting(path);
-  if (inside2(at, resolve25(project)))
+  if (isVolfsPath(project))
+    return true;
+  if (inside2(path, resolve25(project)))
     return true;
   const repo = repoOf2(project);
   if ("error" in repo)
     return true;
-  return repo.writable.some((root) => inside2(at, root));
+  return repo.writable.some((root) => inside2(path, root));
 }
 function isProtectedRunnerRecord(raw, runId) {
   return raw.id === runId && nonempty2(raw.charter_path) && nonempty2(raw.charter_hash) && object4(raw.charter) !== undefined && object4(raw.start_authority) !== undefined && nonempty2(raw.implementer) && Array.isArray(raw.excluded_actors) && nonempty2(raw.revision) && nonempty2(raw.diff_hash) && nonempty2(raw.created_at) && nonempty2(raw.run_state) && object4(raw.cards) !== undefined && object4(raw.evidence) !== undefined && Array.isArray(raw.decisions) && object4(raw.budget_consumption) !== undefined && object4(raw.effects) !== undefined && object4(raw.events) !== undefined && (raw.open_escalation === null || object4(raw.open_escalation) !== undefined);
@@ -62034,6 +62029,8 @@ function loadRunnerBinding(path, runId, project) {
     return;
   const raw = readObject3(path);
   if (raw === undefined || !asJsonObject(raw) || !isProtectedRunnerRecord(raw, runId) || !nonempty2(raw.charter_path))
+    return;
+  if (workerWritable(raw.charter_path, project))
     return;
   let charterPath;
   try {
@@ -63628,16 +63625,6 @@ var BYPASS_MAX_HOURS = 12;
 function defaultBypassLedger() {
   return join69(userInfo3().homedir, ".agent-kit", "bypass");
 }
-var realOr = (path) => {
-  const at = resolve25(path);
-  if (existsSync54(at))
-    return realpathSync20(at);
-  return dirname31(at) === at ? at : join69(realOr(dirname31(at)), basename27(at));
-};
-var within = (path, dir) => {
-  const rel = relative15(dir, path);
-  return rel === "" || !rel.startsWith("..") && !isAbsolute21(rel);
-};
 function firstmateHome(path) {
   for (let dir = path;; dir = dirname31(dir)) {
     if (["data", "state", "projects"].every((sub) => existsSync54(join69(dir, sub))))
@@ -63648,7 +63635,7 @@ function firstmateHome(path) {
 }
 function worktreeOf(dir) {
   const top = gitMustPrint(dir, ["rev-parse", "--show-toplevel"]);
-  return top.code === 0 ? { path: realOr(top.text) } : { error: top.stderr };
+  return top.code === 0 ? { path: realNative(top.text) } : { error: top.stderr };
 }
 function repoOf2(project) {
   const common = gitMustPrint(project, ["rev-parse", "--git-common-dir"]);
@@ -63657,13 +63644,13 @@ function repoOf2(project) {
     return { error: common.stderr };
   if (trees.code !== 0)
     return { error: trees.stderr };
-  const real3 = realOr(isAbsolute21(common.text) ? common.text : join69(project, common.text));
+  const real3 = realNative(isAbsolute21(common.text) ? common.text : join69(project, common.text));
   const worktrees = trees.text.split(`
-`).flatMap((line) => line.startsWith("worktree ") ? [realOr(line.slice(9))] : []);
+`).flatMap((line) => line.startsWith("worktree ") ? [realNative(line.slice(9))] : []);
   return { common: real3, writable: [real3, ...worktrees] };
 }
 function workTreeHoldingGit(start) {
-  let dir = existsSync54(start) ? realpathSync20(start) : resolve25(start);
+  let dir = realNative(start);
   for (;; ) {
     try {
       lstatSync13(join69(dir, ".git"));
@@ -63683,15 +63670,194 @@ function placeGit(dir, args) {
   const run3 = git6(dir, args);
   return run3.code === 0 ? run3.text : undefined;
 }
-var realNative = (path) => {
-  const at = resolve25(path);
-  if (existsSync54(at))
-    return realpathSync20.native(at);
-  return dirname31(at) === at ? at : join69(realNative(dirname31(at)), basename27(at));
+var LINK_HOPS = 40;
+var realNative = (path, hops = { left: LINK_HOPS }) => {
+  let at = resolve25(path);
+  for (;; ) {
+    try {
+      return realpathSync20.native(at);
+    } catch {}
+    try {
+      if (!lstatSync13(at).isSymbolicLink())
+        break;
+      if (hops.left <= 0)
+        break;
+      hops.left--;
+      const linked = readlinkSync7(at);
+      const root = parse2(linked).root;
+      let base2 = root === "" ? realNative(dirname31(at), hops) : resolve25(root);
+      for (const seg of linked.slice(root.length).split(sep14 === "/" ? "/" : /[\\/]/)) {
+        if (seg === "" || seg === ".")
+          continue;
+        base2 = seg === ".." ? dirname31(realNative(base2, hops)) : join69(base2, seg);
+      }
+      at = base2;
+    } catch {
+      break;
+    }
+  }
+  return dirname31(at) === at ? at : join69(realNative(dirname31(at), hops), basename27(at));
 };
-var containedIn = (path, dir) => {
+var spellingInside = (path, dir) => {
   const rel = relative15(dir, path);
   return rel === "" || rel !== ".." && !rel.startsWith(`..${sep14}`) && !isAbsolute21(rel);
+};
+var directoryIdentity = (path) => {
+  try {
+    const st = statSync27(path);
+    return st.isDirectory() ? { dev: st.dev, ino: st.ino } : undefined;
+  } catch {
+    return;
+  }
+};
+var directoryContains = (target, dir, root) => {
+  if (spellingInside(target, dir))
+    return true;
+  if (root === undefined)
+    return false;
+  let cursor = target;
+  while (!existsSync54(cursor)) {
+    const parent = dirname31(cursor);
+    if (parent === cursor)
+      return false;
+    cursor = parent;
+  }
+  for (;; ) {
+    const id = directoryIdentity(cursor);
+    if (id !== undefined && id.dev === root.dev && id.ino === root.ino)
+      return spellingInside(target, cursor);
+    const parent = dirname31(cursor);
+    if (parent === cursor)
+      return false;
+    cursor = parent;
+  }
+};
+var splitSegments = (path, rootLen) => path.slice(rootLen).split(sep14 === "/" ? "/" : /[\\/]/).filter((seg) => seg !== "" && seg !== ".");
+var readSymlinkTarget = (path) => {
+  try {
+    return lstatSync13(path).isSymbolicLink() ? readlinkSync7(path) : undefined;
+  } catch {
+    return;
+  }
+};
+var matchesDir = (candidate, dir, root) => {
+  if (spellingInside(candidate, dir))
+    return true;
+  if (root === undefined)
+    return false;
+  const id = directoryIdentity(candidate);
+  return id !== undefined && id.dev === root.dev && id.ino === root.ino;
+};
+var isVolfsSpelling = (resolved) => {
+  const lower = resolved.toLowerCase();
+  return lower === "/.vol" || lower.startsWith("/.vol/");
+};
+var volfsRefusal = (label) => `${label} uses a macOS volfs (/.vol) path, which is not permitted`;
+var isVolfsPath = (path) => {
+  const resolved = resolve25(path);
+  if (isVolfsSpelling(resolved))
+    return true;
+  const startRoot = parse2(resolved).root;
+  let cur = startRoot;
+  const pending = splitSegments(resolved, startRoot.length).toReversed();
+  let hops = LINK_HOPS;
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    if (seg === "..") {
+      cur = dirname31(cur);
+      if (isVolfsSpelling(cur))
+        return true;
+      continue;
+    }
+    cur = join69(cur, seg);
+    if (isVolfsSpelling(cur))
+      return true;
+    const linked = readSymlinkTarget(cur);
+    if (linked === undefined)
+      continue;
+    if (hops <= 0)
+      break;
+    hops--;
+    const linkRoot = parse2(linked).root;
+    const linkSegs = splitSegments(linked, linkRoot.length);
+    for (let i = linkSegs.length - 1;i >= 0; i--) {
+      const next = linkSegs[i];
+      if (next !== undefined)
+        pending.push(next);
+    }
+    cur = linkRoot === "" ? dirname31(cur) : resolve25(linkRoot);
+    if (isVolfsSpelling(cur))
+      return true;
+  }
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    cur = seg === ".." ? dirname31(cur) : join69(cur, seg);
+    if (isVolfsSpelling(cur))
+      return true;
+  }
+  return false;
+};
+var containedIn = (path, dir) => {
+  const resolved = resolve25(path);
+  if (isVolfsSpelling(resolved) || isVolfsPath(dir))
+    return true;
+  if (spellingInside(resolved, dir))
+    return true;
+  const root = directoryIdentity(dir);
+  if (directoryContains(resolved, dir, root))
+    return true;
+  const startRoot = parse2(resolved).root;
+  let cur = startRoot;
+  const pending = splitSegments(resolved, startRoot.length).toReversed();
+  let hops = LINK_HOPS;
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    if (seg === "..") {
+      cur = dirname31(cur);
+      if (isVolfsSpelling(cur) || matchesDir(cur, dir, root))
+        return true;
+      continue;
+    }
+    cur = join69(cur, seg);
+    if (isVolfsSpelling(cur) || matchesDir(cur, dir, root))
+      return true;
+    const linked = readSymlinkTarget(cur);
+    if (linked === undefined)
+      continue;
+    if (hops <= 0)
+      break;
+    hops--;
+    const linkRoot = parse2(linked).root;
+    const linkSegs = splitSegments(linked, linkRoot.length);
+    for (let i = linkSegs.length - 1;i >= 0; i--) {
+      const next = linkSegs[i];
+      if (next !== undefined)
+        pending.push(next);
+    }
+    cur = linkRoot === "" ? dirname31(cur) : resolve25(linkRoot);
+    if (isVolfsSpelling(cur) || matchesDir(cur, dir, root))
+      return true;
+  }
+  while (pending.length > 0) {
+    const seg = pending.pop();
+    if (seg === undefined)
+      break;
+    cur = seg === ".." ? dirname31(cur) : join69(cur, seg);
+    if (isVolfsSpelling(cur))
+      return true;
+  }
+  if (directoryContains(cur, dir, root))
+    return true;
+  const finalReal = realNative(cur);
+  if (isVolfsSpelling(finalReal))
+    return true;
+  return finalReal !== cur && directoryContains(finalReal, dir, root);
 };
 function checkoutPlaces(dir, gitDir) {
   const named = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];
@@ -63706,7 +63872,7 @@ function checkoutPlaces(dir, gitDir) {
   return {
     common: realCommon,
     top: top === undefined || top === "" ? undefined : realNative(top),
-    writable: [realCommon, ...worktrees.map(realNative)]
+    writable: [realCommon, ...worktrees.map((tree) => realNative(tree))]
   };
 }
 var tops = (found) => found.top === undefined ? [] : [found.top];
@@ -63731,6 +63897,10 @@ function supervisorWritable(project) {
   }
 }
 function outsideRepo(project, path, what) {
+  if (isVolfsPath(project))
+    return { ok: false, reason: `${what} cannot be placed outside the repository: ${volfsRefusal(project)}` };
+  if (isVolfsPath(path))
+    return { ok: false, reason: volfsRefusal(`${what} ${path}`) };
   const writable = supervisorWritable(project);
   if (!writable.ok)
     return { ok: false, reason: `${what} cannot be placed outside the repository: ${writable.reason}` };
@@ -63740,7 +63910,7 @@ function outsideRepo(project, path, what) {
   } catch {
     return { ok: false, reason: `${what} ${path} cannot be read` };
   }
-  const held = writable.places.filter((place2) => containedIn(real3, place2.path));
+  const held = writable.places.filter((place2) => containedIn(path, place2.path));
   if (held.length === 0)
     return { ok: true, real: real3 };
   const enclosing = held.every((place2) => place2.enclosing !== undefined) ? held[0]?.enclosing : undefined;
@@ -63848,21 +64018,31 @@ function grantBypass(a) {
     return no("--task, --by and --reason each need a non-empty value");
   if (!Number.isInteger(a.hours) || a.hours < 1 || a.hours > BYPASS_MAX_HOURS)
     return no(`--hours must be a whole number from 1 to ${BYPASS_MAX_HOURS}`);
+  if (isVolfsPath(a.project))
+    return no(volfsRefusal(`--project ${a.project}`));
+  if (isVolfsPath(a.cwd))
+    return no(volfsRefusal(a.cwd));
+  if (isVolfsPath(a.worktree))
+    return no(volfsRefusal(`--worktree ${a.worktree}`));
+  if (isVolfsPath(a.out))
+    return no(volfsRefusal(`--out ${a.out}`));
+  if (isVolfsPath(a.ledger))
+    return no(volfsRefusal(a.ledger));
   const repo = repoOf2(a.project);
   if ("error" in repo)
     return no(`${a.project} is not a git checkout: ${repo.error}`);
-  const cwd = realOr(a.cwd);
+  const cwd = realNative(a.cwd);
   const home = firstmateHome(cwd);
   const cwdRepo = repoOf2(a.cwd);
-  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => within(cwd, dir)) || home !== undefined && within(cwd, join69(home, "projects")))
+  if ("common" in cwdRepo && cwdRepo.common === repo.common || repo.writable.some((dir) => containedIn(a.cwd, dir)) || home !== undefined && containedIn(a.cwd, join69(home, "projects")))
     return no(`a bypass grant is the supervisor's to issue, and ${a.cwd} is a task checkout`);
-  const worktree = realOr(a.worktree);
+  const worktree = realNative(a.worktree);
   if (!repo.writable.slice(1).includes(worktree))
     return no(`${a.worktree} is not one of the worktrees of ${repo.common}`);
-  const out = realOr(a.out);
   for (const dir of repo.writable)
-    if (within(out, dir))
+    if (containedIn(a.out, dir))
       return no(`${a.out} is inside ${dir}, which a worker in that repository can write`);
+  const out = realNative(a.out);
   const now = (a.now ?? (() => new Date))();
   const created = now.toISOString();
   const grant = {
@@ -63885,20 +64065,29 @@ ${created}`).slice(7, 19)}`.slice(0, 128),
   const text5 = `${JSON.stringify(grant, null, 2)}
 `;
   atomicBytes(out, new TextEncoder().encode(text5));
+  const written = realpathSync20.native(out);
   const ledgered = {
     grant_id: grant.grant_id,
-    grant_path: realpathSync20(out),
+    grant_path: written,
     grant_sha256: sha256Digest(text5),
     issued: grant.issued
   };
   atomicJson(join69(a.ledger, `${grant.grant_id}.json`), ledgered);
-  return { ok: true, grant, path: realpathSync20(out) };
+  return { ok: true, grant, path: written };
 }
 function checkBypass(a) {
   const no = refuse;
   if (a.phase !== undefined && !isBypassPhase(a.phase))
     return no(`${a.phase} is not a phase a bypass grant starts; it starts only ${BYPASS_PHASES.join(", ")}. Approvals, merge and deploy stop with needs-decision for the supervisor`);
   const path = resolve25(a.grant);
+  if (isVolfsPath(path))
+    return no(volfsRefusal(`bypass grant ${path}`));
+  if (isVolfsPath(a.cwd))
+    return no(volfsRefusal(a.cwd));
+  if (isVolfsPath(a.project))
+    return no(volfsRefusal(`--project ${a.project}`));
+  if (isVolfsPath(a.ledger))
+    return no(volfsRefusal(a.ledger));
   let bytes;
   let opened;
   try {
@@ -63924,15 +64113,17 @@ function checkBypass(a) {
   const entry = readObject3(join69(a.ledger, `${safeRunId2(id)}.json`));
   if (entry === undefined)
     return no(`bypass grant ${id} was never registered in ${a.ledger}`);
-  const at = String(entry.grant_path);
+  const registeredAt = String(entry.grant_path);
+  if (isVolfsPath(registeredAt))
+    return no(volfsRefusal(`bypass grant ${registeredAt}`));
   let registered;
   try {
-    registered = statSync27(at);
+    registered = statSync27(registeredAt);
   } catch {
     registered = undefined;
   }
   if (registered === undefined || registered.dev !== opened.dev || registered.ino !== opened.ino)
-    return no(`bypass grant ${path} is not the ${at} that was registered`);
+    return no(`bypass grant ${path} is not the ${registeredAt} that was registered`);
   const hash = sha256Digest(bytes);
   if (entry.grant_sha256 !== hash)
     return no(`bypass grant ${path} hashes to ${hash}, not the ${String(entry.grant_sha256)} that was registered`);
@@ -63954,7 +64145,7 @@ function checkBypass(a) {
   if (g.worktree !== tree)
     return no(`bypass grant ${id} is for worktree ${String(g.worktree)}, not ${tree}`);
   for (const dir of repo.writable)
-    if (within(at, dir))
+    if (containedIn(registeredAt, dir))
       return no(`bypass grant ${path} is inside ${dir}, which the worker can write`);
   const expires = String(g.expires_at);
   if (!(Date.parse(expires) > (a.now ?? (() => new Date))().getTime()))
@@ -63973,7 +64164,7 @@ function checkBypass(a) {
     attribution: {
       mode: "bypass",
       grant_id: id,
-      grant: at,
+      grant: realNative(registeredAt),
       grant_sha256: hash,
       authorized_by: String(g.authorized_by),
       task_id: a.task,
@@ -68241,10 +68432,13 @@ async function serve(argv, io) {
   const workerToken = process.env["AK_RUNNER_WORKER_TOKEN"] ?? "";
   if (!socket || !state || !worker || !runId || !adminTokenFile || workerToken.length < 32 || !/^(600|660)$/.test(mode))
     throw new Error("serve needs --socket, --state-dir, --worker-root, --run-id, --admin-token-file, a 32+ character AK_RUNNER_WORKER_TOKEN, and socket mode 600 or 660");
-  const workerRoot = realpathSync27(worker);
+  if (isVolfsPath(worker))
+    throw new Error("runner worker root must not use a macOS volfs (/.vol) path");
+  const workerRoot = realpathSync27.native(worker);
   const socketPath = resolve29(socket);
-  const relativeSocket = relative19(workerRoot, socketPath);
-  if (relativeSocket === "" || !relativeSocket.startsWith("..") && !isAbsolute25(relativeSocket))
+  if (isVolfsPath(socketPath))
+    throw new Error("runner socket must not use a macOS volfs (/.vol) path");
+  if (containedIn(socketPath, workerRoot))
     throw new Error("runner socket is inside worker root");
   if (existsSync56(socketPath)) {
     const live = await new Promise((done, fail3) => {
@@ -68265,9 +68459,10 @@ async function serve(argv, io) {
     if (existsSync56(socketPath))
       unlinkSync3(socketPath);
   }
-  const socketParent = realpathSync27(dirname34(socketPath));
-  const relativeParent = relative19(workerRoot, socketParent);
-  if (relativeParent === "" || !relativeParent.startsWith("..") && !isAbsolute25(relativeParent))
+  const socketParent = realpathSync27.native(dirname34(socketPath));
+  if (isVolfsPath(socketParent))
+    throw new Error("runner socket parent must not use a macOS volfs (/.vol) path");
+  if (containedIn(socketParent, workerRoot))
     throw new Error("runner socket parent resolves inside worker root");
   const entry = process.argv[1];
   const kitRoot = kitRootFlag ?? (entry === undefined ? resolve29(import.meta.dir, "..", "..") : resolve29(realpathSync27(entry), "..", ".."));

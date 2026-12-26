@@ -14,7 +14,7 @@ import { workerVeto } from "../council/rule.ts";
 import { chainFailures, collectDetached, killGroup, launchSeat, UNSPECIFIED, UNVERIFIED } from "../council/seat.ts";
 import { workerControlledPath, workerFreePath } from "./path.ts";
 import { protectedStateProblem } from "../lifecycle/protected-command.ts";
-import { isolatedEvidenceStore } from "../lifecycle/gate.ts";
+import { containedIn, isolatedEvidenceStore, isVolfsPath } from "../lifecycle/gate.ts";
 import { lifecycleConfigProblems, runLifecycleVerify } from "./lifecycle-verify.ts";
 import { readAdminToken } from "./token.ts";
 import {
@@ -541,11 +541,11 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
     throw new Error(
       "serve needs --socket, --state-dir, --worker-root, --run-id, --admin-token-file, a 32+ character AK_RUNNER_WORKER_TOKEN, and socket mode 600 or 660",
     );
-  const workerRoot = realpathSync(worker);
+  if (isVolfsPath(worker)) throw new Error("runner worker root must not use a macOS volfs (/.vol) path");
+  const workerRoot = realpathSync.native(worker);
   const socketPath = resolve(socket);
-  const relativeSocket = relative(workerRoot, socketPath);
-  if (relativeSocket === "" || (!relativeSocket.startsWith("..") && !isAbsolute(relativeSocket)))
-    throw new Error("runner socket is inside worker root");
+  if (isVolfsPath(socketPath)) throw new Error("runner socket must not use a macOS volfs (/.vol) path");
+  if (containedIn(socketPath, workerRoot)) throw new Error("runner socket is inside worker root");
   if (existsSync(socketPath)) {
     const live = await new Promise<boolean>((done, fail) => {
       const probe = createConnection(socketPath);
@@ -561,10 +561,9 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
     if (live) throw new Error("runner socket already has a live service");
     if (existsSync(socketPath)) unlinkSync(socketPath);
   }
-  const socketParent = realpathSync(dirname(socketPath));
-  const relativeParent = relative(workerRoot, socketParent);
-  if (relativeParent === "" || (!relativeParent.startsWith("..") && !isAbsolute(relativeParent)))
-    throw new Error("runner socket parent resolves inside worker root");
+  const socketParent = realpathSync.native(dirname(socketPath));
+  if (isVolfsPath(socketParent)) throw new Error("runner socket parent must not use a macOS volfs (/.vol) path");
+  if (containedIn(socketParent, workerRoot)) throw new Error("runner socket parent resolves inside worker root");
   const entry = process.argv[1];
   const kitRoot =
     kitRootFlag ??

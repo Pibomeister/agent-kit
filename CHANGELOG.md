@@ -7,6 +7,23 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.200
+
+Bypass checks treat a folder whose name starts with `..` as inside the worktree.
+On a case-insensitive volume, a differently cased spelling of a path inside the
+worktree resolves to the path on disk.
+Grant issuance (`--out` and working directory), grant checks, supervisor files
+and runner bindings resolve existing paths natively. They resolve a dangling
+symlink's target from its physical parent, one segment at a time, so each `..`
+follows the filesystem. Containment walks symlinks hop by hop and matches
+directories reached through an alias by device and inode, so any intermediate
+or final target inside the worktree counts. The runner `serve` socket check
+uses the same containment test. A grant, supervisor file or runner socket
+reached through a directory alias or traversing a symlink through the worktree
+is now refused.
+Paths using or traversing macOS volfs (`/.vol`) spellings are refused outright at every containment and runner socket check.
+Supervisors should reissue any bypass grant issued before 0.1.200 because the upgraded check can reject it.
+
 ## 0.1.199
 
 `ak route` answers which active model fills a tier or a scenario, from a checkout. `select`, `tiers`,
