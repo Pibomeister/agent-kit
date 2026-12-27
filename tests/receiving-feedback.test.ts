@@ -18,6 +18,7 @@ import { SHARED_ROOT, planBundle } from "../src/packaging/plan.ts";
 import { extractRelativeLinks, resolveFromFile } from "../src/util/links.ts";
 import { ANTI_RATIONALIZATION_HEADER, SKILL_SECTIONS } from "../src/validation/bodies.ts";
 import { runValidation } from "../src/validation/run.ts";
+import { compileSchemas } from "../src/validation/schemas.ts";
 import { hasErrors, type Issue } from "../src/validation/types.ts";
 import { packagingRoot } from "./helpers/dependencies.ts";
 import { makeTree } from "./helpers/tree.ts";
@@ -109,6 +110,24 @@ describe("receiving-feedback: the validator's required sections", () => {
     expect(start).toBeGreaterThan(-1);
     const moved = SKILL.slice(0, start).replace("\n## Workflow\n", `${SKILL.slice(start)}\n## Workflow\n`);
     expect(bodyErrors(moved).length).toBeGreaterThan(0);
+  });
+});
+
+describe("verification receipt schema: edited_locations", () => {
+  test("accepts a receipt with valid edited_locations and rejects malformed edited_locations", () => {
+    const validate = compileSchemas(REPO).validatorFor("verification");
+    expect(validate).toBeDefined();
+    if (validate === undefined) throw new Error("verification schema did not compile");
+
+    const receipt: unknown = JSON.parse(read("tests/fixtures/verification-all-members.json"));
+    expect(receipt).toHaveProperty("edited_locations");
+    expect(validate(receipt)).toBe(true);
+
+    expect(validate(Object.assign({}, receipt, { edited_locations: [] }))).toBe(false);
+    expect(validate(Object.assign({}, receipt, { edited_locations: [{ path: "src/loader/read.ts" }] }))).toBe(false);
+    const badPath = [{ revision: "1111111111111111111111111111111111111111", path: "/abs/path.ts" }];
+    expect(validate(Object.assign({}, receipt, { edited_locations: badPath }))).toBe(false);
+    expect(validate(Object.assign({}, receipt, { edited_locations: "src/loader/read.ts" }))).toBe(false);
   });
 });
 

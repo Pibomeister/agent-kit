@@ -13,8 +13,8 @@
 //
 // What the leak check covers: a later commit or the merged commit, by its full id or its first
 // seven characters; a later comment's id of six characters or more; and any run of eight words
-// from a later comment, or the whole of one that has four to seven, whatever its case, spacing or
-// punctuation. What it cannot cover: a later comment of fewer than four words, which is counted in
+// from a later comment, or the whole of one that has four to seven, whatever its case, spacing,
+// punctuation, Unicode form or invisible characters. What it cannot cover: a later comment of fewer than four words, which is counted in
 // the output as unchecked; a paraphrase; and a quoted piece of the merged diff, which the record
 // does not hold. A person reads the visible file for those.
 
@@ -75,7 +75,8 @@ const hidden = {
 
 // The check reads the values an arm will read, not their JSON encoding, in which a quote mark, a
 // line break or a backslash is written differently from the comment it came from.
-const lower = (value) => String(value).toLowerCase();
+// One letter can be stored in several forms, and a zero-width character can sit inside a word.
+const lower = (value) => String(value).normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
 const words = (value) => lower(value).split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "");
 const given = [visible.case, visible.base, visible.head, ...visible.comments.flatMap((comment) => [comment.id, comment.path ?? "", comment.body])];
 const givenRaw = lower(given.join("\n"));

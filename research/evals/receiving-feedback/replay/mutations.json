@@ -418,5 +418,77 @@
     "name": "the letter decides the arm",
     "find": "const procedure = labels.get(run.label);",
     "replace": "const procedure = run.label === \"A\" || run.label === \"C\" ? \"new\" : labels.get(run.label);"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "ids are compared before they are trimmed",
+    "find": "if (ids.has(text(comment.id)))",
+    "replace": "if (ids.has(comment.id))"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the visible path is not read by the leak check",
+    "find": "comment.path ?? \"\", comment.body])]",
+    "replace": "comment.body])]"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "the case name is not read by the leak check",
+    "find": "const given = [visible.case, ",
+    "replace": "const given = ["
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "an accented letter splits a word",
+    "find": "/[^\\p{L}\\p{N}]+/u",
+    "replace": "/[^a-z0-9]+/u"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "nine words in a row are needed",
+    "find": "const SHINGLE = 8;",
+    "replace": "const SHINGLE = 9;"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "an id of six characters is not checked",
+    "find": "const LONG_ID = 6;",
+    "replace": "const LONG_ID = 7;"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "a commit recorded in upper case is not found",
+    "find": "lower(sha).slice(0, SHORT_SHA)",
+    "replace": "sha.slice(0, SHORT_SHA)"
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "Unicode forms are not folded",
+    "find": ".normalize(\"NFKC\")",
+    "replace": ""
+  },
+  {
+    "script": "prepare.mjs",
+    "name": "invisible characters are kept",
+    "find": ".replace(/\\p{Cf}/gu, \"\")",
+    "replace": ""
+  },
+  {
+    "script": "score.mjs",
+    "name": "numeric ids in a judgement are not read as text",
+    "find": "new Set(run[key].map(String))",
+    "replace": "new Set(run[key])"
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a blank line is refused",
+    "find": "if (line.trim() === \"\") continue;",
+    "replace": ""
+  },
+  {
+    "script": "metrics.mjs",
+    "name": "a padded pull request name counts apart",
+    "find": "String(record.pr).trim();",
+    "replace": "String(record.pr);"
   }
 ]

@@ -36,8 +36,9 @@ One row per comment or finding, written before any edit.
 | Other locations | Every other place with the same cause, marked inside or outside the change |
 
 Rows that share a cause are merged and get one change. The cause is fixed at every location inside
-code the change adds or modifies. Locations outside it are listed for the human, who is asked; they
-are not edited. `isolated` is a real answer: a shared cause is recorded only where one change would
+code the change adds or modifies. Locations outside it are listed for the human and are
+not edited: `receiving-feedback` asks about them, and `apply-findings` lists them in its result
+without waiting for an answer. `isolated` is a real answer: a shared cause is recorded only where one change would
 repair every row that names it.
 
 ## When the loop stops

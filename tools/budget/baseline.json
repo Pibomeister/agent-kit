@@ -73,7 +73,7 @@
     },
     "bundle/claude-code:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
       "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
-      "bytes": 12558,
+      "bytes": 12555,
       "tokens": 3139
     },
     "bundle/claude-code:references/shared/packs/pack-delete/PACK.md": {
@@ -113,8 +113,8 @@
     },
     "bundle/claude-code:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 12694,
-      "tokens": 3170
+      "bytes": 13280,
+      "tokens": 3317
     },
     "bundle/claude-code:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -208,8 +208,8 @@
     },
     "bundle/claude-code:references/shared/references/review-response/REFERENCE.md": {
       "file": "references/review-response/REFERENCE.md",
-      "bytes": 6724,
-      "tokens": 1681
+      "bytes": 6823,
+      "tokens": 1706
     },
     "bundle/claude-code:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -578,8 +578,8 @@
     },
     "bundle/claude-code:references/shared/schemas/verification.schema.json": {
       "file": "schemas/verification.schema.json",
-      "bytes": 19313,
-      "tokens": 4828
+      "bytes": 19745,
+      "tokens": 4936
     },
     "bundle/claude-code:references/shared/templates/guard/review-session.policy.json": {
       "file": "templates/guard/review-session.policy.json",
@@ -1033,7 +1033,7 @@
     },
     "bundle/codex:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
       "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
-      "bytes": 12558,
+      "bytes": 12555,
       "tokens": 3139
     },
     "bundle/codex:references/shared/packs/pack-delete/PACK.md": {
@@ -1073,8 +1073,8 @@
     },
     "bundle/codex:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 12694,
-      "tokens": 3170
+      "bytes": 13280,
+      "tokens": 3317
     },
     "bundle/codex:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -1168,8 +1168,8 @@
     },
     "bundle/codex:references/shared/references/review-response/REFERENCE.md": {
       "file": "references/review-response/REFERENCE.md",
-      "bytes": 6724,
-      "tokens": 1681
+      "bytes": 6823,
+      "tokens": 1706
     },
     "bundle/codex:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -1538,8 +1538,8 @@
     },
     "bundle/codex:references/shared/schemas/verification.schema.json": {
       "file": "schemas/verification.schema.json",
-      "bytes": 19313,
-      "tokens": 4828
+      "bytes": 19745,
+      "tokens": 4936
     },
     "bundle/codex:references/shared/templates/guard/review-session.policy.json": {
       "file": "templates/guard/review-session.policy.json",
@@ -1993,7 +1993,7 @@
     },
     "bundle/cursor:.cursor/references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
       "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
-      "bytes": 12558,
+      "bytes": 12555,
       "tokens": 3139
     },
     "bundle/cursor:.cursor/references/shared/packs/pack-delete/PACK.md": {
@@ -2033,8 +2033,8 @@
     },
     "bundle/cursor:.cursor/references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 12694,
-      "tokens": 3170
+      "bytes": 13280,
+      "tokens": 3317
     },
     "bundle/cursor:.cursor/references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -2128,8 +2128,8 @@
     },
     "bundle/cursor:.cursor/references/shared/references/review-response/REFERENCE.md": {
       "file": "references/review-response/REFERENCE.md",
-      "bytes": 6724,
-      "tokens": 1681
+      "bytes": 6823,
+      "tokens": 1706
     },
     "bundle/cursor:.cursor/references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -2498,8 +2498,8 @@
     },
     "bundle/cursor:.cursor/references/shared/schemas/verification.schema.json": {
       "file": "schemas/verification.schema.json",
-      "bytes": 19313,
-      "tokens": 4828
+      "bytes": 19745,
+      "tokens": 4936
     },
     "bundle/cursor:.cursor/references/shared/templates/guard/review-session.policy.json": {
       "file": "templates/guard/review-session.policy.json",
@@ -2953,7 +2953,7 @@
     },
     "bundle/droid:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
       "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
-      "bytes": 12558,
+      "bytes": 12555,
       "tokens": 3139
     },
     "bundle/droid:references/shared/packs/pack-delete/PACK.md": {
@@ -2993,8 +2993,8 @@
     },
     "bundle/droid:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 12694,
-      "tokens": 3170
+      "bytes": 13280,
+      "tokens": 3317
     },
     "bundle/droid:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -3088,8 +3088,8 @@
     },
     "bundle/droid:references/shared/references/review-response/REFERENCE.md": {
       "file": "references/review-response/REFERENCE.md",
-      "bytes": 6724,
-      "tokens": 1681
+      "bytes": 6823,
+      "tokens": 1706
     },
     "bundle/droid:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -3458,8 +3458,8 @@
     },
     "bundle/droid:references/shared/schemas/verification.schema.json": {
       "file": "schemas/verification.schema.json",
-      "bytes": 19313,
-      "tokens": 4828
+      "bytes": 19745,
+      "tokens": 4936
     },
     "bundle/droid:references/shared/templates/guard/review-session.policy.json": {
       "file": "templates/guard/review-session.policy.json",
@@ -3913,7 +3913,7 @@
     },
     "bundle/grok:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
       "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
-      "bytes": 12558,
+      "bytes": 12555,
       "tokens": 3139
     },
     "bundle/grok:references/shared/packs/pack-delete/PACK.md": {
@@ -3953,8 +3953,8 @@
     },
     "bundle/grok:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 12694,
-      "tokens": 3170
+      "bytes": 13280,
+      "tokens": 3317
     },
     "bundle/grok:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -4048,8 +4048,8 @@
     },
     "bundle/grok:references/shared/references/review-response/REFERENCE.md": {
       "file": "references/review-response/REFERENCE.md",
-      "bytes": 6724,
-      "tokens": 1681
+      "bytes": 6823,
+      "tokens": 1706
     },
     "bundle/grok:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -4418,8 +4418,8 @@
     },
     "bundle/grok:references/shared/schemas/verification.schema.json": {
       "file": "schemas/verification.schema.json",
-      "bytes": 19313,
-      "tokens": 4828
+      "bytes": 19745,
+      "tokens": 4936
     },
     "bundle/grok:references/shared/templates/guard/review-session.policy.json": {
       "file": "templates/guard/review-session.policy.json",
@@ -4873,7 +4873,7 @@
     },
     "bundle/kimi:references/shared/docs/decisions/0022-receiving-feedback-by-cause.md": {
       "file": "docs/decisions/0022-receiving-feedback-by-cause.md",
-      "bytes": 12558,
+      "bytes": 12555,
       "tokens": 3139
     },
     "bundle/kimi:references/shared/packs/pack-delete/PACK.md": {
@@ -4913,8 +4913,8 @@
     },
     "bundle/kimi:references/shared/protocols/apply-findings/PROTOCOL.md": {
       "file": "protocols/apply-findings/PROTOCOL.md",
-      "bytes": 12694,
-      "tokens": 3170
+      "bytes": 13280,
+      "tokens": 3317
     },
     "bundle/kimi:references/shared/protocols/attach-pack/PROTOCOL.md": {
       "file": "protocols/attach-pack/PROTOCOL.md",
@@ -5008,8 +5008,8 @@
     },
     "bundle/kimi:references/shared/references/review-response/REFERENCE.md": {
       "file": "references/review-response/REFERENCE.md",
-      "bytes": 6724,
-      "tokens": 1681
+      "bytes": 6823,
+      "tokens": 1706
     },
     "bundle/kimi:references/shared/references/tracker-of-record/REFERENCE.md": {
       "file": "references/tracker-of-record/REFERENCE.md",
@@ -5378,8 +5378,8 @@
     },
     "bundle/kimi:references/shared/schemas/verification.schema.json": {
       "file": "schemas/verification.schema.json",
-      "bytes": 19313,
-      "tokens": 4828
+      "bytes": 19745,
+      "tokens": 4936
     },
     "bundle/kimi:references/shared/templates/guard/review-session.policy.json": {
       "file": "templates/guard/review-session.policy.json",
