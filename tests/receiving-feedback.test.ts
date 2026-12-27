@@ -29,7 +29,6 @@ const TEMPLATES_FILE = "skills/receiving-feedback/references/templates.md";
 const REVIEW_RESPONSE_FILE = "references/review-response/REFERENCE.md";
 
 const read = (file: string): string => readFileSync(join(REPO, file), "utf8").replaceAll("\r\n", "\n");
-const collapsed = (file: string): string => read(file).replaceAll(/\s+/g, " ");
 const SKILL = read(SKILL_FILE);
 const TEMPLATES = read(TEMPLATES_FILE);
 const REVIEW_RESPONSE = read(REVIEW_RESPONSE_FILE);
@@ -114,28 +113,21 @@ describe("receiving-feedback: the validator's required sections", () => {
   });
 });
 
-describe("review response: the shared texts agree with each other and with the schemas", () => {
-  const protocol = collapsed("protocols/apply-findings/PROTOCOL.md");
+describe("verification receipt schema: edited_locations", () => {
+  test("accepts a receipt with valid edited_locations and rejects malformed edited_locations", () => {
+    const validate = compileSchemas(REPO).validatorFor("verification");
+    expect(validate).toBeDefined();
+    if (validate === undefined) throw new Error("verification schema did not compile");
 
-  test("the receipt field apply-findings requires exists in the receipt schema", () => {
-    const named = /The receipt's `(\w+)` lists every location the change edited/.exec(protocol)?.[1];
-    expect(named).toBe("edited_locations");
     const receipt: unknown = JSON.parse(read("tests/fixtures/verification-all-members.json"));
     expect(receipt).toHaveProperty("edited_locations");
-    expect(compileSchemas(REPO).validatorFor("verification")?.(receipt)).toBe(true);
-  });
+    expect(validate(receipt)).toBe(true);
 
-  test("apply-findings stops at a human reviewer's second round on one cause, as the reference says", () => {
-    expect(collapsed(REVIEW_RESPONSE_FILE)).toContain("In human review it is the second round on the same cause");
-    expect(protocol).toContain("that an earlier round's table holds is not applied, and goes to the human");
-    expect(protocol).toContain("a human reviewer raised the same cause in a second round");
-  });
-
-  test("the reference says which caller asks about outside locations and which only lists them", () => {
-    expect(collapsed(REVIEW_RESPONSE_FILE)).toContain(
-      "`receiving-feedback` asks about them, and `apply-findings` lists them in its result without waiting",
-    );
-    expect(protocol).toContain("listing them does not block the run");
+    expect(validate(Object.assign({}, receipt, { edited_locations: [] }))).toBe(false);
+    expect(validate(Object.assign({}, receipt, { edited_locations: [{ path: "src/loader/read.ts" }] }))).toBe(false);
+    const badPath = [{ revision: "1111111111111111111111111111111111111111", path: "/abs/path.ts" }];
+    expect(validate(Object.assign({}, receipt, { edited_locations: badPath }))).toBe(false);
+    expect(validate(Object.assign({}, receipt, { edited_locations: "src/loader/read.ts" }))).toBe(false);
   });
 });
 

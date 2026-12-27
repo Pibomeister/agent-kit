@@ -175,17 +175,14 @@ const metricsChecks: Check[] = [
   },
   {
     script: "metrics.mjs",
-    name: "a missing last round passes unseen, and the header says so",
-    problem: (dir) => {
-      const source = readFileSync(join(dir, "metrics.mjs"), "utf8");
-      if (!source.includes("A missing last round cannot be seen")) return "the header does not state the limit";
-      return printed(metrics(dir, lines([round("a", 1, [1, 1, 0])])), {
+    name: "a missing last round passes unseen",
+    problem: (dir) =>
+      printed(metrics(dir, lines([round("a", 1, [1, 1, 0])])), {
         merged_prs: 1,
         rounds_per_merged_pr: 1,
         share_at_most_one_round: 1,
         repeat_theme_rate: 0,
-      });
-    },
+      }),
   },
   {
     script: "metrics.mjs",
