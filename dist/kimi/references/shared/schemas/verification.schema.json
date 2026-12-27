@@ -186,6 +186,12 @@
       "description": "Set when the receipt exists to close a finding. Closure is a property of this evidence plus a policy rule saying the evidence suffices for that finding, never of a reviewer's confidence or a classifier's output, and the closer is never the author of the change (plan 5.5, ruling `closure-requires-independent-verification`, release scenario 3). A changed patch does not inherit this receipt: 'source_revision' binds it and 'invalidation' records when it stops applying.",
       "$ref": "common.schema.json#/$defs/artifact_ref"
     },
+    "edited_locations": {
+      "description": "Every location the change edited for the cause of the finding this receipt closes, the finding's own location included, each at the revision the receipt describes. The checks cover all of them; an edit no receipt lists is unverified (protocol `apply-findings`).",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "common.schema.json#/$defs/code_location" }
+    },
     "reason": {
       "description": "Why the check did not produce a result. Mandatory for 'not-run', 'not-applicable' and 'inconclusive': these are recorded outcomes, not gaps to be read past (plan 5.6).",
       "$ref": "common.schema.json#/$defs/nonempty_string"
