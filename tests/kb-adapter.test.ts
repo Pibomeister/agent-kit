@@ -2137,22 +2137,27 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const fx = registered();
       const given = handoff(fx);
       const { id, home, launch_generation } = given.task;
-      const whole = ["--bundle", given.path, "--sha256", given.sha256, "--task", id, "--home", home];
-      const calls = [
-        whole,
-        [...whole.slice(2), "--generation", launch_generation],
-        [...whole, "--generation", launch_generation, "--sha256", given.sha256.toUpperCase()],
-        [...whole, "--generation", launch_generation, "--sha256", `sha256:${given.sha256}`],
-        [...whole, "--generation", launch_generation, "--dir", join(fx.scratch, "no-such-dir")],
-        [...whole, "--generation", launch_generation, "--judge", "now"],
-        [...whole, "--generation", launch_generation, "--file", "a.json"],
-        [...whole, "--generation", launch_generation, "--link", "some-ref"],
-        [...whole, "--generation", launch_generation, "extra"],
+      const withoutSha = ["--bundle", given.path, "--task", id, "--home", home, "--generation", launch_generation];
+      const complete = [...withoutSha, "--sha256", given.sha256];
+      const needs = "bundle-intake needs --bundle, --sha256, --task, --home and --generation";
+      const shaFormat = "--sha256 is 64 lowercase hex digits";
+      const calls: Array<[string[], string]> = [
+        [["--bundle", given.path, "--sha256", given.sha256, "--task", id, "--home", home], needs],
+        [["--sha256", given.sha256, "--task", id, "--home", home, "--generation", launch_generation], needs],
+        [[...withoutSha, "--sha256", given.sha256.toUpperCase()], shaFormat],
+        [[...withoutSha, "--sha256", `sha256:${given.sha256}`], shaFormat],
+        [[...complete, "--sha256", given.sha256], "--sha256 is not a flag this command takes, or has no value"],
+        [[...complete, "--dir", join(fx.scratch, "no-such-dir")], "--dir is not a directory"],
+        [[...complete, "--judge", "now"], "--judge is not a flag this command takes, or has no value"],
+        [[...complete, "--file", "a.json"], "--file is not a flag this command takes, or has no value"],
+        [[...complete, "--link", "some-ref"], "--link is not a flag this command takes, or has no value"],
+        [[...complete, "extra"], needs],
       ];
-      for (const argv of calls) {
+      for (const [argv, message] of calls) {
         const run = kb(fx, fx.project, "bundle-intake", ...argv);
         expect(run.code).toBe(2);
         expect(run.out).toBe("");
+        expect(run.err).toContain(message);
         expect(run.err).toContain(COMMAND);
       }
       expect(written(given)).toEqual([]);
@@ -2163,10 +2168,13 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const file = join(fx.scratch, "finding.json");
       writeFileSync(file, JSON.stringify(findingExample));
       for (const flag of ["--bundle", "--task", "--sha256", "--home", "--generation"]) {
-        expect(kb(fx, fx.project, "check", flag, "value").code).toBe(2);
-        expect(
-          kb(fx, fx.project, "publish", "artifact", "--file", file, "--run", "example-run-1", flag, "value").code,
-        ).toBe(2);
+        const message = `${flag} is not a flag this command takes, or has no value`;
+        const checked = kb(fx, fx.project, "check", flag, "value");
+        expect(checked.code).toBe(2);
+        expect(checked.err).toContain(message);
+        const sent = kb(fx, fx.project, "publish", "artifact", "--file", file, "--run", "example-run-1", flag, "value");
+        expect(sent.code).toBe(2);
+        expect(sent.err).toContain(message);
       }
       expect(commits(fx.kb)).toBe(0);
     }, 30_000);
