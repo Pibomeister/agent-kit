@@ -24,7 +24,8 @@
  * and is out of scope. A free-text claim with no identity token is
  * review's job. Every pin is checked by equality at its parsed location.
  * Every pinned byte is read by one reader from HEAD, the index, and the
- * worktree; the reader returns those agreed raw bytes. Any layer that
+ * worktree (or from the exported file directly in a git-free sealed
+ * export); the reader returns those agreed raw bytes. Any layer that
  * differs is red. HEAD and the index must agree on mode 100644. FILE_HASHES
  * hash the raw bytes. OVERLAY_COPIES compare the raw bytes. Text pins
  * decode from the same bytes. Second readers (loadDonors, loadCatalog,
@@ -39,16 +40,18 @@
  * object, including via a \\u escape, is red. A \\u escape that changes
  * bytes in a pinned JSON value is red. A pinned file starting with U+FEFF
  * is red. The identity scan reads committed blob bytes (`git ls-files -s`
- * and `git cat-file blob`), not the working tree. Gitlinks (mode 160000)
- * are skipped. `node_modules` is skipped only as a directory segment
- * (`node_modules/`), not as a basename. The isolation-review-context
+ * and `git cat-file blob`), not the working tree, or walks the exported
+ * files when `.git` is absent (skipping `.donors`, `.work`, `dist`,
+ * `.git`, and `node_modules` directories or symlinks). Gitlinks (mode
+ * 160000) are skipped. `node_modules` is skipped only as a directory
+ * segment (`node_modules/`), not as a basename. The isolation-review-context
  * table row occurs once after whitespace fold and lies inside the
  * adapters/cursor/CONTRACT.md hashed interior.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import { parse, stringify } from "yaml";
@@ -61,7 +64,7 @@ import {
   loadDonors,
   parseDonorSource,
 } from "../src/validation/provenance.ts";
-import { processScratch } from "./helpers/process-tmp.ts";
+import { copyWritable, makeWritable, processScratch } from "./helpers/process-tmp.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const EGM_COMMIT = "403d8881d62022490637d740657b33f01e321ea8";
@@ -617,6 +620,9 @@ function gitMode(root: string, args: string[]): string {
 
 function readPinned(root: string, file: string): Uint8Array {
   pinnedReads.add(file);
+  // A sealed export has no HEAD or index to compare against; the worktree
+  // bytes are the only layer there, and they are what the checks below read.
+  if (!existsSync(join(root, ".git"))) return Uint8Array.from(readFileSync(join(root, file)));
   const head = revBlob(root, `HEAD:${file}`);
   const index = revBlob(root, `:${file}`);
   const worktree = Uint8Array.from(readFileSync(join(root, file)));
@@ -681,14 +687,30 @@ function git(cwd: string, args: string[]): string {
   return run.stdout;
 }
 
-function trackedBlobs(root: string): Array<{ sha: string; path: string }> {
+function* exportedBlobs(root: string, prefix = ""): Generator<{ path: string; bytes: Uint8Array }> {
+  for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
+    const path = prefix + entry.name;
+    if ([".donors", ".work", "dist", ".git"].includes(path)) continue;
+    if (entry.name === "node_modules" && (entry.isDirectory() || entry.isSymbolicLink())) continue;
+    if (entry.isDirectory()) yield* exportedBlobs(root, path + "/");
+    else {
+      const file = join(root, path);
+      yield { path, bytes: entry.isSymbolicLink() ? readlinkSync(file, "buffer") : readFileSync(file) };
+    }
+  }
+}
+
+function* trackedBlobs(root: string): Generator<{ path: string; bytes: Uint8Array }> {
+  if (!existsSync(join(root, ".git"))) {
+    yield* exportedBlobs(root);
+    return;
+  }
   const listed = spawnSync("git", ["ls-files", "-s", "-z"], {
     cwd: root,
     encoding: "buffer",
     env: isolatedGitEnv(),
   });
   expect(listed.status, "git ls-files -s").toBe(0);
-  const files: Array<{ sha: string; path: string }> = [];
   for (const rec of listed.stdout.toString("utf8").split("\0")) {
     if (rec === "") continue;
     const tab = rec.indexOf("\t");
@@ -697,9 +719,8 @@ function trackedBlobs(root: string): Array<{ sha: string; path: string }> {
     const path = rec.slice(tab + 1);
     if (mode === "160000" || skipTrackedPath(path)) continue;
     expect(sha, rec).toBeDefined();
-    files.push({ sha: sha ?? "", path });
+    yield { path, bytes: readBlob(root, sha ?? "") };
   }
-  return files;
 }
 
 function readBlob(root: string, sha: string): Uint8Array {
@@ -1008,11 +1029,11 @@ function lfToCrlf(bytes: Uint8Array): Uint8Array {
 function identityScan(root: string) {
   const uncovered: string[] = [];
   const decodeLies: string[] = [];
-  for (const { path, sha } of trackedBlobs(root)) {
+  for (const { path, bytes } of trackedBlobs(root)) {
     if (BINARY_ALLOWLIST.includes(path)) continue;
     let text: string;
     try {
-      text = decodeTracked(path, readBlob(root, sha));
+      text = decodeTracked(path, bytes);
     } catch {
       decodeLies.push(path);
       continue;
@@ -1030,6 +1051,7 @@ function scratchTracked(files: string[]): string {
   for (const file of files) {
     mkdirSync(join(root, dirname(file)), { recursive: true });
     cpSync(join(REPO, file), join(root, file));
+    makeWritable(join(root, file));
   }
   git(root, ["add", "-A"]);
   git(root, ["commit", "-q", "-m", "honest"]);
@@ -1179,6 +1201,15 @@ describe("EGM provenance guards", () => {
         ),
     );
     expect(() => assertSentencePins(root)).toThrow('"lie"');
+  });
+
+  test("a Git-free export detects identities in nested files and excludes installed packages", () => {
+    const root = processScratch("ak-export-");
+    for (const dir of ["src", "node_modules"]) {
+      mkdirSync(join(root, dir));
+      writeFileSync(join(root, dir, "hidden.md"), "egm\n");
+    }
+    expect(identityScan(root)).toEqual({ uncovered: ["src/hidden.md:0"], decodeLies: [] });
   });
 
   test("F4 node_modules basename is not skipped", () => {
@@ -1408,9 +1439,7 @@ describe("EGM provenance (GS-004f)", () => {
     const scratch = processScratch("egm-lock-indent-");
     mkdirSync(join(scratch, "provenance"));
     writeFileSync(join(scratch, LOCK), rewritten);
-    cpSync(join(REPO, "provenance/adaptations.d"), join(scratch, "provenance/adaptations.d"), {
-      recursive: true,
-    });
+    copyWritable(join(REPO, "provenance/adaptations.d"), join(scratch, "provenance/adaptations.d"));
     const { donors } = loadDonors(scratch);
     const egm = donors.get("egm");
     expect(egm?.commit).toBe(EGM_COMMIT);

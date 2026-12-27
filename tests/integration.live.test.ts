@@ -1,3 +1,4 @@
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 
@@ -22,7 +23,7 @@ import { HOST_MANIFEST_FILE } from "../src/packaging/plan.ts";
 const ROOT = join(import.meta.dir, "..");
 
 describe("ak validate against the live tree", () => {
-  const run = runValidation(ROOT);
+  const run = runValidation(packagingRoot());
 
   test("the catalog loads and the run completes", () => {
     expect(run.catalog).not.toBeNull();
@@ -61,7 +62,7 @@ describe("the other two commands survive the live tree", () => {
     const { catalog } = loadCatalog(ROOT);
     expect(catalog).not.toBeNull();
     if (catalog === null) return;
-    const plans = planAll({ root: ROOT, catalog }, {});
+    const plans = planAll({ root: packagingRoot(), catalog }, {});
     expect(plans.map((p) => p.host).toSorted()).toEqual([...HOST_IDS].toSorted());
     // Each plan is asked for its own host's manifest. Asking both for
     // `.claude-plugin/plugin.json` is what this line used to do, and it passed

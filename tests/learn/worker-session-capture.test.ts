@@ -6,7 +6,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -54,6 +53,7 @@ import {
   testContext,
   withGitCeiling,
 } from "./helpers.ts";
+import { copyWritable } from "../helpers/process-tmp.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "worker-sessions");
 
@@ -648,7 +648,7 @@ describe("worker session parsers", () => {
 
   test("an unreadable host record is skipped and reported while the other sessions are returned", () => {
     const homes = scratch("ak-worker-unreadable-");
-    cpSync(FIXTURES, homes, { recursive: true });
+    copyWritable(FIXTURES, homes);
     const broken = join(homes, "kimi", "sessions", "wd_fixture", "broken-session");
     mkdirSync(join(broken, "agents", "main", "wire.jsonl"), { recursive: true });
     writeFileSync(join(broken, "state.json"), JSON.stringify({ id: "broken", cwd: "/fixture/worktree" }));
@@ -670,7 +670,7 @@ describe("worker session parsers", () => {
 
   test("a session outside every registered root is counted from its cwd alone and never parsed", () => {
     const homes = scratch("ak-worker-unmatched-");
-    cpSync(FIXTURES, homes, { recursive: true });
+    copyWritable(FIXTURES, homes);
     const elsewhere = join(homes, "kimi", "sessions", "wd_fixture", "elsewhere-session");
     mkdirSync(join(elsewhere, "agents", "main", "wire.jsonl"), { recursive: true });
     writeFileSync(join(elsewhere, "state.json"), JSON.stringify({ id: "elsewhere", cwd: "/unregistered/project" }));
@@ -868,7 +868,7 @@ describe("memory tick worker capture", () => {
   test("records every host under the root their worktree was recorded for, without a claude-mem database", () => {
     const { main, linked } = linkedRepo();
     const homes = scratch("ak-worker-homes-");
-    cpSync(FIXTURES, homes, { recursive: true });
+    copyWritable(FIXTURES, homes);
     placeFixtures(homes, linked);
     const ctx = testContext({
       cwd: linked,
@@ -913,7 +913,7 @@ describe("memory tick worker capture", () => {
   test("a worker host's episode carries what its carrier hook showed that session", () => {
     const { main, linked } = linkedRepo();
     const homes = scratch("ak-worker-homes-");
-    cpSync(FIXTURES, homes, { recursive: true });
+    copyWritable(FIXTURES, homes);
     placeFixtures(homes, linked);
     const ctx = testContext({
       cwd: linked,
@@ -976,7 +976,7 @@ describe("memory tick worker capture", () => {
   test("Grok and Kimi sessions in a linked worktree no hook recorded reach its root through the worktree's git pointer", () => {
     const { main, linked } = linkedRepo();
     const homes = scratch("ak-worker-hookless-");
-    for (const host of ["grok", "kimi"]) cpSync(join(FIXTURES, host), join(homes, host), { recursive: true });
+    for (const host of ["grok", "kimi"]) copyWritable(join(FIXTURES, host), join(homes, host));
     placeFixtures(homes, join(linked, "packages", "web"));
     mkdirSync(join(linked, "packages", "web"), { recursive: true });
     const ctx = testContext({

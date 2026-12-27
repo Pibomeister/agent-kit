@@ -105,27 +105,33 @@ function isolationSpawn(
   return options?.encoding === "utf8" ? utf8Result() : bufferResult();
 }
 
-test("protectedCommand isolation probe binds and starts the configured runtime, and a bind miss is unavailable", () => {
-  const { worker, state, tree, runtime } = fixture();
-  probeArgs = [];
-  spawnStatus = 0;
-  spawnStderr = "";
-  const stat = spyOn(fs, "statSync").mockImplementation(isolationStat);
-  const spawn = spyOn(child, "spawnSync").mockImplementation(isolationSpawn);
-  try {
-    protectedCommand(state, worker, tree, [runtime, "-e", "0"]);
-    const dash = probeArgs.lastIndexOf("--");
-    expect(probeArgs.slice(dash - 3, dash)).toEqual(["--ro-bind", runtime, "/runtime"]);
-    expect(probeArgs.slice(dash)).toEqual(["--", "/runtime"]);
+// The probe drives Bubblewrap, which only a Linux host has.
+test.skipIf(process.platform !== "linux")(
+  "protectedCommand isolation probe binds and starts the configured runtime, and a bind miss is unavailable",
+  () => {
+    const { worker, state, tree, runtime } = fixture();
+    probeArgs = [];
+    spawnStatus = 0;
+    spawnStderr = "";
+    const stat = spyOn(fs, "statSync").mockImplementation(isolationStat);
+    const spawn = spyOn(child, "spawnSync").mockImplementation(isolationSpawn);
+    try {
+      protectedCommand(state, worker, tree, [runtime, "-e", "0"]);
+      const dash = probeArgs.lastIndexOf("--");
+      expect(probeArgs.slice(dash - 3, dash)).toEqual(["--ro-bind", runtime, "/runtime"]);
+      expect(probeArgs.slice(dash)).toEqual(["--", "/runtime"]);
 
-    spawnStatus = 1;
-    spawnStderr = `bwrap: Can't find source path ${runtime}: Permission denied\n`;
-    expect(() => protectedCommand(state, worker, tree, [runtime, "-e", "0"])).toThrow(/protected command unavailable/);
+      spawnStatus = 1;
+      spawnStderr = `bwrap: Can't find source path ${runtime}: Permission denied\n`;
+      expect(() => protectedCommand(state, worker, tree, [runtime, "-e", "0"])).toThrow(
+        /protected command unavailable/,
+      );
 
-    spawnStderr = "Usage: bun\n";
-    expect(() => protectedCommand(state, worker, tree, [runtime, "-e", "0"])).not.toThrow();
-  } finally {
-    spawn.mockRestore();
-    stat.mockRestore();
-  }
-});
+      spawnStderr = "Usage: bun\n";
+      expect(() => protectedCommand(state, worker, tree, [runtime, "-e", "0"])).not.toThrow();
+    } finally {
+      spawn.mockRestore();
+      stat.mockRestore();
+    }
+  },
+);

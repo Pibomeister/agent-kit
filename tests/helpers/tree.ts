@@ -1,8 +1,8 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { DENY_TERMS, PLACEHOLDER_TERMS } from "../../src/denylist.ts";
-import { processScratch } from "./process-tmp.ts";
+import { copyWritable, processScratch } from "./process-tmp.ts";
 
 /** Empty lock the held-licence guard can read. A missing lock is an error. */
 export const EMPTY_LOCK = "donors: []\n";
@@ -169,7 +169,7 @@ function substituteInPlace(dir: string, from: string, to: string): void {
 export function materializeFixture(relPath: string, options: TreeOptions = {}): string {
   const source = join(import.meta.dir, "..", "fixtures", relPath);
   const root = processScratch("ak-fixture-");
-  cpSync(source, root, { recursive: true });
+  copyWritable(source, root);
   if (options.provenance !== false) {
     writeIfAbsent(root, "provenance/upstream.lock.yaml", EMPTY_LOCK);
     writeIfAbsent(root, "provenance/adaptations.yaml", EMPTY_ADAPTATIONS);

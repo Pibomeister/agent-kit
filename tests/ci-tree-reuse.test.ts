@@ -17,7 +17,7 @@ import Ajv from "ajv";
 import { parse as parseYaml } from "yaml";
 import { decide, type Decision } from "../tools/ci/tree-pass.ts";
 import { interpolate, passes, type Scope } from "./helpers/actions-expression.ts";
-import { processScratch } from "./helpers/process-tmp.ts";
+import { makeWritable, processScratch } from "./helpers/process-tmp.ts";
 
 const REPO = join(import.meta.dir, "..");
 const HERE = "owner/agent-kit";
@@ -159,6 +159,7 @@ function history(files: Record<string, string> = { "src.txt": "feature\n" }, bas
   for (const path of COPIED) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
     cpSync(join(REPO, path), join(repo, path));
+    makeWritable(join(repo, path));
   }
   const lock = { "provenance/upstream.lock.yaml": "donors: []\n", "src.txt": "base\n" };
   const base = commit(repo, { ...lock, ...baseFiles }, "base");
@@ -499,7 +500,10 @@ describe("a commit whose earlier pass may not count", () => {
     git(at.repo, "checkout", "-q", "--detach", at.base);
     git(at.repo, "rm", "-q", "-r", "tools/ci");
     const before = commit(at.repo, {}, "before reuse existed");
-    for (const path of ["tools/ci/tree-key.sh", "tools/ci/tree-pass.ts"]) cpSync(join(REPO, path), join(at.repo, path));
+    for (const path of ["tools/ci/tree-key.sh", "tools/ci/tree-pass.ts"]) {
+      cpSync(join(REPO, path), join(at.repo, path));
+      makeWritable(join(at.repo, path));
+    }
     commit(at.repo, {}, "adds reuse");
     await expectTests(`rev-parse --verify ${before}:tools/ci failed`, {}, at);
   });

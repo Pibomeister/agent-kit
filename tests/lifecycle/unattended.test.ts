@@ -8,6 +8,7 @@
  * unattended path reads a forge. Declarations, attestations and bodies live in temporary directories outside
  * the repository, as the contract requires.
  */
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import * as childProcess from "node:child_process";
@@ -3323,7 +3324,7 @@ function gateScript(): string {
   if (bundledGate !== undefined) return bundledGate;
   const { catalog } = loadCatalog(ROOT);
   if (catalog === null) throw new Error("no catalog");
-  const planned = planBundle({ root: ROOT, catalog }, "claude-code", {}).files.get(GATE_FILE);
+  const planned = planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get(GATE_FILE);
   if (planned === undefined) throw new Error(`no ${GATE_FILE} in the bundle`);
   const script = join(outsideDir(), "ak-gate.mjs");
   writeFileSync(script, planned.contents);
