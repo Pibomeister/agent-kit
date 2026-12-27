@@ -1,3 +1,4 @@
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -664,7 +665,7 @@ test("ak delegation names the block a record lacks", () => {
 test("the bare scorer command the packaged super-bound body names scores with a current agent-kit CLI and is absent without one", () => {
   const { catalog } = loadCatalog(REPO);
   if (catalog === null) throw new Error("no catalog");
-  const { files } = planBundle({ root: REPO, catalog }, "claude-code", {});
+  const { files } = planBundle({ root: packagingRoot(), catalog }, "claude-code", {});
   const skill = files.get("skills/super-bound/SKILL.md");
   const script = files.get("bin/ak");
   if (skill === undefined || script === undefined) throw new Error("the bundle lacks super-bound or bin/ak");
@@ -780,7 +781,7 @@ describe("the generated ak command at the merge stage", () => {
   test("accepts --stage merge with --base, --head and --evidence, and refuses what the repository CLI refuses", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("no catalog");
-    const { files } = planBundle({ root: REPO, catalog }, "claude-code", {});
+    const { files } = planBundle({ root: packagingRoot(), catalog }, "claude-code", {});
     const script = files.get("bin/ak");
     if (script === undefined) throw new Error("the bundle lacks bin/ak");
     const { root } = sharedSurfaceRepo();

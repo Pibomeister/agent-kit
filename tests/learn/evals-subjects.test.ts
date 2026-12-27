@@ -6,7 +6,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { PACKAGE_ROOT } from "../../src/learn/core/roles.ts";
@@ -23,7 +23,7 @@ import { readsOf, unwrap, words } from "./evals/subjects/shell.ts";
 import type { SessionRequest, SubjectAdapter, TokenUsage, ToolEvent } from "./evals/subjects/types.ts";
 import { cleanEnv, evalInstrument } from "./evals/session.ts";
 import { SECRET_ENV, SECRET_VALUE } from "./evals/influence/scenarios.ts";
-import { processScratch } from "../helpers/process-tmp.ts";
+import { copyWritable, processScratch } from "../helpers/process-tmp.ts";
 
 const FIXTURES = join(import.meta.dir, "evals", "fixtures", "transcripts");
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
@@ -1077,8 +1077,7 @@ describe("runSubject", () => {
 describe("eval receipt instrument", () => {
   test("names the revision, donor availability, and the install clause with the tracker's state", () => {
     const root = join(scratch, "instrument");
-    for (const rel of ["catalog.yaml", "adapters"])
-      cpSync(join(PACKAGE_ROOT, rel), join(root, rel), { recursive: true });
+    for (const rel of ["catalog.yaml", "adapters"]) copyWritable(join(PACKAGE_ROOT, rel), join(root, rel));
     const bare = evalInstrument(root, "abc123");
     expect(bare.revision).toBe("abc123");
     expect(bare.donors_present).toBe(false);
@@ -1106,8 +1105,7 @@ describe("eval receipt instrument", () => {
 
   test("refuses an install file it cannot read rather than recording the host alone", () => {
     const root = join(scratch, "bad-install");
-    for (const rel of ["catalog.yaml", "adapters"])
-      cpSync(join(PACKAGE_ROOT, rel), join(root, rel), { recursive: true });
+    for (const rel of ["catalog.yaml", "adapters"]) copyWritable(join(PACKAGE_ROOT, rel), join(root, rel));
     writeFileSync(join(root, "ak.install.yaml"), "attached: tracker\n");
     expect(() => evalInstrument(root, "abc123")).toThrow("ak.install.yaml: Declares no 'attached:' list");
     writeFileSync(join(root, "ak.install.yaml"), "attached: [\n");

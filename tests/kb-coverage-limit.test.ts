@@ -13,13 +13,14 @@
  * executable evals grade the same contract, their configured-failure scaffolds exiting 1.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, test } from "bun:test";
 
 import { runKb } from "../src/kb/cli.ts";
+import { walkFiles } from "../src/util/fs.ts";
+import { processScratch, removeTree } from "./helpers/process-tmp.ts";
 
 const REPO = join(import.meta.dir, "..");
 
@@ -166,9 +167,7 @@ function stopsOnCoverageLimit(text: string): string[] {
 }
 
 describe("no lifecycle instruction ties a stop to a knowledgebase coverage limit", () => {
-  const roles = spawnSync("git", ["ls-files", "roles"], { cwd: REPO, encoding: "utf8" })
-    .stdout.split("\n")
-    .filter((f) => f.endsWith(".md"));
+  const roles = walkFiles(REPO, "roles").filter((f) => f.endsWith(".md"));
   const files = [
     ...PHASES.flatMap((p) => [`skills/super-${p}/SKILL.md`, `skills/super-${p}/skill.yaml`]),
     "skills/doc-review/SKILL.md",
@@ -282,14 +281,14 @@ describe.each(["super-align", "super-bound", "doc-review"])("%s knowledgebase ev
 
   /** ak kb check's exit for a case's scaffolded workspace, against an empty registry. */
   function kbCheckExit(id: string): number {
-    const tmp = mkdtempSync(join(tmpdir(), "kb-case-"));
+    const tmp = processScratch("kb-case-");
     try {
       const scaffold = spawnSync("bash", [join(REPO, `evals/${skill}/${id}/scaffold.sh`)], { cwd: tmp });
       expect(scaffold.status).toBe(0);
       const io = { out: () => {}, err: () => {} };
       return runKb(["check", tmp], { cwd: tmp, io, registry: join(tmp, ".no-registry.json") });
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      removeTree(tmp);
     }
   }
 

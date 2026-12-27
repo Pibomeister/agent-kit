@@ -1,3 +1,4 @@
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -143,7 +144,7 @@ describe("verification receipt without acceptance criteria", () => {
     const { catalog } = loadCatalog(ROOT);
     if (catalog === null) throw new Error("repository has no catalog");
     for (const host of HOST_IDS) {
-      const plan = planBundle({ root: ROOT, catalog }, host, {});
+      const plan = planBundle({ root: packagingRoot(), catalog }, host, {});
       const shipped = plan.files.get(packagedSkillFile(host, "visual-edit", "assets/receipt.example.json"))?.contents;
       if (shipped === undefined) throw new Error(`${host} bundle carries no visual-edit receipt template`);
       const template = parseReceipt(shipped);

@@ -12,7 +12,8 @@
  * the property suite alone, which shows each property catches a broken engine
  * without help from the tables.
  */
-import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkDependencies } from "../helpers/dependencies.ts";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -454,7 +455,7 @@ async function run(name: string, engine: string, file: string): Promise<number> 
   mkdirSync(join(dir, "tests", "review"), { recursive: true });
   for (const path of COPIED) cpSync(join(ROOT, path), join(dir, path));
   writeFileSync(join(dir, ENGINE), engine);
-  symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
+  linkDependencies(dir);
   const child = Bun.spawn([process.execPath, "test", `./tests/review/${file}`], {
     cwd: dir,
     stdout: "ignore",

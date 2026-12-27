@@ -12,11 +12,14 @@
  * - `processDir()` is the directory, with one canonical spelling. The first
  *   call creates it and registers its removal on exit.
  * - `processScratch(prefix)` is a fresh child of it, for one fixture.
+ * - `makeWritable(path)`, `copyWritable(source, dest)` and `removeTree(path)`
+ *   relax modes on scratch copies taken from read-only source trees so tests
+ *   can edit and remove them.
  *
- * Nothing here lists a directory: finding leaks from earlier runs is not a
- * test's job.
+ * Nothing here lists the temporary parent: finding leaks from earlier runs is
+ * not a test's job.
  */
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -36,9 +39,44 @@ export function processDir(): string {
   return dir;
 }
 
+/**
+ * Add the owner write bit (and, for directories, owner access) to a tree.
+ *
+ * A copy taken from a read-only source tree — a sealed export, where every
+ * committed file is mode 444 and every directory 555 — keeps those modes, so
+ * a fixture copied into scratch cannot be written, renamed or removed until
+ * its modes are relaxed. Only scratch copies are passed here, never a source
+ * tree.
+ */
+export function makeWritable(path: string): void {
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch {
+    return;
+  }
+  // A symlink in a copy may point back into the source tree; never follow it.
+  if (stat.isSymbolicLink()) return;
+  chmodSync(path, stat.mode | (stat.isDirectory() ? 0o300 : 0o200));
+  if (!stat.isDirectory()) return;
+  for (const name of readdirSync(path)) makeWritable(join(path, name));
+}
+
+/** Copy a tree into scratch and relax the copy's modes with `makeWritable`. */
+export function copyWritable(source: string, dest: string): void {
+  cpSync(source, dest, { recursive: true });
+  makeWritable(dest);
+}
+
+/** Remove a scratch tree even when it holds copies of read-only files. */
+export function removeTree(path: string): void {
+  makeWritable(path);
+  rmSync(path, { recursive: true, force: true });
+}
+
 /** Bun's test runner uses suite teardown instead of emitting the process exit event. */
 export function removeProcessDir(): void {
-  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  if (dir !== undefined) removeTree(dir);
 }
 
 export function processScratch(prefix: string): string {

@@ -256,8 +256,24 @@ function pythonEnv(): NodeJS.ProcessEnv {
   return { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
 }
 
+/**
+ * The first `python3` on PATH that can run the model. The model uses
+ * `X | None` annotations at class scope, which needs Python 3.10 or later;
+ * a bare `python3` may be an older system interpreter (macOS ships 3.9),
+ * so versioned names are tried as well as the plain one.
+ */
+const PYTHON = ((): string => {
+  for (const candidate of ["python3", "python3.13", "python3.12", "python3.11", "python3.10"]) {
+    const probe = spawnSync(candidate, ["-c", "import sys; print(sys.version_info >= (3, 10))"], {
+      encoding: "utf8",
+    });
+    if (probe.status === 0 && probe.stdout.trim() === "True") return candidate;
+  }
+  return "python3";
+})();
+
 function runModelCli(args: string[]) {
-  return spawnSync("python3", ["-B", MODEL_SCRIPT, ...args], {
+  return spawnSync(PYTHON, ["-B", MODEL_SCRIPT, ...args], {
     cwd: REPO,
     env: pythonEnv(),
     encoding: "utf8",
@@ -275,7 +291,7 @@ function runInjectedFailure(patchCode: string) {
       `sys.argv = [${JSON.stringify(MODEL_SCRIPT)}, ${JSON.stringify(outPath)}]`,
       "sys.exit(admission_model.main())",
     ].join("\n");
-    const run = spawnSync("python3", ["-B", "-c", harness], {
+    const run = spawnSync(PYTHON, ["-B", "-c", harness], {
       cwd: REPO,
       env: pythonEnv(),
       encoding: "utf8",

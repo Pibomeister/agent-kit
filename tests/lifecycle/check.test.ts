@@ -3,6 +3,7 @@
  * runs before it ships. Standalone only: every case is a plain temp git repository, with no Firstmate
  * home, binding or ledger anywhere.
  */
+import { dependencies, packagingRoot } from "../helpers/dependencies.ts";
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -1816,7 +1817,7 @@ describe("the gate a bundle carries", () => {
   test("a packaged gate child uses the baseline environment unless the opt-in is passed explicitly", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("no catalog");
-    const file = planBundle({ root: REPO, catalog }, "codex", {}).files.get(GATE_FILE);
+    const file = planBundle({ root: packagingRoot(), catalog }, "codex", {}).files.get(GATE_FILE);
     if (file === undefined) throw new Error("planned gate missing");
     const script = join(makeTree({ "ak-gate.mjs": file.contents }), "ak-gate.mjs");
     const cwd = repo();
@@ -1861,7 +1862,7 @@ describe("the gate a bundle carries", () => {
   test("a renamed packaged gate still runs as the entry", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("no catalog");
-    const file = planBundle({ root: REPO, catalog }, "claude-code", {}).files.get(GATE_FILE);
+    const file = planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get(GATE_FILE);
     if (file === undefined) throw new Error("planned gate missing");
     const script = join(makeTree({ "lifecycle-gate.mjs": file.contents }), "lifecycle-gate.mjs");
     const result = Bun.spawnSync(["node", script], { env: process.env });
@@ -1878,7 +1879,7 @@ describe("the gate a bundle carries", () => {
       test(`packaged ${host} gate under ${label} refuses run-id aliases that erase a recorded failure`, () => {
         const { catalog } = loadCatalog(REPO);
         if (catalog === null) throw new Error("no catalog");
-        const file = planBundle({ root: REPO, catalog }, host, {}).files.get(GATE_FILE);
+        const file = planBundle({ root: packagingRoot(), catalog }, host, {}).files.get(GATE_FILE);
         if (file === undefined) throw new Error("planned gate missing");
         const script = join(makeTree({ "ak-gate.mjs": file.contents }), "ak-gate.mjs");
         const dir = repo();
@@ -1903,7 +1904,7 @@ describe("the gate a bundle carries", () => {
       cases.push({ label: `prototype member ${key}`, doc: Object.fromEntries([...Object.entries(control), [key, 1]]) });
     const expected = cases.map(({ doc }) => lifecycle.verificationShapeReasons(doc).length === 0);
     for (const host of ["claude-code", "codex"] as const) {
-      const file = planBundle({ root: REPO, catalog }, host, {}).files.get(GATE_FILE);
+      const file = planBundle({ root: packagingRoot(), catalog }, host, {}).files.get(GATE_FILE);
       if (file === undefined) throw new Error("planned gate missing");
       const root = makeTree({
         "ak-gate.mjs": file.contents,
@@ -1925,7 +1926,7 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
     if (catalog === null) throw new Error("no catalog");
     const dir = repo();
     for (const host of ["claude-code", "codex"] as const) {
-      const file = planBundle({ root: REPO, catalog }, host, {}).files.get(GATE_FILE);
+      const file = planBundle({ root: packagingRoot(), catalog }, host, {}).files.get(GATE_FILE);
       expect(file?.contents).toContain("ak lifecycle");
       const script = join(mkdtempSync(join(tmpdir(), "ak-bin-")), "ak-gate.mjs");
       writeFileSync(script, file!.contents);
@@ -1979,7 +1980,7 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("no catalog");
     for (const host of ["claude-code", "codex"] as const) {
-      const files = planBundle({ root: REPO, catalog }, host, {}).files;
+      const files = planBundle({ root: packagingRoot(), catalog }, host, {}).files;
       expect(files.has(GATE_FILE)).toBe(true);
       expect([...files.keys()].filter((path) => /(?:ajv|ajv-formats)\.LICENSE$/.test(path)).toSorted()).toEqual([
         "LICENSES/ajv-formats.LICENSE",
@@ -1987,7 +1988,7 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
       ]);
       for (const pkg of ["ajv", "ajv-formats"]) {
         const shipped = files.get(`LICENSES/${pkg}.LICENSE`)?.contents;
-        expect(shipped).toBe(readFileSync(join(REPO, "node_modules", pkg, "LICENSE"), "utf8"));
+        expect(shipped).toBe(readFileSync(join(dependencies, pkg, "LICENSE"), "utf8"));
         expect(files.get("NOTICE")?.contents).toContain(`LICENSES/${pkg}.LICENSE`);
       }
     }
@@ -1997,7 +1998,7 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("no catalog");
     const contents = (["claude-code", "codex"] as const).map(
-      (host) => planBundle({ root: REPO, catalog }, host, {}).files.get(GATE_FILE)!.contents,
+      (host) => planBundle({ root: packagingRoot(), catalog }, host, {}).files.get(GATE_FILE)!.contents,
     );
     expect(contents[0]).toBe(contents[1]);
 

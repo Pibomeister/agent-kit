@@ -1,15 +1,17 @@
 /**
- * `ak kb` — the knowledgebase adapter's operations for one bound project
- * (adapters/knowledgebase/CONTRACT.md §7).
+ * `ak kb` — the knowledgebase adapter's operations for one bound project, plus
+ * the deterministic `bundle-intake` handoff (adapters/knowledgebase/CONTRACT.md §7).
  *
  * `read` and `publish` print one JSON result on stdout, because the caller is a
- * skill binding evidence to it. The exit status says which of four things
+ * skill binding evidence to it. Their exit status says which of four things
  * happened, and a caller needs to tell them apart: 0 the operation completed,
  * 1 it failed or was refused, 2 the command line was wrong, 3 no knowledgebase
- * is configured for this checkout on this machine.
+ * is configured for this checkout on this machine. `bundle-intake` prints one
+ * plain result line instead and never exits 3: an unreadable binding fails the
+ * cited-hash check with exit 1.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { unknownSelector } from "../util/suggest.ts";
 import { formatIssue, sortIssues } from "../validation/types.ts";
@@ -22,6 +24,7 @@ import {
   type KbResolution,
   type ResolvedKb,
 } from "./binding.ts";
+import { intakeBundle, resultLine } from "./bundle-intake.ts";
 import { IN_REPO, readInRepoContext } from "./in-repo.ts";
 import {
   committedScopes,
@@ -87,6 +90,9 @@ const USAGE = [
   "      --trail-attempts durably marks each trail or trail-audit record before sending it",
   "  ak kb register <knowledgebase-id> <path>",
   "      the operator's step, once per machine: where that knowledgebase is checked out",
+  "  ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]",
+  "      checks a closeout's evidence bundle and prints one line: compound result=<queued|no-lesson|refused> reason=<one line>",
+  "      queued writes compound-pending.json beside the bundle; exit 0 queued or no-lesson, 1 refused",
   "",
   `  kinds: ${KB_KINDS.join(", ")}`,
   "  scope: a component as kebab-case words joined by '/', or 'project' for the whole project",
@@ -103,7 +109,8 @@ const NOT_CARRIED = new Map([
   ["propose-lesson", "proposeLesson"],
 ]);
 
-const VALUE_FLAGS = new Set(["kind", "scope", "id", "title", "file", "run", "dir", "trail-attempts"]);
+const VALUE_FLAGS = new Set(["kind", "scope", "id", "title", "file", "run", "dir", "trail-attempts", "link"]);
+const INTAKE_FLAGS = new Set(["bundle", "sha256", "task", "home", "generation", "dir"]);
 
 interface KbArgs {
   positional: string[];
@@ -115,6 +122,8 @@ interface KbArgs {
 
 function parseArgs(argv: readonly string[]): KbArgs {
   const args: KbArgs = { positional: [], values: new Map(), links: [], bad: null };
+  const intake = argv[0] === "bundle-intake";
+  const flags = intake ? INTAKE_FLAGS : VALUE_FLAGS;
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i] ?? "";
     if (!token.startsWith("--")) {
@@ -124,7 +133,8 @@ function parseArgs(argv: readonly string[]): KbArgs {
     const name = token.slice(2);
     const value = argv[i + 1];
     if (
-      (!VALUE_FLAGS.has(name) && name !== "link") ||
+      !flags.has(name) ||
+      (intake && (args.values.has(name) || value?.startsWith("--"))) ||
       value === undefined ||
       (name === "trail-attempts" && value === "")
     ) {
@@ -313,6 +323,42 @@ function register(options: KbOptions, args: KbArgs): number {
   return 0;
 }
 
+/**
+ * The closeout's handoff of one evidence bundle. The task values are the
+ * closeout's own record: they are compared with the bundle, never read from it.
+ * A knowledgebase is reached only for a reference that names a published
+ * artifact, and one that cannot be read fails that reference's check.
+ */
+function bundleIntake(options: KbOptions, args: KbArgs): number {
+  const bundle = args.values.get("bundle");
+  const sha256 = args.values.get("sha256");
+  const task = args.values.get("task");
+  const home = args.values.get("home");
+  const generation = args.values.get("generation");
+  if (
+    args.positional.length !== 1 ||
+    bundle === undefined ||
+    sha256 === undefined ||
+    task === undefined ||
+    home === undefined ||
+    generation === undefined
+  ) {
+    return usage(options.io, "bundle-intake needs --bundle, --sha256, --task, --home and --generation");
+  }
+  if (!/^[0-9a-f]{64}$/.test(sha256)) return usage(options.io, "--sha256 is 64 lowercase hex digits");
+  const root = projectDir(options, args.values.get("dir"));
+  if (root === null) return usage(options.io, "--dir is not a directory");
+  const given = {
+    path: resolve(options.cwd, bundle),
+    sha256,
+    task: { id: task, home, launch_generation: generation },
+  };
+  const knowledgebase = () => resolveKnowledgebase(root, options.registry ?? registryPath()).resolved;
+  const outcome = intakeBundle(given, root, knowledgebase);
+  options.io.out(resultLine(outcome));
+  return outcome.result === "refused" ? 1 : 0;
+}
+
 export function kbUsage(): readonly string[] {
   return USAGE;
 }
@@ -344,10 +390,20 @@ export function runKb(argv: readonly string[], options: KbOptions): number {
       return publish(options, args);
     case "register":
       return register(options, args);
+    case "bundle-intake":
+      return bundleIntake(options, args);
     default:
       return usage(
         options.io,
-        unknownSelector("subcommand", command, ["check", "read", "publish", "register", "help", ...NOT_CARRIED.keys()]),
+        unknownSelector("subcommand", command, [
+          "check",
+          "read",
+          "publish",
+          "register",
+          "bundle-intake",
+          "help",
+          ...NOT_CARRIED.keys(),
+        ]),
       );
   }
 }

@@ -21,10 +21,13 @@ scaffold_die() {
 }
 
 # fixture_copy <name>: copy one fixture's contents into the workspace.
+# A copy taken from a read-only source tree keeps its read-only modes, and
+# callers append to the copied files, so the copy is made writable.
 fixture_copy() {
   local src="$FIXTURES_DIR/$1"
   [[ -d "$src" ]] || scaffold_die "fixture directory not found at $src"
   cp -R "$src"/. .
+  chmod -R u+w .
 }
 
 # repo_init: an empty repository on main with the fixture identity.
@@ -105,6 +108,7 @@ tickets_copy() {
   for id in "$@"; do
     [[ -f "$FIXTURES_DIR/tiny-service-tickets/$id.md" ]] || scaffold_die "no ticket export $id"
     cp "$FIXTURES_DIR/tiny-service-tickets/$id.md" "tickets/$id.md"
+    chmod u+w "tickets/$id.md"
   done
 }
 

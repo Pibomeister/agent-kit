@@ -9,18 +9,19 @@
  * pins that the vendored anti-slop plugin actually loads. The growth cases drive `tools/oxlint/growth.ts`
  * against temp git repos whose first commit is tagged as the merge base.
  */
+import { dependencies, linkDependencies, packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { withStagedRenames } from "../tools/oxlint/growth.ts";
-import { lint, readBaseline } from "../tools/oxlint/ratchet.ts";
+import { readBaseline } from "../tools/oxlint/ratchet.ts";
 import { processScratch } from "./helpers/process-tmp.ts";
 
 const REPO = resolve(import.meta.dir, "..");
-const RATCHET = join(REPO, "tools", "oxlint", "ratchet.ts");
+const RATCHET = join(packagingRoot(), "tools", "oxlint", "ratchet.ts");
 const GROWTH = join(REPO, "tools", "oxlint", "growth.ts");
-const BIN = join(REPO, "node_modules", ".bin");
+const BIN = join(dependencies, ".bin");
 
 function tree(files: Record<string, string>): string {
   const root = processScratch("ak-lint-");
@@ -44,7 +45,7 @@ const missingOxlint = (() => {
   const home = tree({ "tools/oxlint/ratchet.ts": "" });
   copyFileSync(RATCHET, join(home, "tools", "oxlint", "ratchet.ts"));
   mkdirSync(join(home, "node_modules"));
-  symlinkSync(join(REPO, "node_modules", "ajv"), join(home, "node_modules", "ajv"));
+  symlinkSync(join(dependencies, "ajv"), join(home, "node_modules", "ajv"));
   const root = tree({ ".oxlintrc.json": ONE_RULE, "src/a.ts": "export {};\n" });
   const run = spawnSync("bun", [join(home, "tools", "oxlint", "ratchet.ts"), "--root", root, "src"], {
     encoding: "utf8",
@@ -159,9 +160,10 @@ describe("the repository's tool configs", () => {
     mkdirSync(join(root, "tools", "oxlint"), { recursive: true });
     symlinkSync(join(REPO, "tools", "oxlint", "anti-slop"), join(root, "tools", "oxlint", "anti-slop"));
     // Type-aware rules look for tsgolint under the linted tree's own node_modules.
-    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
-    const codes = lint(root, ["src"]).map((d) => d.rule);
-    expect(codes).toContain("anti-slop(no-chained-type-assertions)");
+    linkDependencies(root);
+    const run = ratchet(root);
+    expect(run.status).toBe(1);
+    expect(run.out).toContain("anti-slop(no-chained-type-assertions)");
   });
 
   test("oxlint runs the type-aware rules against the tree's tsconfig", () => {
@@ -172,9 +174,14 @@ describe("the repository's tool configs", () => {
     copyFileSync(join(REPO, ".oxlintrc.json"), join(root, ".oxlintrc.json"));
     mkdirSync(join(root, "tools", "oxlint"), { recursive: true });
     symlinkSync(join(REPO, "tools", "oxlint", "anti-slop"), join(root, "tools", "oxlint", "anti-slop"));
-    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
-    const floating = lint(root, ["src"]).filter((d) => d.rule === "typescript(no-floating-promises)");
-    expect(floating.map((d) => d.line)).toEqual([2]);
+    linkDependencies(root);
+    const run = ratchet(root);
+    expect(run.status).toBe(1);
+    const floatingLines = run.out.split("\n").flatMap((line) => {
+      const match = /^src\/a\.ts:(\d+):\d+ typescript\(no-floating-promises\)(?:\s|$)/.exec(line);
+      return match?.[1] === undefined ? [] : [Number(match[1])];
+    });
+    expect(floatingLines).toEqual([2]);
   });
 });
 
