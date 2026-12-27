@@ -196,7 +196,7 @@ export interface BundleTask {
   launch_generation: string;
 }
 
-export interface BundleCandidate {
+interface BundleCandidate {
   statement: string;
   trigger_kind: string;
   occurrence: BundleRef;
@@ -220,11 +220,11 @@ export interface BundleHandoff {
 }
 
 /** Reaches the knowledgebase a published reference resolves in, or `null` when none can be read. */
-export type KbLocator = () => ResolvedKb | null;
+type KbLocator = () => ResolvedKb | null;
 
-export type BundleVerdict = { check: BundleCheck } | { check: null; bundle: EvidenceBundle };
+type BundleVerdict = { check: BundleCheck } | { check: null; bundle: EvidenceBundle };
 
-export interface IntakeOutcome {
+interface IntakeOutcome {
   result: "queued" | "no-lesson" | "refused";
   reason: string;
 }
