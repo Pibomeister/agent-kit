@@ -1480,10 +1480,6 @@ function queuedLine(given: BundleHandoff): string {
   return `compound result=queued reason=pending record at ${pendingFile(given)}`;
 }
 
-function candidateFile(given: BundleHandoff): string {
-  return join(given.path, "..", "lesson-candidate.json");
-}
-
 /** A finding published to the fixture's knowledgebase, as a bundle that cites the published record spells it. */
 function publishedFinding(fx: Fixture, runId: string | null = findingExample.run_id): BundleRef {
   const file = join(fx.scratch, `finding-${readdirSync(fx.scratch).length}.json`);
@@ -1509,31 +1505,44 @@ function intake(fx: Fixture, given: BundleHandoff): Run {
   return intakeFrom(fx, fx.project, given);
 }
 
-function drafted(given: BundleHandoff): boolean {
-  return existsSync(candidateFile(given));
+/** A reference as the lesson schema types it: its id, schema and hash, without `kb_ref`. */
+function contentRef(one: BundleRef) {
+  return { id: one.id, schema: one.schema, hash: one.hash };
 }
 
-function draftedLine(given: BundleHandoff): string {
-  return `compound result=drafted reason=correction at example-finding-1, candidate at ${candidateFile(given)}`;
+/** A candidate lesson carrying the r2 bundle's trigger and evidence projection. */
+function candidateLesson(bundle: EvidenceBundle) {
+  const { candidate } = bundle;
+  if (candidate === null) throw new Error("expected a bundle with a candidate");
+  const work = [...bundle.work.ticket_refs, ...bundle.work.finding_refs, ...bundle.work.verification_refs];
+  const refs = work.length > 0 ? work : [candidate.occurrence];
+  return {
+    schema: "lesson",
+    schema_version: 1,
+    id: `lesson-${bundle.task.id}`,
+    project: { id: "example-project", repo: bundle.landing.repo },
+    run_id: bundle.task.id,
+    created_by: { role: "orchestrator", skill: "compound", operation: "lesson.capture" },
+    inputs: refs.map(contentRef),
+    source_revision: { repo: bundle.landing.repo, revision: bundle.landing.landed_head },
+    created_at: "2026-12-03T00:00:00Z",
+    status: "candidate",
+    title: "A retry counter inside the loop body never reaches its cap",
+    statement: candidate.statement,
+    trigger: { kind: candidate.trigger_kind, occurrence: contentRef(candidate.occurrence) },
+    evidence: refs.map((one) => ({ ref: one.kb_ref ?? one.id, kind: "artifact", hash: one.hash })),
+    applies_to: { domains: ["job retries"] },
+  };
 }
 
 /**
  * `lesson.capture` from a Firstmate closeout's evidence bundle
  * (`skills/compound/SKILL.md`, "Evidence bundle intake").
  *
- * Two things ship for the bundle. The first is the intake a closeout runs,
- * `ak kb bundle-intake` (`src/kb/bundle-intake.ts`): it refuses a bundle,
- * answers `no-lesson`, or queues it with one pending record. The tests run its
- * real argv. The second is the skill's instructions for the later judgment
- * run. Whether a statement is worth a lesson stays a judgment, so `capture`
- * below is that run's deterministic frame written out once: it starts from the
- * pending record, checks the bundle again through the shipped `checkBundle`,
- * and is handed the judgment as an input, never computing it. It is built from
- * what ships (the lesson schema through `checkRunArtifact`, the duplicate rule
- * in `src/validation/docrules.ts` and the real `ak kb` commands against a
- * temporary knowledgebase). The tests pin what must hold whatever the judgment
- * is: the check a refusal names, that a refusal is decided first, the result
- * line, what is written and where, and that nothing is published.
+ * Tests run the shipped `ak kb bundle-intake` CLI and `checkBundle` against
+ * temporary knowledgebase fixtures, and exercise the shipped lesson schema
+ * (`checkRunArtifact`), duplicate rule (`checkDocument`) and `ak kb read`
+ * context lookup directly against the r2 contract.
  */
 describe("lesson.capture from a closeout evidence bundle", () => {
   const BUNDLE_FILE = join(REPO, "tests", "fixtures", "post-landing", "evidence-bundle-v1.json");
@@ -1553,22 +1562,6 @@ describe("lesson.capture from a closeout evidence bundle", () => {
   interface Prior {
     id: string;
     hash: string;
-  }
-  /** A lesson as another lesson names it: `supersedes` and each `related` entry. */
-  interface LessonRef extends Prior {
-    schema: string;
-  }
-
-  /** The skill's judgment, supplied by the test. */
-  interface Judgment {
-    verified: boolean;
-    reuse?: string;
-    counterfactual: boolean;
-    title: string;
-    domains: string[];
-    corrects?: Prior;
-    /** The ids of other current lessons on the same ground, neither reused nor superseded. */
-    related?: string[];
   }
 
   const schemas = new Ajv2020({ strict: false });
@@ -1623,12 +1616,6 @@ describe("lesson.capture from a closeout evidence bundle", () => {
     },
   ];
   const CALLER: BundleTask = { id: "example-task-1", home: "example-home", launch_generation: "1" };
-  const JUDGMENT: Judgment = {
-    verified: true,
-    counterfactual: true,
-    title: "A retry counter inside the loop body never reaches its cap",
-    domains: ["job retries"],
-  };
   const ZERO = `sha256:${"0".repeat(64)}`;
 
   /** A reference to one of the artifacts beside the bundle, as a bundle that cites it correctly spells it. */
@@ -1693,100 +1680,8 @@ describe("lesson.capture from a closeout evidence bundle", () => {
     return [...found].map(([id, doc]) => ({ file: `lesson ${id}`, doc }));
   }
 
-  /** A reference as the lesson schema types it: its id, schema and hash, without `kb_ref`. */
-  function contentRef(one: Ref) {
-    return { id: one.id, schema: one.schema, hash: one.hash };
-  }
-
-  type Judge = (bundle: EvidenceBundle, pages: PageRead[], lessons: ReturnType<typeof committedLessons>) => Judgment;
-  type Route = "/ak:compound" | "super-ship:lesson.capture" | "autopilot:lesson.capture" | "lesson.publish";
-
-  function capture(fx: Fixture, given: BundleHandoff, judge?: Judge, route?: Route): string {
-    const first = intake(fx, given);
-    if (first.out !== queuedLine(given)) return first.out;
-    return capturePending(fx, pendingFile(given), judge, route);
-  }
-
-  function capturePending(fx: Fixture, file: string, judge?: Judge, route: Route = "/ak:compound"): string {
-    if (route === "lesson.publish") return "compound result=refused reason=capture-route";
-    const given = queuedHandoff(file);
-    const verdict = checkBundle(given, () => resolveKnowledgebase(fx.project, fx.registry).resolved);
-    if (verdict.check !== null) return refusedLine(verdict.check);
-    const { bundle } = verdict;
-    const { candidate } = bundle;
-    if (candidate === null) throw new Error("a bundle with no candidate was queued");
-    if (judge === undefined) throw new Error("the bundle was judged");
-    const pages = readResult(kb(fx, fx.project, "read", "--kind", "gotcha,pattern", "--scope", "project")).documents;
-    const lessons = committedLessons(fx);
-    const judgment = judge(bundle, pages, lessons);
-    if (!judgment.verified) return "compound result=no-lesson reason=no verified trigger";
-    if (!judgment.counterfactual) {
-      return "compound result=no-lesson reason=counterfactual: the final implementation already carries it";
-    }
-
-    if (judgment.reuse !== undefined) {
-      return `compound result=no-lesson reason=equivalent current ${judgment.reuse} is reused`;
-    }
-    let supersedes: LessonRef | undefined;
-    if (judgment.corrects !== undefined) {
-      const { id, hash } = judgment.corrects;
-      const prior = lessons.find((lesson) => isLesson(lesson.doc) && lesson.doc.id === id);
-      if (prior === undefined || artifactHash(prior.doc) !== hash) {
-        return `compound result=no-lesson reason=wrong predecessor: ${id} is not a committed lesson at that hash`;
-      }
-      if (isLesson(prior.doc) && ["superseded", "retired"].includes(prior.doc.status)) {
-        return `compound result=no-lesson reason=wrong predecessor: ${id} is no longer current`;
-      }
-      supersedes = { id, schema: "lesson", hash };
-    }
-
-    const work = [...bundle.work.ticket_refs, ...bundle.work.finding_refs, ...bundle.work.verification_refs];
-    // With nothing cited under `work`, the verified occurrence is the evidence.
-    const evidence = work.length > 0 ? work : [candidate.occurrence];
-    const draft = {
-      schema: "lesson",
-      schema_version: 1,
-      id: `lesson-${bundle.task.id}`,
-      project: { id: "example-project", repo: bundle.landing.repo },
-      run_id: bundle.task.id,
-      created_by: { role: "orchestrator", skill: "compound", operation: "lesson.capture" },
-      inputs: evidence.map(contentRef),
-      source_revision: { repo: bundle.landing.repo, revision: bundle.landing.landed_head },
-      created_at: "2026-12-03T00:00:00Z",
-      status: "candidate",
-      title: judgment.title,
-      statement: candidate.statement,
-      trigger: { kind: candidate.trigger_kind, occurrence: contentRef(candidate.occurrence) },
-      evidence: evidence.map((one) => ({ ref: one.kb_ref ?? one.id, kind: "artifact", hash: one.hash })),
-      applies_to: { domains: judgment.domains },
-    };
-    // A related lesson is named by its id and the hash recomputed over its committed record.
-    const related = (judgment.related ?? []).flatMap((id) => {
-      const other = lessons.find((one) => isLesson(one.doc) && one.doc.id === id);
-      return other === undefined ? [] : [{ id, schema: "lesson", hash: artifactHash(other.doc) }];
-    });
-    const lesson: typeof draft & { supersedes?: LessonRef; related?: LessonRef[] } = { ...draft };
-    if (supersedes !== undefined) lesson.supersedes = supersedes;
-    if (related.length > 0) lesson.related = related;
-
-    // An equivalent lesson that is still current is reused: nothing is drafted beside it.
-    const current = lessons.filter(
-      (other) => isLesson(other.doc) && !["superseded", "retired"].includes(other.doc.status),
-    );
-    const index = indexDocuments([...current, { file: "the candidate", doc: lesson }]);
-    const duplicate = checkDocument("the candidate", lesson, index).find(
-      (issue) => issue.rule === "lesson.duplicate-of-an-existing-lesson-is-refused",
-    );
-    if (duplicate !== undefined) {
-      const existing = current.find((other) => duplicate.message.includes(other.file));
-      return `compound result=no-lesson reason=equivalent current ${existing?.file ?? "lesson"} is reused`;
-    }
-
-    const text = JSON.stringify(lesson);
-    const checked = checkRunArtifact(text);
-    if (checked.artifact === null) throw new Error(`the candidate is not a lesson artifact: ${checked.problem}`);
-    writeFileSync(candidateFile(given), text);
-    return `compound result=drafted reason=${candidate.trigger_kind} at ${candidate.occurrence.id}, candidate at ${candidateFile(given)}`;
+  function recheckPending(fx: Fixture, file: string) {
+    return checkBundle(queuedHandoff(file), () => resolveKnowledgebase(fx.project, fx.registry).resolved);
   }
 
   /** What a test changes in the example lesson before it is published. */
@@ -1794,8 +1689,6 @@ describe("lesson.capture from a closeout evidence bundle", () => {
     statement?: string;
     applies_to?: { domains: string[] };
     evidence?: Array<{ ref: string; kind: string; hash: string }>;
-    status?: string;
-    supersession?: { action: string; reason: string; at: string };
   }
 
   /** An existing lesson, published to the fixture's knowledgebase through the real command. */
@@ -1844,8 +1737,10 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(commits(fx.kb)).toBe(0);
       expect(git(fx.project, "status", "--porcelain")).toBe("");
 
-      expect(capturePending(fx, pendingFile(given), () => JUDGMENT)).toBe(draftedLine(given));
-      expect(written(given)).toEqual([PENDING_FILE, "lesson-candidate.json"]);
+      const queued = queuedHandoff(pendingFile(given));
+      expect(intake(fx, queued)).toEqual(first);
+      expect(recheckPending(fx, pendingFile(given)).check).toBeNull();
+      expect(written(given)).toEqual([PENDING_FILE]);
     }, 30_000);
 
     test("the ak executable carries the command, and a bundle path is read from where it was run", () => {
@@ -2024,9 +1919,6 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         const fx = registered();
         const given = handoff(fx, change, { ...CALLER, ...caller });
         expect(intake(fx, given)).toEqual({ code: 1, out: refusedLine(check), err: "" });
-        expect(written(given)).toEqual([]);
-        // The later run is never reached: a refusal queues nothing for it.
-        expect(capture(fx, given)).toBe(refusedLine(check));
         expect(written(given)).toEqual([]);
         expect(commits(fx.kb)).toBe(0);
         expect(git(fx.project, "status", "--porcelain")).toBe("");
@@ -2325,16 +2217,19 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       );
       expect(intake(fx, elsewhere).out).toBe(refusedLine("cited-hash"));
 
-      // The drafted lesson cites the published artifact by its record ref, and the others by id.
-      expect(capturePending(fx, pendingFile(resolved), () => JUDGMENT)).toBe(draftedLine(resolved));
-      expect(JSON.parse(readFileSync(candidateFile(resolved), "utf8"))).toMatchObject({
+      const checked = recheckPending(fx, pendingFile(resolved));
+      if (checked.check !== null) throw new Error(`expected resolved bundle, got ${checked.check}`);
+      expect(checked.bundle.work.finding_refs).toContainEqual(cited);
+      const lesson = {
+        ...candidateLesson(checked.bundle),
         evidence: [
-          { ref: "example-ticket-1" },
-          { ref: "example-finding-1" },
+          { ref: "example-ticket-1", kind: "artifact", hash: beside("example-ticket-1").hash },
+          { ref: "example-finding-1", kind: "artifact", hash: beside("example-finding-1").hash },
           { ref: cited.kb_ref, kind: "artifact", hash: cited.hash },
-          { ref: "example-verification-1" },
+          { ref: "example-verification-1", kind: "artifact", hash: beside("example-verification-1").hash },
         ],
-      });
+      };
+      expect(checkRunArtifact(JSON.stringify(lesson)).problem).toBe("");
       expect(commits(fx.kb)).toBe(before);
       expect(git(fx.project, "status", "--porcelain")).toBe("");
     }, 30_000);
@@ -2376,41 +2271,41 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         join(given.path, "..", "example-finding-1.json"),
         JSON.stringify({ ...EVIDENCE[1], status: "open" }),
       );
-      expect(capturePending(fx, pendingFile(given))).toBe(refusedLine("cited-hash"));
-      expect(drafted(given)).toBe(false);
+      const queued = queuedHandoff(pendingFile(given));
+      expect(intake(fx, queued)).toEqual({ code: 1, out: refusedLine("cited-hash"), err: "" });
+      expect(recheckPending(fx, pendingFile(given))).toEqual({ check: "cited-hash" });
+      expect(written(given)).toEqual([PENDING_FILE]);
     }, 30_000);
   });
 
-  describe("judgment follows the existing compound rules", () => {
-    test("a qualifying correction drafts one candidate, kept out of the project's work tree and never published", () => {
+  describe("candidate lesson contract and compound reuse checks", () => {
+    test("a qualifying candidate conforms to lesson.schema.json and invalid candidate shapes are refused", () => {
       const fx = registered();
       const given = handoff(fx);
-      expect(capture(fx, given, () => JUDGMENT)).toBe(draftedLine(given));
-      // A second run of the same handoff leaves one candidate, not two.
-      expect(capturePending(fx, pendingFile(given), () => JUDGMENT)).toBe(draftedLine(given));
-      expect(written(given)).toEqual([PENDING_FILE, "lesson-candidate.json"]);
+      expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      expect(written(given)).toEqual([PENDING_FILE]);
+      const checked = recheckPending(fx, pendingFile(given));
+      if (checked.check !== null) throw new Error(`expected valid bundle, got ${checked.check}`);
 
-      const text = readFileSync(candidateFile(given), "utf8");
-      expect(checkRunArtifact(text).problem).toBe("");
-      const bundle = fixtureBundle();
-      const { id, schema, hash } = beside("example-finding-1");
-      const lesson: unknown = JSON.parse(text);
-      expect(lesson).toMatchObject({
-        schema: "lesson",
-        status: "candidate",
-        statement: bundle.candidate?.statement,
-        applies_to: { domains: ["job retries"] },
-      });
-      // The occurrence is the reference without its `kb_ref`: the lesson schema has no such member.
-      expect(lesson).toHaveProperty("trigger", { kind: "correction", occurrence: { id, schema, hash } });
-      expect(lesson).not.toHaveProperty("publication");
-      expect(lesson).not.toHaveProperty("supersedes");
-      expect(lesson).not.toHaveProperty("related");
-      // Its evidence is what the bundle cites under `work`, one `artifact` entry each, and nothing else.
-      expect(lesson).toHaveProperty(
-        "evidence",
-        EVIDENCE.map((doc) => ({ ref: doc.id, kind: "artifact", hash: artifactHash(doc) })),
-      );
+      const lesson = candidateLesson(checked.bundle);
+      const valid = checkRunArtifact(JSON.stringify(lesson));
+      expect(valid.problem).toBe("");
+      expect(valid.artifact).not.toBeNull();
+
+      const invalid = [
+        { ...lesson, trigger: { ...lesson.trigger, occurrence: beside("example-finding-1") } },
+        { ...lesson, inputs: [beside("example-ticket-1")] },
+        { ...lesson, evidence: [] },
+        { ...lesson, evidence: undefined },
+        { ...lesson, trigger: { ...lesson.trigger, kind: "run-completed" } },
+        { ...lesson, trigger: undefined },
+        { ...lesson, status: "published" },
+      ];
+      for (const bad of invalid) {
+        const result = checkRunArtifact(JSON.stringify(bad));
+        expect(result.artifact).toBeNull();
+        expect(result.problem).not.toBe("");
+      }
 
       expect(given.path.startsWith(`${fx.project}/`)).toBe(false);
       expect(given.path.startsWith(`${REPO}/`)).toBe(false);
@@ -2418,7 +2313,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(commits(fx.kb)).toBe(0);
     }, 30_000);
 
-    test("with every work list empty, the verified occurrence is the candidate's one evidence entry", () => {
+    test("empty work lists or empty verification_refs queue, and occurrence-only evidence validates", () => {
       const fx = registered();
       const cited = publishedFinding(fx);
       const local = beside("example-finding-1");
@@ -2428,16 +2323,27 @@ describe("lesson.capture from a closeout evidence bundle", () => {
           if (b.candidate === null) throw new Error("missing fixture candidate");
           b.candidate.occurrence = occurrence;
         });
-        expect(capture(fx, given, () => JUDGMENT)).toContain("compound result=drafted ");
-        const text = readFileSync(candidateFile(given), "utf8");
-        expect(checkRunArtifact(text).problem).toBe("");
-        expect(JSON.parse(text)).toHaveProperty("evidence", [
-          { ref: occurrence.kb_ref ?? occurrence.id, kind: "artifact", hash: occurrence.hash },
-        ]);
+        expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+        expect(written(given)).toEqual([PENDING_FILE]);
+        const checked = recheckPending(fx, pendingFile(given));
+        if (checked.check !== null) throw new Error(`expected valid bundle, got ${checked.check}`);
+        const lesson = {
+          ...candidateLesson(checked.bundle),
+          evidence: [{ ref: occurrence.kb_ref ?? occurrence.id, kind: "artifact", hash: occurrence.hash }],
+        };
+        expect(checkRunArtifact(JSON.stringify(lesson)).problem).toBe("");
       }
+
+      const withoutVerification = handoff(fx, (b) => void (b.work.verification_refs = []));
+      expect(intake(fx, withoutVerification)).toEqual({
+        code: 0,
+        out: queuedLine(withoutVerification),
+        err: "",
+      });
+      expect(written(withoutVerification)).toEqual([PENDING_FILE]);
     }, 90_000);
 
-    test("an equivalent current lesson is reused: nothing is drafted", () => {
+    test("an equivalent current lesson is refused as a duplicate by checkDocument", () => {
       const fx = registered();
       const statement = fixtureBundle().candidate?.statement ?? "";
       const evidence = beside("example-finding-1");
@@ -2448,135 +2354,90 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       });
       const before = commits(fx.kb);
       const given = handoff(fx);
-      expect(
-        capture(fx, given, (bundle, _pages, lessons) => {
-          expect(lessons.map((entry) => entry.doc)).toContainEqual(
-            expect.objectContaining({
-              applies_to: { domains: JUDGMENT.domains },
-              evidence: [{ ref: evidence.id, kind: "artifact", hash: bundle.candidate?.occurrence.hash }],
-            }),
-          );
-          return JUDGMENT;
-        }),
-      ).toBe(`compound result=no-lesson reason=equivalent current lesson ${existing.id} is reused`);
-      expect(drafted(given)).toBe(false);
+      expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      const checked = recheckPending(fx, pendingFile(given));
+      if (checked.check !== null) throw new Error(`expected valid bundle, got ${checked.check}`);
+
+      const lessons = committedLessons(fx);
+      const candidate = candidateLesson(checked.bundle);
+      const index = indexDocuments([...lessons, { file: "the candidate", doc: candidate }]);
+      const duplicate = checkDocument("the candidate", candidate, index).find(
+        (issue) => issue.rule === "lesson.duplicate-of-an-existing-lesson-is-refused",
+      );
+      expect(duplicate).toBeDefined();
+      expect(duplicate?.message).toContain(`lesson ${existing.id}`);
       expect(commits(fx.kb)).toBe(before);
     }, 30_000);
 
-    test("a material correction names the prior lesson in supersedes and leaves its history", () => {
+    test("a material correction with supersedes and a related lesson validate without duplicating or mutating history", () => {
       const fx = registered();
       const prior = existingLesson(fx, {});
       const head = git(fx.kb, "rev-parse", "HEAD");
       const given = handoff(fx);
-      expect(capture(fx, given, () => ({ ...JUDGMENT, corrects: prior }))).toBe(draftedLine(given));
-      const text = readFileSync(candidateFile(given), "utf8");
-      expect(checkRunArtifact(text).problem).toBe("");
-      expect(JSON.parse(text)).toMatchObject({
-        status: "candidate",
-        supersedes: { id: prior.id, schema: "lesson", hash: prior.hash },
-      });
+      expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      const checked = recheckPending(fx, pendingFile(given));
+      if (checked.check !== null) throw new Error(`expected valid bundle, got ${checked.check}`);
+
+      const lessons = committedLessons(fx);
+      const base = candidateLesson(checked.bundle);
+      const superseding = { ...base, supersedes: { id: prior.id, schema: "lesson", hash: prior.hash } };
+      expect(checkRunArtifact(JSON.stringify(superseding)).problem).toBe("");
+      expect(
+        checkDocument(
+          "the candidate",
+          superseding,
+          indexDocuments([...lessons, { file: "the candidate", doc: superseding }]),
+        ),
+      ).toEqual([]);
+
+      const relating = { ...base, related: [{ id: prior.id, schema: "lesson", hash: prior.hash }] };
+      expect(checkRunArtifact(JSON.stringify(relating)).problem).toBe("");
+      expect(
+        checkDocument(
+          "the candidate",
+          relating,
+          indexDocuments([...lessons, { file: "the candidate", doc: relating }]),
+        ),
+      ).toEqual([]);
+
+      for (const bad of [
+        { ...base, supersedes: { id: prior.id, schema: "lesson", hash: prior.hash, kb_ref: null } },
+        { ...base, supersedes: { id: prior.id, schema: "lesson" } },
+        { ...base, related: [{ id: prior.id, schema: "lesson", hash: prior.hash, kb_ref: null }] },
+        { ...base, related: [{ id: prior.id, schema: "lesson" }] },
+      ]) {
+        const result = checkRunArtifact(JSON.stringify(bad));
+        expect(result.artifact).toBeNull();
+        expect(result.problem).not.toBe("");
+      }
+
       expect(git(fx.kb, "rev-parse", "HEAD")).toBe(head);
     }, 30_000);
 
-    test("another current lesson on the same ground is related by ref, and stays as it is", () => {
-      const fx = registered();
-      const other = existingLesson(fx, {});
-      const head = git(fx.kb, "rev-parse", "HEAD");
-      const given = handoff(fx);
-      const judged = { ...JUDGMENT, related: [other.id, "no-such-lesson"] };
-      expect(capture(fx, given, () => judged)).toBe(draftedLine(given));
-      const text = readFileSync(candidateFile(given), "utf8");
-      expect(checkRunArtifact(text).problem).toBe("");
-      const lesson: unknown = JSON.parse(text);
-      expect(lesson).toHaveProperty("related", [{ id: other.id, schema: "lesson", hash: other.hash }]);
-      expect(lesson).not.toHaveProperty("supersedes");
-      expect(git(fx.kb, "rev-parse", "HEAD")).toBe(head);
-    }, 30_000);
-
-    test("a wrong predecessor drafts nothing", () => {
-      const fx = registered();
-      const prior = existingLesson(fx, {});
-      const stale = handoff(fx);
-      expect(capture(fx, stale, () => ({ ...JUDGMENT, corrects: { id: prior.id, hash: ZERO } }))).toBe(
-        `compound result=no-lesson reason=wrong predecessor: ${prior.id} is not a committed lesson at that hash`,
-      );
-      expect(drafted(stale)).toBe(false);
-      const absent = handoff(fx);
-      expect(capture(fx, absent, () => ({ ...JUDGMENT, corrects: { id: "no-such-lesson", hash: prior.hash } }))).toBe(
-        "compound result=no-lesson reason=wrong predecessor: no-such-lesson is not a committed lesson at that hash",
-      );
-      expect(drafted(absent)).toBe(false);
-    }, 30_000);
-
-    test("a predecessor that is no longer current drafts nothing", () => {
-      const fx = registered();
-      const retired = existingLesson(fx, {
-        status: "retired",
-        supersession: { action: "retire", reason: "The loader was removed.", at: "2026-10-01T09:00:00Z" },
-      });
-      const given = handoff(fx);
-      expect(capture(fx, given, () => ({ ...JUDGMENT, corrects: retired }))).toBe(
-        `compound result=no-lesson reason=wrong predecessor: ${retired.id} is no longer current`,
-      );
-      expect(drafted(given)).toBe(false);
-    }, 30_000);
-
-    test("routine completion drafts nothing, and the reason is recorded without any judgment", () => {
-      const fx = registered();
-      const routine = handoff(fx, (b) => void (b.candidate = null));
-      expect(capture(fx, routine)).toBe("compound result=no-lesson reason=no trigger: the bundle offers no candidate");
-      expect(written(routine)).toEqual([]);
-    }, 30_000);
-
-    test("only capture routes judge pending evidence and verification depends on the occurrence", () => {
-      const fx = registered();
-      const denied = handoff(fx);
-      expect(capture(fx, denied, undefined, "lesson.publish")).toBe("compound result=refused reason=capture-route");
-      expect(drafted(denied)).toBe(false);
-      const verified = handoff(fx, (b) => void (b.work.verification_refs = []));
-      expect(capture(fx, verified, () => JUDGMENT, "super-ship:lesson.capture")).toBe(draftedLine(verified));
-      const unverified = handoff(fx, (b) => {
-        if (b.candidate === null) throw new Error("missing fixture candidate");
-        b.candidate.statement = "Changing the queue name fixed the timeout.";
-      });
-      expect(capture(fx, unverified, () => ({ ...JUDGMENT, verified: false }), "autopilot:lesson.capture")).toBe(
-        "compound result=no-lesson reason=no verified trigger",
-      );
-      expect(drafted(unverified)).toBe(false);
-    }, 30_000);
-
-    test("judgment can reuse committed gotcha and pattern pages without a lesson record", () => {
+    test("committed gotcha and pattern pages are readable through ak kb read for reuse checks", () => {
       const fx = registered();
       const candidate = fixtureBundle().candidate;
       if (!candidate) throw new Error("missing fixture candidate");
       const body = [candidate.statement, "job retries", candidate.occurrence.hash].join("\n");
-      for (const kind of ["gotcha", "pattern"]) {
-        const saved = published(publishPage(fx, fx.project, page(fx, body), "--kind", kind, "--scope", "project"));
-        const given = handoff(fx);
-        const result = capture(fx, given, (bundle, pages, lessons) => {
-          expect(lessons).toEqual([]);
-          const match = pages.find(
-            (p) =>
-              p.kind === kind &&
-              p.scope === "project" &&
-              p.body.trim() ===
-                [bundle.candidate?.statement, JUDGMENT.domains[0], bundle.candidate?.occurrence.hash].join("\n"),
-          );
-          if (!match) throw new Error("missing committed page");
-          return { ...JUDGMENT, reuse: match.ref };
-        });
-        expect(result).toBe(`compound result=no-lesson reason=equivalent current ${saved.ref} is reused`);
-        expect(drafted(given)).toBe(false);
-      }
-    }, 30_000);
+      const saved = ["gotcha", "pattern"].map((kind) => ({
+        kind,
+        ref: published(publishPage(fx, fx.project, page(fx, body), "--kind", kind, "--scope", "project")).ref,
+      }));
+      const before = commits(fx.kb);
+      expect(committedLessons(fx)).toEqual([]);
 
-    test("a statement the final implementation already carries drafts nothing", () => {
-      const fx = registered();
+      const pages = readResult(kb(fx, fx.project, "read", "--kind", "gotcha,pattern", "--scope", "project")).documents;
+      for (const { kind, ref } of saved) {
+        const match = pages.find((p) => p.ref === ref);
+        expect(match).toBeDefined();
+        expect(match?.kind).toBe(kind);
+        expect(match?.scope).toBe("project");
+        expect(match?.body.trim()).toBe(body);
+      }
+
       const given = handoff(fx);
-      expect(capture(fx, given, () => ({ ...JUDGMENT, counterfactual: false }))).toBe(
-        "compound result=no-lesson reason=counterfactual: the final implementation already carries it",
-      );
-      expect(drafted(given)).toBe(false);
+      expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      expect(commits(fx.kb)).toBe(before);
     }, 30_000);
   });
 });
