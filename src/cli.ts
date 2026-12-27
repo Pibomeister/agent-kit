@@ -67,7 +67,7 @@ const USAGE = [
   "  ak lifecycle check --reviewer-evidence …   export the ship decision, receipts and reviewer report",
   "  ak firstmate <subcommand> …                stock Firstmate tools; patched binding commands deprecated",
   "  ak tracker check [<project-dir>]           check a project folder's tracker binding and secret",
-  "  ak kb check|read|publish|register …        reach the project's central knowledgebase (`ak kb help`)",
+  "  ak kb check|read|publish|register|bundle-intake …  reach the project's central knowledgebase (`ak kb help`)",
   "  ak cleanup [--apply --receipt <path>]      dry-run leftovers this package created; delete only on --apply from a human tty",
   "  ak doctor [--lessons <dir>]                inspect the installed hosts, current project and lesson enforcement coverage",
   "  ak update                                  refresh installed ak plugins to the published version",
