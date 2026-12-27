@@ -1,12 +1,14 @@
 /**
- * `ak kb` — the knowledgebase adapter's operations for one bound project
- * (adapters/knowledgebase/CONTRACT.md §7).
+ * `ak kb` — the knowledgebase adapter's operations for one bound project, plus
+ * the deterministic `bundle-intake` handoff (adapters/knowledgebase/CONTRACT.md §7).
  *
  * `read` and `publish` print one JSON result on stdout, because the caller is a
- * skill binding evidence to it. The exit status says which of four things
+ * skill binding evidence to it. Their exit status says which of four things
  * happened, and a caller needs to tell them apart: 0 the operation completed,
  * 1 it failed or was refused, 2 the command line was wrong, 3 no knowledgebase
- * is configured for this checkout on this machine.
+ * is configured for this checkout on this machine. `bundle-intake` prints one
+ * plain result line instead and never exits 3: an unreadable binding fails the
+ * cited-hash check with exit 1.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
