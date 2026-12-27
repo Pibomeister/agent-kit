@@ -7,6 +7,23 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.203
+
+Added `ak kb bundle-intake` and extended `compound` (`lesson.capture`) to accept a closeout
+evidence bundle (`evidence-bundle-v1`) without adding a public entrypoint or a new start route.
+`ak kb bundle-intake` is deterministic, starts no model and writes nothing to a knowledgebase or
+the target project's work tree. It validates the bundle sha256, canonical JSON form, version `"1"`,
+bundle shape, caller task record, landed proof result, every cited artifact hash (local unlinked
+`<id>.json` files when `kb_ref` is `null`, or committed knowledgebase run records for published
+refs) and all exclusion flags in order, then prints one line:
+`compound result=<queued|no-lesson|refused> reason=<one line>`. Refusals exit 1 without writing; a
+`null` candidate returns `no-lesson` with exit 0; a valid bundle with a candidate writes canonical
+`compound-pending.json` beside the bundle outside the project work tree and exits 0.
+`policies/invocation.yaml` keeps `lesson.capture` on `callable_by: [super-ship, autopilot]` and
+records `external_callers: [firstmate]`; capture still never publishes. A later run started through
+`/ak:compound`, `super-ship` or `autopilot` re-validates the pending bundle, applies the existing
+compound judgment rules and drafts at most one `lesson-candidate.json` beside the bundle.
+
 ## 0.1.202
 
 The test suite and bundle planner now run cleanly against a read-only sealed export: tests keep
