@@ -1,3 +1,4 @@
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { loadCatalog } from "../src/catalog/load.ts";
@@ -16,7 +17,7 @@ import discovery from "./fixtures/grok-discovery.json";
 const root = join(import.meta.dir, "..");
 const { catalog } = loadCatalog(root);
 if (catalog === null) throw new Error("catalog missing");
-const ctx = { root, catalog };
+const ctx = { root: packagingRoot(), catalog };
 
 function skillsOf(plan: ReturnType<typeof planBundle>): readonly string[] {
   const manifest: unknown = JSON.parse(plan.files.get(".claude-plugin/plugin.json")?.contents ?? "{}");

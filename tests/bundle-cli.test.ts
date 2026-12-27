@@ -4,6 +4,7 @@
  * A path that is right for `src/<area>/<file>.ts` is wrong for `bin/<file>`, which no in-process test
  * of `src/` can see.
  */
+import { linkDependencies, packagingRoot } from "./helpers/dependencies.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -22,7 +23,7 @@ import { loadCatalog } from "../src/catalog/load.ts";
 import { HOST_IDS, relocateForHost } from "../src/packaging/hosts.ts";
 import { isExecutable, planBundle } from "../src/packaging/plan.ts";
 import { expectError } from "./helpers/issues.ts";
-import { processScratch } from "./helpers/process-tmp.ts";
+import { copyWritable, processScratch } from "./helpers/process-tmp.ts";
 import { makeTree } from "./helpers/tree.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -39,7 +40,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 beforeAll(() => {
   const { catalog } = loadCatalog(REPO);
   if (catalog === null) throw new Error("no catalog");
-  for (const file of planBundle({ root: REPO, catalog }, "claude-code", {}).files.values()) {
+  for (const file of planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.values()) {
     mkdirSync(dirname(join(bundle, file.path)), { recursive: true });
     writeFileSync(join(bundle, file.path), file.contents);
     if (isExecutable(file)) chmodSync(join(bundle, file.path), 0o755);
@@ -337,8 +338,8 @@ describe("a gate that cannot read the adapter list", () => {
       const f = openRun(["node", gate]);
       // The source tree without its adapters/ directory.
       const tree = processScratch("ak-no-adapters-");
-      for (const dir of ["src", "schemas"]) cpSync(join(REPO, dir), join(tree, dir), { recursive: true });
-      symlinkSync(join(REPO, "node_modules"), join(tree, "node_modules"));
+      for (const dir of ["src", "schemas"]) copyWritable(join(REPO, dir), join(tree, dir));
+      linkDependencies(tree);
       const checked = run(f.worker, [
         process.execPath,
         join(tree, "src", "lifecycle", "gate.ts"),
@@ -374,9 +375,10 @@ describe("the gate builder", () => {
    */
   function linkedTree(): string {
     const tree = processScratch("ak-gate-linked-");
-    const skip = new Set(["src", ".git", "dist", ".donors", ".work", "research"]);
+    const skip = new Set(["src", ".git", "node_modules", "dist", ".donors", ".work", "research"]);
     for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
-    cpSync(join(REPO, "src"), join(tree, "src"), { recursive: true });
+    linkDependencies(tree);
+    copyWritable(join(REPO, "src"), join(tree, "src"));
     renameSync(join(tree, "src", "lifecycle"), join(tree, "src", "gate-impl"));
     symlinkSync(join(tree, "src", "gate-impl"), join(tree, "src", "lifecycle"));
     return tree;
@@ -417,9 +419,10 @@ describe("the verification validator a bundled program carries", () => {
   /** A source tree whose verification module is a link to `src/schema-impl/<target>`. */
   function linkedValidatorTree(target: string): string {
     const tree = processScratch("ak-validator-linked-");
-    const skip = new Set(["src", ".git", "dist", ".donors", ".work", "research"]);
+    const skip = new Set(["src", ".git", "node_modules", "dist", ".donors", ".work", "research"]);
     for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
-    cpSync(join(REPO, "src"), join(tree, "src"), { recursive: true });
+    linkDependencies(tree);
+    copyWritable(join(REPO, "src"), join(tree, "src"));
     mkdirSync(join(tree, "src", "schema-impl"));
     renameSync(join(tree, "src", "lifecycle", "verification-schema.ts"), join(tree, "src", "schema-impl", target));
     symlinkSync(join(tree, "src", "schema-impl", target), join(tree, "src", "lifecycle", "verification-schema.ts"));
@@ -457,9 +460,10 @@ describe("the adapter list a build embeds", () => {
     "bin/ak and bin/ak-gate.mjs accept a new host only after rebuilding the same root",
     async () => {
       const tree = processScratch("ak-adapter-list-");
-      const skip = new Set(["adapters", ".git", "dist", ".donors", ".work", "research"]);
+      const skip = new Set(["adapters", ".git", "node_modules", "dist", ".donors", ".work", "research"]);
       for (const name of readdirSync(REPO)) if (!skip.has(name)) symlinkSync(join(REPO, name), join(tree, name));
-      cpSync(join(REPO, "adapters"), join(tree, "adapters"), { recursive: true });
+      linkDependencies(tree);
+      copyWritable(join(REPO, "adapters"), join(tree, "adapters"));
       const plan = () => {
         const { catalog } = loadCatalog(tree);
         if (catalog === null) throw new Error("no catalog");
@@ -571,7 +575,7 @@ describe("what a bundle ships for what reads it at run time", () => {
       const { catalog } = loadCatalog(REPO);
       if (catalog === null) throw new Error("no catalog");
       for (const host of HOST_IDS) {
-        const plan = planBundle({ root: REPO, catalog }, host, {});
+        const plan = planBundle({ root: packagingRoot(), catalog }, host, {});
         expect(`${host}:${plan.files.has(relocateForHost(host, "bin/ak"))}`).toBe(`${host}:true`);
         for (const path of ["policies/invocation.yaml", "adapters/claude-code/CONTRACT.md"])
           expect(`${host}:${path}:${plan.files.has(relocateForHost(host, path))}`).toBe(`${host}:${path}:true`);

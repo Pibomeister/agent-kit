@@ -4,6 +4,7 @@
  * Spawns planBundle binaries, not `runCli`. On main those verbs print doctor
  * usage and exit 2. bind, install and remove keep that refusal.
  */
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -54,8 +55,8 @@ let entries: Packed[] = [];
 beforeAll(() => {
   const { catalog } = loadCatalog(REPO);
   if (catalog === null) throw new Error("no catalog");
-  const claude = planBundle({ root: REPO, catalog }, "claude-code", {});
-  const cursor = planBundle({ root: REPO, catalog }, "cursor", {});
+  const claude = planBundle({ root: packagingRoot(), catalog }, "claude-code", {});
+  const cursor = planBundle({ root: packagingRoot(), catalog }, "cursor", {});
   if (!claude.files.has("bin/ak") || !cursor.files.has(".cursor/bin/ak") || !cursor.files.has(".cursor/bin/ak.js")) {
     throw new Error("planBundle did not emit bin/ak or .cursor/bin/ak");
   }

@@ -1,3 +1,4 @@
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ function licencePathsIn(text: string): string[] {
 const root = join(import.meta.dir, "..");
 const { catalog } = loadCatalog(root);
 if (catalog === null) throw new Error("catalog missing");
-const ctx = { root, catalog };
+const ctx = { root: packagingRoot(), catalog };
 
 const EXISTING_HOSTS = HOST_IDS.filter((host) => host !== "cursor");
 

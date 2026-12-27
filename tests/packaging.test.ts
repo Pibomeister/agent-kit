@@ -1,3 +1,4 @@
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
@@ -60,6 +61,7 @@ import {
   BUILD_RECORD_FILE,
   GATE_FILE,
   SHARED_ROOT,
+  canonicalBundleText,
   inlinedSetFromMetafile,
   isExecutable,
   planBundle,
@@ -72,6 +74,7 @@ import { hasBlockingSkips, hasErrors } from "../src/validation/types.ts";
 import { expectError } from "./helpers/issues.ts";
 import { parseJson, type JsonValue } from "./helpers/json.ts";
 import { EMPTY_ADAPTATIONS, EMPTY_LOCK, makeTree } from "./helpers/tree.ts";
+import { makeWritable } from "./helpers/process-tmp.ts";
 import { BUILD_RECORD, HOSTS } from "../src/firstmate/constants.ts";
 
 const HEAD = (name: string) => `---\nname: ${name}\ndescription: Use when asked.\n---\n`;
@@ -185,7 +188,7 @@ describe("project autonomy default", () => {
   );
   test("an autonomy install includes the invocation policy its runner reads", () => {
     if (catalog === null) throw new Error("real catalog must load");
-    const plan = planBundle({ root: REPO, catalog }, "codex", { profile: "autonomy" });
+    const plan = planBundle({ root: packagingRoot(), catalog }, "codex", { profile: "autonomy" });
     expect(plan.files.has("policies/invocation.yaml")).toBe(true);
   });
 });
@@ -479,6 +482,13 @@ function recordWithoutOutputs(recordPath: string): JsonValue {
   return rest;
 }
 
+/** Every file under `path` read-only, directories included, as in a sealed export. */
+function makeReadOnly(path: string): void {
+  const stat = statSync(path);
+  chmodSync(path, stat.isDirectory() ? 0o555 : 0o444);
+  if (stat.isDirectory()) for (const name of readdirSync(path)) makeReadOnly(join(path, name));
+}
+
 const gateFixture = (
   schema: string,
   source = "const BUNDLED_ADAPTER_IDS: readonly string[] = [];\nconsole.log('gate');\n",
@@ -612,11 +622,13 @@ describe("the licence files the distribution is obliged to carry", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repo catalog did not load");
     for (const host of HOST_IDS) {
-      const plan = planBundle({ root: REPO, catalog }, host, {});
+      const plan = planBundle({ root: packagingRoot(), catalog }, host, {});
       expect(hasErrors(plan.issues)).toBe(false);
       for (const path of cited) {
         const published = relocateForHost(host, path);
-        expect(plan.files.get(published)?.contents).toBe(readFileSync(join(REPO, citedSource(path)), "utf8"));
+        expect(plan.files.get(published)?.contents).toBe(
+          readFileSync(join(packagingRoot(), citedSource(path)), "utf8"),
+        );
         if (host === "cursor") expect(plan.files.has(path)).toBe(false);
       }
       for (const path of held) {
@@ -751,12 +763,13 @@ describe("the licence files the distribution is obliged to carry", () => {
   test("the built standalone bin/ak contains each required licence and notice text", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repo catalog did not load");
-    const script = planBundle({ root: REPO, catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
+    const script =
+      planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
     expect(script.startsWith("#!/usr/bin/env bun\n")).toBe(true);
     const missing: string[] = [];
     const notice = readFileSync(join(REPO, "NOTICE"), "utf8");
     for (const [source, path] of obligedPairs(notice)) {
-      const text = readFileSync(join(REPO, source), "utf8").replace(/\n$/, "");
+      const text = readFileSync(join(packagingRoot(), source), "utf8").replace(/\n$/, "");
       if (!script.includes(`// --- ${path} ---`)) missing.push(`${path}: heading`);
       for (const line of text.split("\n")) {
         const needle = line.length === 0 ? "//" : `// ${line}`;
@@ -1263,7 +1276,7 @@ describe("bundle planning", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repository has no catalog");
     const path = "roles/implementer/ROLE.md";
-    const plan = planBundle({ root: REPO, catalog }, "codex", {});
+    const plan = planBundle({ root: packagingRoot(), catalog }, "codex", {});
     expect(plan.files.get(path)?.contents).toBe(readFileSync(join(REPO, path), "utf8"));
     expect(plan.files.has("catalog.yaml")).toBe(true);
     expect(plan.files.has("schemas/common.schema.json")).toBe(true);
@@ -1282,7 +1295,7 @@ describe("bundle planning", () => {
     const delegationHref = "[`delegation_classes`](../../policies/authority-defaults.yaml)";
     const mentionGeneratedHref = "[`policies/limits.yaml`](../../policies/limits.yaml)";
     for (const host of ["claude-code", "codex", "cursor"] as const) {
-      const plan = planBundle({ root: REPO, catalog }, host, { profile: "core" });
+      const plan = planBundle({ root: packagingRoot(), catalog }, host, { profile: "core" });
       expect(plan.issues.filter((issue) => issue.severity === "error")).toEqual([]);
       const includedSkills = new Set<string>();
       for (const file of plan.files.values()) {
@@ -1335,7 +1348,7 @@ describe("bundle planning", () => {
   test("the policies and adapter contracts the skills name travel under the shared root", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repository has no catalog");
-    const plan = planBundle({ root: REPO, catalog }, "claude-code", {});
+    const plan = planBundle({ root: packagingRoot(), catalog }, "claude-code", {});
     const skills = [...plan.files.values()].filter((file) => file.path.endsWith("/SKILL.md"));
     for (const path of ["policies/review.yaml", "adapters/runner-contract/CONTRACT.md"]) {
       expect(plan.files.has(`references/shared/${path}`)).toBe(true);
@@ -2372,7 +2385,7 @@ describe("portable explicit-start authority in the real catalog", () => {
   const loaded = loadCatalog(REPO);
   if (loaded.catalog === null) throw new Error("repository has no catalog");
   const catalog = loaded.catalog;
-  const ctx = { root: REPO, catalog };
+  const ctx = { root: packagingRoot(), catalog };
   const claude = planBundle(ctx, "claude-code", { profile: "all" });
   const codex = planBundle(ctx, "codex", { profile: "all" });
   const droid = planBundle(ctx, "droid", { profile: "all" });
@@ -3217,6 +3230,30 @@ describe("ak build and --check", () => {
       expect(readFileSync(join(ctx.root, "dist", host, "installed-gate.txt"), "utf8")).toBe(host);
   }, 60_000);
 
+  test("plans a bundle against a read-only root", () => {
+    // The bundler's scratch is its own temp directory; planning must not need
+    // a writable source tree, or a build from a sealed export cannot start.
+    const ctx = gateFixture(
+      readFileSync(join(REPO, "schemas/verification.schema.json"), "utf8"),
+      "const BUNDLED_ADAPTER_IDS: readonly string[] = [];\nconsole.log('gate from a read-only root');\n",
+    );
+    makeReadOnly(ctx.root);
+    try {
+      const plan = planBundle(ctx, "claude-code", {});
+      expect(plan.issues.filter((issue) => issue.severity === "error")).toEqual([]);
+      expect(plan.files.has(GATE_FILE)).toBe(true);
+    } finally {
+      makeWritable(ctx.root);
+    }
+  }, 60_000);
+
+  test("bundle module comments name the package path, not where dependencies sat", () => {
+    const outside = "// ../../elsewhere/tree/node_modules/ajv/dist/compile/codegen/code.js\n";
+    expect(canonicalBundleText(outside)).toBe("// node_modules/ajv/dist/compile/codegen/code.js\n");
+    expect(canonicalBundleText("// node_modules/ajv/index.js\n")).toBe("// node_modules/ajv/index.js\n");
+    expect(canonicalBundleText("// src/cli.ts\n")).toBe("// src/cli.ts\n");
+  });
+
   test("validate includes a gate-build failure even when its schemas are valid", () => {
     const ctx = gateFixture(
       readFileSync(join(REPO, "schemas/verification.schema.json"), "utf8"),
@@ -4055,7 +4092,7 @@ describe("Kimi native bundle", () => {
   test("all-profile skill modes and membership match existing capability decisions", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repository has no catalog");
-    const ctx = { root: REPO, catalog };
+    const ctx = { root: packagingRoot(), catalog };
     const kimi = planBundle(ctx, "kimi", { profile: "all" });
     const codex = planBundle(ctx, "codex", { profile: "all" });
     expect(kimi.decisions).toEqual(codex.decisions);
@@ -4204,7 +4241,7 @@ describe("the executable bit on bin/ programs", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repository has no catalog");
     for (const host of HOST_IDS) {
-      const plan = planBundle({ root: REPO, catalog }, host, {});
+      const plan = planBundle({ root: packagingRoot(), catalog }, host, {});
       const programs = [...plan.files.values()].filter((file) => isPackagedBin(file.path));
       const commands: string[] = [];
       for (const file of plan.files.values()) {
@@ -4240,7 +4277,7 @@ describe("semantic lint Stop hook in the plugin bundles", () => {
     const hooks = Object.fromEntries(
       HOST_IDS.map((host) => [
         host,
-        planBundle({ root: REPO, catalog }, host, {}).files.get("hooks/hooks.json")?.contents,
+        planBundle({ root: packagingRoot(), catalog }, host, {}).files.get("hooks/hooks.json")?.contents,
       ]),
     );
     expect(hooks).toEqual({
@@ -4256,7 +4293,8 @@ describe("semantic lint Stop hook in the plugin bundles", () => {
   test("the bundled bin/ak runs the Stop hook disabled and stays quiet", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repo catalog did not load");
-    const script = planBundle({ root: REPO, catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
+    const script =
+      planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get("bin/ak")?.contents ?? "";
     const home = makeTree({});
     writeFileSync(join(home, "ak"), script);
     const hook = (args: string[]) =>

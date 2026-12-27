@@ -5,7 +5,7 @@
  * host or a model.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import {
@@ -17,6 +17,7 @@ import {
   type DistillRequest,
 } from "../../src/learn/core/distill.ts";
 import { Ledger, RAW_STORE_FILE } from "../../src/learn/core/ledger.ts";
+import { copyWritable } from "../helpers/process-tmp.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { run } from "../../src/learn/core/proc.ts";
 import { ensureMemoryLedger, memoryDir } from "../../src/learn/memory/ledger.ts";
@@ -231,7 +232,7 @@ function rollout(home: string): string {
 function hostsCtx(env: Record<string, string>) {
   const root = gitRoot();
   const homes = scratch("ak-distill-homes-");
-  cpSync(FIXTURES, homes, { recursive: true });
+  copyWritable(FIXTURES, homes);
   placeFixtures(homes, root);
   const ctx = testContext({
     cwd: root,

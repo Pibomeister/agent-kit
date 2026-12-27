@@ -1,6 +1,7 @@
 /**
  * BV-T01: real `ak lifecycle open|record|check` against frozen behavior policy snapshots.
  */
+import { packagingRoot } from "../helpers/dependencies.ts";
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -588,8 +589,8 @@ async function verifyOnRunnerEndpoint(state: string, worker: string, run: string
   }
 }
 
-test("protected state refuses a checkout owned by the supervisor account", () => {
-  if (process.platform !== "linux") return;
+// A separate unprivileged worker account is a Linux arrangement.
+test.skipIf(process.platform !== "linux")("protected state refuses a checkout owned by the supervisor account", () => {
   expect(protectedStateProblem(processScratch("ak-supervisor-state-"), repo())).toContain(
     "separate unprivileged Linux worker account",
   );
@@ -1419,7 +1420,7 @@ function plantEnabled(cwd: string, ticket: JsonObject, runId: string) {
 function bundledGate(): string {
   const { catalog } = loadCatalog(ROOT);
   if (catalog === null) throw new Error("no catalog");
-  const file = planBundle({ root: ROOT, catalog }, "claude-code", {}).files.get(GATE_FILE);
+  const file = planBundle({ root: packagingRoot(), catalog }, "claude-code", {}).files.get(GATE_FILE);
   if (file === undefined) throw new Error("planned gate missing");
   const script = join(processScratch("ak-bv-gate-"), "ak-gate.mjs");
   writeFileSync(script, file.contents);

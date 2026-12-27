@@ -19,6 +19,7 @@ import { extractRelativeLinks, resolveFromFile } from "../src/util/links.ts";
 import { ANTI_RATIONALIZATION_HEADER, SKILL_SECTIONS } from "../src/validation/bodies.ts";
 import { runValidation } from "../src/validation/run.ts";
 import { hasErrors, type Issue } from "../src/validation/types.ts";
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { makeTree } from "./helpers/tree.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -185,7 +186,7 @@ describe("receiving-feedback: link closure and bundle packaging", () => {
     const { catalog } = loadCatalog(REPO);
     if (catalog === null) throw new Error("repository has no catalog");
 
-    const plan = planBundle({ root: REPO, catalog }, "claude-code", { profile: "core" });
+    const plan = planBundle({ root: packagingRoot(), catalog }, "claude-code", { profile: "core" });
     expect(hasErrors(plan.issues)).toBe(false);
 
     const emittedSkill = plan.files.get(SKILL_FILE)?.contents;
@@ -216,7 +217,10 @@ describe("receiving-feedback: link closure and bundle packaging", () => {
       expect(resolvedLinkTargets(loaderPath, emittedLoader ?? "")).toContain(sharedReviewResponse);
     }
 
-    const bundleValidation = runValidation(REPO, { only: ["links-bundle"], build: { hosts: ["claude-code"] } });
+    const bundleValidation = runValidation(packagingRoot(), {
+      only: ["links-bundle"],
+      build: { hosts: ["claude-code"] },
+    });
     expect(bundleValidation.ok).toBe(true);
     expect(hasErrors(bundleValidation.issues)).toBe(false);
   }, 30_000);

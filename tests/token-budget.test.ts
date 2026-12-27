@@ -8,6 +8,7 @@
  * drive the comparison with invented surfaces and invented pins, so each assertion is about what
  * the ratchet does, not about the size of any text in the repository.
  */
+import { packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -33,7 +34,7 @@ import { processScratch } from "./helpers/process-tmp.ts";
 const REPO = resolve(import.meta.dir, "..");
 
 describe("this tree's agent-facing text", () => {
-  const surfaces = collectSurfaces(REPO);
+  const surfaces = collectSurfaces(packagingRoot());
 
   test("every surface is at its pin", () => {
     const baseline = readBaseline(REPO);

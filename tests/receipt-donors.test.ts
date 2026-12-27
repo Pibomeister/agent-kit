@@ -1,6 +1,7 @@
+import { linkDependencies } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
@@ -13,6 +14,7 @@ const ROOT = join(import.meta.dir, "..");
 const HOOK = join(ROOT, "tools/hooks/pre-push");
 const EXTRACT = join(ROOT, "tools/hooks/pre-push-extract.sh");
 const donorsRequired = process.env.AK_REQUIRE_DONORS === "1";
+const hasHistory = existsSync(join(ROOT, ".git"));
 const donorsPresent = existsSync(join(ROOT, ".donors"));
 const ZERO_SHA = "0".repeat(40);
 
@@ -175,7 +177,7 @@ describe("CI clones donors before it validates", () => {
 });
 
 describe("pre-push extract_for_gate", () => {
-  test.if(donorsPresent || donorsRequired)(
+  test.if(hasHistory && (donorsPresent || donorsRequired))(
     "an extract with donors at the lock pins has no donor-paths skip",
     () => {
       expect(existsSync(join(ROOT, ".donors"))).toBe(true);
@@ -185,7 +187,7 @@ describe("pre-push extract_for_gate", () => {
       expect(prepared.status, prepared.stderr).toBe(0);
       expect(prepared.stderr).toContain("pre-push: pin check will run");
       expect(existsSync(join(dest, ".donors"))).toBe(true);
-      symlinkSync(join(ROOT, "node_modules"), join(dest, "node_modules"));
+      linkDependencies(dest);
       const summary = summaryOf(dest);
       expect(summary.status, summary.lines.join("\n")).toBe(0);
       expect(summary.line).not.toContain("donor paths at pin");
@@ -547,7 +549,7 @@ donors:
     const wt = processScratch("ak-wt-linked-");
     rmSync(wt, { recursive: true, force: true });
     git(main, "worktree", "add", "-q", "--detach", wt);
-    symlinkSync(join(ROOT, "node_modules"), join(wt, "node_modules"));
+    linkDependencies(wt);
     const copied = spawnSync("cp", ["-R", join(main, ".donors"), join(wt, ".donors")], { encoding: "utf8" });
     expect(copied.status, copied.stderr).toBe(0);
     const installed = join(main, ".git/hooks/pre-push");
@@ -687,19 +689,24 @@ exec "${bunBin}" "$@"
 });
 
 describe("provenance pin check skip count", () => {
-  test("a raw git archive extract shows the donor-paths skip", () => {
-    const dest = processScratch("ak-extract-without-donors-");
-    const sha = git(ROOT, "rev-parse", "HEAD").trim();
-    const archived = spawnSync("sh", ["-c", `git archive "${sha}" | tar -x -C "${dest}"`], {
-      cwd: ROOT,
-      encoding: "utf8",
-    });
-    expect(archived.status, archived.stderr).toBe(0);
-    expect(existsSync(join(dest, ".donors"))).toBe(false);
-    symlinkSync(join(ROOT, "node_modules"), join(dest, "node_modules"));
-    const summary = summaryOf(dest);
-    expect(summary.line).toContain("donor paths at pin");
-  }, 180_000);
+  // This case archives this repository's HEAD, which a sealed export has not got.
+  test.skipIf(!hasHistory)(
+    "a raw git archive extract shows the donor-paths skip",
+    () => {
+      const dest = processScratch("ak-extract-without-donors-");
+      const sha = git(ROOT, "rev-parse", "HEAD").trim();
+      const archived = spawnSync("sh", ["-c", `git archive "${sha}" | tar -x -C "${dest}"`], {
+        cwd: ROOT,
+        encoding: "utf8",
+      });
+      expect(archived.status, archived.stderr).toBe(0);
+      expect(existsSync(join(dest, ".donors"))).toBe(false);
+      linkDependencies(dest);
+      const summary = summaryOf(dest);
+      expect(summary.line).toContain("donor paths at pin");
+    },
+    180_000,
+  );
 
   test.if(donorsPresent || donorsRequired)(
     "is 0 when every lock donor is a clone holding its pin",

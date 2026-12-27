@@ -7,6 +7,14 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.202
+
+The test suite and bundle planner now run cleanly against a read-only sealed export: tests keep
+their scratch writable and outside the source tree, write test bundles to temporary output
+directories instead of an in-tree `dist/`, and avoid hard-coded repository `node_modules` paths,
+while bundle planning builds its gate and maintenance bundles from temporary scratch and
+canonicalizes inlined module paths.
+
 ## 0.1.199
 
 `ak route` answers which active model fills a tier or a scenario, from a checkout. `select`, `tiers`,
