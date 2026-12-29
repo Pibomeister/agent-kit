@@ -388,8 +388,7 @@ function pendingRecord(given: BundleHandoff): string {
   });
 }
 
-/** The top of the work tree `dir` is in, or `null` where it is in none. */
-function workTreeOf(dir: string): string | null {
+function nearestGitMarkerRoot(dir: string): string | null {
   for (let top = realpathSync.native(dir); ; top = dirname(top)) {
     if (lstatSync(join(top, ".git"), { throwIfNoEntry: false }) !== undefined) return top;
     if (top === dirname(top)) return null;
@@ -402,7 +401,7 @@ function insideProject(path: string, project: string): boolean {
     const listed = listWorktrees(project);
     if (listed.status !== 0) {
       return (
-        workTreeOf(project) !== null ||
+        nearestGitMarkerRoot(project) !== null ||
         listed.status !== 128 ||
         !listed.stderr.startsWith("fatal: not a git repository (or any ")
       );
@@ -410,9 +409,13 @@ function insideProject(path: string, project: string): boolean {
     if (!listed.stdout.startsWith("worktree ")) return true;
     const repository = commonDir(project);
     if (repository === null) return true;
-    for (let root = workTreeOf(destination); root !== null; root = workTreeOf(dirname(root))) {
+    for (let root = nearestGitMarkerRoot(destination); root !== null; root = nearestGitMarkerRoot(dirname(root))) {
       const enclosing = commonDir(root);
-      if (enclosing === null || enclosing === repository) return true;
+      if (enclosing === null) return true;
+      if (enclosing === repository) {
+        const bare = git(root, ["rev-parse", "--is-bare-repository"]);
+        if (bare.status !== 0 || bare.stdout.trim() !== "true") return true;
+      }
       if (root === dirname(root)) break;
     }
     return false;

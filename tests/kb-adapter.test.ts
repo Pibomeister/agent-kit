@@ -2096,6 +2096,14 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       git(fx.scratch, "clone", "--bare", fx.project, bare);
       git(bare, "worktree", "add", "--detach", checkout, "HEAD");
       git(bare, "worktree", "add", "--detach", external, "HEAD");
+      const dotGit = join(fx.scratch, "bare-directory");
+      const gitfile = join(fx.scratch, "bare-pointer");
+      git(fx.scratch, "clone", "--bare", fx.project, join(dotGit, ".git"));
+      git(fx.scratch, "clone", "--bare", fx.project, join(gitfile, ".bare"));
+      writeFileSync(join(gitfile, ".git"), "gitdir: .bare\n");
+      for (const root of [dotGit, gitfile]) {
+        git(root, "worktree", "add", "--detach", join(root, "main"), "HEAD");
+      }
       const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
       for (const [project, target] of [
         [fx.project, linked],
@@ -2104,6 +2112,8 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         [fx.project, moved],
         [bare, checkout],
         [bare, external],
+        [dotGit, join(dotGit, "main")],
+        [gitfile, join(gitfile, "main")],
       ] as const) {
         const dir = join(target, "handoff");
         cpSync(join(given.path, ".."), dir, { recursive: true });
@@ -2121,6 +2131,8 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         [fx.project, join(fx.scratch, "separate")],
         [fx.project, original],
         [bare, join(bare, "tasks")],
+        [dotGit, join(dotGit, "tasks")],
+        [gitfile, join(gitfile, "tasks")],
         [checkout, join(bare, "other-tasks")],
       ] as const) {
         if (target === original) rmSync(original);
