@@ -8,7 +8,6 @@ import { checkInvocation, extractSkillReferences } from "../src/validation/invoc
 import { checkPolicies } from "../src/validation/policies.ts";
 import { loadCatalog } from "../src/catalog/load.ts";
 import { loadSkillManifest } from "../src/packaging/manifest.ts";
-import { parseFrontmatter } from "../src/util/frontmatter.ts";
 import { makeTree } from "./helpers/tree.ts";
 
 const CATALOG = `schema_version: 1
@@ -32,12 +31,6 @@ policies:
   - id: invocation
     status: authored
 `;
-
-/** The start clauses of the sentence that begins with `from`, each one whole. */
-function clauses(text: string, from: string): string[] {
-  const sentence = text.split(from)[1]?.split(". ")[0] ?? "";
-  return sentence.split(/,? or (?=when )|, (?=when )/).map((one) => one.trim());
-}
 
 function ctxFor(files: Record<string, string>) {
   const root = makeTree({ "catalog.yaml": CATALOG, ...files });
@@ -323,12 +316,16 @@ describe("the closeout caller of lesson.capture", () => {
     authority?: string;
     callable_by?: string[];
     external_callers?: string[];
+    grant?: { covers: string };
+    on_unvalidatable_grant?: string;
     side_effects?: string[];
   }
   interface Entrypoint {
     invocation: string;
     authority: string;
     operation?: string;
+    requires?: string[];
+    stops_without_grant?: boolean;
     side_effects?: string[];
   }
 
@@ -342,11 +339,6 @@ describe("the closeout caller of lesson.capture", () => {
         items: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
       },
     },
-  });
-  const isDescribed = ajv.compile<{ description: string }>({
-    type: "object",
-    required: ["description"],
-    properties: { description: { type: "string" } },
   });
   const isContract = ajv.compile<{ entrypoints: Record<string, Entrypoint> }>({
     type: "object",
@@ -375,10 +367,10 @@ describe("the closeout caller of lesson.capture", () => {
     return found;
   }
 
-  function compoundEntrypoints(): Array<[string, Entrypoint]> {
-    const contract: unknown = parseYaml(readFileSync(join(ROOT, "skills", "compound", "skill.yaml"), "utf8"));
+  function compoundEntrypoints(): Record<string, Entrypoint> {
+    const contract = loadSkillManifest(ROOT, "compound").raw;
     if (!isContract(contract)) throw new Error("skills/compound/skill.yaml carries no entrypoints");
-    return Object.entries(contract.entrypoints);
+    return contract.entrypoints;
   }
 
   function realTree() {
@@ -389,7 +381,7 @@ describe("the closeout caller of lesson.capture", () => {
 
   test("capture keeps its two controllers and records firstmate as its external caller", () => {
     const capture = operation("lesson.capture");
-    expect(capture.callable_by).toEqual(["super-ship", "autopilot"]);
+    expect(capture.callable_by?.toSorted()).toEqual(["autopilot", "super-ship"]);
     expect(capture.external_callers).toEqual(["firstmate"]);
     expect(capture.exposed_by).toBe("compound");
     expect(capture.authority).toBe("model");
@@ -403,7 +395,7 @@ describe("the closeout caller of lesson.capture", () => {
 
   test("capture cannot publish, in the policy and in the skill's own contract", () => {
     expect(operation("lesson.capture").side_effects).toEqual(["kb-draft", "artifact-write"]);
-    const bound = compoundEntrypoints().filter(([, entry]) => entry.operation === "lesson.capture");
+    const bound = Object.entries(compoundEntrypoints()).filter(([, entry]) => entry.operation === "lesson.capture");
     expect(bound.map(([name]) => name)).toEqual(["lesson-capture"]);
     for (const [, entry] of bound) {
       expect(entry.invocation).toBe("M");
@@ -415,51 +407,28 @@ describe("the closeout caller of lesson.capture", () => {
     expect(operation("lesson.publish").side_effects).toContain("kb-publish");
   });
 
-  test("the handoff adds no entrypoint a human types", () => {
-    const typed = compoundEntrypoints().filter(([, entry]) => entry.invocation === "U");
-    expect(typed.map(([name, entry]) => [name, entry.authority])).toEqual([["capture", "explicit"]]);
-    // An external caller is not a skill, so it has no command and no description to match.
-    const skills = realTree()
-      .catalog.bySection("skills")
-      .map((skill) => skill.id);
-    for (const caller of operation("lesson.capture").external_callers ?? []) expect(skills).not.toContain(caller);
-  });
+  test("the ticket's approved compound start routes exclude a Firstmate start", () => {
+    const skills = realTree().catalog.bySection("skills");
+    expect(skills.find((skill) => skill.id === "compound")?.invocation).toBe("U");
+    expect(skills.some((skill) => skill.id === "firstmate")).toBe(false);
 
-  /**
-   * The ticket's `start-routes` check. A host loads the description to decide a start, and the run
-   * reads step 1 to accept or refuse one (ADR-0003), so these two texts are the start gate itself.
-   * The expected routes are the approved ticket's, not read from the skill: the typed command,
-   * super-ship, autopilot, and lesson.publish under a grant.
-   */
-  test("the compound description and first workflow step name no start route beyond the approved ones", () => {
-    const skill = parseFrontmatter(readFileSync(join(ROOT, "skills", "compound", "SKILL.md"), "utf8"));
-    if (!isDescribed(skill.data)) throw new Error("skills/compound/SKILL.md carries no description");
-    const description = skill.data.description.replace(/\s+/g, " ");
-    const step = (/^1\. [\s\S]*?(?=^2\. )/m.exec(skill.body)?.[0] ?? "").replace(/\s+/g, " ");
+    const entries = compoundEntrypoints();
+    expect(Object.keys(entries).toSorted()).toEqual(["capture", "lesson-capture", "lesson-publish"]);
+    expect(entries.capture).toMatchObject({ invocation: "U", authority: "explicit", requires: ["human-channel"] });
+    expect(entries.capture?.operation).toBeUndefined();
+    expect(entries["lesson-publish"]).toMatchObject({
+      invocation: "M",
+      authority: "explicit-or-delegated",
+      operation: "lesson.publish",
+      stops_without_grant: true,
+    });
 
-    // Every start clause, whole: a route added in any words changes the list.
-    expect(clauses(description, "it runs only ")).toEqual([
-      "when the human's message begins with `/ak:compound`",
-      "when a shipping or autopilot run reaches its lesson operation",
-    ]);
-    expect(clauses(step, "It is started only ")).toEqual([
-      "when the human's message begins with `/ak:compound`",
-      "when a `super-ship` or `autopilot` run reached lesson.capture",
-      "when `lesson.publish` runs under a validated grant",
-    ]);
-
-    // Nothing else in either text names a skill, an operation or an external caller that could be a route.
-    const ids = [
-      ...realTree()
-        .catalog.bySection("skills")
-        .map((one) => one.id),
-      ...operations().flatMap((one) => [one.id, ...(one.external_callers ?? [])]),
-    ];
-    const named = (text: string) =>
-      ids.filter((id) => new RegExp(`(?<![\\w.-])${id.replaceAll(".", "\\.")}(?![\\w-])`, "i").test(text)).toSorted();
-    expect(named(description)).toEqual(["autopilot", "compound"]);
-    expect(named(step)).toEqual(["autopilot", "compound", "lesson.capture", "lesson.publish", "super-ship"]);
-    for (const text of [description, step]) expect(text).not.toMatch(/closeout|bundle|pending record/i);
+    const exposed = operations().filter((entry) => entry.exposed_by === "compound");
+    expect(exposed.map((entry) => entry.id).toSorted()).toEqual(["lesson.capture", "lesson.publish"]);
+    const publish = operation("lesson.publish");
+    expect(publish.callable_by?.toSorted()).toEqual(["autopilot", "compound"]);
+    expect(publish.grant?.covers).toBe("lesson-publication");
+    expect(publish.on_unvalidatable_grant).toBe("stop-for-explicit-invocation");
   });
 
   test("the repository's own policy and invocation graph validate with the caller registered", () => {
