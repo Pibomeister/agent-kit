@@ -28457,7 +28457,7 @@ var init_judge = __esm(() => {
     },
     additionalProperties: true
   });
-  ERROR_LINE = /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b|spawnSync\b|executable not found\b|command not found\b|no such file\b)|\bENOENT\b/i;
+  ERROR_LINE = /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b|spawnSync\b|ENOENT\b|executable not found\b|command not found\b|no such file\b)/i;
   STATUS_KEY = /(?:error|code|status)(?:s?\[\])?$/i;
 });
 
