@@ -442,11 +442,19 @@ task. The command runs the checks that `skills/compound/references/evidence-bund
 intake", in that order, and prints one plain line, `compound result=<queued|no-lesson|refused>
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
 a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. On `queued`,
-`compound-pending.json` beside the bundle contains the complete canonical JSON record. The
-command refuses to queue inside any worktree of the project selected by `--dir` or the
+`compound-pending.json` beside the bundle contains the complete canonical JSON record.
+
+On each attempt, intake resolves the bundle directory once and uses that physical path for
+local evidence reads, location checks, publication and recovery. It rechecks the directory's
+resolved path, device and inode and refuses the handoff if it detects a replacement.
+
+The command refuses to queue inside any worktree of the project selected by `--dir` or the
 working directory (`bundle-location`). This includes the main checkout, all linked worktrees
-and repositories nested inside them. A separate repository outside those trees is accepted.
-If Git cannot list a project's worktrees, intake refuses the location.
+and repositories nested inside them. A separate repository outside those trees passes the
+worktree check. If Git cannot list a project's worktrees, intake refuses the location.
+On both initial intake and retries, `bundle-location` also applies if the resolved absolute
+path to `compound-pending.json` contains CR, LF, U+2028 or U+2029. The command must report
+that path unchanged on one line.
 
 After an interruption, repeat the same command. Scratch and staging files are never handoffs.
 The command reuses only a byte-identical regular pending file with one link. If the only other
