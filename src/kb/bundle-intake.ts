@@ -419,7 +419,11 @@ function insideProject(path: string, project: string): boolean {
       if (enclosing === null) return true;
       if (enclosing === repository) {
         const bare = git(root, ["rev-parse", "--is-bare-repository"]);
-        if (bare.status !== 0 || bare.stdout.trim() !== "true") return true;
+        if (bare.status !== 0) return true;
+        if (bare.stdout.trim() !== "true") {
+          const top = workTreeTop(root);
+          if (top === null || isInside(destination, top)) return true;
+        }
       }
       if (root === dirname(root)) break;
     }

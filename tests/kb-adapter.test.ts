@@ -2140,6 +2140,8 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         [fx.project, join(fx.scratch, "separate")],
         [fx.project, original],
         [configured, join(fx.scratch, "configured tree sibling")],
+        [configured, join(configured, "tasks")],
+        [configuredLink, join(configured, "other-tasks")],
         [bare, join(bare, "tasks")],
         [dotGit, join(dotGit, "tasks")],
         [gitfile, join(gitfile, "tasks")],
