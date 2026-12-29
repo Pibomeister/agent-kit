@@ -2145,6 +2145,46 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(written(inside)).toEqual([]);
     }, 90_000);
 
+    test("queueing excludes a configured sibling checkout even after its marker moves", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const linked = taskCopy(fx);
+      const marker = join(fx.scratch, "marker");
+      const moved = join(fx.scratch, "moved marker");
+      const tree = join(fx.scratch, "effective checkout");
+      git(fx.project, "config", "extensions.worktreeConfig", "true");
+      git(fx.project, "worktree", "add", "--detach", marker, "HEAD");
+      mkdirSync(tree);
+      git(marker, "config", "--worktree", "core.worktree", tree);
+      expect(existsSync(join(tree, ".git"))).toBe(false);
+      const dir = join(tree, "handoff");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const inside = { ...given, path: join(dir, basename(given.path)) };
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      function refuseCheckout() {
+        for (const project of [fx.project, linked]) {
+          expect(intakeFrom(fx, project, inside)).toEqual(refused);
+          expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
+        }
+        expect(existsSync(pendingFile(inside))).toBe(false);
+      }
+      refuseCheckout();
+      renameSync(marker, moved);
+      refuseCheckout();
+      initRepo(marker);
+      git(dir, "init", "-q");
+      refuseCheckout();
+      for (const target of [marker, initRepo(join(moved, "tasks"))]) {
+        const outsideDir = join(target, "handoff");
+        cpSync(join(given.path, ".."), outsideDir, { recursive: true });
+        const outside = { ...given, path: join(outsideDir, basename(given.path)) };
+        const queued = { code: 0, out: queuedLine(outside), err: "" };
+        expect(intakeFrom(fx, fx.project, outside)).toEqual(queued);
+        expect(intakeFrom(fx, fx.scratch, outside, "--dir", linked)).toEqual(queued);
+        expect(queuedHandoff(pendingFile(outside))).toEqual(outside);
+      }
+    }, 90_000);
+
     test("queueing refuses every worktree of the project, including sibling and nested checkouts", () => {
       const fx = registered();
       const given = handoff(fx);

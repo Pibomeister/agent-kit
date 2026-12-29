@@ -26,6 +26,7 @@ import {
   lstatSync,
   unlinkSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
@@ -432,7 +433,16 @@ function insideProject(handoff: BoundHandoff, project: string): boolean {
     if (!listed.stdout.startsWith("worktree ")) return true;
     const repository = commonDir(project);
     if (repository === null) return true;
-    for (const dir of [project, repository]) {
+    const roots = [project, repository];
+    const worktrees = join(repository, "worktrees");
+    if (lstatSync(worktrees, { throwIfNoEntry: false }) !== undefined) {
+      for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const admin = join(worktrees, entry.name);
+        if (lstatSync(join(admin, "gitdir"), { throwIfNoEntry: false })?.isFile()) roots.push(admin);
+      }
+    }
+    for (const dir of roots) {
       const top = workTreeTop(dir);
       if (top !== null && isInside(destination, top)) return true;
     }

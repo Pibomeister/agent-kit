@@ -28987,7 +28987,7 @@ var init_kb = __esm(() => {
 });
 
 // src/learn/memory/ledger.ts
-import { existsSync as existsSync17, mkdirSync as mkdirSync15, readdirSync as readdirSync7 } from "fs";
+import { existsSync as existsSync17, mkdirSync as mkdirSync15, readdirSync as readdirSync8 } from "fs";
 import { basename as basename12, dirname as dirname16, join as join30 } from "path";
 function isFailureObservation(row) {
   return FAILURE_TYPES.has(row.type) || FAILURE_TITLE.test(row.title ?? "");
@@ -29075,7 +29075,7 @@ function loadLessons(ledger) {
   const out = new Map;
   if (!existsSync17(dir))
     return out;
-  const names = readdirSync7(dir).filter((name) => LESSON_FILE.test(name)).sort();
+  const names = readdirSync8(dir).filter((name) => LESSON_FILE.test(name)).sort();
   for (const name of names) {
     const path = join30(dir, name);
     const { meta, body } = parsePage(readText2(path));
@@ -30855,14 +30855,14 @@ var init_similar = __esm(() => {
 });
 
 // src/learn/review/patterns.ts
-import { existsSync as existsSync20, mkdirSync as mkdirSync16, readdirSync as readdirSync8, readFileSync as readFileSync24 } from "fs";
+import { existsSync as existsSync20, mkdirSync as mkdirSync16, readdirSync as readdirSync9, readFileSync as readFileSync24 } from "fs";
 import { dirname as dirname17 } from "path";
 function loadPatterns(ledger) {
   const dir = ledger.path("patterns");
   const out = new Map;
   if (!existsSync20(dir))
     return out;
-  for (const name of readdirSync8(dir).filter((file) => /^rp-.*\.md$/.test(file)).sort()) {
+  for (const name of readdirSync9(dir).filter((file) => /^rp-.*\.md$/.test(file)).sort()) {
     const path = ledger.path("patterns", name);
     const { meta, body } = parsePage(readFileSync24(path, "utf8"));
     const id = name.slice(0, -3);
@@ -31848,7 +31848,7 @@ var init_cli = __esm(() => {
 });
 
 // src/learn/lessons.ts
-import { existsSync as existsSync21, readdirSync as readdirSync9 } from "fs";
+import { existsSync as existsSync21, readdirSync as readdirSync10 } from "fs";
 import { join as join33 } from "path";
 function text2(value) {
   return value === null || value === undefined ? "" : String(value);
@@ -31857,7 +31857,7 @@ function readLessons(dir) {
   const pagesDir = join33(dir, "lessons");
   if (!existsSync21(pagesDir))
     return [];
-  return readdirSync9(pagesDir).filter((name) => /^ls-\d{1,6}\.md$/.test(name)).toSorted().map((name) => {
+  return readdirSync10(pagesDir).filter((name) => /^ls-\d{1,6}\.md$/.test(name)).toSorted().map((name) => {
     const { meta } = parsePage(readText2(join33(pagesDir, name)));
     return {
       id: name.slice(0, -".md".length),
@@ -32510,7 +32510,7 @@ var init_guardrails = __esm(() => {
 });
 
 // src/learn/skills/roster.ts
-import { existsSync as existsSync24, readdirSync as readdirSync10, readFileSync as readFileSync25, realpathSync as realpathSync13, statSync as statSync16 } from "fs";
+import { existsSync as existsSync24, readdirSync as readdirSync11, readFileSync as readFileSync25, realpathSync as realpathSync13, statSync as statSync16 } from "fs";
 import { basename as basename17, dirname as dirname19, join as join35 } from "path";
 function frontmatter(text3) {
   const match = /^---\n([\s\S]*?)\n---/.exec(text3);
@@ -32566,7 +32566,7 @@ function skillsUnder(root) {
     }
     let names;
     try {
-      names = readdirSync10(dir);
+      names = readdirSync11(dir);
     } catch {
       return;
     }
@@ -33405,7 +33405,7 @@ var init_redact = __esm(() => {
 
 // src/learn/sources/worker-sessions.ts
 import { createHash as createHash15 } from "crypto";
-import { closeSync as closeSync4, existsSync as existsSync26, openSync as openSync4, readdirSync as readdirSync11, readFileSync as readFileSync27, readSync, statSync as statSync17 } from "fs";
+import { closeSync as closeSync4, existsSync as existsSync26, openSync as openSync4, readdirSync as readdirSync12, readFileSync as readFileSync27, readSync, statSync as statSync17 } from "fs";
 import { homedir as homedir5 } from "os";
 import { basename as basename18, delimiter as delimiter4, dirname as dirname20, isAbsolute as isAbsolute14, join as join37, relative as relative12, resolve as resolve16, sep as sep9 } from "path";
 function object2(value) {
@@ -34385,7 +34385,7 @@ function walk(dir, accept, depth = Infinity) {
       break;
     let entries;
     try {
-      entries = readdirSync11(current.at, { withFileTypes: true });
+      entries = readdirSync12(current.at, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -35902,7 +35902,7 @@ var init_consolidate = __esm(() => {
 });
 
 // src/learn/memory/deep.ts
-import { existsSync as existsSync28, readdirSync as readdirSync12, readFileSync as readFileSync28 } from "fs";
+import { existsSync as existsSync28, readdirSync as readdirSync13, readFileSync as readFileSync28 } from "fs";
 import { basename as basename20, join as join39 } from "path";
 function daysBefore(day, days) {
   const at = new Date(`${day}T00:00:00Z`);
@@ -35981,7 +35981,7 @@ function compactReviewLedger(review, work, today = todayLocal()) {
   try {
     work.reconcile(review);
     let changed = 0;
-    for (const name of readdirSync12(dir).filter((file) => /^rp-.*\.md$/.test(file)).sort()) {
+    for (const name of readdirSync13(dir).filter((file) => /^rp-.*\.md$/.test(file)).sort()) {
       const path = join39(dir, name);
       const before = readFileSync28(path, "utf8");
       const after = compactEvidence(before, today);
@@ -37835,7 +37835,7 @@ import {
   existsSync as existsSync32,
   lstatSync as lstatSync10,
   mkdirSync as mkdirSync22,
-  readdirSync as readdirSync13,
+  readdirSync as readdirSync14,
   readFileSync as readFileSync29,
   realpathSync as realpathSync15,
   renameSync as renameSync7,
@@ -37962,7 +37962,7 @@ function topicFiles(home) {
   const dir = join43(home, "memory");
   if (!existsSync32(dir))
     return [];
-  const names = readdirSync13(dir).filter((name) => name.endsWith(".md") && name !== `${TIDY_ARCHIVE}.md`).toSorted();
+  const names = readdirSync14(dir).filter((name) => name.endsWith(".md") && name !== `${TIDY_ARCHIVE}.md`).toSorted();
   return names.map((name) => ({ name: name.replace(/\.md$/, ""), text: readText2(join43(dir, name)) }));
 }
 function archiveText(home) {
@@ -37971,7 +37971,7 @@ function archiveText(home) {
 function readChats(dir, sinceMs) {
   if (!existsSync32(dir))
     return [];
-  const entries = readdirSync13(dir).map((name) => {
+  const entries = readdirSync14(dir).map((name) => {
     const path = join43(dir, name);
     const st = statSync18(path);
     return st.isFile() ? { title: name, path, mtimeMs: st.mtimeMs } : null;
@@ -38793,7 +38793,7 @@ var init_cli2 = __esm(() => {
 });
 
 // src/learn/skills/learn.ts
-import { existsSync as existsSync33, mkdirSync as mkdirSync23, readdirSync as readdirSync14, readFileSync as readFileSync31, rmSync as rmSync16, statSync as statSync19 } from "fs";
+import { existsSync as existsSync33, mkdirSync as mkdirSync23, readdirSync as readdirSync15, readFileSync as readFileSync31, rmSync as rmSync16, statSync as statSync19 } from "fs";
 import { basename as basename24, join as join45 } from "path";
 function skillsLedger(ctx, root) {
   return new Ledger(loopDir(ctx.config, root, "skills")).ensure({
@@ -38884,7 +38884,7 @@ function gatherSessions(ctx, root, days, registry, force = false) {
     const dir = join45(ctx.config.configDir, "projects", folder);
     let names = [];
     try {
-      names = readdirSync14(dir);
+      names = readdirSync15(dir);
     } catch {
       continue;
     }
@@ -39845,7 +39845,7 @@ When a reviewer (PR comment, a review bot, or an in-session review skill or pers
 });
 
 // src/learn/setup/wire.ts
-import { copyFileSync, existsSync as existsSync36, mkdirSync as mkdirSync25, readdirSync as readdirSync15, readFileSync as readFileSync32, writeFileSync as writeFileSync16 } from "fs";
+import { copyFileSync, existsSync as existsSync36, mkdirSync as mkdirSync25, readdirSync as readdirSync16, readFileSync as readFileSync32, writeFileSync as writeFileSync16 } from "fs";
 import { homedir as homedir6 } from "os";
 import { dirname as dirname22, join as join46 } from "path";
 function defaultDeps(ctx) {
@@ -40023,7 +40023,7 @@ function memWorkerScript(ctx, deps) {
 }
 function safeList(dir) {
   try {
-    return readdirSync15(dir);
+    return readdirSync16(dir);
   } catch {
     return [];
   }
@@ -42350,13 +42350,13 @@ var init_seed = __esm(() => {
 });
 
 // src/learn/setup/uninstall.ts
-import { existsSync as existsSync42, readdirSync as readdirSync16, readFileSync as readFileSync39, rmSync as rmSync19 } from "fs";
+import { existsSync as existsSync42, readdirSync as readdirSync17, readFileSync as readFileSync39, rmSync as rmSync19 } from "fs";
 import { join as join53 } from "path";
 function ledgerRoots(ctx) {
   const projects = join53(ctx.config.configDir, "projects");
   let folders = [];
   try {
-    folders = readdirSync16(projects);
+    folders = readdirSync17(projects);
   } catch {
     return [];
   }
@@ -42787,7 +42787,7 @@ var init_cli4 = __esm(() => {
 
 // src/learn/memory/delivery.ts
 import { createHash as createHash20 } from "crypto";
-import { existsSync as existsSync44, mkdirSync as mkdirSync28, readdirSync as readdirSync17, rmSync as rmSync20, statSync as statSync20, writeFileSync as writeFileSync19 } from "fs";
+import { existsSync as existsSync44, mkdirSync as mkdirSync28, readdirSync as readdirSync18, rmSync as rmSync20, statSync as statSync20, writeFileSync as writeFileSync19 } from "fs";
 import { join as join55 } from "path";
 function isCarrierHost(value) {
   return CARRIER_HOSTS.some((host) => host === value);
@@ -42802,7 +42802,7 @@ function delivered(config, host, sessionId) {
   return existsSync44(markPath(config, host, sessionId));
 }
 function sweep(dir, now) {
-  for (const name of readdirSync17(dir)) {
+  for (const name of readdirSync18(dir)) {
     const path = join55(dir, name);
     try {
       if (now - statSync20(path).mtimeMs > MARK_MAX_AGE_MS)
@@ -43451,7 +43451,7 @@ var init_json = __esm(() => {
 
 // src/learn/doctor/collect.ts
 import { createHash as createHash22 } from "crypto";
-import { existsSync as existsSync46, openSync as openSync6, readFileSync as readFileSync42, readSync as readSync2, closeSync as closeSync6, readdirSync as readdirSync18, statSync as statSync22 } from "fs";
+import { existsSync as existsSync46, openSync as openSync6, readFileSync as readFileSync42, readSync as readSync2, closeSync as closeSync6, readdirSync as readdirSync19, statSync as statSync22 } from "fs";
 import { basename as basename25, dirname as dirname24, join as join57, resolve as resolve22, sep as sep11 } from "path";
 function parseLine(line) {
   return object3(parseJson2(line) ?? undefined);
@@ -43754,7 +43754,7 @@ function files(dir, accept, depth) {
     return [];
   let entries;
   try {
-    entries = readdirSync18(dir, { withFileTypes: true });
+    entries = readdirSync19(dir, { withFileTypes: true });
   } catch {
     return [];
   }
@@ -43822,7 +43822,7 @@ function isFile(path) {
 function skillsIn(root, scope2) {
   let names;
   try {
-    names = readdirSync18(root);
+    names = readdirSync19(root);
   } catch {
     return [];
   }
@@ -50129,6 +50129,7 @@ import {
   lstatSync as lstatSync8,
   unlinkSync as unlinkSync2,
   openSync as openSync3,
+  readdirSync as readdirSync7,
   readFileSync as readFileSync12,
   realpathSync as realpathSync10,
   writeFileSync as writeFileSync7
@@ -50425,7 +50426,18 @@ function insideProject(handoff, project) {
     const repository = commonDir(project);
     if (repository === null)
       return true;
-    for (const dir of [project, repository]) {
+    const roots = [project, repository];
+    const worktrees = join17(repository, "worktrees");
+    if (lstatSync8(worktrees, { throwIfNoEntry: false }) !== undefined) {
+      for (const entry of readdirSync7(worktrees, { withFileTypes: true })) {
+        if (!entry.isDirectory())
+          continue;
+        const admin = join17(worktrees, entry.name);
+        if (lstatSync8(join17(admin, "gitdir"), { throwIfNoEntry: false })?.isFile())
+          roots.push(admin);
+      }
+    }
+    for (const dir of roots) {
       const top = workTreeTop(dir);
       if (top !== null && isInside(destination, top))
         return true;
@@ -52976,7 +52988,7 @@ import {
   mkdirSync as mkdirSync36,
   mkdtempSync as mkdtempSync6,
   openSync as openSync7,
-  readdirSync as readdirSync20,
+  readdirSync as readdirSync21,
   readFileSync as readFileSync54,
   realpathSync as realpathSync21,
   renameSync as renameSync11,
@@ -55718,7 +55730,7 @@ import {
   existsSync as existsSync52,
   linkSync as linkSync4,
   mkdirSync as mkdirSync34,
-  readdirSync as readdirSync19,
+  readdirSync as readdirSync20,
   readFileSync as readFileSync51,
   renameSync as renameSync9,
   rmSync as rmSync23,
@@ -55834,7 +55846,7 @@ function readHolder(path) {
 function listHolders(dir) {
   if (!existsSync52(dir))
     return [];
-  return readdirSync19(dir).filter((name) => name.endsWith(".json")).flatMap((name) => {
+  return readdirSync20(dir).filter((name) => name.endsWith(".json")).flatMap((name) => {
     const read2 = readHolder(join68(dir, name));
     return read2 === null ? [] : [read2.value];
   });
@@ -55842,7 +55854,7 @@ function listHolders(dir) {
 function listWaiters(dir) {
   if (!existsSync52(dir))
     return [];
-  return readdirSync19(dir).filter((name) => name.endsWith(".json")).flatMap((name) => {
+  return readdirSync20(dir).filter((name) => name.endsWith(".json")).flatMap((name) => {
     try {
       const parsed2 = JSON.parse(readFileSync51(join68(dir, name), "utf8"));
       return isWaiter(parsed2) ? [parsed2] : [];
@@ -55916,7 +55928,7 @@ function pruneStaleHolders(dir, host) {
   const holders = holdersDir(dir);
   if (!existsSync52(holders))
     return;
-  for (const name of readdirSync19(holders)) {
+  for (const name of readdirSync20(holders)) {
     if (!name.endsWith(".json"))
       continue;
     const path = join68(holders, name);
@@ -62624,7 +62636,7 @@ function adapterIds() {
   if (BUNDLED_ADAPTER_IDS.length > 0)
     return BUNDLED_ADAPTER_IDS;
   const at = join70(dirname32(fileURLToPath(import.meta.url)), "..", "..", "adapters");
-  const ids = existsSync54(at) ? readdirSync20(at, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? [entry.name] : []) : [];
+  const ids = existsSync54(at) ? readdirSync21(at, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? [entry.name] : []) : [];
   if (ids.length === 0)
     throw new Error(`cannot read the adapter list: no adapter directory at ${at}, so a record that names an implementer cannot be judged`);
   return ids.toSorted();
@@ -62847,7 +62859,7 @@ function runnerOwnedEvidence(evidenceDir) {
   const stateDir2 = dirname32(evidenceDir);
   if (!existsSync54(stateDir2))
     return false;
-  for (const name of readdirSync20(stateDir2)) {
+  for (const name of readdirSync21(stateDir2)) {
     if (!name.endsWith(".json"))
       continue;
     const raw = readObject3(join70(stateDir2, name));
@@ -62860,7 +62872,7 @@ function isolatedEvidenceStore(evidenceDir) {
   const state = dirname32(evidenceDir);
   if (!existsSync54(state))
     return false;
-  return readdirSync20(state).some((name) => {
+  return readdirSync21(state).some((name) => {
     if (!name.endsWith(".json"))
       return false;
     const raw = readObject3(join70(state, name));
@@ -63025,7 +63037,7 @@ function resolveAuthoritativeProject(worktree, ticket, registry, bindingProjectI
 function importPhaseRecords(dir, run3, now) {
   const from = safeRunId2(run3.branch);
   const runs = join70(dir, "runs");
-  const since = (existsSync54(runs) ? readdirSync20(runs) : []).flatMap((name) => readRunRecord(dir, name) ?? []).filter((other) => other.branch === run3.branch && other.run_id !== run3.run_id).map((other) => other.opened_at).toSorted().at(-1) ?? "";
+  const since = (existsSync54(runs) ? readdirSync21(runs) : []).flatMap((name) => readRunRecord(dir, name) ?? []).filter((other) => other.branch === run3.branch && other.run_id !== run3.run_id).map((other) => other.opened_at).toSorted().at(-1) ?? "";
   for (const gate of PHASE_GATES) {
     for (const record of readRecords(dir, from, gate)) {
       if (record.snapshot.revision !== run3.base || record.imported_from !== undefined || record.recorded_at <= since)
@@ -63188,7 +63200,7 @@ function boundRun(dir, bindingRunId) {
   const runs = join70(dir, "runs");
   if (!existsSync54(runs))
     return;
-  return readdirSync20(runs).flatMap((name) => readRunRecord(dir, name) ?? []).filter((run3) => run3.binding_run_id === bindingRunId).toSorted((x, y) => y.opened_at.localeCompare(x.opened_at))[0]?.run_id;
+  return readdirSync21(runs).flatMap((name) => readRunRecord(dir, name) ?? []).filter((run3) => run3.binding_run_id === bindingRunId).toSorted((x, y) => y.opened_at.localeCompare(x.opened_at))[0]?.run_id;
 }
 function closeRun(dir, run3, closedAt) {
   const record = readRunRecord(dir, run3);
@@ -63434,7 +63446,7 @@ function readRecords(dir, run3, gate) {
   if (!existsSync54(at))
     return [];
   const out = [];
-  for (const name of readdirSync20(at).sort()) {
+  for (const name of readdirSync21(at).sort()) {
     if (!name.endsWith(".json"))
       continue;
     let r;
@@ -63706,7 +63718,7 @@ function evaluateEvidence(a, head, notes) {
   const grantRecord = [
     join70(a.dir, safeRunId2(a.run)),
     ...run3.binding_run_id !== undefined && run3.binding_evidence_location !== undefined ? [join70(run3.binding_evidence_location, safeRunId2(run3.binding_run_id))] : []
-  ].flatMap((at) => ["bypass", "grants"].map((kind2) => join70(at, kind2))).flatMap((at) => existsSync54(at) ? readdirSync20(at).map((name) => join70(at, name)) : []).toSorted()[0];
+  ].flatMap((at) => ["bypass", "grants"].map((kind2) => join70(at, kind2))).flatMap((at) => existsSync54(at) ? readdirSync21(at).map((name) => join70(at, name)) : []).toSorted()[0];
   if (refs.length === 0)
     reasons.push({ code: "missing", detail: "the current verify marker has no verification evidence references" });
   for (const ref of refs) {
@@ -64322,7 +64334,7 @@ function structuredShipEvidenceRefusal(dir, run3, project) {
     return head;
   const childrenDir = join70(dir, "runs");
   const parent = readRunRecord(dir, run3);
-  const hasUnattendedChild = existsSync54(childrenDir) && readdirSync20(childrenDir).some((id) => {
+  const hasUnattendedChild = existsSync54(childrenDir) && readdirSync21(childrenDir).some((id) => {
     const child = readRunRecord(dir, id);
     return child?.binding_run_id === run3 && child.policy?.name === "unattended";
   });
@@ -65903,7 +65915,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
     held.release();
   }
 }
-var subdirectories = (at) => existsSync54(at) ? readdirSync20(at, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
+var subdirectories = (at) => existsSync54(at) ? readdirSync21(at, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
 function knownRuns(dir) {
   const reserved = new Set(["runs", "branches", "grant-runs"]);
   return [
@@ -70125,11 +70137,11 @@ import { dirname as dirname36, join as join77, resolve as resolve31 } from "path
 
 // src/firstmate/pin.ts
 import { createHash as createHash33 } from "crypto";
-import { cpSync as cpSync2, existsSync as existsSync57, mkdirSync as mkdirSync40, readdirSync as readdirSync21, readFileSync as readFileSync62, renameSync as renameSync13, rmSync as rmSync27, statSync as statSync30 } from "fs";
+import { cpSync as cpSync2, existsSync as existsSync57, mkdirSync as mkdirSync40, readdirSync as readdirSync22, readFileSync as readFileSync62, renameSync as renameSync13, rmSync as rmSync27, statSync as statSync30 } from "fs";
 import { join as join76, relative as relative20 } from "path";
 function files2(dir, root = dir) {
   const out = [];
-  for (const name of readdirSync21(dir).sort()) {
+  for (const name of readdirSync22(dir).sort()) {
     const full = join76(dir, name);
     if (statSync30(full).isDirectory())
       out.push(...files2(full, root));
@@ -70377,7 +70389,7 @@ import { createHash as createHash36 } from "crypto";
 import {
   existsSync as existsSync62,
   mkdirSync as mkdirSync43,
-  readdirSync as readdirSync22,
+  readdirSync as readdirSync23,
   readFileSync as readFileSync66,
   realpathSync as realpathSync31,
   renameSync as renameSync15,
@@ -70736,7 +70748,7 @@ function packageVersion(akRoot) {
 }
 function childRoles(akRoot) {
   const family = join83(akRoot, "roles", CHILD_ROLE_FAMILY);
-  const seats = existsSync62(family) ? readdirSync22(family).filter((name) => statSync33(join83(family, name)).isDirectory()).sort().map((name) => `${CHILD_ROLE_FAMILY}/${name}`) : [];
+  const seats = existsSync62(family) ? readdirSync23(family).filter((name) => statSync33(join83(family, name)).isDirectory()).sort().map((name) => `${CHILD_ROLE_FAMILY}/${name}`) : [];
   return [...CHILD_ROLES, ...seats];
 }
 function render3(template, values) {
@@ -70864,7 +70876,7 @@ function bind(args, opts) {
 }
 
 // src/firstmate/install.ts
-import { existsSync as existsSync63, mkdirSync as mkdirSync44, readdirSync as readdirSync23, readFileSync as readFileSync67, rmdirSync as rmdirSync3, rmSync as rmSync29, writeFileSync as writeFileSync31 } from "fs";
+import { existsSync as existsSync63, mkdirSync as mkdirSync44, readdirSync as readdirSync24, readFileSync as readFileSync67, rmdirSync as rmdirSync3, rmSync as rmSync29, writeFileSync as writeFileSync31 } from "fs";
 import { dirname as dirname38, join as join84, resolve as resolve34 } from "path";
 function envText2(home, akRoot) {
   const lines = [
@@ -70955,7 +70967,7 @@ function remove2(args, _opts) {
   for (const t of targets)
     rmSync29(join84(home, t.rel));
   const settingsDir = join84(home, dirname38(SETTINGS_FILE));
-  if (existsSync63(settingsDir) && readdirSync23(settingsDir).length === 0)
+  if (existsSync63(settingsDir) && readdirSync24(settingsDir).length === 0)
     rmdirSync3(settingsDir);
   return { ok: true, errors: [], written: [] };
 }
@@ -71097,7 +71109,7 @@ judgments before calling decide; do not poll for them.
 // src/firstmate/seat.ts
 var import__202020 = __toESM(require_2020(), 1);
 import { createHash as createHash37 } from "crypto";
-import { existsSync as existsSync65, readFileSync as readFileSync68, readdirSync as readdirSync24, realpathSync as realpathSync32, writeFileSync as writeFileSync32 } from "fs";
+import { existsSync as existsSync65, readFileSync as readFileSync68, readdirSync as readdirSync25, realpathSync as realpathSync32, writeFileSync as writeFileSync32 } from "fs";
 import { basename as basename34, dirname as dirname39, isAbsolute as isAbsolute26, join as join86, relative as relative21 } from "path";
 var ajv16 = new import__202020.default({ strict: false });
 var seatPacket = ajv16.compile({
@@ -71172,7 +71184,7 @@ function runCommand3(home, argv, extraEnv = {}) {
 }
 function evidenceText2(home, directory, packet) {
   const at = privateFile(home, directory);
-  const files3 = readdirSync24(at);
+  const files3 = readdirSync25(at);
   return packet.card.evidence.map((evidence) => {
     const matches2 = files3.filter((name) => name === evidence.id || name.startsWith(`${evidence.id}.`) || name === `${packet.run}-${evidence.id}.evidence`);
     if (matches2.length !== 1)
@@ -73255,7 +73267,7 @@ async function askBatch(input, options2) {
 init_trace();
 var import_ajv31 = __toESM(require_ajv(), 1);
 import { createHash as createHash39, randomBytes as randomBytes10 } from "crypto";
-import { mkdirSync as mkdirSync46, readdirSync as readdirSync25, readFileSync as readFileSync72, renameSync as renameSync16, statSync as statSync35, writeFileSync as writeFileSync35 } from "fs";
+import { mkdirSync as mkdirSync46, readdirSync as readdirSync26, readFileSync as readFileSync72, renameSync as renameSync16, statSync as statSync35, writeFileSync as writeFileSync35 } from "fs";
 import { join as join90 } from "path";
 var CLAIM_VERSION = 1;
 var STALE_MS2 = 120000;
@@ -73300,7 +73312,7 @@ function acquireClaim(receipts, key, trace2, now = Date.now) {
   for (let round = 0;round < 3; round += 1) {
     let next = 1;
     try {
-      const highest2 = Math.max(0, ...readdirSync25(dir).filter((name) => GENERATION.test(name)).map(Number));
+      const highest2 = Math.max(0, ...readdirSync26(dir).filter((name) => GENERATION.test(name)).map(Number));
       if (highest2 > 0) {
         const record = current(join90(dir, String(highest2)));
         if (record.state === "complete")
@@ -73519,7 +73531,7 @@ var isCommand = ajv19.compile({ type: "string" });
 if (false) {}
 
 // src/maintenance/host-probe-version.ts
-import { readdirSync as readdirSync26, readFileSync as readFileSync74 } from "fs";
+import { readdirSync as readdirSync27, readFileSync as readFileSync74 } from "fs";
 import { join as join94 } from "path";
 
 // src/review-isolation-probe/host-cli.ts
@@ -73668,7 +73680,7 @@ function parseProbedHostVersion(note2) {
 function readLatestProbedHostVersion(factsRoot, host) {
   const dates = [];
   try {
-    for (const entry of readdirSync26(factsRoot, { withFileTypes: true })) {
+    for (const entry of readdirSync27(factsRoot, { withFileTypes: true })) {
       if (entry.isDirectory() && DATE_DIR.test(entry.name))
         dates.push(entry.name);
     }
