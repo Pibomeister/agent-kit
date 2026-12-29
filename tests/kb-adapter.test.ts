@@ -2112,6 +2112,15 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
         expect(existsSync(pendingFile(inside))).toBe(false);
       }
+
+      const reused = join(initRepo(original), "handoff");
+      cpSync(join(given.path, ".."), reused, { recursive: true });
+      const outside = { ...given, path: join(reused, basename(given.path)) };
+      const queued = { code: 0, out: queuedLine(outside), err: "" };
+      expect(intakeFrom(fx, fx.project, outside)).toEqual(queued);
+      expect(queuedHandoff(pendingFile(outside))).toEqual(outside);
+      expect(intakeFrom(fx, fx.scratch, outside, "--dir", fx.project)).toEqual(queued);
+      expect(written(outside)).toEqual([PENDING_FILE]);
     }, 90_000);
 
     test("queueing refuses failed bare discovery but accepts a directory outside Git", () => {

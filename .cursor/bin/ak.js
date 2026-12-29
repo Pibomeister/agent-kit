@@ -18216,6 +18216,9 @@ function runGit(root, args, env, input) {
 function git2(root, args, input) {
   return runGit(root, args, gitEnv2(), input);
 }
+function listWorktrees(root) {
+  return runGit(root, ["worktree", "list", "--porcelain", "-z"], gitEnv2({ LC_ALL: "C" }));
+}
 function gitForRevision(revision, gitFn) {
   if (revision !== undefined && revision !== "") {
     if (gitFn === undefined)
@@ -50397,21 +50400,34 @@ function workTreeOf2(dir) {
 }
 function insideProject(path, project) {
   try {
-    const top = workTreeOf2(project);
-    if (top === null)
-      return false;
     const destination = realpathSync10.native(dirname11(path));
-    if (isInside(destination, top))
+    const top = workTreeOf2(project);
+    if (top !== null && isInside(destination, top))
       return true;
-    const listed = git2(top, ["worktree", "list", "--porcelain", "-z"]);
-    if (listed.status !== 0 || !listed.stdout.startsWith("worktree "))
+    const listed = listWorktrees(project);
+    if (listed.status !== 0) {
+      return top !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
+    }
+    if (!listed.stdout.startsWith("worktree "))
+      return true;
+    const repository = commonDir(project);
+    if (repository === null)
       return true;
     for (const field of listed.stdout.split("\x00")) {
       if (!field.startsWith("worktree "))
         continue;
       const root = field.slice("worktree ".length);
-      if (lstatSync8(root, { throwIfNoEntry: false }) && isInside(destination, realpathSync10.native(root)))
+      if (!lstatSync8(root, { throwIfNoEntry: false }))
+        continue;
+      if (isInside(destination, realpathSync10.native(root)) && commonDir(root) === repository)
         return true;
+    }
+    for (let root = workTreeOf2(destination);root !== null; root = workTreeOf2(dirname11(root))) {
+      const enclosing = commonDir(root);
+      if (enclosing === null || enclosing === repository)
+        return true;
+      if (root === dirname11(root))
+        break;
     }
     return false;
   } catch {
