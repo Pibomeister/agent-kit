@@ -112,8 +112,9 @@ build_gate() {
     cd "$tmp" || exit 1
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
     GIT_NO_LAZY_FETCH=1
+    GIT_ALLOW_PROTOCOL=
     GIT_TERMINAL_PROMPT=0
-    export GIT_NO_LAZY_FETCH GIT_TERMINAL_PROMPT
+    export GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL GIT_TERMINAL_PROMPT
     bun run ak build 2>&1
   )
   status=$?
