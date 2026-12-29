@@ -388,10 +388,8 @@ the first item under `## Workflow` is the stop — it names `/ak:<id>` and says 
 message does not begin with it. `ak validate`'s `human-start` check (`src/validation/human-start.ts`)
 fails a U skill whose description omits the command (`invocation.description-omits-command`) or the
 words `human-started` (`invocation.description-omits-class`), or whose first workflow item does not
-name the command and say to stop (`invocation.first-step-not-stop`). For `compound`, keep closeout
-handoff terms in `## Inputs`. The validator rejects them in the description or first workflow
-item (`invocation.compound-external-start`) because evidence cannot start capture.
-The check reads the text. The skill's non-trigger eval case observes whether a session obeys it.
+name the command and say to stop (`invocation.first-step-not-stop`). The check reads the text;
+whether a session obeys it is what the skill's non-trigger eval case observes.
 
 ADR-0007 adds one narrow case: autopilot may start when Firstmate presents a runner-validated
 standing grant bound to the captain-approved charter. Its description names that route, and its

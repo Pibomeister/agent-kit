@@ -63,19 +63,9 @@ bundle, and never look for its evidence anywhere else.
    the working directory. An unreadable binding fails the check.
 8. `exclusions`: every exclusion flag is present and `true`, and there is no other.
 
-On each attempt, the command resolves the bundle directory once. It uses that physical path
-for local evidence reads, location checks, publication and recovery. It rechecks the resolved
-path, device and inode and refuses the handoff if it detects a directory replacement.
-
 For a non-null candidate, the command refuses a bundle in any worktree of the repository
-selected by `--dir` or the working directory (`bundle-location`). This includes the main checkout,
-linked worktrees and repositories nested inside them. A separate repository outside those trees
-passes the worktree check. If Git cannot list the project's worktrees, the command refuses the
-location. On initial intake and retries, the command also refuses with `bundle-location` if the
-resolved absolute path to `compound-pending.json` contains CR, LF, U+2028 or U+2029. It must
-report the path unchanged on one line.
-
-For an identical pending record with a staging hard link to
+selected by `--dir` or the working directory (`bundle-location`). This covers the main checkout
+and all linked worktrees. A separate repository outside those trees is accepted. For an identical pending record with a staging hard link to
 the same inode, see the command's retry rules in [`adapters/knowledgebase/CONTRACT.md`](../../../references/shared/adapters/knowledgebase/CONTRACT.md) under
 "Bindings: how a project folder reaches its knowledgebase". On conflict or write failure, preserve
 any existing record and refuse with `pending-record`.

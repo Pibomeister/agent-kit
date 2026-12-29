@@ -643,8 +643,8 @@
     },
     "bundle/claude-code:skills/compound/references/evidence-bundle.md": {
       "file": "skills/compound/references/evidence-bundle.md",
-      "bytes": 7863,
-      "tokens": 1966
+      "bytes": 7248,
+      "tokens": 1812
     },
     "bundle/claude-code:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -1608,8 +1608,8 @@
     },
     "bundle/codex:skills/compound/references/evidence-bundle.md": {
       "file": "skills/compound/references/evidence-bundle.md",
-      "bytes": 7863,
-      "tokens": 1966
+      "bytes": 7248,
+      "tokens": 1812
     },
     "bundle/codex:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -2568,8 +2568,8 @@
     },
     "bundle/cursor:.cursor/skills/compound/references/evidence-bundle.md": {
       "file": "skills/compound/references/evidence-bundle.md",
-      "bytes": 7872,
-      "tokens": 1968
+      "bytes": 7257,
+      "tokens": 1815
     },
     "bundle/cursor:.cursor/skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -3538,8 +3538,8 @@
     },
     "bundle/droid:skills/compound/references/evidence-bundle.md": {
       "file": "skills/compound/references/evidence-bundle.md",
-      "bytes": 7860,
-      "tokens": 1965
+      "bytes": 7245,
+      "tokens": 1812
     },
     "bundle/droid:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -4503,8 +4503,8 @@
     },
     "bundle/grok:skills/compound/references/evidence-bundle.md": {
       "file": "skills/compound/references/evidence-bundle.md",
-      "bytes": 7860,
-      "tokens": 1965
+      "bytes": 7245,
+      "tokens": 1812
     },
     "bundle/grok:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
@@ -5468,8 +5468,8 @@
     },
     "bundle/kimi:skills/compound/references/evidence-bundle.md": {
       "file": "skills/compound/references/evidence-bundle.md",
-      "bytes": 7866,
-      "tokens": 1967
+      "bytes": 7251,
+      "tokens": 1813
     },
     "bundle/kimi:skills/deprecate/SKILL.md": {
       "file": "skills/deprecate/SKILL.md",
