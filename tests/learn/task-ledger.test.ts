@@ -76,6 +76,12 @@ function promptSpans(at: Shop): SpanRow[] {
   return spanRows(at.ctx.config).filter((row) => row.name === "hook.prompt");
 }
 
+function rewritePromptSpans(at: Shop, update: (row: SpanRow, index: number) => SpanRow): void {
+  let index = 0;
+  const rows = spanRows(at.ctx.config).map((row) => (row.name === "hook.prompt" ? update(row, index++) : row));
+  writeFileSync(join(at.ctx.config.runtimeDir, SPAN_FILE), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
+}
+
 const NAG = "Item 30 is In progress but nothing is running. Resume it or set it to Waiting.";
 const NUDGE =
   "Orca checked back: if you asked your owner a question and they have not answered, set the item to Needs you so they see it.";
@@ -297,16 +303,21 @@ describe("ak learn stats tasks", () => {
 
   test("a session whose prompt spans mix human_detector true and false counts C1 only from the true spans", async () => {
     const at = shop();
+    const correction = "no, use the shared button component";
     await hook(at, "session-start", "s-1", { FM_TASK_ID: "fix-login" });
     await hook(at, ["prompt", "--machine-only"], "s-1", { FM_TASK_ID: "fix-login" }, NAG);
-    await hook(at, "prompt", "s-1", { FM_TASK_ID: "fix-login" }, "no, use the shared button component");
-    await hook(at, ["prompt", "--machine-only"], "s-1", { FM_TASK_ID: "fix-login" }, "add the cart page");
+    await hook(at, "prompt", "s-1", { FM_TASK_ID: "fix-login" }, correction);
+    await hook(at, ["prompt", "--machine-only"], "s-1", { FM_TASK_ID: "fix-login" }, correction);
     captured(at, "s-1");
     fleet(at, dispatched("fix-login"), merged("fix-login"));
     const spans = promptSpans(at);
     expect(spans.map((row) => row.attrs.human_detector)).toEqual([false, true, false]);
     expect(spans.map((row) => row.attrs.captured)).toEqual([false, true, false]);
     expect(spans[0]?.attrs.machine).toEqual(["C2"]);
+    expect(report(at).rows[0]).toMatchObject({ corrections: { C1: 1, C2: 1 }, missing: [] });
+    rewritePromptSpans(at, (row, index) => (index === 2 ? { ...row, attrs: { ...row.attrs, captured: true } } : row));
+    expect(promptSpans(at).map((row) => row.attrs.human_detector)).toEqual([false, true, false]);
+    expect(promptSpans(at).map((row) => row.attrs.captured)).toEqual([false, true, true]);
     expect(report(at).rows[0]).toMatchObject({ corrections: { C1: 1, C2: 1 }, missing: [] });
   });
 
@@ -315,16 +326,12 @@ describe("ak learn stats tasks", () => {
     await work(at, "s-1", "fix-login", ["add the cart page", "no, use the shared button component"]);
     captured(at, "s-1");
     fleet(at, dispatched("fix-login"), merged("fix-login"));
-    const spans = join(at.ctx.config.runtimeDir, SPAN_FILE);
-    const rewritten = readFileSync(spans, "utf8")
-      .split("\n")
-      .map((text) =>
-        text.includes("hook.prompt")
-          ? text.replace(',"human_detector":true', "").replace(',"human_detector":false', "")
-          : text,
-      );
-    writeFileSync(spans, rewritten.join("\n"));
+    rewritePromptSpans(at, (row) => ({
+      ...row,
+      attrs: Object.fromEntries(Object.entries(row.attrs).filter(([key]) => key !== "human_detector")),
+    }));
     expect(promptSpans(at).map((row) => row.attrs.human_detector)).toEqual([undefined, undefined]);
+    expect(promptSpans(at).map((row) => row.attrs.captured)).toEqual([false, true]);
     expect(report(at).rows[0]).toMatchObject({ corrections: { C1: 1 }, missing: [] });
   });
 
