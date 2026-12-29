@@ -25770,7 +25770,7 @@ var init_store = __esm(() => {
 
 // src/learn/core/ledger.ts
 import { randomBytes as randomBytes2 } from "crypto";
-import { existsSync as existsSync11, linkSync, mkdirSync as mkdirSync8, readFileSync as readFileSync16, renameSync as renameSync2, rmSync as rmSync7, statSync as statSync9, writeFileSync as writeFileSync9 } from "fs";
+import { existsSync as existsSync11, linkSync as linkSync2, mkdirSync as mkdirSync8, readFileSync as readFileSync16, renameSync as renameSync2, rmSync as rmSync7, statSync as statSync9, writeFileSync as writeFileSync9 } from "fs";
 import { tmpdir as tmpdir3 } from "os";
 import { join as join21 } from "path";
 function staged(result) {
@@ -25976,7 +25976,7 @@ function acquireLock(path) {
     let linked = false;
     try {
       writeFileSync9(own, String(process.pid));
-      linkSync(own, path);
+      linkSync2(own, path);
       linked = true;
     } catch (error2) {
       if (error2.code !== "EEXIST") {
@@ -26012,7 +26012,7 @@ function acquireLock(path) {
     const moved = readLock(aside);
     if (moved === null || moved.text !== seen.text || moved.mtimeMs !== seen.mtimeMs) {
       try {
-        linkSync(aside, path);
+        linkSync2(aside, path);
       } catch {}
       rmSync7(aside, { force: true });
       return null;
@@ -26163,7 +26163,7 @@ var init_breaker = __esm(() => {
 });
 
 // src/learn/core/work.ts
-import { createHash as createHash8, randomUUID } from "crypto";
+import { createHash as createHash8, randomUUID as randomUUID2 } from "crypto";
 function workFingerprint(input) {
   const hash = createHash8("sha256");
   for (const part of [
@@ -26180,7 +26180,7 @@ function workFingerprint(input) {
   return hash.digest("hex");
 }
 function newId() {
-  return randomUUID();
+  return randomUUID2();
 }
 function legacyReply(execution) {
   if (execution.kind === "candidate" || execution.kind === "reused")
@@ -27500,7 +27500,7 @@ import { createHmac, randomBytes as randomBytes4 } from "crypto";
 import {
   appendFileSync as appendFileSync5,
   existsSync as existsSync14,
-  linkSync as linkSync2,
+  linkSync as linkSync3,
   mkdirSync as mkdirSync12,
   readFileSync as readFileSync19,
   realpathSync as realpathSync11,
@@ -27569,7 +27569,7 @@ function installSalt(config) {
       const temp = `${path}.${process.pid}.${hex(4)}`;
       writeFileSync11(temp, randomBytes4(SALT_BYTES), { mode: 384 });
       try {
-        linkSync2(temp, path);
+        linkSync3(temp, path);
       } catch {} finally {
         rmSync9(temp, { force: true });
       }
@@ -27878,7 +27878,7 @@ var init_usage = __esm(() => {
 
 // src/learn/core/judge.ts
 import { Database as Database2 } from "bun:sqlite";
-import { createHash as createHash11, randomBytes as randomBytes5, randomUUID as randomUUID2 } from "crypto";
+import { createHash as createHash11, randomBytes as randomBytes5, randomUUID as randomUUID3 } from "crypto";
 import { appendFileSync as appendFileSync6, existsSync as existsSync15, mkdirSync as mkdirSync13, readFileSync as readFileSync20, renameSync as renameSync6, rmSync as rmSync10, statSync as statSync13 } from "fs";
 import { basename as basename9, join as join26, resolve as resolve12 } from "path";
 function subscriptionEnv(env) {
@@ -28031,7 +28031,7 @@ function writeBodies(config, callId, prompt, reply) {
   }
 }
 function traceAttempt(config, prompt, context, carrier, attempt, startedAt, result, outcome, binding, link, cause, error2) {
-  const callId = randomUUID2();
+  const callId = randomUUID3();
   try {
     const envelope = hostEnvelope(result.stdout);
     recordJudgeAttempt(context.runId, {
@@ -50121,15 +50121,16 @@ init_fs();
 init_hash();
 init_git();
 var import__20209 = __toESM(require_2020(), 1);
-import { createHash as createHash5 } from "crypto";
+import { createHash as createHash5, randomUUID } from "crypto";
 import {
   closeSync as closeSync3,
   constants as constants2,
+  linkSync,
   lstatSync as lstatSync8,
+  unlinkSync as unlinkSync2,
   openSync as openSync3,
   readFileSync as readFileSync12,
   realpathSync as realpathSync10,
-  unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync7
 } from "fs";
 import { basename as basename6, dirname as dirname11, join as join17 } from "path";
@@ -50254,9 +50255,9 @@ function bundleReferences(bundle) {
   const cited = [...ticket_refs, ...finding_refs, ...verification_refs];
   return bundle.candidate === null ? cited : [...cited, bundle.candidate.occurrence];
 }
-function readRegular(path) {
+function readRegular(path, maxLinks = 1) {
   const info = lstatSync8(path);
-  if (!info.isFile() || info.nlink !== 1)
+  if (!info.isFile() || info.nlink > maxLinks)
     throw new Error("expected a regular handoff file");
   const fd = openSync3(path, constants2.O_RDONLY | constants2.O_NOFOLLOW);
   try {
@@ -50402,24 +50403,56 @@ function insideProject(path, project) {
     return true;
   }
 }
-function queue(file, record) {
-  let fd;
+function stagingLink(file, ino) {
+  return `${file}.${ino}.stage`;
+}
+function removeStage(stage) {
   try {
-    fd = openSync3(file, "wx");
+    unlinkSync2(stage);
   } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "EEXIST" && readRegular(file).equals(Buffer.from(record)))
-      return;
-    throw cause;
+    if (!(cause instanceof Error && ("code" in cause) && cause.code === "ENOENT"))
+      throw cause;
   }
+}
+function checkExisting(file, record) {
+  const info = lstatSync8(file, { bigint: true });
+  if (info.isFile() && info.nlink === 2n) {
+    const stage = stagingLink(file, info.ino);
+    const other = lstatSync8(stage, { bigint: true, throwIfNoEntry: false });
+    if (other?.isFile() && other.dev === info.dev && other.ino === info.ino) {
+      if (!readRegular(file, 2).equals(Buffer.from(record)))
+        throw new Error("conflicting staged record");
+      removeStage(stage);
+    }
+  }
+  if (!readRegular(file).equals(Buffer.from(record)))
+    throw new Error("conflicting pending record");
+}
+function queue(file, record) {
+  if (lstatSync8(file, { throwIfNoEntry: false }) !== undefined)
+    return checkExisting(file, record);
+  const scratch = `${file}.${randomUUID()}.tmp`;
+  const fd = openSync3(scratch, "wx");
+  let stage;
   try {
     try {
       writeFileSync7(fd, record);
     } finally {
       closeSync3(fd);
     }
+    stage = stagingLink(file, lstatSync8(scratch, { bigint: true }).ino);
+    linkSync(scratch, stage);
+  } finally {
+    unlinkSync2(scratch);
+  }
+  try {
+    linkSync(stage, file);
   } catch (cause) {
-    unlinkSync2(file);
-    throw cause;
+    if (!(cause instanceof Error && ("code" in cause) && cause.code === "EEXIST"))
+      throw cause;
+    checkExisting(file, record);
+  } finally {
+    removeStage(stage);
   }
 }
 function intakeBundle(given, project, knowledgebase) {
@@ -55624,7 +55657,7 @@ import { createHash as createHash27, randomBytes as randomBytes8 } from "crypto"
 import {
   chmodSync as chmodSync5,
   existsSync as existsSync52,
-  linkSync as linkSync3,
+  linkSync as linkSync4,
   mkdirSync as mkdirSync34,
   readdirSync as readdirSync19,
   readFileSync as readFileSync51,
@@ -55768,7 +55801,7 @@ function claim3(path, record, host) {
   try {
     writeHolderRecord(own, record);
     try {
-      linkSync3(own, path);
+      linkSync4(own, path);
       return true;
     } catch (error2) {
       if (errorCode(error2) !== "EEXIST")
@@ -55792,7 +55825,7 @@ function claim3(path, record, host) {
   const moved = readHolder(aside);
   if (moved === null || moved.value.pid !== staleHolder.pid || moved.value.acquired_at !== staleHolder.acquired_at) {
     try {
-      linkSync3(aside, path);
+      linkSync4(aside, path);
     } catch {}
     rmSync23(aside, { force: true });
     return false;
@@ -55800,7 +55833,7 @@ function claim3(path, record, host) {
   rmSync23(aside, { force: true });
   try {
     writeHolderRecord(own, record);
-    linkSync3(own, path);
+    linkSync4(own, path);
     return true;
   } catch {
     return false;
@@ -55842,7 +55875,7 @@ function pruneStaleHolders(dir, host) {
       rmSync23(aside, { force: true });
     } else {
       try {
-        linkSync3(aside, path);
+        linkSync4(aside, path);
       } catch {}
       rmSync23(aside, { force: true });
     }
@@ -72991,7 +73024,7 @@ import { join as join92, resolve as resolve37 } from "path";
 
 // src/semantic-lint/client.ts
 var import_ajv30 = __toESM(require_ajv(), 1);
-import { randomUUID as randomUUID3 } from "crypto";
+import { randomUUID as randomUUID4 } from "crypto";
 import { mkdirSync as mkdirSync45, writeFileSync as writeFileSync34 } from "fs";
 import { join as join89 } from "path";
 import { setTimeout as delay } from "timers/promises";
@@ -73064,7 +73097,7 @@ async function askBatch(input, options2) {
   for (let attempt = 1;attempt <= 2; attempt += 1) {
     if (options2.signal?.aborted)
       return { status: "error", reason: "cancelled", findings: [] };
-    const path = join89(options2.receipts, `${Date.now()}-${randomUUID3()}.json`);
+    const path = join89(options2.receipts, `${Date.now()}-${randomUUID4()}.json`);
     const receipt = {
       request,
       requested_model: semantic_lint_default.model,

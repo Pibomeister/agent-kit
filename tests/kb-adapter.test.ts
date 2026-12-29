@@ -5,6 +5,7 @@ import {
   constants,
   cpSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -1537,7 +1538,7 @@ function candidateLesson(bundle: EvidenceBundle) {
 
 /**
  * `lesson.capture` from a Firstmate closeout's evidence bundle
- * (`skills/compound/SKILL.md`, "Evidence bundle intake").
+ * (`skills/compound/references/evidence-bundle.md`, "Evidence bundle intake").
  *
  * Tests run the shipped `ak kb bundle-intake` CLI and `checkBundle` against
  * temporary knowledgebase fixtures, and exercise the shipped lesson schema
@@ -1546,7 +1547,7 @@ function candidateLesson(bundle: EvidenceBundle) {
  */
 describe("lesson.capture from a closeout evidence bundle", () => {
   const BUNDLE_FILE = join(REPO, "tests", "fixtures", "post-landing", "evidence-bundle-v1.json");
-  /** The digest the Firstmate producer test asserts for the same fixture bytes. */
+  /** Pinned SHA-256 of the checked-in evidence-bundle-v1.json bytes. */
   const BUNDLE_SHA256 = "825e11ba1bc409932168917ee6014206aaa54c8b8baf6400cc0300ca2303532e";
   const COMMAND =
     "ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]";
@@ -1702,7 +1703,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
   }
 
   describe("the shared fixture", () => {
-    test("its bytes are canonical and hash to the digest the producer asserts", () => {
+    test("its bytes are canonical and hash to the pinned fixture digest", () => {
       const text = readFileSync(BUNDLE_FILE, "utf8");
       expect(sha256Hex(text)).toBe(BUNDLE_SHA256);
       expect(canonicalJson(JSON.parse(text))).toBe(text);
@@ -2063,6 +2064,21 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       }
     }, 90_000);
 
+    test("queueing refuses a bundle in a linked worktree with a gitfile", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const linked = join(fx.scratch, "linked");
+      git(fx.project, "worktree", "add", "--detach", linked, "HEAD");
+      expect(lstatSync(join(linked, ".git")).isFile()).toBe(true);
+      const dir = join(linked, "handoff");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const inside = { ...given, path: join(dir, basename(given.path)) };
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      expect(intakeFrom(fx, linked, inside)).toEqual(refused);
+      expect(intakeFrom(fx, fx.scratch, inside, "--dir", dir)).toEqual(refused);
+      expect(written(inside)).toEqual([]);
+    }, 90_000);
+
     test("queueing accepts a bundle in another repository's work tree, as a closeout's own task data is", () => {
       const fx = registered();
       const given = handoff(fx);
@@ -2080,6 +2096,76 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(intakeFrom(fx, home, other).out).toBe(refusedLine("bundle-location"));
       expect(written(other)).toEqual([]);
     }, 90_000);
+
+    test.skipIf(process.platform === "win32")(
+      "a hard kill during the CLI write leaves the pending name free",
+      () => {
+        const fx = registered();
+        const given = handoff(fx);
+        const preload = join(fx.scratch, "interrupt-write.js");
+        // Interrupt only the child process, after a real partial write to the open descriptor.
+        writeFileSync(
+          preload,
+          `
+        import { mock } from "bun:test";
+        import fs from "node:fs";
+        const writeFileSync = (file, data, ...args) => {
+          if (typeof file === "number" && typeof data === "string" && data.includes("pending_version")) {
+            fs.writeFileSync(file, data.slice(0, 32));
+            process.kill(process.pid, "SIGKILL");
+          }
+          return fs.writeFileSync(file, data, ...args);
+        };
+        mock.module("node:fs", () => ({ ...fs, default: fs, writeFileSync }));
+      `,
+        );
+        const { id, home, launch_generation } = given.task;
+        const run = spawnSync(
+          process.execPath,
+          [
+            "--preload",
+            preload,
+            join(REPO, "src", "cli.ts"),
+            "kb",
+            "bundle-intake",
+            "--bundle",
+            given.path,
+            "--sha256",
+            given.sha256,
+            "--task",
+            id,
+            "--home",
+            home,
+            "--generation",
+            launch_generation,
+          ],
+          { cwd: fx.project },
+        );
+        expect(run.signal).toBe("SIGKILL");
+        expect(existsSync(pendingFile(given))).toBe(false);
+        expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+        expect(queuedHandoff(pendingFile(given))).toEqual(given);
+      },
+      30_000,
+    );
+
+    test("a retry completes an interrupted publication and refuses unrelated links", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const file = pendingFile(given);
+      const queued = { code: 0, out: queuedLine(given), err: "" };
+      expect(intake(fx, given)).toEqual(queued);
+      const record = readFileSync(file, "utf8");
+      const stage = `${file}.${lstatSync(file, { bigint: true }).ino}.stage`;
+      linkSync(file, stage);
+      expect(intake(fx, given)).toEqual(queued);
+      expect(existsSync(stage)).toBe(false);
+      expect(readFileSync(file, "utf8")).toBe(record);
+      const unrelated = join(fx.scratch, "unrelated");
+      linkSync(file, unrelated);
+      expect(intake(fx, given).out).toBe(refusedLine("pending-record"));
+      expect(readFileSync(unrelated, "utf8")).toBe(record);
+    }, 30_000);
 
     test("a pending record that stands for another bundle is refused and never replaced", () => {
       const fx = registered();

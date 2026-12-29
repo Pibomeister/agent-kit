@@ -438,7 +438,7 @@ so a caller can tell an empty knowledgebase (0, an empty list) from an absent on
 
 `bundle-intake` is no adapter operation and writes nothing to a knowledgebase. A closeout with no
 model behind it runs it on one evidence bundle, with the bundle's sha256 and its own record of the
-task. The command runs the checks that `skills/compound/SKILL.md` lists under "Evidence bundle
+task. The command runs the checks that `skills/compound/references/evidence-bundle.md` lists under "Evidence bundle
 intake", in that order, and prints one plain line, `compound result=<queued|no-lesson|refused>
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
 a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. Only `queued`

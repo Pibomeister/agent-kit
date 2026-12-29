@@ -1,6 +1,6 @@
 /**
  * The intake of a Firstmate closeout's evidence bundle, version 1
- * (`skills/compound/SKILL.md`, "Evidence bundle intake";
+ * (`skills/compound/references/evidence-bundle.md`, "Evidence bundle intake";
  * adapters/knowledgebase/CONTRACT.md, "Bindings: how a project folder reaches
  * its knowledgebase").
  *
@@ -17,15 +17,16 @@
  * names a published artifact, the knowledgebase's committed run records. It
  * writes the pending record and nothing else.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  linkSync,
   lstatSync,
+  unlinkSync,
   openSync,
   readFileSync,
   realpathSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -248,9 +249,9 @@ function bundleReferences(bundle: EvidenceBundle): BundleRef[] {
   return bundle.candidate === null ? cited : [...cited, bundle.candidate.occurrence];
 }
 
-function readRegular(path: string): Buffer {
+function readRegular(path: string, maxLinks = 1): Buffer {
   const info = lstatSync(path);
-  if (!info.isFile() || info.nlink !== 1) throw new Error("expected a regular handoff file");
+  if (!info.isFile() || info.nlink > maxLinks) throw new Error("expected a regular handoff file");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     return readFileSync(fd);
@@ -410,29 +411,60 @@ function insideProject(path: string, project: string): boolean {
   }
 }
 
-function queue(file: string, record: string): void {
-  let fd: number;
+// The inode names the one staging link a retry may encounter after publication.
+// No directory search or replacement of an existing handoff file is needed.
+function stagingLink(file: string, ino: bigint): string {
+  return `${file}.${ino}.stage`;
+}
+
+// A concurrent retry can finish the unlink before the publisher does.
+function removeStage(stage: string): void {
   try {
-    fd = openSync(file, "wx");
+    unlinkSync(stage);
   } catch (cause) {
-    if (
-      cause instanceof Error &&
-      "code" in cause &&
-      cause.code === "EEXIST" &&
-      readRegular(file).equals(Buffer.from(record))
-    )
-      return;
-    throw cause;
+    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause;
   }
+}
+
+function checkExisting(file: string, record: string): void {
+  const info = lstatSync(file, { bigint: true });
+  if (info.isFile() && info.nlink === 2n) {
+    const stage = stagingLink(file, info.ino);
+    const other = lstatSync(stage, { bigint: true, throwIfNoEntry: false });
+    if (other?.isFile() && other.dev === info.dev && other.ino === info.ino) {
+      if (!readRegular(file, 2).equals(Buffer.from(record))) throw new Error("conflicting staged record");
+      removeStage(stage);
+    }
+  }
+  if (!readRegular(file).equals(Buffer.from(record))) throw new Error("conflicting pending record");
+}
+
+function queue(file: string, record: string): void {
+  if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) return checkExisting(file, record);
+
+  // A kill during the write can strand scratch bytes, never the pending name.
+  const scratch = `${file}.${randomUUID()}.tmp`;
+  const fd = openSync(scratch, "wx");
+  let stage: string;
   try {
     try {
       writeFileSync(fd, record);
     } finally {
       closeSync(fd);
     }
+    stage = stagingLink(file, lstatSync(scratch, { bigint: true }).ino);
+    linkSync(scratch, stage);
+  } finally {
+    unlinkSync(scratch);
+  }
+  try {
+    // Publish complete bytes atomically, without clobbering a competing writer.
+    linkSync(stage, file);
   } catch (cause) {
-    unlinkSync(file);
-    throw cause;
+    if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
+    checkExisting(file, record);
+  } finally {
+    removeStage(stage);
   }
 }
 

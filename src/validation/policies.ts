@@ -366,6 +366,26 @@ export function checkPolicies(ctx: CheckContext): Issue[] {
       }
     }
 
+    // External handoffs supply evidence only. They never enter the invocation graph.
+    const external = record["external_callers"];
+    if (
+      external !== undefined &&
+      (id !== "lesson.capture" ||
+        !Array.isArray(external) ||
+        external.length !== 1 ||
+        external[0] !== "firstmate" ||
+        catalogSkills.has("firstmate") ||
+        !ctx.catalog.bySection("adapters").some((adapter) => adapter.id === "firstmate"))
+    ) {
+      issues.push(
+        error(
+          "policy.invalid-external-callers",
+          POLICY_FILE,
+          `${label} has invalid external_callers. Only lesson.capture accepts [firstmate], a catalog adapter outside the skill graph.`,
+        ),
+      );
+    }
+
     for (const caller of arr(record["callable_by"])) {
       const callerId = str(caller);
       if (callerId === null) continue;

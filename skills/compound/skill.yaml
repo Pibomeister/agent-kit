@@ -33,7 +33,7 @@ prerequisites:
     optional: true
   - kind: artifact
     ref: >-
-      a Firstmate closeout's evidence bundle, version 1 (its members are listed in SKILL.md),
+      a Firstmate closeout's evidence bundle, version 1 (its members are listed in references/evidence-bundle.md),
       with the pending record that `ak kb bundle-intake` wrote beside it
     optional: true
 

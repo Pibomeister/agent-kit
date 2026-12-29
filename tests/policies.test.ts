@@ -137,6 +137,23 @@ describe("policies/invocation.yaml", () => {
     },
   );
 
+  test("external callers are confined to the Firstmate adapter on capture", () => {
+    const catalog = CATALOG + "adapters:\n  - id: firstmate\n    status: authored\n";
+    const valid = `${POLICY}  - id: lesson.capture
+    exposed_by: diagnose
+    authority: model
+    external_callers: [firstmate]
+    on_unvalidatable_grant: not-applicable
+`;
+    const rule = "policy.invalid-external-callers";
+    expect(rulesOf(checkPolicies(ctxFor(valid, catalog)))).not.toContain(rule);
+    expect(rulesOf(checkPolicies(ctxFor(valid)))).toContain(rule);
+    expect(rulesOf(checkPolicies(ctxFor(valid.replace("lesson.capture", "lesson.publish"), catalog)))).toContain(rule);
+    for (const value of ["null", "firstmate", "[]", "[1]", "[autopilot]", "[unknown]", "[firstmate, firstmate]"]) {
+      expect(rulesOf(checkPolicies(ctxFor(valid.replace("[firstmate]", value), catalog)))).toContain(rule);
+    }
+  });
+
   test("a model-authority operation has no grant to validate, so not-applicable is correct", () => {
     const policy = `${POLICY}  - id: lesson.capture
     exposed_by: diagnose
