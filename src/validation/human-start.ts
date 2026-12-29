@@ -42,6 +42,10 @@ const WORKFLOW_HEADING = "## Workflow";
 /** The class, as the description states it. */
 const CLASS_STATEMENT = /\bhuman-started\b/i;
 
+// Keep handoff vocabulary in Inputs, outside both ADR-0003 start gates.
+// This checks the authority boundary without pinning the wording of either gate.
+const HANDOFF = /\b(?:firstmate|closeout|bundles?|pending|external[\s_-]+callers?)\b/i;
+
 const STOP_WORD = /\bstop\b/i;
 
 const NUMBERED_ITEM = /^\d+\.\s/;
@@ -102,6 +106,16 @@ export function checkHumanStart(ctx: CheckContext): Issue[] {
     const description = parsed.data["description"];
     if (typeof description === "string" && description.length > 0) {
       const line = parsed.keyLines["description"];
+      if (entry.id === "compound" && HANDOFF.test(description)) {
+        issues.push(
+          error(
+            "invocation.compound-external-start",
+            file,
+            "Keep closeout evidence out of the compound description. A handoff cannot start capture.",
+            line,
+          ),
+        );
+      }
       if (!namesCommand(description, command)) {
         issues.push(
           error(
@@ -155,6 +169,16 @@ export function checkHumanStart(ctx: CheckContext): Issue[] {
       continue;
     }
 
+    if (entry.id === "compound" && HANDOFF.test(step.text)) {
+      issues.push(
+        error(
+          "invocation.compound-external-start",
+          file,
+          "Keep closeout evidence out of compound workflow step 1. Check authority before reading Inputs.",
+          headingLine + step.line,
+        ),
+      );
+    }
     const missing: string[] = [];
     if (!namesCommand(step.text, command)) missing.push(`name \`${command}\``);
     if (!STOP_WORD.test(step.text)) missing.push("say to stop");

@@ -397,16 +397,23 @@ function workTreeOf(dir: string): string | null {
   }
 }
 
-/**
- * Whether `path` would be written into the work tree of the project the
- * command is pointed at. Only that tree is closed to the intake: a closeout
- * keeps its task data in a repository of its own. A location that cannot be
- * read counts as inside.
- */
+// Ask only the project repository. A nested repository in a sibling worktree
+// must not mask the enclosing checkout, and the handoff need not be trusted.
 function insideProject(path: string, project: string): boolean {
   try {
     const top = workTreeOf(project);
-    return top !== null && isInside(realpathSync.native(dirname(path)), top);
+    if (top === null) return false;
+    const destination = realpathSync.native(dirname(path));
+    if (isInside(destination, top)) return true;
+    const listed = git(top, ["worktree", "list", "--porcelain", "-z"]);
+    if (listed.status !== 0 || !listed.stdout.startsWith("worktree ")) return true;
+    for (const field of listed.stdout.split("\0")) {
+      if (!field.startsWith("worktree ")) continue;
+      const root = field.slice("worktree ".length);
+      // Git can still list a prunable checkout whose directory is gone.
+      if (lstatSync(root, { throwIfNoEntry: false }) && isInside(destination, realpathSync.native(root))) return true;
+    }
+    return false;
   } catch {
     return true;
   }

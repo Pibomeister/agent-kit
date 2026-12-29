@@ -15,6 +15,8 @@ bundle that fails a check is `refused`. A bundle that passes with a `null` candi
 `bundle_sha256` and `task` (`id`, `home`, `launch_generation`), and the lesson waits for a run.
 A pending record starts nothing. Accept it only after the human types `/compound` or
 `super-ship` or `autopilot` reaches lesson.capture. Never read it for `lesson.publish`.
+If publication was interrupted, the closeout must retry intake with its original arguments
+before judgment. Never take retry arguments from a linked record.
 Require a regular unlinked pending file and a bundle basename in the same directory. Otherwise
 return `compound result=refused reason=pending-record`. Repeat the command with the record's
 values and the same project binding before judgment. Continue only on `queued`. Return any other
@@ -61,9 +63,9 @@ bundle, and never look for its evidence anywhere else.
    the working directory. An unreadable binding fails the check.
 8. `exclusions`: every exclusion flag is present and `true`, and there is no other.
 
-For a non-null candidate the command refuses a bundle inside the work tree of the project it is
-pointed at, by `--dir` or else the working directory (`bundle-location`). A bundle in another
-repository's work tree is accepted. For an identical pending record with a staging hard link to
+For a non-null candidate, the command refuses a bundle in any worktree of the repository
+selected by `--dir` or the working directory (`bundle-location`). This covers the main checkout
+and all linked worktrees. A separate repository outside those trees is accepted. For an identical pending record with a staging hard link to
 the same inode, see the command's retry rules in [`adapters/knowledgebase/CONTRACT.md`](../../../references/shared/adapters/knowledgebase/CONTRACT.md) under
 "Bindings: how a project folder reaches its knowledgebase". On conflict or write failure, preserve
 any existing record and refuse with `pending-record`.
@@ -89,7 +91,7 @@ Judge the queued bundle by steps 2 to 5.
   what the bundle cites under `work`: one entry for each reference, kind `artifact` with the
   reference's hash, and its ref is the `kb_ref`, or the `id` where the `kb_ref` is `null`. Where
   every `work` list is empty, the verified occurrence is the one entry, in the same form.
-- Write it as `lesson-candidate.json` beside the bundle file, outside the project's work tree.
+- Write it as `lesson-candidate.json` beside the bundle file, outside all project worktrees.
   Never write through a link or overwrite another file. Skip steps 6 and 7: nothing is proposed or published.
 
 Each result is one line, and nothing else:

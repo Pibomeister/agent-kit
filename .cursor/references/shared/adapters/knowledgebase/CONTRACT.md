@@ -443,8 +443,10 @@ intake", in that order, and prints one plain line, `compound result=<queued|no-l
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
 a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. On `queued`,
 `compound-pending.json` beside the bundle contains the complete canonical JSON record. The
-command refuses to queue inside the work tree of the project that `--dir` or the
-working directory names (`bundle-location`), and accepts a bundle in any other repository's.
+command refuses to queue inside any worktree of the project selected by `--dir` or the
+working directory (`bundle-location`). This includes the main checkout, all linked worktrees
+and repositories nested inside them. A separate repository outside those trees is accepted.
+If Git cannot list a project's worktrees, intake refuses the location.
 
 After an interruption, repeat the same command. Scratch and staging files are never handoffs.
 The command reuses only a byte-identical regular pending file with one link. If the only other

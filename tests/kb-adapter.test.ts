@@ -2079,6 +2079,29 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(written(inside)).toEqual([]);
     }, 90_000);
 
+    test("queueing refuses every worktree of the project, including sibling and nested checkouts", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const linked = taskCopy(fx);
+      const sibling = join(fx.scratch, "sibling tree");
+      git(fx.project, "worktree", "add", "--detach", sibling, "HEAD");
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      for (const [project, target] of [
+        [fx.project, linked],
+        [linked, fx.project],
+        [linked, sibling],
+      ] as const) {
+        const dir = join(target, "handoff");
+        cpSync(join(given.path, ".."), dir, { recursive: true });
+        const inside = { ...given, path: join(dir, basename(given.path)) };
+        expect(intakeFrom(fx, project, inside)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
+        git(dir, "init", "-q");
+        expect(intakeFrom(fx, project, inside)).toEqual(refused);
+        expect(existsSync(pendingFile(inside))).toBe(false);
+      }
+    }, 90_000);
+
     test("queueing accepts a bundle in another repository's work tree, as a closeout's own task data is", () => {
       const fx = registered();
       const given = handoff(fx);
@@ -2097,16 +2120,14 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(written(other)).toEqual([]);
     }, 90_000);
 
-    test.skipIf(process.platform === "win32")(
-      "a hard kill during the CLI write leaves the pending name free",
-      () => {
-        const fx = registered();
-        const given = handoff(fx);
-        const preload = join(fx.scratch, "interrupt-write.js");
-        // Interrupt only the child process, after a real partial write to the open descriptor.
-        writeFileSync(
-          preload,
-          `
+    test("a hard kill during the CLI write leaves the pending name free", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const preload = join(fx.scratch, "interrupt-write.js");
+      // Interrupt only the child process, after a real partial write to the open descriptor.
+      writeFileSync(
+        preload,
+        `
         import { mock } from "bun:test";
         import fs from "node:fs";
         const writeFileSync = (file, data, ...args) => {
@@ -2118,36 +2139,40 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         };
         mock.module("node:fs", () => ({ ...fs, default: fs, writeFileSync }));
       `,
-        );
-        const { id, home, launch_generation } = given.task;
-        const run = spawnSync(
-          process.execPath,
-          [
-            "--preload",
-            preload,
-            join(REPO, "src", "cli.ts"),
-            "kb",
-            "bundle-intake",
-            "--bundle",
-            given.path,
-            "--sha256",
-            given.sha256,
-            "--task",
-            id,
-            "--home",
-            home,
-            "--generation",
-            launch_generation,
-          ],
-          { cwd: fx.project },
-        );
-        expect(run.signal).toBe("SIGKILL");
-        expect(existsSync(pendingFile(given))).toBe(false);
-        expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
-        expect(queuedHandoff(pendingFile(given))).toEqual(given);
-      },
-      30_000,
-    );
+      );
+      const { id, home, launch_generation } = given.task;
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--preload",
+          preload,
+          join(REPO, "src", "cli.ts"),
+          "kb",
+          "bundle-intake",
+          "--bundle",
+          given.path,
+          "--sha256",
+          given.sha256,
+          "--task",
+          id,
+          "--home",
+          home,
+          "--generation",
+          launch_generation,
+        ],
+        { cwd: fx.project },
+      );
+      // Windows reports termination as status 1 without a signal.
+      if (process.platform === "win32") expect(run.status).toBe(1);
+      else expect(run.signal).toBe("SIGKILL");
+      const partial = written(given);
+      expect(partial).toHaveLength(1);
+      expect(partial[0]).toMatch(/\.tmp$/);
+      expect(lstatSync(join(given.path, "..", partial[0] ?? "")).size).toBe(32);
+      expect(existsSync(pendingFile(given))).toBe(false);
+      expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      expect(queuedHandoff(pendingFile(given))).toEqual(given);
+    }, 30_000);
 
     test("a retry completes an interrupted publication and refuses unrelated links", () => {
       const fx = registered();

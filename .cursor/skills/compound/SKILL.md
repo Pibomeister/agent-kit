@@ -46,7 +46,7 @@ validate the grant, keep the draft and stop for explicit invocation (ruling
   Require the pending record and repeat intake before judgment. Use only the bundle and its cited
   artifacts. Never read or store transcripts, prompts, credentials, profile content, work tree
   contents or host state as evidence. Skip the ledgers and steps 6 and 7.
-  Never propose or publish a bundle draft.
+  Never propose or publish a bundle draft. Without a bundle, use the run's own evidence.
 - Optional, under the `learning` profile: `.cursor/bin/ak learn review report` for the repository's active
   review patterns and guardrail drafts, and `.cursor/bin/ak learn memory show` for its working memory and
   confirmed lessons. A pattern or lesson there is admitted as supporting evidence only where the

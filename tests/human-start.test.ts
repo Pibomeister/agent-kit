@@ -63,6 +63,23 @@ function lineOf(text: string, prefix: string): number {
   return index + 1;
 }
 
+describe("compound start authority", () => {
+  test("the description and first step both exclude external evidence as a start", () => {
+    const file = "skills/compound/SKILL.md";
+    const base = { "catalog.yaml": catalog([{ id: "compound", invocation: "U" }]) };
+    const description = "Human-started command. Type /ak:compound.";
+    const firstStep = "1. Check /ak:compound and stop unless authorized.";
+    const check = (edit: Body) => issues({ ...base, [file]: body("compound", { description, firstStep, ...edit }) });
+    expect(check({})).toEqual([]);
+    for (const route of ["Firstmate", "a closeout", "a queued bundle", "compound-pending.json", "an external caller"]) {
+      const addition = " Also run on " + route + ".";
+      for (const edit of [{ description: description + addition }, { firstStep: firstStep + "\n   " + addition }]) {
+        expect(check(edit).map((issue) => issue.rule)).toEqual(["invocation.compound-external-start"]);
+      }
+    }
+  });
+});
+
 const ONE_U = catalog([{ id: "alpha", invocation: "U" }]);
 
 describe("the positive control", () => {

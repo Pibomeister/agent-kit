@@ -50398,7 +50398,22 @@ function workTreeOf2(dir) {
 function insideProject(path, project) {
   try {
     const top = workTreeOf2(project);
-    return top !== null && isInside(realpathSync10.native(dirname11(path)), top);
+    if (top === null)
+      return false;
+    const destination = realpathSync10.native(dirname11(path));
+    if (isInside(destination, top))
+      return true;
+    const listed = git2(top, ["worktree", "list", "--porcelain", "-z"]);
+    if (listed.status !== 0 || !listed.stdout.startsWith("worktree "))
+      return true;
+    for (const field of listed.stdout.split("\x00")) {
+      if (!field.startsWith("worktree "))
+        continue;
+      const root = field.slice("worktree ".length);
+      if (lstatSync8(root, { throwIfNoEntry: false }) && isInside(destination, realpathSync10.native(root)))
+        return true;
+    }
+    return false;
   } catch {
     return true;
   }

@@ -148,6 +148,18 @@ describe("policies/invocation.yaml", () => {
     const rule = "policy.invalid-external-callers";
     expect(rulesOf(checkPolicies(ctxFor(valid, catalog)))).not.toContain(rule);
     expect(rulesOf(checkPolicies(ctxFor(valid)))).toContain(rule);
+    const collision = catalog.replace("skills:", "skills:\n  - id: firstmate\n    invocation: M\n    status: contract");
+    expect(rulesOf(checkPolicies(ctxFor(valid, collision)))).toContain(rule);
+    for (const misplaced of [
+      "external_callers: [firstmate]",
+      "entrypoints:\n  per_entrypoint:\n    compound:\n      capture:\n        external_callers: [firstmate]",
+      "nested: [{external_callers: []}]",
+    ]) {
+      const mutant = misplaced.startsWith("entrypoints:")
+        ? valid.replace("entrypoints:", misplaced)
+        : valid + misplaced + "\n";
+      expect(rulesOf(checkPolicies(ctxFor(mutant, catalog)))).toContain(rule);
+    }
     expect(rulesOf(checkPolicies(ctxFor(valid.replace("lesson.capture", "lesson.publish"), catalog)))).toContain(rule);
     for (const value of ["null", "firstmate", "[]", "[1]", "[autopilot]", "[unknown]", "[firstmate, firstmate]"]) {
       expect(rulesOf(checkPolicies(ctxFor(valid.replace("[firstmate]", value), catalog)))).toContain(rule);
