@@ -2085,11 +2085,16 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const linked = taskCopy(fx);
       const sibling = join(fx.scratch, "sibling tree");
       git(fx.project, "worktree", "add", "--detach", sibling, "HEAD");
+      const bare = join(fx.scratch, "bare.git");
+      const checkout = join(fx.scratch, "bare checkout");
+      git(fx.scratch, "clone", "--bare", fx.project, bare);
+      git(bare, "worktree", "add", "--detach", checkout, "HEAD");
       const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
       for (const [project, target] of [
         [fx.project, linked],
         [linked, fx.project],
         [linked, sibling],
+        [bare, checkout],
       ] as const) {
         const dir = join(target, "handoff");
         cpSync(join(given.path, ".."), dir, { recursive: true });

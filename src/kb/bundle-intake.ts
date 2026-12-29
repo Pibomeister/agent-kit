@@ -37,7 +37,7 @@ import commonSchema from "../../schemas/common.schema.json" with { type: "json" 
 import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { git } from "./git.ts";
+import { commonDir, git } from "./git.ts";
 
 /** The checks a refusal names, in the order they run. The first that fails ends the run. */
 export const BUNDLE_CHECKS = [
@@ -401,12 +401,12 @@ function workTreeOf(dir: string): string | null {
 // must not mask the enclosing checkout, and the handoff need not be trusted.
 function insideProject(path: string, project: string): boolean {
   try {
-    const top = workTreeOf(project);
-    if (top === null) return false;
     const destination = realpathSync.native(dirname(path));
-    if (isInside(destination, top)) return true;
-    const listed = git(top, ["worktree", "list", "--porcelain", "-z"]);
-    if (listed.status !== 0 || !listed.stdout.startsWith("worktree ")) return true;
+    const top = workTreeOf(project);
+    if (top !== null && isInside(destination, top)) return true;
+    const listed = git(project, ["worktree", "list", "--porcelain", "-z"]);
+    if (listed.status !== 0) return top !== null || commonDir(project) !== null;
+    if (!listed.stdout.startsWith("worktree ")) return true;
     for (const field of listed.stdout.split("\0")) {
       if (!field.startsWith("worktree ")) continue;
       const root = field.slice("worktree ".length);
