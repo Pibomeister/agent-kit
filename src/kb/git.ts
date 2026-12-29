@@ -37,6 +37,10 @@ export function git(root: string, args: readonly string[], input?: string): GitR
   return runGit(root, args, gitEnv(), input);
 }
 
+export function listWorktrees(root: string): GitRun {
+  return runGit(root, ["worktree", "list", "--porcelain", "-z"], gitEnv({ LC_ALL: "C" }));
+}
+
 /** The caller's git; an explicit revision requires one. */
 export function gitForRevision(revision: string | undefined, gitFn?: GitFn): GitFn {
   if (revision !== undefined && revision !== "") {

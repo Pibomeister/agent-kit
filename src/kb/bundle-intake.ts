@@ -37,7 +37,7 @@ import commonSchema from "../../schemas/common.schema.json" with { type: "json" 
 import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { commonDir, git } from "./git.ts";
+import { git, listWorktrees } from "./git.ts";
 
 /** The checks a refusal names, in the order they run. The first that fails ends the run. */
 export const BUNDLE_CHECKS = [
@@ -404,8 +404,10 @@ function insideProject(path: string, project: string): boolean {
     const destination = realpathSync.native(dirname(path));
     const top = workTreeOf(project);
     if (top !== null && isInside(destination, top)) return true;
-    const listed = git(project, ["worktree", "list", "--porcelain", "-z"]);
-    if (listed.status !== 0) return top !== null || commonDir(project) !== null;
+    const listed = listWorktrees(project);
+    if (listed.status !== 0) {
+      return top !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
+    }
     if (!listed.stdout.startsWith("worktree ")) return true;
     for (const field of listed.stdout.split("\0")) {
       if (!field.startsWith("worktree ")) continue;

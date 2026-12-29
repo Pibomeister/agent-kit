@@ -2107,6 +2107,32 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       }
     }, 90_000);
 
+    test("queueing refuses failed bare discovery but accepts a directory outside Git", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const bare = join(fx.scratch, "bare.git");
+      const checkout = join(fx.scratch, "checkout");
+      git(fx.scratch, "clone", "--bare", fx.project, bare);
+      git(bare, "worktree", "add", "--detach", checkout, "HEAD");
+      const dir = join(checkout, "handoff");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const inside = { ...given, path: join(dir, basename(given.path)) };
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      const home = process.env.HOME;
+      writeFileSync(join(fx.scratch, ".gitconfig"), "[safe]\n\tbareRepository = explicit\n");
+      try {
+        process.env.HOME = fx.scratch;
+        expect(kbGit(bare, ["worktree", "list"]).status).not.toBe(0);
+        expect(intakeFrom(fx, bare, inside)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", bare)).toEqual(refused);
+        expect(written(inside)).toEqual([]);
+        expect(intakeFrom(fx, fx.scratch, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      } finally {
+        if (home === undefined) delete process.env.HOME;
+        else process.env.HOME = home;
+      }
+    }, 90_000);
+
     test("queueing accepts a bundle in another repository's work tree, as a closeout's own task data is", () => {
       const fx = registered();
       const given = handoff(fx);
