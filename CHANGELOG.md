@@ -7,7 +7,7 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.207
+## 0.1.208
 
 Final ship blocks Git transports when reading the attested head and default-branch
 policy. Older Git versions that ignore `GIT_NO_LAZY_FETCH` can no longer start a
