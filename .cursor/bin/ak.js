@@ -50337,12 +50337,15 @@ function everyCitedResolves(bundle, dir, knowledgebase) {
 }
 function checkBundle(given, knowledgebase) {
   let bytes;
+  let handoff;
   try {
-    bytes = readRegular(given.path);
+    const dir = realpathSync10.native(dirname11(given.path));
+    handoff = { ...given, path: join17(dir, basename6(given.path)) };
+    bytes = readRegular(handoff.path);
   } catch {
     return { check: "bundle-sha256" };
   }
-  if (createHash5("sha256").update(bytes).digest("hex") !== given.sha256)
+  if (createHash5("sha256").update(bytes).digest("hex") !== handoff.sha256)
     return { check: "bundle-sha256" };
   let value;
   try {
@@ -50361,19 +50364,19 @@ function checkBundle(given, knowledgebase) {
       return { check: "bundle-shape" };
     }
   }
-  if (value.task.id !== given.task.id)
+  if (value.task.id !== handoff.task.id)
     return { check: "task-id" };
-  if (value.task.home !== given.task.home)
+  if (value.task.home !== handoff.task.home)
     return { check: "task-home" };
-  if (value.task.launch_generation !== given.task.launch_generation)
+  if (value.task.launch_generation !== handoff.task.launch_generation)
     return { check: "launch-generation" };
   if (!isLanded(value))
     return { check: "landed-result" };
-  if (!everyCitedResolves(value, dirname11(given.path), knowledgebase))
+  if (!everyCitedResolves(value, dirname11(handoff.path), knowledgebase))
     return { check: "cited-hash" };
   if (!excludesAll(value))
     return { check: "exclusions" };
-  return { check: null, bundle: value };
+  return { check: null, bundle: value, handoff };
 }
 function pendingFile(given) {
   return join17(dirname11(given.path), PENDING_FILE);
@@ -50395,9 +50398,8 @@ function nearestGitMarkerRoot(dir) {
       return null;
   }
 }
-function insideProject(path, project) {
+function insideProject(destination, project) {
   try {
-    const destination = realpathSync10.native(dirname11(path));
     const listed = listWorktrees(project);
     if (listed.status !== 0) {
       return nearestGitMarkerRoot(project) !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
@@ -50493,11 +50495,11 @@ function intakeBundle(given, project, knowledgebase) {
   if (verdict.bundle.candidate === null) {
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
-  const file = pendingFile(given);
-  if (insideProject(file, project))
+  const file = pendingFile(verdict.handoff);
+  if (insideProject(dirname11(file), project))
     return { result: "refused", reason: "bundle-location" };
   try {
-    queue(file, pendingRecord(given));
+    queue(file, pendingRecord(verdict.handoff));
   } catch {
     return { result: "refused", reason: "pending-record" };
   }

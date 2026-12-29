@@ -38,7 +38,14 @@ import {
   loadKbBinding,
   resolveKnowledgebase,
 } from "../src/kb/binding.ts";
-import { BUNDLE_CHECKS, EVIDENCE_BUNDLE_V1, PENDING_FILE, checkBundle, pendingFile } from "../src/kb/bundle-intake.ts";
+import {
+  BUNDLE_CHECKS,
+  EVIDENCE_BUNDLE_V1,
+  PENDING_FILE,
+  checkBundle,
+  intakeBundle,
+  pendingFile,
+} from "../src/kb/bundle-intake.ts";
 import type { BundleCheck, BundleHandoff, BundleRef, BundleTask, EvidenceBundle } from "../src/kb/bundle-intake.ts";
 import { EXIT_UNAVAILABLE, runKb } from "../src/kb/cli.ts";
 import { commonDir, git as kbGit } from "../src/kb/git.ts";
@@ -2064,6 +2071,36 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         expect(written(inside)).toEqual([]);
       }
     }, 90_000);
+
+    test("queueing and recovery stay beside the original bundle when its directory alias changes", () => {
+      const fx = registered();
+      const cited = publishedFinding(fx);
+      const given = handoff(fx, (bundle) => void bundle.work.finding_refs.push(cited));
+      const alias = join(fx.scratch, "handoff-alias");
+      const redirected = join(fx.project, "redirected");
+      mkdirSync(redirected);
+      const kind = process.platform === "win32" ? "junction" : "dir";
+      const throughAlias = { ...given, path: join(alias, basename(given.path)) };
+      const file = pendingFile(given);
+      function publish() {
+        symlinkSync(join(given.path, ".."), alias, kind);
+        const outcome = intakeBundle(throughAlias, fx.project, () => {
+          rmSync(alias);
+          symlinkSync(redirected, alias, kind);
+          return resolveKnowledgebase(fx.project, fx.registry).resolved;
+        });
+        expect(realpathSync(alias)).toBe(realpathSync(redirected));
+        expect(outcome).toEqual({ result: "queued", reason: `pending record at ${file}` });
+        expect(readdirSync(redirected)).toEqual([]);
+        expect(queuedHandoff(file)).toEqual(given);
+        rmSync(alias);
+      }
+      publish();
+      const stage = `${file}.${lstatSync(file, { bigint: true }).ino}.stage`;
+      linkSync(file, stage);
+      publish();
+      expect(existsSync(stage)).toBe(false);
+    }, 30_000);
 
     test("queueing refuses a bundle in a linked worktree with a gitfile", () => {
       const fx = registered();

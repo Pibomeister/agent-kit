@@ -224,7 +224,7 @@ export interface BundleHandoff {
 /** Reaches the knowledgebase a published reference resolves in, or `null` when none can be read. */
 type KbLocator = () => ResolvedKb | null;
 
-type BundleVerdict = { check: BundleCheck } | { check: null; bundle: EvidenceBundle };
+type BundleVerdict = { check: BundleCheck } | { check: null; bundle: EvidenceBundle; handoff: BundleHandoff };
 
 interface IntakeOutcome {
   result: "queued" | "no-lesson" | "refused";
@@ -339,12 +339,15 @@ function everyCitedResolves(bundle: EvidenceBundle, dir: string, knowledgebase: 
  */
 export function checkBundle(given: BundleHandoff, knowledgebase: KbLocator): BundleVerdict {
   let bytes: Buffer;
+  let handoff: BundleHandoff;
   try {
-    bytes = readRegular(given.path);
+    const dir = realpathSync.native(dirname(given.path));
+    handoff = { ...given, path: join(dir, basename(given.path)) };
+    bytes = readRegular(handoff.path);
   } catch {
     return { check: "bundle-sha256" };
   }
-  if (createHash("sha256").update(bytes).digest("hex") !== given.sha256) return { check: "bundle-sha256" };
+  if (createHash("sha256").update(bytes).digest("hex") !== handoff.sha256) return { check: "bundle-sha256" };
   let value: unknown;
   try {
     value = JSON.parse(bytes.toString("utf8"));
@@ -360,13 +363,13 @@ export function checkBundle(given: BundleHandoff, knowledgebase: KbLocator): Bun
       return { check: "bundle-shape" };
     }
   }
-  if (value.task.id !== given.task.id) return { check: "task-id" };
-  if (value.task.home !== given.task.home) return { check: "task-home" };
-  if (value.task.launch_generation !== given.task.launch_generation) return { check: "launch-generation" };
+  if (value.task.id !== handoff.task.id) return { check: "task-id" };
+  if (value.task.home !== handoff.task.home) return { check: "task-home" };
+  if (value.task.launch_generation !== handoff.task.launch_generation) return { check: "launch-generation" };
   if (!isLanded(value)) return { check: "landed-result" };
-  if (!everyCitedResolves(value, dirname(given.path), knowledgebase)) return { check: "cited-hash" };
+  if (!everyCitedResolves(value, dirname(handoff.path), knowledgebase)) return { check: "cited-hash" };
   if (!excludesAll(value)) return { check: "exclusions" };
-  return { check: null, bundle: value };
+  return { check: null, bundle: value, handoff };
 }
 
 /** Where the pending record of a handed-over bundle is kept: beside the bundle file. */
@@ -396,9 +399,8 @@ function nearestGitMarkerRoot(dir: string): string | null {
   }
 }
 
-function insideProject(path: string, project: string): boolean {
+function insideProject(destination: string, project: string): boolean {
   try {
-    const destination = realpathSync.native(dirname(path));
     const listed = listWorktrees(project);
     if (listed.status !== 0) {
       return (
@@ -497,10 +499,10 @@ export function intakeBundle(given: BundleHandoff, project: string, knowledgebas
   if (verdict.bundle.candidate === null) {
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
-  const file = pendingFile(given);
-  if (insideProject(file, project)) return { result: "refused", reason: "bundle-location" };
+  const file = pendingFile(verdict.handoff);
+  if (insideProject(dirname(file), project)) return { result: "refused", reason: "bundle-location" };
   try {
-    queue(file, pendingRecord(given));
+    queue(file, pendingRecord(verdict.handoff));
   } catch {
     return { result: "refused", reason: "pending-record" };
   }
