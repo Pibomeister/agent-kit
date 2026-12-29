@@ -531,6 +531,8 @@ function queue(handoff: BoundHandoff, file: string): void {
   }
 }
 
+const RESULT_LINE_BREAKS = /[\r\n\u2028\u2029]+/g;
+
 /** Check one handed-over bundle and queue it. `project` is the directory the command is pointed at. */
 export function intakeBundle(given: BundleHandoff, project: string, knowledgebase: KbLocator): IntakeOutcome {
   const verdict = checkBundle(given, knowledgebase);
@@ -539,7 +541,9 @@ export function intakeBundle(given: BundleHandoff, project: string, knowledgebas
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
   const file = pendingFile(verdict.handoff);
-  if (insideProject(verdict.handoff, project)) return { result: "refused", reason: "bundle-location" };
+  if (file.search(RESULT_LINE_BREAKS) !== -1 || insideProject(verdict.handoff, project)) {
+    return { result: "refused", reason: "bundle-location" };
+  }
   try {
     queue(verdict.handoff, file);
     verdict.handoff.checkDirectory();
@@ -551,5 +555,5 @@ export function intakeBundle(given: BundleHandoff, project: string, knowledgebas
 
 /** The one line a closeout records: `compound-capture-result-v1`. */
 export function resultLine(outcome: IntakeOutcome): string {
-  return `compound result=${outcome.result} reason=${outcome.reason.replace(/[\r\n\u2028\u2029]+/g, " ")}`;
+  return `compound result=${outcome.result} reason=${outcome.reason.replace(RESULT_LINE_BREAKS, " ")}`;
 }

@@ -50525,6 +50525,7 @@ function queue(handoff, file) {
     removeStage(handoff, stage);
   }
 }
+var RESULT_LINE_BREAKS = /[\r\n\u2028\u2029]+/g;
 function intakeBundle(given, project, knowledgebase) {
   const verdict = checkBundle(given, knowledgebase);
   if (verdict.check !== null)
@@ -50533,8 +50534,9 @@ function intakeBundle(given, project, knowledgebase) {
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
   const file = pendingFile(verdict.handoff);
-  if (insideProject(verdict.handoff, project))
+  if (file.search(RESULT_LINE_BREAKS) !== -1 || insideProject(verdict.handoff, project)) {
     return { result: "refused", reason: "bundle-location" };
+  }
   try {
     queue(verdict.handoff, file);
     verdict.handoff.checkDirectory();
@@ -50544,7 +50546,7 @@ function intakeBundle(given, project, knowledgebase) {
   return { result: "queued", reason: `pending record at ${file}` };
 }
 function resultLine(outcome) {
-  return `compound result=${outcome.result} reason=${outcome.reason.replace(/[\r\n\u2028\u2029]+/g, " ")}`;
+  return `compound result=${outcome.result} reason=${outcome.reason.replace(RESULT_LINE_BREAKS, " ")}`;
 }
 
 // src/kb/cli.ts

@@ -2072,6 +2072,33 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       }
     }, 90_000);
 
+    test("queueing refuses resolved paths that cannot fit the one-line result", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      const breaks = process.platform === "win32" ? ["\u2028", "\u2029"] : ["\r", "\n", "\u2028", "\u2029"];
+      for (const [index, separator] of breaks.entries()) {
+        const dir = join(fx.scratch, `task${separator}data-${index}`);
+        const alias = join(fx.scratch, `alias-${index}`);
+        cpSync(join(given.path, ".."), dir, { recursive: true });
+        symlinkSync(dir, alias, process.platform === "win32" ? "junction" : "dir");
+        const direct = { ...given, path: join(dir, basename(given.path)) };
+        const indirect = { ...given, path: join(alias, basename(given.path)) };
+        expect(intake(fx, direct)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, indirect, "--dir", fx.project)).toEqual(refused);
+        expect(written(direct)).toEqual([]);
+      }
+      expect(intake(fx, given).out).toBe(queuedLine(given));
+      const dir = join(fx.scratch, "retry\u2028data");
+      renameSync(join(given.path, ".."), dir);
+      const retry = { ...given, path: join(dir, basename(given.path)) };
+      const file = pendingFile(retry);
+      const stage = `${file}.${lstatSync(file, { bigint: true }).ino}.stage`;
+      linkSync(file, stage);
+      expect(intake(fx, retry)).toEqual(refused);
+      expect(lstatSync(stage).nlink).toBe(2);
+    }, 30_000);
+
     test("queueing and recovery stay beside the original bundle when its directory alias changes", () => {
       const fx = registered();
       const cited = publishedFinding(fx);
