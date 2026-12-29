@@ -441,11 +441,16 @@ model behind it runs it on one evidence bundle, with the bundle's sha256 and its
 task. The command runs the checks that `skills/compound/references/evidence-bundle.md` lists under "Evidence bundle
 intake", in that order, and prints one plain line, `compound result=<queued|no-lesson|refused>
 reason=<one line>`: exit 1 with `refused` and the first failed check, exit 0 with `no-lesson` for
-a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. Only `queued`
-writes a file: `compound-pending.json`, in canonical JSON, beside the bundle file, the same bytes on
-every run. The command refuses to queue inside the work tree of the project that `--dir` or the
+a bundle that offers no candidate, and exit 0 with `queued` for one that offers one. On `queued`,
+`compound-pending.json` beside the bundle contains the complete canonical JSON record. The
+command refuses to queue inside the work tree of the project that `--dir` or the
 working directory names (`bundle-location`), and accepts a bundle in any other repository's.
-It accepts an existing pending file only if it is regular, unlinked and byte-identical.
+
+After an interruption, repeat the same command. Scratch and staging files are never handoffs.
+The command reuses only a byte-identical regular pending file with one link. If the only other
+link is `compound-pending.json.<inode>.stage`, the command verifies that both names refer to the
+same device and inode and that the bytes match, then removes the staging link and rechecks the
+pending file. It refuses all other links.
 A conflict or write failure preserves existing records and returns
 `compound result=refused reason=pending-record` with exit 1.
 A null `kb_ref` resolves only to a regular, unlinked `<id>.json` beside the bundle.

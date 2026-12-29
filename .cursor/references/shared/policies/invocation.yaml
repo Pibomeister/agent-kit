@@ -141,10 +141,9 @@ entrypoints:
 #   authority    a value of common#/$defs/authority
 #   grant.covers a checkpoint_category, grantable_action or sensitive_action from `common`
 #   callable_by  the catalog skills that may invoke it as controllers; no other skill may
-#   external_callers  callers outside the catalog, such as a supervisor's closeout, that hand
-#                the operation its input. Each is named here, has no command surface and no
-#                entrypoint, and gets nothing the operation's own authority and side effects
-#                do not already allow
+#   external_callers  only lesson.capture may declare [firstmate]. This catalog adapter
+#                supplies evidence from outside the skill graph and gains no authority
+#                to start an entrypoint or operation.
 #   side_effects a subset of common#/$defs/side_effect
 #   on_unvalidatable_grant  always `stop-for-explicit-invocation` (see `no_side_door` below)
 # ---------------------------------------------------------------------------

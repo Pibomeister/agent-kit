@@ -63,8 +63,10 @@ bundle, and never look for its evidence anywhere else.
 
 For a non-null candidate the command refuses a bundle inside the work tree of the project it is
 pointed at, by `--dir` or else the working directory (`bundle-location`). A bundle in another
-repository's work tree is accepted. A pending record must be new or an identical regular unlinked
-file. On conflict or write failure, preserve any existing record and refuse with `pending-record`.
+repository's work tree is accepted. For an identical pending record with a staging hard link to
+the same inode, see the command's retry rules in `adapters/knowledgebase/CONTRACT.md` under
+"Bindings: how a project folder reaches its knowledgebase". On conflict or write failure, preserve
+any existing record and refuse with `pending-record`.
 
 Judge the queued bundle by steps 2 to 5.
 
