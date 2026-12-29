@@ -37,7 +37,7 @@ import commonSchema from "../../schemas/common.schema.json" with { type: "json" 
 import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { git, listWorktrees } from "./git.ts";
+import { commonDir, git, listWorktrees } from "./git.ts";
 
 /** The checks a refusal names, in the order they run. The first that fails ends the run. */
 export const BUNDLE_CHECKS = [
@@ -397,8 +397,6 @@ function workTreeOf(dir: string): string | null {
   }
 }
 
-// Ask only the project repository. A nested repository in a sibling worktree
-// must not mask the enclosing checkout, and the handoff need not be trusted.
 function insideProject(path: string, project: string): boolean {
   try {
     const destination = realpathSync.native(dirname(path));
@@ -414,6 +412,13 @@ function insideProject(path: string, project: string): boolean {
       const root = field.slice("worktree ".length);
       // Git can still list a prunable checkout whose directory is gone.
       if (lstatSync(root, { throwIfNoEntry: false }) && isInside(destination, realpathSync.native(root))) return true;
+    }
+    const repository = commonDir(project);
+    if (repository === null) return true;
+    for (let root = workTreeOf(destination); root !== null; root = workTreeOf(dirname(root))) {
+      const enclosing = commonDir(root);
+      if (enclosing === null || enclosing === repository) return true;
+      if (root === dirname(root)) break;
     }
     return false;
   } catch {

@@ -12,6 +12,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -2085,6 +2086,10 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const linked = taskCopy(fx);
       const sibling = join(fx.scratch, "sibling tree");
       git(fx.project, "worktree", "add", "--detach", sibling, "HEAD");
+      const original = join(fx.scratch, "original");
+      const moved = join(fx.scratch, "moved");
+      git(fx.project, "worktree", "add", "--detach", original, "HEAD");
+      renameSync(original, moved);
       const bare = join(fx.scratch, "bare.git");
       const checkout = join(fx.scratch, "bare checkout");
       git(fx.scratch, "clone", "--bare", fx.project, bare);
@@ -2094,6 +2099,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         [fx.project, linked],
         [linked, fx.project],
         [linked, sibling],
+        [fx.project, moved],
         [bare, checkout],
       ] as const) {
         const dir = join(target, "handoff");
@@ -2103,6 +2109,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
         git(dir, "init", "-q");
         expect(intakeFrom(fx, project, inside)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
         expect(existsSync(pendingFile(inside))).toBe(false);
       }
     }, 90_000);
