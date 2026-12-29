@@ -2051,7 +2051,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const dir = join(fx.project, "handoff");
       cpSync(join(given.path, ".."), dir, { recursive: true });
       const alias = join(fx.scratch, "project-alias");
-      symlinkSync(dir, alias, "dir");
+      symlinkSync(dir, alias, process.platform === "win32" ? "junction" : "dir");
       const nested = join(fx.project, "nested");
       mkdirSync(nested);
       const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
@@ -2116,7 +2116,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         expect(existsSync(pendingFile(inside))).toBe(false);
       }
 
-      symlinkSync(join(fx.scratch, "offline"), original, "dir");
+      symlinkSync(join(fx.scratch, "offline"), original, process.platform === "win32" ? "junction" : "dir");
       for (const [project, target] of [
         [fx.project, join(fx.scratch, "separate")],
         [fx.project, original],
