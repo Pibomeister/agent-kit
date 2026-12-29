@@ -15,6 +15,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
@@ -2112,7 +2113,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       function publish() {
         symlinkSync(join(given.path, ".."), alias, kind);
         const outcome = intakeBundle(throughAlias, fx.project, () => {
-          rmSync(alias);
+          unlinkSync(alias);
           symlinkSync(redirected, alias, kind);
           return resolveKnowledgebase(fx.project, fx.registry).resolved;
         });
@@ -2120,7 +2121,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         expect(outcome).toEqual({ result: "queued", reason: `pending record at ${file}` });
         expect(readdirSync(redirected)).toEqual([]);
         expect(queuedHandoff(file)).toEqual(given);
-        rmSync(alias);
+        unlinkSync(alias);
       }
       publish();
       const stage = `${file}.${lstatSync(file, { bigint: true }).ino}.stage`;
@@ -2279,7 +2280,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         [gitfile, join(gitfile, "tasks")],
         [checkout, join(bare, "other-tasks")],
       ] as const) {
-        if (target === original) rmSync(original);
+        if (target === original) unlinkSync(original);
         const dir = join(initRepo(target), "handoff");
         cpSync(join(given.path, ".."), dir, { recursive: true });
         const outside = { ...given, path: join(dir, basename(given.path)) };
