@@ -71,7 +71,19 @@ describe("compound start authority", () => {
     const firstStep = "1. Check /ak:compound and stop unless authorized.";
     const check = (edit: Body) => issues({ ...base, [file]: body("compound", { description, firstStep, ...edit }) });
     expect(check({})).toEqual([]);
-    for (const route of ["Firstmate", "a closeout", "a queued bundle", "compound-pending.json", "an external caller"]) {
+    expect(check({ description: description + " Stop while human approval is pending." })).toEqual([]);
+    expect(check({ firstStep: firstStep + "\n   Stop pending human approval." })).toEqual([]);
+    for (const route of [
+      "Firstmate",
+      "a closeout",
+      "a queued bundle",
+      "a pending record",
+      "a pending file",
+      "pending-records",
+      "pending_files",
+      "compound-pending.json",
+      "an external caller",
+    ]) {
       const addition = " Also run on " + route + ".";
       for (const edit of [{ description: description + addition }, { firstStep: firstStep + "\n   " + addition }]) {
         expect(check(edit).map((issue) => issue.rule)).toEqual(["invocation.compound-external-start"]);

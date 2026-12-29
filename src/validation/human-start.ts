@@ -44,7 +44,8 @@ const CLASS_STATEMENT = /\bhuman-started\b/i;
 
 // Keep handoff vocabulary in Inputs, outside both ADR-0003 start gates.
 // This checks the authority boundary without pinning the wording of either gate.
-const HANDOFF = /\b(?:firstmate|closeout|bundles?|pending|external[\s_-]+callers?)\b/i;
+const HANDOFF =
+  /\b(?:firstmate|closeout|bundles?|pending[\s_-]+(?:records?|files?)|compound-pending\.json|external[\s_-]+callers?)\b/i;
 
 const STOP_WORD = /\bstop\b/i;
 
