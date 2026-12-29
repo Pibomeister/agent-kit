@@ -10,8 +10,8 @@ child. Existing evidence requires replay under the new boundary.
 ## 0.1.207
 
 `ak kb bundle-intake` now makes the pending record visible only after the write finishes.
-Retry the same command after an interruption. All worktrees of the selected project are
-closed to intake, including linked checkouts. `ak validate` now rejects external callers
+Retry the same command after an interruption. The command refuses to queue candidates
+in the selected project's main or linked worktrees. `ak validate` now rejects external callers
 other than the Firstmate adapter on `lesson.capture`.
 
 ## 0.1.205
