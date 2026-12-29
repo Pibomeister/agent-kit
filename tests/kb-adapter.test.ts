@@ -2096,6 +2096,13 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       git(fx.scratch, "clone", "--bare", fx.project, bare);
       git(bare, "worktree", "add", "--detach", checkout, "HEAD");
       git(bare, "worktree", "add", "--detach", external, "HEAD");
+      const configured = join(fx.scratch, "configured");
+      const configuredTree = join(fx.scratch, "configured tree");
+      const configuredLink = join(fx.scratch, "configured link");
+      git(fx.scratch, "clone", fx.project, configured);
+      git(configured, "worktree", "add", "--detach", configuredLink, "HEAD");
+      mkdirSync(configuredTree);
+      git(configured, "config", "core.worktree", "../../configured tree");
       const dotGit = join(fx.scratch, "bare-directory");
       const gitfile = join(fx.scratch, "bare-pointer");
       git(fx.scratch, "clone", "--bare", fx.project, join(dotGit, ".git"));
@@ -2110,6 +2117,8 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         [linked, fx.project],
         [linked, sibling],
         [fx.project, moved],
+        [configured, configuredTree],
+        [configuredLink, join(configuredTree, "subdir")],
         [bare, checkout],
         [bare, external],
         [dotGit, join(dotGit, "main")],
@@ -2130,6 +2139,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       for (const [project, target] of [
         [fx.project, join(fx.scratch, "separate")],
         [fx.project, original],
+        [configured, join(fx.scratch, "configured tree sibling")],
         [bare, join(bare, "tasks")],
         [dotGit, join(dotGit, "tasks")],
         [gitfile, join(gitfile, "tasks")],

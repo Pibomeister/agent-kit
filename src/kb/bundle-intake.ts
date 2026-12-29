@@ -34,9 +34,10 @@ import { basename, dirname, join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import commonSchema from "../../schemas/common.schema.json" with { type: "json" };
+import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { commonDir, git, listWorktrees } from "./git.ts";
+import { commonDir, git, listWorktrees, workTreeTop } from "./git.ts";
 
 /** The checks a refusal names, in the order they run. The first that fails ends the run. */
 export const BUNDLE_CHECKS = [
@@ -409,6 +410,10 @@ function insideProject(path: string, project: string): boolean {
     if (!listed.stdout.startsWith("worktree ")) return true;
     const repository = commonDir(project);
     if (repository === null) return true;
+    for (const dir of [project, repository]) {
+      const top = workTreeTop(dir);
+      if (top !== null && isInside(destination, top)) return true;
+    }
     for (let root = nearestGitMarkerRoot(destination); root !== null; root = nearestGitMarkerRoot(dirname(root))) {
       const enclosing = commonDir(root);
       if (enclosing === null) return true;
