@@ -50,14 +50,17 @@ export function gitForRevision(revision: string | undefined, gitFn?: GitFn): Git
   return gitFn ?? git;
 }
 
+function gitPath(run: GitRun): string | null {
+  const path = run.stdout.replace(/\n$/, "");
+  return run.status === 0 && path !== "" ? realpathSync(path) : null;
+}
+
 /** The top of the work tree `dir` is in, by real path; null outside a repository. */
-export function workTreeTop(dir: string): string | null {
-  const top = git(dir, ["rev-parse", "--show-toplevel"]);
-  return top.status === 0 ? realpathSync(top.stdout.trim()) : null;
+export function workTreeTop(dir: string, gitFn: GitFn = git): string | null {
+  return gitPath(gitFn(dir, ["rev-parse", "--show-toplevel"]));
 }
 
 /** The directory every work tree of one repository shares, by real path; null outside a repository. */
 export function commonDir(dir: string): string | null {
-  const common = git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return common.status === 0 ? realpathSync(common.stdout.trim()) : null;
+  return gitPath(git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
 }

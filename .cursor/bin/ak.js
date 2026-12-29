@@ -18227,13 +18227,15 @@ function gitForRevision(revision, gitFn) {
   }
   return gitFn ?? git2;
 }
-function workTreeTop(dir) {
-  const top = git2(dir, ["rev-parse", "--show-toplevel"]);
-  return top.status === 0 ? realpathSync5(top.stdout.trim()) : null;
+function gitPath(run) {
+  const path = run.stdout.replace(/\n$/, "");
+  return run.status === 0 && path !== "" ? realpathSync5(path) : null;
+}
+function workTreeTop(dir, gitFn = git2) {
+  return gitPath(gitFn(dir, ["rev-parse", "--show-toplevel"]));
 }
 function commonDir(dir) {
-  const common = git2(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return common.status === 0 ? realpathSync5(common.stdout.trim()) : null;
+  return gitPath(git2(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
 }
 var init_git = () => {};
 
@@ -24893,16 +24895,11 @@ function loadKbBinding(projectRoot, revision, gitFn, workingFile = true) {
 }
 function findKbProjectRoot(start, revision, gitFn) {
   const from = realpathSync7(start);
-  let ceiling = from;
-  if (gitFn !== undefined) {
-    const top = gitFn(from, ["rev-parse", "--show-toplevel"]);
-    if (top.status !== 0 || top.stdout.trim() === "")
-      throw new Error("cannot locate committed knowledgebase binding");
-    ceiling = realpathSync7(top.stdout.trim());
-    if (!isInside(from, ceiling))
-      throw new Error("cannot locate committed knowledgebase binding");
-  } else
-    ceiling = workTreeTop(from) ?? from;
+  const top = workTreeTop(from, gitFn);
+  if (gitFn !== undefined && (top === null || !isInside(from, top))) {
+    throw new Error("cannot locate committed knowledgebase binding");
+  }
+  const ceiling = top ?? from;
   const explicit = revision !== undefined && revision !== "";
   const run = gitForRevision(revision, gitFn);
   for (let dir = from;; dir = dirname5(dir)) {
@@ -50120,6 +50117,7 @@ import { isAbsolute as isAbsolute12, join as join18, resolve as resolve10 } from
 
 // src/kb/bundle-intake.ts
 init_common_schema();
+init_fs();
 init_hash();
 init_git();
 var import__20209 = __toESM(require_2020(), 1);
@@ -50389,7 +50387,7 @@ function pendingRecord(given) {
     task: { id, home, launch_generation }
   });
 }
-function workTreeOf2(dir) {
+function nearestGitMarkerRoot(dir) {
   for (let top = realpathSync10.native(dir);; top = dirname11(top)) {
     if (lstatSync8(join17(top, ".git"), { throwIfNoEntry: false }) !== undefined)
       return top;
@@ -50402,17 +50400,32 @@ function insideProject(path, project) {
     const destination = realpathSync10.native(dirname11(path));
     const listed = listWorktrees(project);
     if (listed.status !== 0) {
-      return workTreeOf2(project) !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
+      return nearestGitMarkerRoot(project) !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
     }
     if (!listed.stdout.startsWith("worktree "))
       return true;
     const repository = commonDir(project);
     if (repository === null)
       return true;
-    for (let root = workTreeOf2(destination);root !== null; root = workTreeOf2(dirname11(root))) {
-      const enclosing = commonDir(root);
-      if (enclosing === null || enclosing === repository)
+    for (const dir of [project, repository]) {
+      const top = workTreeTop(dir);
+      if (top !== null && isInside(destination, top))
         return true;
+    }
+    for (let root = nearestGitMarkerRoot(destination);root !== null; root = nearestGitMarkerRoot(dirname11(root))) {
+      const enclosing = commonDir(root);
+      if (enclosing === null)
+        return true;
+      if (enclosing === repository) {
+        const bare = git2(root, ["rev-parse", "--is-bare-repository"]);
+        if (bare.status !== 0)
+          return true;
+        if (bare.stdout.trim() !== "true") {
+          const top = workTreeTop(root);
+          if (top === null || isInside(destination, top))
+            return true;
+        }
+      }
       if (root === dirname11(root))
         break;
     }

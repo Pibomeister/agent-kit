@@ -259,13 +259,11 @@ export function loadKbBinding(
  */
 export function findKbProjectRoot(start: string, revision?: string, gitFn?: GitFn): string {
   const from = realpathSync(start);
-  let ceiling = from;
-  if (gitFn !== undefined) {
-    const top = gitFn(from, ["rev-parse", "--show-toplevel"]);
-    if (top.status !== 0 || top.stdout.trim() === "") throw new Error("cannot locate committed knowledgebase binding");
-    ceiling = realpathSync(top.stdout.trim());
-    if (!isInside(from, ceiling)) throw new Error("cannot locate committed knowledgebase binding");
-  } else ceiling = workTreeTop(from) ?? from;
+  const top = workTreeTop(from, gitFn);
+  if (gitFn !== undefined && (top === null || !isInside(from, top))) {
+    throw new Error("cannot locate committed knowledgebase binding");
+  }
+  const ceiling = top ?? from;
   const explicit = revision !== undefined && revision !== "";
   const run = gitForRevision(revision, gitFn);
   for (let dir = from; ; dir = dirname(dir)) {

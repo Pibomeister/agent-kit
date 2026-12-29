@@ -41,7 +41,7 @@ import {
 import { BUNDLE_CHECKS, EVIDENCE_BUNDLE_V1, PENDING_FILE, checkBundle, pendingFile } from "../src/kb/bundle-intake.ts";
 import type { BundleCheck, BundleHandoff, BundleRef, BundleTask, EvidenceBundle } from "../src/kb/bundle-intake.ts";
 import { EXIT_UNAVAILABLE, runKb } from "../src/kb/cli.ts";
-import { git as kbGit } from "../src/kb/git.ts";
+import { commonDir, git as kbGit } from "../src/kb/git.ts";
 import { KB_KINDS } from "../src/kb/local-git.ts";
 import { checkKnowledgebase } from "../src/maintenance/cli.ts";
 import { artifactHash, canonicalJson, sha256Hex } from "../src/util/hash.ts";
@@ -2158,6 +2158,41 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         expect(written(outside)).toEqual([PENDING_FILE]);
       }
     }, 90_000);
+
+    test.skipIf(process.platform === "win32")(
+      "queueing distinguishes checkout and repository paths with trailing whitespace",
+      () => {
+        const fx = registered();
+        const given = handoff(fx);
+        const sibling = initRepo(join(fx.scratch, "review"));
+        const linked = sibling + " ";
+        git(fx.project, "worktree", "add", "--detach", linked, "HEAD");
+        expect(findKbProjectRoot(linked, "HEAD", kbGit)).toBe(linked);
+        const bare = join(fx.scratch, "project.git");
+        mkdirSync(bare);
+        git(fx.scratch, "clone", "--bare", fx.project, bare + " ");
+        expect(commonDir(bare + " ")).toBe(realpathSync(bare + " "));
+
+        const dir = join(linked, "handoff");
+        cpSync(join(given.path, ".."), dir, { recursive: true });
+        const inside = { ...given, path: join(dir, basename(given.path)) };
+        const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+        for (const project of [fx.project, linked]) {
+          expect(intakeFrom(fx, project, inside)).toEqual(refused);
+          expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
+        }
+        expect(written(inside)).toEqual([]);
+
+        const outsideDir = join(sibling, "handoff");
+        cpSync(join(given.path, ".."), outsideDir, { recursive: true });
+        const outside = { ...given, path: join(outsideDir, basename(given.path)) };
+        const queued = { code: 0, out: queuedLine(outside), err: "" };
+        expect(intakeFrom(fx, linked, outside)).toEqual(queued);
+        expect(intakeFrom(fx, fx.scratch, outside, "--dir", linked)).toEqual(queued);
+        expect(queuedHandoff(pendingFile(outside))).toEqual(outside);
+      },
+      90_000,
+    );
 
     test("queueing refuses failed bare discovery but accepts a directory outside Git", () => {
       const fx = registered();
