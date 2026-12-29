@@ -50120,7 +50120,6 @@ import { isAbsolute as isAbsolute12, join as join18, resolve as resolve10 } from
 
 // src/kb/bundle-intake.ts
 init_common_schema();
-init_fs();
 init_hash();
 init_git();
 var import__20209 = __toESM(require_2020(), 1);
@@ -50401,25 +50400,15 @@ function workTreeOf2(dir) {
 function insideProject(path, project) {
   try {
     const destination = realpathSync10.native(dirname11(path));
-    const top = workTreeOf2(project);
-    if (top !== null && isInside(destination, top))
-      return true;
     const listed = listWorktrees(project);
     if (listed.status !== 0) {
-      return top !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
+      return workTreeOf2(project) !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
     }
     if (!listed.stdout.startsWith("worktree "))
       return true;
     const repository = commonDir(project);
     if (repository === null)
       return true;
-    for (const field of listed.stdout.split("\x00")) {
-      if (!field.startsWith("worktree "))
-        continue;
-      const root = field.slice("worktree ".length);
-      if (isInside(destination, root) && commonDir(root) === repository)
-        return true;
-    }
     for (let root = workTreeOf2(destination);root !== null; root = workTreeOf2(dirname11(root))) {
       const enclosing = commonDir(root);
       if (enclosing === null || enclosing === repository)

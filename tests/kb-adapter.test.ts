@@ -2091,9 +2091,11 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       git(fx.project, "worktree", "add", "--detach", original, "HEAD");
       renameSync(original, moved);
       const bare = join(fx.scratch, "bare.git");
-      const checkout = join(fx.scratch, "bare checkout");
+      const checkout = join(bare, "main");
+      const external = join(fx.scratch, "bare checkout");
       git(fx.scratch, "clone", "--bare", fx.project, bare);
       git(bare, "worktree", "add", "--detach", checkout, "HEAD");
+      git(bare, "worktree", "add", "--detach", external, "HEAD");
       const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
       for (const [project, target] of [
         [fx.project, linked],
@@ -2101,6 +2103,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         [linked, sibling],
         [fx.project, moved],
         [bare, checkout],
+        [bare, external],
       ] as const) {
         const dir = join(target, "handoff");
         cpSync(join(given.path, ".."), dir, { recursive: true });
@@ -2114,15 +2117,20 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       }
 
       symlinkSync(join(fx.scratch, "offline"), original, "dir");
-      for (const target of [join(fx.scratch, "separate"), original]) {
+      for (const [project, target] of [
+        [fx.project, join(fx.scratch, "separate")],
+        [fx.project, original],
+        [bare, join(bare, "tasks")],
+        [checkout, join(bare, "other-tasks")],
+      ] as const) {
         if (target === original) rmSync(original);
         const dir = join(initRepo(target), "handoff");
         cpSync(join(given.path, ".."), dir, { recursive: true });
         const outside = { ...given, path: join(dir, basename(given.path)) };
         const queued = { code: 0, out: queuedLine(outside), err: "" };
-        expect(intakeFrom(fx, fx.project, outside)).toEqual(queued);
+        expect(intakeFrom(fx, project, outside)).toEqual(queued);
         expect(queuedHandoff(pendingFile(outside))).toEqual(outside);
-        expect(intakeFrom(fx, fx.scratch, outside, "--dir", fx.project)).toEqual(queued);
+        expect(intakeFrom(fx, fx.scratch, outside, "--dir", project)).toEqual(queued);
         expect(written(outside)).toEqual([PENDING_FILE]);
       }
     }, 90_000);

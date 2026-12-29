@@ -34,7 +34,6 @@ import { basename, dirname, join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import commonSchema from "../../schemas/common.schema.json" with { type: "json" };
-import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
 import { commonDir, git, listWorktrees } from "./git.ts";
@@ -400,20 +399,17 @@ function workTreeOf(dir: string): string | null {
 function insideProject(path: string, project: string): boolean {
   try {
     const destination = realpathSync.native(dirname(path));
-    const top = workTreeOf(project);
-    if (top !== null && isInside(destination, top)) return true;
     const listed = listWorktrees(project);
     if (listed.status !== 0) {
-      return top !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
+      return (
+        workTreeOf(project) !== null ||
+        listed.status !== 128 ||
+        !listed.stderr.startsWith("fatal: not a git repository (or any ")
+      );
     }
     if (!listed.stdout.startsWith("worktree ")) return true;
     const repository = commonDir(project);
     if (repository === null) return true;
-    for (const field of listed.stdout.split("\0")) {
-      if (!field.startsWith("worktree ")) continue;
-      const root = field.slice("worktree ".length);
-      if (isInside(destination, root) && commonDir(root) === repository) return true;
-    }
     for (let root = workTreeOf(destination); root !== null; root = workTreeOf(dirname(root))) {
       const enclosing = commonDir(root);
       if (enclosing === null || enclosing === repository) return true;
