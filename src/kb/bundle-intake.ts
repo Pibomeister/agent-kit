@@ -412,9 +412,7 @@ function insideProject(path: string, project: string): boolean {
     for (const field of listed.stdout.split("\0")) {
       if (!field.startsWith("worktree ")) continue;
       const root = field.slice("worktree ".length);
-      // Git can still list a prunable checkout whose directory is gone.
-      if (!lstatSync(root, { throwIfNoEntry: false })) continue;
-      if (isInside(destination, realpathSync.native(root)) && commonDir(root) === repository) return true;
+      if (isInside(destination, root) && commonDir(root) === repository) return true;
     }
     for (let root = workTreeOf(destination); root !== null; root = workTreeOf(dirname(root))) {
       const enclosing = commonDir(root);

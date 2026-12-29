@@ -50417,9 +50417,7 @@ function insideProject(path, project) {
       if (!field.startsWith("worktree "))
         continue;
       const root = field.slice("worktree ".length);
-      if (!lstatSync8(root, { throwIfNoEntry: false }))
-        continue;
-      if (isInside(destination, realpathSync10.native(root)) && commonDir(root) === repository)
+      if (isInside(destination, root) && commonDir(root) === repository)
         return true;
     }
     for (let root = workTreeOf2(destination);root !== null; root = workTreeOf2(dirname11(root))) {
