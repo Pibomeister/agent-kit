@@ -42,6 +42,37 @@ describe("process temp directory", () => {
     }
   });
 
+  test("can be recreated after cleanup with one exit listener for the new tree", () => {
+    const script = [
+      `import assert from "node:assert/strict";`,
+      `import { existsSync } from "node:fs";`,
+      `import { processDir, processScratch, removeProcessDir } from ${JSON.stringify(join(REPO, "tests/helpers/process-tmp.ts"))};`,
+      `const baseline = process.listenerCount("exit");`,
+      `let dir = processDir();`,
+      `for (let i = 0; i < 3; i++) {`,
+      `  assert.equal(process.listenerCount("exit"), baseline + 1);`,
+      `  removeProcessDir();`,
+      `  assert(!existsSync(dir));`,
+      `  assert.equal(process.listenerCount("exit"), baseline);`,
+      `  const fresh = processDir();`,
+      `  assert.notEqual(fresh, dir);`,
+      `  assert(existsSync(fresh));`,
+      `  dir = fresh;`,
+      `}`,
+      `const scratch = processScratch("ak-recreated-");`,
+      `assert(existsSync(scratch));`,
+      `assert.equal(process.listenerCount("exit"), baseline + 1);`,
+      `console.log(dir);`,
+      `console.log(scratch);`,
+    ].join("\n");
+    const child = Bun.spawnSync([process.execPath, "-e", script], { cwd: REPO });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const [dir = "", scratchPath = ""] = child.stdout.toString().trim().split("\n");
+    expect(dirname(scratchPath)).toBe(dir);
+    expect(existsSync(scratchPath)).toBe(false);
+    expect(existsSync(dir)).toBe(false);
+  });
+
   test("is removed when the process exits normally, with its fixtures", () => {
     const script = [
       `import { processDir } from ${JSON.stringify(join(REPO, "tests/helpers/process-tmp.ts"))};`,
