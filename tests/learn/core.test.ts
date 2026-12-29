@@ -415,8 +415,8 @@ describe("judge call trace", () => {
           )
           .get(row.call_id);
         expect(body?.prompt).toBe("private prompt");
-        expect(body?.reply).not.toContain("PRIVATE_REPLY_827");
-        expect(body?.reply).toBe(row.error_reason ?? "");
+        expect(row.error_reason).toBe("exit 75");
+        expect(body?.reply).toBe("exit 75");
       } finally {
         db.close();
       }

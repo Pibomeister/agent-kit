@@ -583,7 +583,7 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
 }
 
 const ERROR_LINE =
-  /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b|spawnSync\b|executable not found\b|command not found\b|no such file\b)|\bENOENT\b/i;
+  /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b|spawnSync\b|ENOENT\b|executable not found\b|command not found\b|no such file\b)/i;
 
 /** A host `result` that is a judge reply, not an error message: JSON, a fence, or prose wrapped around either. */
 function judgeReplyResult(result: string): boolean {

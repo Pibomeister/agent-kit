@@ -400,6 +400,8 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`,
     `{"memory":"use {} quota PRIVATE_REPLY_827`,
     `error: {"memory":"PRIVATE_REPLY_827`,
     `{"lessons":[{"error":"PRIVATE_REPLY_827"},{"type":"error","message":"PRIVATE_REPLY_827"},{"text":"cut`,
+    `{\n  "memory": "PRIVATE_REPLY_827: handle ENOENT in loader"`,
+    `{"message":"PRIVATE_REPLY_827: handle ENOENT","memory":"kept"}`,
   ])("an unfinished reply is read for the decision but never stored: %s", (output) => {
     for (const redirect of ["", ">&2"]) {
       const f = fixture(`printf '%s' '${output}' ${redirect}; exit 75`, []);
@@ -449,7 +451,8 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`,
     const failed = f.rows()[0];
     if (failed === undefined) throw new Error("missing failed judge row");
     expect(failed.exit_code).toBe(127);
-    expect(`${failed.stderr_tail}\n${failed.error_reason}`).toMatch(/ENOENT|not found|spawnSync/i);
+    expect(failed.stderr_tail).toMatch(/ENOENT|not found|spawnSync/i);
+    expect(failed.error_reason).toMatch(/ENOENT|not found|spawnSync/i);
     expect(failed.error_reason).not.toBe("exit 127");
   });
 
