@@ -1,7 +1,7 @@
 # Execution contract for compound (schemas/skill.schema.json).
 # Prose mirror: skills/compound/SKILL.md. The two are one statement in two forms.
 id: compound
-version: 0.2.0
+version: 0.3.0
 kind: standalone
 invocation: U
 summary: >-
@@ -33,7 +33,7 @@ prerequisites:
     optional: true
   - kind: artifact
     ref: >-
-      a Firstmate closeout's evidence bundle, version 1 (its members are listed in SKILL.md),
+      a Firstmate closeout's evidence bundle, version 1 (its members are listed in references/evidence-bundle.md),
       with the pending record that `ak kb bundle-intake` wrote beside it
     optional: true
 
@@ -117,7 +117,7 @@ outputs:
       For a closeout's evidence bundle, in place of the report: the one line `compound
       result=<queued|drafted|no-lesson|refused> reason=<one line>`. The command prints queued,
       no-lesson or refused, and queued leaves compound-pending.json beside the bundle outside the
-      project's work tree. A location or pending file failure returns a named refusal. The run
+      project's main and linked worktrees. A location or pending file failure returns a named refusal. The run
       returns drafted, no-lesson or refused, and when drafted the one candidate written as
       lesson-candidate.json beside the bundle file, never proposed or published.
 

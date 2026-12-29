@@ -32,6 +32,12 @@ adaptations:
       lesson schema's fields. The donor's file layout and frontmatter are dropped: the knowledgebase
       adapter resolves placement.
 
+  - path: skills/compound/references/evidence-bundle.md
+    source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-compound/references/assembly.md
+    rationale: >-
+      The same trigger and evidence assembly applies to a queued candidate. The bundle format,
+      checks and handoff are local to the knowledgebase contract.
+
   - path: skills/compound/skill.yaml
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-compound/SKILL.md
     rationale: >-

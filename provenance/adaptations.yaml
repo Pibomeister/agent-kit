@@ -707,6 +707,9 @@ adaptations:
   - path: skills/compound-refresh/skill.yaml
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-compound-refresh/SKILL.md
     rationale: The triggers, non-triggers and hard gates condense the same donor text the body adapts.
+  - path: skills/compound/references/evidence-bundle.md
+    source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-compound/references/assembly.md
+    rationale: The same trigger and evidence assembly applies to a queued candidate. The bundle format, checks and handoff are local to the knowledgebase contract.
   - path: skills/compound/SKILL.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-compound/references/assembly.md
     rationale: "The assembly of a learning from its trigger, evidence and applicability is adapted into the lesson schema's fields. The donor's file layout and frontmatter are dropped: the knowledgebase adapter resolves placement."
