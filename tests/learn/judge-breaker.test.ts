@@ -11,7 +11,7 @@ import {
 } from "../../src/learn/core/breaker.ts";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import { commandJudge, type JudgeTraceRow } from "../../src/learn/core/judge.ts";
-import { readJsonl } from "../../src/learn/core/store.ts";
+import { readJsonl, SECRET_REDACTIONS_FILE } from "../../src/learn/core/store.ts";
 import { scratch } from "./helpers.ts";
 
 const CONTEXT = { loop: "memory", role: "reflector", project: "shop", runId: null } as const;
@@ -47,7 +47,8 @@ describe("judge failure reasons", () => {
     expect(row.stderr_tail).toBe("");
     expect(row.outcome).toBe("error");
     expect(row.error_class).toBe("reported");
-    expect(row.error_reason).toBe("Credit balance is too low");
+    expect(row.error_reason).toBe("error_during_execution result");
+    expect(row.error_reason).not.toContain("Credit balance is too low");
     expect(row.error_subtype).toBe("error_during_execution");
   });
 
@@ -83,13 +84,46 @@ describe("judge failure reasons", () => {
 
   test("the reason is clipped to 300 characters and a credential in it is redacted", () => {
     const key = cat("sk-", "ant-", "api03-", "inventedKey_".repeat(4));
-    const f = fixture(`echo '{"is_error":true,"result":"${"x".repeat(200)} ${key} ${"y".repeat(400)}"}'; exit 1`);
+    const f = fixture(`echo 'error: ${"x".repeat(200)} ${key} ${"y".repeat(400)}' >&2; exit 1`);
     f.judge()("prompt", CONTEXT);
     const row = firstRow(f.rows());
     expect(row.error_reason?.length).toBe(300);
     expect(row.error_reason).toContain("[redacted:anthropic-key]");
     expect(readFileSync(join(f.config.runtimeDir, "judge-calls.jsonl"), "utf8")).not.toContain("inventedKey_");
     expect(readFileSync(join(f.config.runtimeDir, BREAKER_FILE), "utf8")).not.toContain("inventedKey_");
+  });
+
+  test("classification redaction is not attributed to the breaker file when no breaker row is written", () => {
+    const token = cat("ghp_", "A".repeat(36));
+    const f = fixture(`echo 'quota exhausted ${token}' >&2; exit 1`, { AK_LEARN_JUDGE_BREAKER_HOURS: "0" });
+    expect(f.judge()("prompt", CONTEXT)).toBeNull();
+    expect(existsSync(join(f.config.runtimeDir, BREAKER_FILE))).toBe(false);
+    const redactions = readJsonl<{ file: string }>(join(f.config.runtimeDir, SECRET_REDACTIONS_FILE));
+    expect(redactions.length).toBeGreaterThan(0);
+    expect(redactions.every((row) => row.file !== BREAKER_FILE)).toBe(true);
+    expect(redactions.some((row) => row.file === "judge-calls.jsonl")).toBe(true);
+    expect(firstRow(f.rows()).error_reason).toContain("[redacted:github-token]");
+  });
+
+  test("an is_error result that is a fence or a JSON reply is not stored as the reason", () => {
+    const fenceResult = ["```json", '{"memory":"PRIVATE_REPLY_827"}', "```"].join("\n");
+    const fence = fixture(
+      `printf '%s' '${JSON.stringify({ is_error: true, subtype: "error_during_execution", result: fenceResult })}'`,
+    );
+    expect(fence.judge()("prompt", CONTEXT)).toBeNull();
+    expect(JSON.stringify(fence.rows())).not.toContain("PRIVATE_REPLY_827");
+    expect(firstRow(fence.rows()).error_reason).toBe("error_during_execution");
+
+    const prose = fixture(
+      `printf '%s' '${JSON.stringify({
+        is_error: true,
+        subtype: "error_during_execution",
+        result: "PRIVATE_REPLY_827 reflection in prose",
+      })}'`,
+    );
+    expect(prose.judge()("prompt", CONTEXT)).toBeNull();
+    expect(JSON.stringify(prose.rows())).not.toContain("PRIVATE_REPLY_827");
+    expect(firstRow(prose.rows()).error_reason).toBe("error_during_execution");
   });
 });
 
@@ -101,7 +135,7 @@ describe("judge circuit breaker", () => {
     expect(f.runs()).toBe(2);
     const events = breakerRows(f.config).map((row) => row.event);
     expect(events).toEqual(["failed", "suppressed", "suppressed"]);
-    expect(breakerRows(f.config)[1]?.reason).toContain("Credit balance is too low");
+    expect(breakerRows(f.config)[1]?.reason).toContain("error_during_execution");
     expect(suppressedSince(f.config)).toBe(2);
   });
 

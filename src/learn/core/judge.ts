@@ -15,7 +15,8 @@ import Ajv from "ajv";
 import type { LearnConfig } from "./config.ts";
 import type { Loop } from "./paths.ts";
 import { run } from "./proc.ts";
-import { BREAKER_FILE, breakerKey, openFailure, recordBreaker } from "./breaker.ts";
+import { breakerKey, openFailure, recordBreaker } from "./breaker.ts";
+import { scrubSecrets } from "./secrets.ts";
 import { gateJsonText, gateText, readText } from "./store.ts";
 import type { LearnRole } from "./roles.ts";
 import { carrierOf, recordJudgeAttempt } from "./trace.ts";
@@ -252,8 +253,9 @@ const TRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const TRACE_GENERATIONS = ["judge-calls.1.jsonl", "judge-calls.jsonl"] as const;
 /**
  * The runtime directory's database. With `AK_LEARN_TRACE=full` its one table, `judge_bodies`, holds each
- * retained call's prompt and reply, keyed by call id. Created only for full tracing; later
- * metadata-only runs still prune an existing database on rotation.
+ * retained call's prompt and, for a usable (`ok`) outcome, its reply, keyed by call id; a failed attempt
+ * stores only its filtered `error_reason` (or an empty string), never raw `stdout` or `envelope.result`.
+ * Created only for full tracing; later metadata-only runs still prune an existing database on rotation.
  */
 export const JUDGE_BODIES_FILE = "trace.sqlite";
 /** Where an older version wrote one file per body, `<call id>.prompt` and `.reply`. Rotation still removes them. */
@@ -487,7 +489,11 @@ function traceAttempt(
     if (existsSync(trace) && statSync(trace).size + Buffer.byteLength(line) > config.traceMaxBytes)
       rotateTrace(config, trace);
     appendFileSync(trace, line);
-    if (config.traceFull) writeBodies(config, callId, prompt, stringField(envelope.result) ?? result.stdout);
+    if (config.traceFull) {
+      // Full tracing keeps a usable reply. A failed attempt stores only the filtered reason, never raw stdout.
+      const reply = outcome === "ok" ? (stringField(envelope.result) ?? result.stdout) : (error.error_reason ?? "");
+      writeBodies(config, callId, prompt, reply);
+    }
   } catch {
     return callId;
   }
@@ -578,11 +584,27 @@ function judgeOutcome(result: ReturnType<typeof run>, parsed: ReturnType<JudgeFn
 }
 
 const ERROR_LINE =
-  /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b)/i;
+  /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b|spawnSync\b|ENOENT\b|executable not found\b|command not found\b|no such file\b)/i;
+
+/** A host `result` that is a judge reply, not an error message: JSON, a fence, or prose wrapped around either. */
+function judgeReplyResult(result: string): boolean {
+  return /```/.test(result) || extractJson(result) !== null || /^\s*(?:\{|\[)/.test(result);
+}
+
+function diagnosticResult(result: string): boolean {
+  return (
+    ERROR_LINE.test(result) ||
+    authenticationFailure(result) ||
+    availabilityFailure(result) ||
+    /\b(?:EACCES|command not found|no such file)\b/i.test(result)
+  );
+}
 
 function errorResult(field: HostEnvelope): string | null {
   const result = stringField(field.result);
-  if (field.is_error !== true || field.subtype === "success" || !result || /^\s*(?:\{|\[)/.test(result)) return null;
+  if (field.is_error !== true || field.subtype === "success" || !result) return null;
+  // Reply text stays out of the stored summary. A host error message is kept only when it names a failure.
+  if (judgeReplyResult(result) || !diagnosticResult(result)) return null;
   return result;
 }
 
@@ -688,7 +710,9 @@ function diagnostic(output: string) {
     const { end, closed } = scanObject(output, start);
     const record = closed ? jsonObject(output.slice(start, end)) : null;
     if (record === null) {
-      unfinished = true;
+      // Latch only while an unclosed JSON-looking object is open. A closed invalid object, or a stray
+      // brace, must not hide a later error record that happens to sit after `:`, `,` or `[`.
+      if (!closed && /^\{\s*"/.test(output.slice(start))) unfinished = true;
       rescan -= end - start;
       start = output.indexOf("{", start + 1);
       continue;
@@ -858,10 +882,12 @@ function sendJudge(
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const scrub = (value: string) => gateText(config.runtimeDir, join(config.runtimeDir, BREAKER_FILE), value);
+      const scrubStored = (value: string) =>
+        gateText(config.runtimeDir, join(config.runtimeDir, TRACE_GENERATIONS[1]), value);
       const stderr = diagnostic(result.stderr);
       const stdout = diagnostic(outcome === "error" && !result.timedOut ? result.stdout : "");
-      const text = outcome === "error" ? scrub([stderr.text, stdout.text].join("\n").trim()) : "";
+      // Classification text is never stored, so it is scrubbed without a breaker-file redaction record.
+      const text = outcome === "error" ? scrubSecrets([stderr.text, stdout.text].join("\n").trim()).text : "";
       const cause =
         outcome === "ok" || outcome === "unavailable"
           ? null
@@ -874,9 +900,9 @@ function sendJudge(
             });
       const unavailable = outcome === "error" && serviceUnavailable(result, text);
       const hint = cause === "quota" ? retryHint(text, startedAt) : "";
-      const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join("\n").trim()) : "";
+      const summary = outcome === "error" ? scrubStored([stderr.summary, stdout.summary].join("\n").trim()) : "";
       const retained = hint && retryHint(summary, startedAt) !== hint ? [hint, summary].join("\n") : summary;
-      const error = judgeError(result, outcome, text, retained, unavailable, scrub);
+      const error = judgeError(result, outcome, text, retained, unavailable, scrubStored);
       const failure = error.error_class;
       context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
       attempt += 1;
