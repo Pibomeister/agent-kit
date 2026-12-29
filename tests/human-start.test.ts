@@ -75,14 +75,26 @@ describe("compound start authority", () => {
     expect(check({ firstStep: firstStep + "\n   Stop pending human approval." })).toEqual([]);
     for (const route of [
       "Firstmate",
+      "FIRST_MATE",
+      "first-mates",
       "a closeout",
+      "task closeouts",
+      "a task close-out",
+      "TASK_CLOSE_OUTS",
+      "task close outs",
+      "task-closeouts",
       "a queued bundle",
+      "QUEUED_BUNDLES",
+      "bundle_intake",
       "a pending record",
       "a pending file",
       "pending-records",
       "pending_files",
       "compound-pending.json",
+      "COMPOUND_PENDING.JSON",
       "an external caller",
+      "external-callers",
+      "EXTERNAL_CALLER",
     ]) {
       const addition = " Also run on " + route + ".";
       for (const edit of [{ description: description + addition }, { firstStep: firstStep + "\n   " + addition }]) {

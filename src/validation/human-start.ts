@@ -44,8 +44,12 @@ const CLASS_STATEMENT = /\bhuman-started\b/i;
 
 // Keep handoff vocabulary in Inputs, outside both ADR-0003 start gates.
 // This checks the authority boundary without pinning the wording of either gate.
-const HANDOFF =
-  /\b(?:firstmate|closeout|bundles?|pending[\s_-]+(?:records?|files?)|compound-pending\.json|external[\s_-]+callers?)\b/i;
+function mentionsHandoff(text: string): boolean {
+  const words = text.replace(/[\s_-]+/g, " ");
+  return /\b(?:first ?mates?|close ?outs?|bundles?|pending (?:records?|files?)|compound pending\.json|external callers?)\b/i.test(
+    words,
+  );
+}
 
 const STOP_WORD = /\bstop\b/i;
 
@@ -107,7 +111,7 @@ export function checkHumanStart(ctx: CheckContext): Issue[] {
     const description = parsed.data["description"];
     if (typeof description === "string" && description.length > 0) {
       const line = parsed.keyLines["description"];
-      if (entry.id === "compound" && HANDOFF.test(description)) {
+      if (entry.id === "compound" && mentionsHandoff(description)) {
         issues.push(
           error(
             "invocation.compound-external-start",
@@ -170,7 +174,7 @@ export function checkHumanStart(ctx: CheckContext): Issue[] {
       continue;
     }
 
-    if (entry.id === "compound" && HANDOFF.test(step.text)) {
+    if (entry.id === "compound" && mentionsHandoff(step.text)) {
       issues.push(
         error(
           "invocation.compound-external-start",
