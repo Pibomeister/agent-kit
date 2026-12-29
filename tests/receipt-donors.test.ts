@@ -430,11 +430,9 @@ donors:
     );
     expect(existsSync(join(dest, ".donors"))).toBe(false);
     expect(existsSync(marker)).toBe(false);
-    const stillMissing = spawnSync("git", ["-C", clone, "cat-file", "-e", `${pin}^{commit}`], {
-      encoding: "utf8",
-      env: gitEnv({ GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" }),
-    });
-    expect(stillMissing.status).not.toBe(0);
+    // cat-file can itself fetch the pin on Git versions that ignore GIT_NO_LAZY_FETCH.
+    const localObjects = git(clone, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split("\n");
+    expect(localObjects).not.toContain(pin);
   }, 30_000);
 
   test("a copy failure warns, strips a partial .donors, and still returns 0", () => {

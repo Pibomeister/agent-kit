@@ -7,6 +7,12 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.206
+
+Final ship blocks Git transports when reading the attested head and default-branch
+policy. Older Git versions that ignore `GIT_NO_LAZY_FETCH` can no longer start a
+promisor remote's upload program on those reads.
+
 ## 0.1.205
 
 Judge failure tracing no longer records redaction telemetry against `judge-breaker.jsonl` for

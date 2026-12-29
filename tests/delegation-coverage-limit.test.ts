@@ -66,7 +66,7 @@ function realAk(cwd: string, ticketPath: string, projectPath: string) {
       encoding: "utf8",
     },
   );
-  return { code: r.status, err: (r.stderr ?? "").trim() };
+  return { code: r.status, err: Bun.stripANSI(r.stderr ?? "").trim() };
 }
 
 describe("super-bound under the unattended policy", () => {

@@ -1313,7 +1313,15 @@ describe("EGM provenance guards", () => {
       let stop = mid + 1;
       while (stop < lie.length && lie[stop] !== "\n" && stop - mid < 24) stop++;
       commitFile(root, pin.file, original.replace(pin.text, lie));
-      expect(() => assertSentencePins(root)).toThrow(lie.slice(start, stop));
+      // A colored diff wraps the changed byte in escape sequences inside the excerpt.
+      let diagnostic = "";
+      try {
+        assertSentencePins(root);
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        diagnostic = Bun.stripANSI(error.message);
+      }
+      expect(diagnostic).toContain(lie.slice(start, stop));
     }
     const root = scratchPins();
     const file = "adapters/cursor/CONTRACT.md";

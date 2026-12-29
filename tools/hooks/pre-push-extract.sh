@@ -23,7 +23,11 @@ donors_at_pins() {
     [ -d "$_root/$_path/.git" ] || return 1
     (
       unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-      GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 git -C "$_root/$_path" cat-file -e "$_commit^{commit}"
+      # Older Git ignores GIT_NO_LAZY_FETCH. Match the full pin against local
+      # objects first, then check its type without following tags or replacements.
+      cd "$_root/$_path" || exit 1
+      [ "$(git rev-parse --disambiguate="$_commit")" = "$_commit" ] || exit 1
+      [ "$(GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git --no-replace-objects cat-file -t "$_commit")" = commit ]
     ) 2>/dev/null || return 1
   done <<EOF
 $_rows

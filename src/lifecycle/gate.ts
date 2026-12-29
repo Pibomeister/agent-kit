@@ -285,7 +285,7 @@ export interface GitResult {
 let sessionGit: { binary: string; path: string } | undefined;
 
 /** Overlay keys a snapshot spawn may take from its `env` argument. Never process.env. */
-const SNAPSHOT_GIT_EXTRAS = ["GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_NO_LAZY_FETCH"] as const;
+const SNAPSHOT_GIT_EXTRAS = ["GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"] as const;
 
 export function git(cwd: string, args: readonly string[], extra?: NodeJS.ProcessEnv, input?: Uint8Array): GitResult {
   let pinned = sessionGit;
@@ -3878,7 +3878,8 @@ const RECOVERY =
 
 /**
  * How final ship reads objects in the worker's repository, which the worker can write, here and in the policy read:
- * GIT_NO_LAZY_FETCH=1, so a missing object runs no promisor remote's program; no replace refs; and no signature display, so
+ * Disable lazy fetch and deny every transport for older Git that ignores GIT_NO_LAZY_FETCH.
+ * A missing object must never start the promisor remote's program. Disable replacements and signature display so
  * no `gpg.program` runs in the supervisor's process. The call uses the same trusted-git whitelist `git()` uses.
  * `--no-lazy-fetch` is not on the argv. git 2.43 exits 129 for that option. Any other program-valued key git reads in
  * the worker's repository is outside this guarantee: only OS user separation closes it.
@@ -3890,6 +3891,7 @@ function finalShipEnv(project: string): NodeJS.ProcessEnv {
     ...gitEnv({ path: TRUSTED_GIT_PATH, home: "/dev/null" }),
     ...boundWorkTreeEnv(project),
     GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: "",
   };
 }
 
