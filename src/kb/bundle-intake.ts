@@ -14,8 +14,9 @@
  * `entrypoint-phase-operation-split`).
  *
  * It reads the bundle, its cited JSON files and, for a reference that
- * names a published artifact, the knowledgebase's committed run records. It
- * writes the pending record and nothing else.
+ * names a published artifact, the knowledgebase's committed run records.
+ * Only the pending name is a handoff. An interruption can leave scratch
+ * or staging files beside it.
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
