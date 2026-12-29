@@ -47,7 +47,7 @@ export interface LearnConfig {
   distillTimeoutMs: number;
   /** The most distiller requests one project's capture makes in a run; calls past it keep their excerpts. */
   distillMaxRequests: number;
-  /** `AK_LEARN_TRACE=full`: also store prompt and reply bodies; `core/judge.ts` owns storage and retention. */
+  /** `AK_LEARN_TRACE=full`: enable body storage in `trace.sqlite`; `core/judge.ts` owns what is stored and retention. */
   traceFull: boolean;
   /** Maximum bytes in the current judge-call metadata file before rotation. Fixed; not an environment option. */
   traceMaxBytes: number;
