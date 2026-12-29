@@ -5,14 +5,17 @@ import {
   constants,
   cpSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
@@ -36,10 +39,17 @@ import {
   loadKbBinding,
   resolveKnowledgebase,
 } from "../src/kb/binding.ts";
-import { BUNDLE_CHECKS, EVIDENCE_BUNDLE_V1, PENDING_FILE, checkBundle, pendingFile } from "../src/kb/bundle-intake.ts";
+import {
+  BUNDLE_CHECKS,
+  EVIDENCE_BUNDLE_V1,
+  PENDING_FILE,
+  checkBundle,
+  intakeBundle,
+  pendingFile,
+} from "../src/kb/bundle-intake.ts";
 import type { BundleCheck, BundleHandoff, BundleRef, BundleTask, EvidenceBundle } from "../src/kb/bundle-intake.ts";
 import { EXIT_UNAVAILABLE, runKb } from "../src/kb/cli.ts";
-import { git as kbGit } from "../src/kb/git.ts";
+import { commonDir, git as kbGit } from "../src/kb/git.ts";
 import { KB_KINDS } from "../src/kb/local-git.ts";
 import { checkKnowledgebase } from "../src/maintenance/cli.ts";
 import { artifactHash, canonicalJson, sha256Hex } from "../src/util/hash.ts";
@@ -1537,7 +1547,7 @@ function candidateLesson(bundle: EvidenceBundle) {
 
 /**
  * `lesson.capture` from a Firstmate closeout's evidence bundle
- * (`skills/compound/SKILL.md`, "Evidence bundle intake").
+ * (`skills/compound/references/evidence-bundle.md`, "Evidence bundle intake").
  *
  * Tests run the shipped `ak kb bundle-intake` CLI and `checkBundle` against
  * temporary knowledgebase fixtures, and exercise the shipped lesson schema
@@ -1546,7 +1556,7 @@ function candidateLesson(bundle: EvidenceBundle) {
  */
 describe("lesson.capture from a closeout evidence bundle", () => {
   const BUNDLE_FILE = join(REPO, "tests", "fixtures", "post-landing", "evidence-bundle-v1.json");
-  /** The digest the Firstmate producer test asserts for the same fixture bytes. */
+  /** Pinned SHA-256 of the checked-in evidence-bundle-v1.json bytes. */
   const BUNDLE_SHA256 = "825e11ba1bc409932168917ee6014206aaa54c8b8baf6400cc0300ca2303532e";
   const COMMAND =
     "ak kb bundle-intake --bundle <path> --sha256 <hex> --task <id> --home <name> --generation <value> [--dir <project-dir>]";
@@ -1702,7 +1712,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
   }
 
   describe("the shared fixture", () => {
-    test("its bytes are canonical and hash to the digest the producer asserts", () => {
+    test("its bytes are canonical and hash to the pinned fixture digest", () => {
       const text = readFileSync(BUNDLE_FILE, "utf8");
       expect(sha256Hex(text)).toBe(BUNDLE_SHA256);
       expect(canonicalJson(JSON.parse(text))).toBe(text);
@@ -2049,7 +2059,7 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       const dir = join(fx.project, "handoff");
       cpSync(join(given.path, ".."), dir, { recursive: true });
       const alias = join(fx.scratch, "project-alias");
-      symlinkSync(dir, alias, "dir");
+      symlinkSync(dir, alias, process.platform === "win32" ? "junction" : "dir");
       const nested = join(fx.project, "nested");
       mkdirSync(nested);
       const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
@@ -2060,6 +2070,286 @@ describe("lesson.capture from a closeout evidence bundle", () => {
         // The project is its whole work tree, whichever of its directories the command is pointed at.
         expect(intakeFrom(fx, fx.scratch, inside, "--dir", nested)).toEqual(refused);
         expect(written(inside)).toEqual([]);
+      }
+    }, 90_000);
+
+    test("queueing refuses resolved paths that cannot fit the one-line result", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      const breaks = process.platform === "win32" ? ["\u2028", "\u2029"] : ["\r", "\n", "\u2028", "\u2029"];
+      for (const [index, separator] of breaks.entries()) {
+        const dir = join(fx.scratch, `task${separator}data-${index}`);
+        const alias = join(fx.scratch, `alias-${index}`);
+        cpSync(join(given.path, ".."), dir, { recursive: true });
+        symlinkSync(dir, alias, process.platform === "win32" ? "junction" : "dir");
+        const direct = { ...given, path: join(dir, basename(given.path)) };
+        const indirect = { ...given, path: join(alias, basename(given.path)) };
+        expect(intake(fx, direct)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, indirect, "--dir", fx.project)).toEqual(refused);
+        expect(written(direct)).toEqual([]);
+      }
+      expect(intake(fx, given).out).toBe(queuedLine(given));
+      const dir = join(fx.scratch, "retry\u2028data");
+      renameSync(join(given.path, ".."), dir);
+      const retry = { ...given, path: join(dir, basename(given.path)) };
+      const file = pendingFile(retry);
+      const stage = `${file}.${lstatSync(file, { bigint: true }).ino}.stage`;
+      linkSync(file, stage);
+      expect(intake(fx, retry)).toEqual(refused);
+      expect(lstatSync(stage).nlink).toBe(2);
+    }, 30_000);
+
+    test("queueing and recovery stay beside the original bundle when its directory alias changes", () => {
+      const fx = registered();
+      const cited = publishedFinding(fx);
+      const given = handoff(fx, (bundle) => void bundle.work.finding_refs.push(cited));
+      const alias = join(fx.scratch, "handoff-alias");
+      const redirected = join(fx.project, "redirected");
+      mkdirSync(redirected);
+      const kind = process.platform === "win32" ? "junction" : "dir";
+      const throughAlias = { ...given, path: join(alias, basename(given.path)) };
+      const file = pendingFile(given);
+      function publish() {
+        symlinkSync(join(given.path, ".."), alias, kind);
+        const outcome = intakeBundle(throughAlias, fx.project, () => {
+          unlinkSync(alias);
+          symlinkSync(redirected, alias, kind);
+          return resolveKnowledgebase(fx.project, fx.registry).resolved;
+        });
+        expect(realpathSync(alias)).toBe(realpathSync(redirected));
+        expect(outcome).toEqual({ result: "queued", reason: `pending record at ${file}` });
+        expect(readdirSync(redirected)).toEqual([]);
+        expect(queuedHandoff(file)).toEqual(given);
+        unlinkSync(alias);
+      }
+      publish();
+      const stage = `${file}.${lstatSync(file, { bigint: true }).ino}.stage`;
+      linkSync(file, stage);
+      publish();
+      expect(existsSync(stage)).toBe(false);
+    }, 30_000);
+
+    test("queueing refuses a replaced handoff directory before publication or recovery", () => {
+      const fx = registered();
+      const cited = publishedFinding(fx);
+      for (const recovery of [false, true]) {
+        const given = handoff(fx, (bundle) => void bundle.work.finding_refs.push(cited));
+        const dir = join(given.path, "..");
+        const moved = dir + "-moved";
+        const target = join(fx.project, basename(dir));
+        const file = join(target, PENDING_FILE);
+        if (recovery) expect(intake(fx, given).code).toBe(0);
+        cpSync(dir, target, { recursive: true });
+        if (recovery) linkSync(file, `${file}.${lstatSync(file, { bigint: true }).ino}.stage`);
+        const before = readdirSync(target).toSorted();
+        const outcome = intakeBundle(given, fx.project, () => {
+          renameSync(dir, moved);
+          symlinkSync(target, dir, process.platform === "win32" ? "junction" : "dir");
+          return resolveKnowledgebase(fx.project, fx.registry).resolved;
+        });
+        expect(realpathSync(dir)).toBe(realpathSync(target));
+        expect(outcome).toEqual({ result: "refused", reason: "cited-hash" });
+        expect(readdirSync(target).toSorted()).toEqual(before);
+        if (recovery) {
+          expect(lstatSync(file).nlink).toBe(2);
+          expect(readFileSync(file)).toEqual(readFileSync(join(moved, PENDING_FILE)));
+        }
+      }
+    }, 30_000);
+
+    test("queueing refuses a bundle in a linked worktree with a gitfile", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const linked = join(fx.scratch, "linked");
+      git(fx.project, "worktree", "add", "--detach", linked, "HEAD");
+      expect(lstatSync(join(linked, ".git")).isFile()).toBe(true);
+      const dir = join(linked, "handoff");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const inside = { ...given, path: join(dir, basename(given.path)) };
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      expect(intakeFrom(fx, linked, inside)).toEqual(refused);
+      expect(intakeFrom(fx, fx.scratch, inside, "--dir", dir)).toEqual(refused);
+      expect(written(inside)).toEqual([]);
+    }, 90_000);
+
+    test("queueing excludes a configured sibling checkout even after its marker moves", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const linked = taskCopy(fx);
+      const marker = join(fx.scratch, "marker");
+      const moved = join(fx.scratch, "moved marker");
+      const tree = join(fx.scratch, "effective checkout");
+      git(fx.project, "config", "extensions.worktreeConfig", "true");
+      git(fx.project, "worktree", "add", "--detach", marker, "HEAD");
+      mkdirSync(tree);
+      git(marker, "config", "--worktree", "core.worktree", tree);
+      expect(existsSync(join(tree, ".git"))).toBe(false);
+      const dir = join(tree, "handoff");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const inside = { ...given, path: join(dir, basename(given.path)) };
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      function refuseCheckout() {
+        for (const project of [fx.project, linked]) {
+          expect(intakeFrom(fx, project, inside)).toEqual(refused);
+          expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
+        }
+        expect(existsSync(pendingFile(inside))).toBe(false);
+      }
+      refuseCheckout();
+      renameSync(marker, moved);
+      refuseCheckout();
+      initRepo(marker);
+      git(dir, "init", "-q");
+      refuseCheckout();
+      for (const target of [marker, initRepo(join(moved, "tasks"))]) {
+        const outsideDir = join(target, "handoff");
+        cpSync(join(given.path, ".."), outsideDir, { recursive: true });
+        const outside = { ...given, path: join(outsideDir, basename(given.path)) };
+        const queued = { code: 0, out: queuedLine(outside), err: "" };
+        expect(intakeFrom(fx, fx.project, outside)).toEqual(queued);
+        expect(intakeFrom(fx, fx.scratch, outside, "--dir", linked)).toEqual(queued);
+        expect(queuedHandoff(pendingFile(outside))).toEqual(outside);
+      }
+    }, 90_000);
+
+    test("queueing refuses every worktree of the project, including sibling and nested checkouts", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const linked = taskCopy(fx);
+      const sibling = join(fx.scratch, "sibling tree");
+      git(fx.project, "worktree", "add", "--detach", sibling, "HEAD");
+      const original = join(fx.scratch, "original");
+      const moved = join(fx.scratch, "moved");
+      git(fx.project, "worktree", "add", "--detach", original, "HEAD");
+      renameSync(original, moved);
+      const bare = join(fx.scratch, "bare.git");
+      const checkout = join(bare, "main");
+      const external = join(fx.scratch, "bare checkout");
+      git(fx.scratch, "clone", "--bare", fx.project, bare);
+      git(bare, "worktree", "add", "--detach", checkout, "HEAD");
+      git(bare, "worktree", "add", "--detach", external, "HEAD");
+      const configured = join(fx.scratch, "configured");
+      const configuredTree = join(fx.scratch, "configured tree");
+      const configuredLink = join(fx.scratch, "configured link");
+      git(fx.scratch, "clone", fx.project, configured);
+      git(configured, "worktree", "add", "--detach", configuredLink, "HEAD");
+      mkdirSync(configuredTree);
+      git(configured, "config", "core.worktree", "../../configured tree");
+      const dotGit = join(fx.scratch, "bare-directory");
+      const gitfile = join(fx.scratch, "bare-pointer");
+      git(fx.scratch, "clone", "--bare", fx.project, join(dotGit, ".git"));
+      git(fx.scratch, "clone", "--bare", fx.project, join(gitfile, ".bare"));
+      writeFileSync(join(gitfile, ".git"), "gitdir: .bare\n");
+      for (const root of [dotGit, gitfile]) {
+        git(root, "worktree", "add", "--detach", join(root, "main"), "HEAD");
+      }
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      for (const [project, target] of [
+        [fx.project, linked],
+        [linked, fx.project],
+        [linked, sibling],
+        [fx.project, moved],
+        [configured, configuredTree],
+        [configuredLink, join(configuredTree, "subdir")],
+        [bare, checkout],
+        [bare, external],
+        [dotGit, join(dotGit, "main")],
+        [gitfile, join(gitfile, "main")],
+      ] as const) {
+        const dir = join(target, "handoff");
+        cpSync(join(given.path, ".."), dir, { recursive: true });
+        const inside = { ...given, path: join(dir, basename(given.path)) };
+        expect(intakeFrom(fx, project, inside)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
+        git(dir, "init", "-q");
+        expect(intakeFrom(fx, project, inside)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
+        expect(existsSync(pendingFile(inside))).toBe(false);
+      }
+
+      symlinkSync(join(fx.scratch, "offline"), original, process.platform === "win32" ? "junction" : "dir");
+      for (const [project, target] of [
+        [fx.project, join(fx.scratch, "separate")],
+        [fx.project, original],
+        [configured, join(fx.scratch, "configured tree sibling")],
+        [configured, join(configured, "tasks")],
+        [configuredLink, join(configured, "other-tasks")],
+        [bare, join(bare, "tasks")],
+        [dotGit, join(dotGit, "tasks")],
+        [gitfile, join(gitfile, "tasks")],
+        [checkout, join(bare, "other-tasks")],
+      ] as const) {
+        if (target === original) unlinkSync(original);
+        const dir = join(initRepo(target), "handoff");
+        cpSync(join(given.path, ".."), dir, { recursive: true });
+        const outside = { ...given, path: join(dir, basename(given.path)) };
+        const queued = { code: 0, out: queuedLine(outside), err: "" };
+        expect(intakeFrom(fx, project, outside)).toEqual(queued);
+        expect(queuedHandoff(pendingFile(outside))).toEqual(outside);
+        expect(intakeFrom(fx, fx.scratch, outside, "--dir", project)).toEqual(queued);
+        expect(written(outside)).toEqual([PENDING_FILE]);
+      }
+    }, 90_000);
+
+    test.skipIf(process.platform === "win32")(
+      "queueing distinguishes checkout and repository paths with trailing whitespace",
+      () => {
+        const fx = registered();
+        const given = handoff(fx);
+        const sibling = initRepo(join(fx.scratch, "review"));
+        const linked = sibling + " ";
+        git(fx.project, "worktree", "add", "--detach", linked, "HEAD");
+        expect(findKbProjectRoot(linked, "HEAD", kbGit)).toBe(linked);
+        const bare = join(fx.scratch, "project.git");
+        mkdirSync(bare);
+        git(fx.scratch, "clone", "--bare", fx.project, bare + " ");
+        expect(commonDir(bare + " ")).toBe(realpathSync(bare + " "));
+
+        const dir = join(linked, "handoff");
+        cpSync(join(given.path, ".."), dir, { recursive: true });
+        const inside = { ...given, path: join(dir, basename(given.path)) };
+        const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+        for (const project of [fx.project, linked]) {
+          expect(intakeFrom(fx, project, inside)).toEqual(refused);
+          expect(intakeFrom(fx, fx.scratch, inside, "--dir", project)).toEqual(refused);
+        }
+        expect(written(inside)).toEqual([]);
+
+        const outsideDir = join(sibling, "handoff");
+        cpSync(join(given.path, ".."), outsideDir, { recursive: true });
+        const outside = { ...given, path: join(outsideDir, basename(given.path)) };
+        const queued = { code: 0, out: queuedLine(outside), err: "" };
+        expect(intakeFrom(fx, linked, outside)).toEqual(queued);
+        expect(intakeFrom(fx, fx.scratch, outside, "--dir", linked)).toEqual(queued);
+        expect(queuedHandoff(pendingFile(outside))).toEqual(outside);
+      },
+      90_000,
+    );
+
+    test("queueing refuses failed bare discovery but accepts a directory outside Git", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const bare = join(fx.scratch, "bare.git");
+      const checkout = join(fx.scratch, "checkout");
+      git(fx.scratch, "clone", "--bare", fx.project, bare);
+      git(bare, "worktree", "add", "--detach", checkout, "HEAD");
+      const dir = join(checkout, "handoff");
+      cpSync(join(given.path, ".."), dir, { recursive: true });
+      const inside = { ...given, path: join(dir, basename(given.path)) };
+      const refused = { code: 1, out: refusedLine("bundle-location"), err: "" };
+      const home = process.env.HOME;
+      writeFileSync(join(fx.scratch, ".gitconfig"), "[safe]\n\tbareRepository = explicit\n");
+      try {
+        process.env.HOME = fx.scratch;
+        expect(kbGit(bare, ["worktree", "list"]).status).not.toBe(0);
+        expect(intakeFrom(fx, bare, inside)).toEqual(refused);
+        expect(intakeFrom(fx, fx.scratch, inside, "--dir", bare)).toEqual(refused);
+        expect(written(inside)).toEqual([]);
+        expect(intakeFrom(fx, fx.scratch, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      } finally {
+        if (home === undefined) delete process.env.HOME;
+        else process.env.HOME = home;
       }
     }, 90_000);
 
@@ -2080,6 +2370,78 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(intakeFrom(fx, home, other).out).toBe(refusedLine("bundle-location"));
       expect(written(other)).toEqual([]);
     }, 90_000);
+
+    test("a hard kill during the CLI write leaves the pending name free", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const preload = join(fx.scratch, "interrupt-write.js");
+      // Interrupt only the child process, after a real partial write to the open descriptor.
+      writeFileSync(
+        preload,
+        `
+        import { mock } from "bun:test";
+        import fs from "node:fs";
+        const writeFileSync = (file, data, ...args) => {
+          if (typeof file === "number" && typeof data === "string" && data.includes("pending_version")) {
+            fs.writeFileSync(file, data.slice(0, 32));
+            process.kill(process.pid, "SIGKILL");
+          }
+          return fs.writeFileSync(file, data, ...args);
+        };
+        mock.module("node:fs", () => ({ ...fs, default: fs, writeFileSync }));
+      `,
+      );
+      const { id, home, launch_generation } = given.task;
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--preload",
+          preload,
+          join(REPO, "src", "cli.ts"),
+          "kb",
+          "bundle-intake",
+          "--bundle",
+          given.path,
+          "--sha256",
+          given.sha256,
+          "--task",
+          id,
+          "--home",
+          home,
+          "--generation",
+          launch_generation,
+        ],
+        { cwd: fx.project },
+      );
+      // Windows reports termination as status 1 without a signal.
+      if (process.platform === "win32") expect(run.status).toBe(1);
+      else expect(run.signal).toBe("SIGKILL");
+      const partial = written(given);
+      expect(partial).toHaveLength(1);
+      expect(partial[0]).toMatch(/\.tmp$/);
+      expect(lstatSync(join(given.path, "..", partial[0] ?? "")).size).toBe(32);
+      expect(existsSync(pendingFile(given))).toBe(false);
+      expect(intake(fx, given)).toEqual({ code: 0, out: queuedLine(given), err: "" });
+      expect(queuedHandoff(pendingFile(given))).toEqual(given);
+    }, 30_000);
+
+    test("a retry completes an interrupted publication and refuses unrelated links", () => {
+      const fx = registered();
+      const given = handoff(fx);
+      const file = pendingFile(given);
+      const queued = { code: 0, out: queuedLine(given), err: "" };
+      expect(intake(fx, given)).toEqual(queued);
+      const record = readFileSync(file, "utf8");
+      const stage = `${file}.${lstatSync(file, { bigint: true }).ino}.stage`;
+      linkSync(file, stage);
+      expect(intake(fx, given)).toEqual(queued);
+      expect(existsSync(stage)).toBe(false);
+      expect(readFileSync(file, "utf8")).toBe(record);
+      const unrelated = join(fx.scratch, "unrelated");
+      linkSync(file, unrelated);
+      expect(intake(fx, given).out).toBe(refusedLine("pending-record"));
+      expect(readFileSync(unrelated, "utf8")).toBe(record);
+    }, 30_000);
 
     test("a pending record that stands for another bundle is refused and never replaced", () => {
       const fx = registered();

@@ -10,8 +10,15 @@ child. Existing evidence requires replay under the new boundary.
 ## 0.1.208
 
 Final ship blocks Git transports when reading the attested head and default-branch
-policy. Older Git versions that ignore `GIT_NO_LAZY_FETCH` can no longer start a
-promisor remote's upload program on those reads.
+policy. The pre-push hook also blocks transports during both donor pin checks and
+the build, even on older Git versions that ignore `GIT_NO_LAZY_FETCH`.
+
+## 0.1.207
+
+`ak kb bundle-intake` now makes the pending record visible only after the write finishes.
+Retry the same command after an interruption. The command refuses to queue candidates
+in the selected project's main or linked worktrees. `ak validate` now rejects external callers
+other than the Firstmate adapter on `lesson.capture`.
 
 ## 0.1.205
 

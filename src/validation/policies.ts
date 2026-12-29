@@ -114,6 +114,32 @@ function vocabularies(root: string): { authority: Set<string>; covers: Set<strin
   return { authority, covers, remoteSideEffects };
 }
 
+// Only direct operation fields have an external caller contract. Check every
+// other mapping, including nested sequences and aliases, once outside that role.
+function misplacedCaller(policy: NonNullable<ReturnType<typeof obj>>): string | null {
+  const pending: Array<[string, unknown]> = [["", policy]];
+  const seen = new Set<object>();
+  for (const [path, value] of pending) {
+    const node = Array.isArray(value) ? value : obj(value);
+    if (node === null || seen.has(node)) continue;
+    seen.add(node);
+    for (const [key, child] of Object.entries(node)) {
+      if (path === "" && key === "operations" && Array.isArray(child)) {
+        for (const [i, op] of child.entries()) {
+          for (const [field, nested] of Object.entries(obj(op) ?? {})) {
+            if (field !== "external_callers") pending.push([`operations[${i}].${field}`, nested]);
+          }
+        }
+      } else {
+        const location = path === "" ? key : `${path}.${key}`;
+        if (key === "external_callers") return location;
+        pending.push([location, child]);
+      }
+    }
+  }
+  return null;
+}
+
 export function checkPolicies(ctx: CheckContext): Issue[] {
   const issues: Issue[] = [];
   const text = readTextIfPresent(join(ctx.root, POLICY_FILE));
@@ -146,6 +172,16 @@ export function checkPolicies(ctx: CheckContext): Issue[] {
 
   const { authority: AUTHORITY, covers: COVERS, remoteSideEffects } = vocabularies(ctx.root);
   const catalogSkills = new Map(ctx.catalog.bySection("skills").map((e) => [e.id, e]));
+  const misplaced = misplacedCaller(policy);
+  if (misplaced !== null) {
+    issues.push(
+      error(
+        "policy.invalid-external-callers",
+        POLICY_FILE,
+        `${misplaced} is misplaced. Only the lesson.capture operation may declare external_callers.`,
+      ),
+    );
+  }
   const classified = new Set<string>();
 
   const entrypoints = obj(policy["entrypoints"]) ?? {};
@@ -364,6 +400,26 @@ export function checkPolicies(ctx: CheckContext): Issue[] {
           ),
         );
       }
+    }
+
+    // External handoffs supply evidence only. They never enter the invocation graph.
+    const external = record["external_callers"];
+    if (
+      external !== undefined &&
+      (id !== "lesson.capture" ||
+        !Array.isArray(external) ||
+        external.length !== 1 ||
+        external[0] !== "firstmate" ||
+        catalogSkills.has("firstmate") ||
+        !ctx.catalog.bySection("adapters").some((adapter) => adapter.id === "firstmate"))
+    ) {
+      issues.push(
+        error(
+          "policy.invalid-external-callers",
+          POLICY_FILE,
+          `${label} has invalid external_callers. Only lesson.capture accepts [firstmate], a catalog adapter outside the skill graph.`,
+        ),
+      );
     }
 
     for (const caller of arr(record["callable_by"])) {

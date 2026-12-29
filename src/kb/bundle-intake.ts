@@ -1,6 +1,6 @@
 /**
  * The intake of a Firstmate closeout's evidence bundle, version 1
- * (`skills/compound/SKILL.md`, "Evidence bundle intake";
+ * (`skills/compound/references/evidence-bundle.md`, "Evidence bundle intake";
  * adapters/knowledgebase/CONTRACT.md, "Bindings: how a project folder reaches
  * its knowledgebase").
  *
@@ -14,18 +14,21 @@
  * `entrypoint-phase-operation-split`).
  *
  * It reads the bundle, its cited JSON files and, for a reference that
- * names a published artifact, the knowledgebase's committed run records. It
- * writes the pending record and nothing else.
+ * names a published artifact, the knowledgebase's committed run records.
+ * Only the pending name is a handoff. An interruption can leave scratch
+ * or staging files beside it.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  linkSync,
   lstatSync,
+  unlinkSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -35,7 +38,7 @@ import commonSchema from "../../schemas/common.schema.json" with { type: "json" 
 import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { git } from "./git.ts";
+import { commonDir, git, listWorktrees, workTreeTop } from "./git.ts";
 
 /** The checks a refusal names, in the order they run. The first that fails ends the run. */
 export const BUNDLE_CHECKS = [
@@ -222,7 +225,11 @@ export interface BundleHandoff {
 /** Reaches the knowledgebase a published reference resolves in, or `null` when none can be read. */
 type KbLocator = () => ResolvedKb | null;
 
-type BundleVerdict = { check: BundleCheck } | { check: null; bundle: EvidenceBundle };
+interface BoundHandoff extends BundleHandoff {
+  checkDirectory(): void;
+}
+
+type BundleVerdict = { check: BundleCheck } | { check: null; bundle: EvidenceBundle; handoff: BoundHandoff };
 
 interface IntakeOutcome {
   result: "queued" | "no-lesson" | "refused";
@@ -248,12 +255,16 @@ function bundleReferences(bundle: EvidenceBundle): BundleRef[] {
   return bundle.candidate === null ? cited : [...cited, bundle.candidate.occurrence];
 }
 
-function readRegular(path: string): Buffer {
+function readRegular(handoff: BoundHandoff, path: string, maxLinks = 1): Buffer {
+  handoff.checkDirectory();
   const info = lstatSync(path);
-  if (!info.isFile() || info.nlink !== 1) throw new Error("expected a regular handoff file");
+  if (!info.isFile() || info.nlink > maxLinks) throw new Error("expected a regular handoff file");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    return readFileSync(fd);
+    handoff.checkDirectory();
+    const bytes = readFileSync(fd);
+    handoff.checkDirectory();
+    return bytes;
   } finally {
     closeSync(fd);
   }
@@ -308,7 +319,7 @@ function committedRecords(kb: ResolvedKb | null): Map<string, unknown> {
   return records;
 }
 
-function everyCitedResolves(bundle: EvidenceBundle, dir: string, knowledgebase: KbLocator): boolean {
+function everyCitedResolves(bundle: EvidenceBundle, handoff: BoundHandoff, knowledgebase: KbLocator): boolean {
   let records: Map<string, unknown> | undefined;
   try {
     for (const ref of bundleReferences(bundle)) {
@@ -316,9 +327,10 @@ function everyCitedResolves(bundle: EvidenceBundle, dir: string, knowledgebase: 
       if (ref.kb_ref === null) {
         const name = `${ref.id}.json`;
         if (name.toLowerCase() === PENDING_FILE || (process.platform === "win32" && name.includes(":"))) return false;
-        doc = JSON.parse(readRegular(join(dir, name)).toString("utf8"));
+        doc = JSON.parse(readRegular(handoff, join(dirname(handoff.path), name)).toString("utf8"));
       } else {
         records ??= committedRecords(knowledgebase());
+        handoff.checkDirectory();
         doc = records.get(ref.kb_ref);
       }
       if (!isArtifact(doc) || doc.id !== ref.id || doc.schema !== ref.schema || artifactHash(doc) !== ref.hash)
@@ -337,12 +349,24 @@ function everyCitedResolves(bundle: EvidenceBundle, dir: string, knowledgebase: 
  */
 export function checkBundle(given: BundleHandoff, knowledgebase: KbLocator): BundleVerdict {
   let bytes: Buffer;
+  let handoff: BoundHandoff;
   try {
-    bytes = readRegular(given.path);
+    const dir = realpathSync.native(dirname(given.path));
+    const { dev, ino } = lstatSync(dir, { bigint: true });
+    handoff = {
+      ...given,
+      path: join(dir, basename(given.path)),
+      checkDirectory() {
+        const current = lstatSync(dir, { bigint: true });
+        if (!current.isDirectory() || current.dev !== dev || current.ino !== ino || realpathSync.native(dir) !== dir)
+          throw new Error("handoff directory changed");
+      },
+    };
+    bytes = readRegular(handoff, handoff.path);
   } catch {
     return { check: "bundle-sha256" };
   }
-  if (createHash("sha256").update(bytes).digest("hex") !== given.sha256) return { check: "bundle-sha256" };
+  if (createHash("sha256").update(bytes).digest("hex") !== handoff.sha256) return { check: "bundle-sha256" };
   let value: unknown;
   try {
     value = JSON.parse(bytes.toString("utf8"));
@@ -358,13 +382,13 @@ export function checkBundle(given: BundleHandoff, knowledgebase: KbLocator): Bun
       return { check: "bundle-shape" };
     }
   }
-  if (value.task.id !== given.task.id) return { check: "task-id" };
-  if (value.task.home !== given.task.home) return { check: "task-home" };
-  if (value.task.launch_generation !== given.task.launch_generation) return { check: "launch-generation" };
+  if (value.task.id !== handoff.task.id) return { check: "task-id" };
+  if (value.task.home !== handoff.task.home) return { check: "task-home" };
+  if (value.task.launch_generation !== handoff.task.launch_generation) return { check: "launch-generation" };
   if (!isLanded(value)) return { check: "landed-result" };
-  if (!everyCitedResolves(value, dirname(given.path), knowledgebase)) return { check: "cited-hash" };
+  if (!everyCitedResolves(value, handoff, knowledgebase)) return { check: "cited-hash" };
   if (!excludesAll(value)) return { check: "exclusions" };
-  return { check: null, bundle: value };
+  return { check: null, bundle: value, handoff };
 }
 
 /** Where the pending record of a handed-over bundle is kept: beside the bundle file. */
@@ -387,54 +411,127 @@ function pendingRecord(given: BundleHandoff): string {
   });
 }
 
-/** The top of the work tree `dir` is in, or `null` where it is in none. */
-function workTreeOf(dir: string): string | null {
+function nearestGitMarkerRoot(dir: string): string | null {
   for (let top = realpathSync.native(dir); ; top = dirname(top)) {
     if (lstatSync(join(top, ".git"), { throwIfNoEntry: false }) !== undefined) return top;
     if (top === dirname(top)) return null;
   }
 }
 
-/**
- * Whether `path` would be written into the work tree of the project the
- * command is pointed at. Only that tree is closed to the intake: a closeout
- * keeps its task data in a repository of its own. A location that cannot be
- * read counts as inside.
- */
-function insideProject(path: string, project: string): boolean {
+function insideProject(handoff: BoundHandoff, project: string): boolean {
   try {
-    const top = workTreeOf(project);
-    return top !== null && isInside(realpathSync.native(dirname(path)), top);
+    handoff.checkDirectory();
+    const destination = dirname(handoff.path);
+    const listed = listWorktrees(project);
+    if (listed.status !== 0) {
+      return (
+        nearestGitMarkerRoot(project) !== null ||
+        listed.status !== 128 ||
+        !listed.stderr.startsWith("fatal: not a git repository (or any ")
+      );
+    }
+    if (!listed.stdout.startsWith("worktree ")) return true;
+    const repository = commonDir(project);
+    if (repository === null) return true;
+    const roots = [project, repository];
+    const worktrees = join(repository, "worktrees");
+    if (lstatSync(worktrees, { throwIfNoEntry: false }) !== undefined) {
+      for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const admin = join(worktrees, entry.name);
+        if (lstatSync(join(admin, "gitdir"), { throwIfNoEntry: false })?.isFile()) roots.push(admin);
+      }
+    }
+    for (const dir of roots) {
+      const top = workTreeTop(dir);
+      if (top !== null && isInside(destination, top)) return true;
+    }
+    for (let root = nearestGitMarkerRoot(destination); root !== null; root = nearestGitMarkerRoot(dirname(root))) {
+      const enclosing = commonDir(root);
+      if (enclosing === null) return true;
+      if (enclosing === repository) {
+        const bare = git(root, ["rev-parse", "--is-bare-repository"]);
+        if (bare.status !== 0) return true;
+        if (bare.stdout.trim() !== "true") {
+          const top = workTreeTop(root);
+          if (top === null || isInside(destination, top)) return true;
+        }
+      }
+      if (root === dirname(root)) break;
+    }
+    return false;
   } catch {
     return true;
   }
 }
 
-function queue(file: string, record: string): void {
-  let fd: number;
+// The inode names the one staging link a retry may encounter after publication.
+// No directory search or replacement of an existing handoff file is needed.
+function stagingLink(file: string, ino: bigint): string {
+  return `${file}.${ino}.stage`;
+}
+
+// A concurrent retry can finish the unlink before the publisher does.
+function removeStage(handoff: BoundHandoff, stage: string): void {
+  handoff.checkDirectory();
   try {
-    fd = openSync(file, "wx");
+    unlinkSync(stage);
   } catch (cause) {
-    if (
-      cause instanceof Error &&
-      "code" in cause &&
-      cause.code === "EEXIST" &&
-      readRegular(file).equals(Buffer.from(record))
-    )
-      return;
-    throw cause;
+    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause;
   }
+}
+
+function checkExisting(handoff: BoundHandoff, file: string, record: string): void {
+  handoff.checkDirectory();
+  const info = lstatSync(file, { bigint: true });
+  if (info.isFile() && info.nlink === 2n) {
+    const stage = stagingLink(file, info.ino);
+    const other = lstatSync(stage, { bigint: true, throwIfNoEntry: false });
+    if (other?.isFile() && other.dev === info.dev && other.ino === info.ino) {
+      if (!readRegular(handoff, file, 2).equals(Buffer.from(record))) throw new Error("conflicting staged record");
+      removeStage(handoff, stage);
+    }
+  }
+  if (!readRegular(handoff, file).equals(Buffer.from(record))) throw new Error("conflicting pending record");
+}
+
+function queue(handoff: BoundHandoff, file: string): void {
+  const record = pendingRecord(handoff);
+  handoff.checkDirectory();
+  if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) return checkExisting(handoff, file, record);
+
+  // A kill during the write can strand scratch bytes, never the pending name.
+  const scratch = `${file}.${randomUUID()}.tmp`;
+  handoff.checkDirectory();
+  const fd = openSync(scratch, "wx");
+  let stage: string;
   try {
     try {
+      handoff.checkDirectory();
       writeFileSync(fd, record);
     } finally {
       closeSync(fd);
     }
+    stage = stagingLink(file, lstatSync(scratch, { bigint: true }).ino);
+    handoff.checkDirectory();
+    linkSync(scratch, stage);
+  } finally {
+    handoff.checkDirectory();
+    unlinkSync(scratch);
+  }
+  try {
+    // Publish complete bytes atomically, without clobbering a competing writer.
+    handoff.checkDirectory();
+    linkSync(stage, file);
   } catch (cause) {
-    unlinkSync(file);
-    throw cause;
+    if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
+    checkExisting(handoff, file, record);
+  } finally {
+    removeStage(handoff, stage);
   }
 }
+
+const RESULT_LINE_BREAKS = /[\r\n\u2028\u2029]+/g;
 
 /** Check one handed-over bundle and queue it. `project` is the directory the command is pointed at. */
 export function intakeBundle(given: BundleHandoff, project: string, knowledgebase: KbLocator): IntakeOutcome {
@@ -443,10 +540,13 @@ export function intakeBundle(given: BundleHandoff, project: string, knowledgebas
   if (verdict.bundle.candidate === null) {
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
-  const file = pendingFile(given);
-  if (insideProject(file, project)) return { result: "refused", reason: "bundle-location" };
+  const file = pendingFile(verdict.handoff);
+  if (file.search(RESULT_LINE_BREAKS) !== -1 || insideProject(verdict.handoff, project)) {
+    return { result: "refused", reason: "bundle-location" };
+  }
   try {
-    queue(file, pendingRecord(given));
+    queue(verdict.handoff, file);
+    verdict.handoff.checkDirectory();
   } catch {
     return { result: "refused", reason: "pending-record" };
   }
@@ -455,5 +555,5 @@ export function intakeBundle(given: BundleHandoff, project: string, knowledgebas
 
 /** The one line a closeout records: `compound-capture-result-v1`. */
 export function resultLine(outcome: IntakeOutcome): string {
-  return `compound result=${outcome.result} reason=${outcome.reason.replace(/[\r\n\u2028\u2029]+/g, " ")}`;
+  return `compound result=${outcome.result} reason=${outcome.reason.replace(RESULT_LINE_BREAKS, " ")}`;
 }
