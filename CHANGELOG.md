@@ -7,6 +7,15 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.205
+
+Judge failure tracing no longer records redaction telemetry against `judge-breaker.jsonl` for
+classification text that is never stored. A later valid error object after `:`, `,` or `[` is kept
+in the stored summary when an earlier brace was not an open JSON reply. A missing judge executable
+records the spawn failure in `stderr_tail` and `error_reason`. Opt-in `AK_LEARN_TRACE=full` stores a
+usable reply, and for a failed attempt only the filtered reason. An `is_error` envelope whose
+`result` is a fence, JSON reply or non-diagnostic prose is no longer copied into `error_reason`.
+
 ## 0.1.204
 
 Follow-up to the review-response change in 0.1.197. The verification receipt has an optional

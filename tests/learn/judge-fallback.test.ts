@@ -446,6 +446,18 @@ echo '{"error":"quota exhausted"}' >&2; exit 1`,
     f.config.judgeCommand = [join(f.dir, "missing-judge")];
     expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
     expect(f.rows().map((row) => row.judge_index)).toEqual([0, 1]);
+    const failed = f.rows()[0];
+    if (failed === undefined) throw new Error("missing failed judge row");
+    expect(failed.exit_code).toBe(127);
+    expect(`${failed.stderr_tail}\n${failed.error_reason}`).toMatch(/ENOENT|not found|spawnSync/i);
+    expect(failed.error_reason).not.toBe("exit 127");
+  });
+
+  test("a later error object after a colon is stored when an earlier brace was not an open reply", () => {
+    const f = fixture(`printf '%s' '{not json}\nerror: {"error":{"status":429,"message":"rate limit"}}'; exit 1`);
+    expect(f.judge("prompt", CONTEXT)).toEqual({ memory: "kept" });
+    expect(f.rows()[0]?.cause).toBe("quota");
+    expect(f.rows()[0]?.error_reason).toContain("rate limit");
   });
 
   test.each([

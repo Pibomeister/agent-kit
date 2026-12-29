@@ -387,6 +387,44 @@ describe("judge call trace", () => {
     }
   });
 
+  test("full tracing stores a failed attempt's filtered reason, not raw stdout", () => {
+    const dir = projectScratch();
+    try {
+      const script = join(dir, "judge.sh");
+      writeFileSync(script, `printf '%s' 'PRIVATE_REPLY_827\n{"memory":"unfinished'; exit 75\n`);
+      const config = {
+        ...loadConfig({ CLAUDE_CONFIG_DIR: join(dir, "config"), AK_LEARN_TRACE: "full" }),
+        judgeCommand: ["sh", script],
+        judgeTimeoutMs: 10_000,
+      };
+      expect(
+        commandJudge(config)("private prompt", {
+          loop: "memory",
+          role: "reflector",
+          project: "shop",
+          runId: null,
+        }),
+      ).toBeNull();
+      const row = readJsonl<JudgeTraceRow>(join(config.runtimeDir, "judge-calls.jsonl"))[0];
+      if (row === undefined) throw new Error("expected a failed judge trace row");
+      const db = new Database(join(config.runtimeDir, JUDGE_BODIES_FILE), { readonly: true });
+      try {
+        const body = db
+          .query<{ prompt: string; reply: string }, [string]>(
+            "SELECT prompt, reply FROM judge_bodies WHERE call_id = ?1",
+          )
+          .get(row.call_id);
+        expect(body?.prompt).toBe("private prompt");
+        expect(body?.reply).not.toContain("PRIVATE_REPLY_827");
+        expect(body?.reply).toBe(row.error_reason ?? "");
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("the metadata trace rotates before it exceeds the configured size", () => {
     const dir = projectScratch();
     try {
