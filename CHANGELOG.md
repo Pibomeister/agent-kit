@@ -7,6 +7,11 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.206
+
+Task-ledger unit tests cover sessions whose prompt spans mix `human_detector` true and false, and
+legacy prompt spans that omit `human_detector`. Ledger behaviour is unchanged.
+
 ## 0.1.204
 
 Follow-up to the review-response change in 0.1.197. The verification receipt has an optional

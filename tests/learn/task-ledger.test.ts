@@ -295,6 +295,39 @@ describe("ak learn stats tasks", () => {
     expect(report(at).rows[0]).toMatchObject({ corrections: null, missing: ["corrections"] });
   });
 
+  test("a session whose prompt spans mix human_detector true and false counts C1 only from the true spans", async () => {
+    const at = shop();
+    await hook(at, "session-start", "s-1", { FM_TASK_ID: "fix-login" });
+    await hook(at, ["prompt", "--machine-only"], "s-1", { FM_TASK_ID: "fix-login" }, NAG);
+    await hook(at, "prompt", "s-1", { FM_TASK_ID: "fix-login" }, "no, use the shared button component");
+    await hook(at, ["prompt", "--machine-only"], "s-1", { FM_TASK_ID: "fix-login" }, "add the cart page");
+    captured(at, "s-1");
+    fleet(at, dispatched("fix-login"), merged("fix-login"));
+    const spans = promptSpans(at);
+    expect(spans.map((row) => row.attrs.human_detector)).toEqual([false, true, false]);
+    expect(spans.map((row) => row.attrs.captured)).toEqual([false, true, false]);
+    expect(spans[0]?.attrs.machine).toEqual(["C2"]);
+    expect(report(at).rows[0]).toMatchObject({ corrections: { C1: 1, C2: 1 }, missing: [] });
+  });
+
+  test("legacy prompt spans that omit human_detector still count C1", async () => {
+    const at = shop();
+    await work(at, "s-1", "fix-login", ["add the cart page", "no, use the shared button component"]);
+    captured(at, "s-1");
+    fleet(at, dispatched("fix-login"), merged("fix-login"));
+    const spans = join(at.ctx.config.runtimeDir, SPAN_FILE);
+    const rewritten = readFileSync(spans, "utf8")
+      .split("\n")
+      .map((text) =>
+        text.includes("hook.prompt")
+          ? text.replace(',"human_detector":true', "").replace(',"human_detector":false', "")
+          : text,
+      );
+    writeFileSync(spans, rewritten.join("\n"));
+    expect(promptSpans(at).map((row) => row.attrs.human_detector)).toEqual([undefined, undefined]);
+    expect(report(at).rows[0]).toMatchObject({ corrections: { C1: 1 }, missing: [] });
+  });
+
   test("a Codex prompt carrying a relay and a person's correction keeps its C1 span beside the C4", async () => {
     const at = shop();
     await work(at, "s-1", "fix-login", [`${HOLD}\nremember: use the shared button component`], ["--source", "codex"]);
