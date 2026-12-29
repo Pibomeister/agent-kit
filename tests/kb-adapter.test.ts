@@ -2102,6 +2102,34 @@ describe("lesson.capture from a closeout evidence bundle", () => {
       expect(existsSync(stage)).toBe(false);
     }, 30_000);
 
+    test("queueing refuses a replaced handoff directory before publication or recovery", () => {
+      const fx = registered();
+      const cited = publishedFinding(fx);
+      for (const recovery of [false, true]) {
+        const given = handoff(fx, (bundle) => void bundle.work.finding_refs.push(cited));
+        const dir = join(given.path, "..");
+        const moved = dir + "-moved";
+        const target = join(fx.project, basename(dir));
+        const file = join(target, PENDING_FILE);
+        if (recovery) expect(intake(fx, given).code).toBe(0);
+        cpSync(dir, target, { recursive: true });
+        if (recovery) linkSync(file, `${file}.${lstatSync(file, { bigint: true }).ino}.stage`);
+        const before = readdirSync(target).toSorted();
+        const outcome = intakeBundle(given, fx.project, () => {
+          renameSync(dir, moved);
+          symlinkSync(target, dir, process.platform === "win32" ? "junction" : "dir");
+          return resolveKnowledgebase(fx.project, fx.registry).resolved;
+        });
+        expect(realpathSync(dir)).toBe(realpathSync(target));
+        expect(outcome).toEqual({ result: "refused", reason: "cited-hash" });
+        expect(readdirSync(target).toSorted()).toEqual(before);
+        if (recovery) {
+          expect(lstatSync(file).nlink).toBe(2);
+          expect(readFileSync(file)).toEqual(readFileSync(join(moved, PENDING_FILE)));
+        }
+      }
+    }, 30_000);
+
     test("queueing refuses a bundle in a linked worktree with a gitfile", () => {
       const fx = registered();
       const given = handoff(fx);

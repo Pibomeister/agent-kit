@@ -50255,13 +50255,17 @@ function bundleReferences(bundle) {
   const cited = [...ticket_refs, ...finding_refs, ...verification_refs];
   return bundle.candidate === null ? cited : [...cited, bundle.candidate.occurrence];
 }
-function readRegular(path, maxLinks = 1) {
+function readRegular(handoff, path, maxLinks = 1) {
+  handoff.checkDirectory();
   const info = lstatSync8(path);
   if (!info.isFile() || info.nlink > maxLinks)
     throw new Error("expected a regular handoff file");
   const fd = openSync3(path, constants2.O_RDONLY | constants2.O_NOFOLLOW);
   try {
-    return readFileSync12(fd);
+    handoff.checkDirectory();
+    const bytes = readFileSync12(fd);
+    handoff.checkDirectory();
+    return bytes;
   } finally {
     closeSync3(fd);
   }
@@ -50313,7 +50317,7 @@ function committedRecords(kb) {
   }
   return records;
 }
-function everyCitedResolves(bundle, dir, knowledgebase) {
+function everyCitedResolves(bundle, handoff, knowledgebase) {
   let records;
   try {
     for (const ref of bundleReferences(bundle)) {
@@ -50322,9 +50326,10 @@ function everyCitedResolves(bundle, dir, knowledgebase) {
         const name = `${ref.id}.json`;
         if (name.toLowerCase() === PENDING_FILE || process.platform === "win32" && name.includes(":"))
           return false;
-        doc = JSON.parse(readRegular(join17(dir, name)).toString("utf8"));
+        doc = JSON.parse(readRegular(handoff, join17(dirname11(handoff.path), name)).toString("utf8"));
       } else {
         records ??= committedRecords(knowledgebase());
+        handoff.checkDirectory();
         doc = records.get(ref.kb_ref);
       }
       if (!isArtifact(doc) || doc.id !== ref.id || doc.schema !== ref.schema || artifactHash(doc) !== ref.hash)
@@ -50340,8 +50345,17 @@ function checkBundle(given, knowledgebase) {
   let handoff;
   try {
     const dir = realpathSync10.native(dirname11(given.path));
-    handoff = { ...given, path: join17(dir, basename6(given.path)) };
-    bytes = readRegular(handoff.path);
+    const { dev, ino } = lstatSync8(dir, { bigint: true });
+    handoff = {
+      ...given,
+      path: join17(dir, basename6(given.path)),
+      checkDirectory() {
+        const current = lstatSync8(dir, { bigint: true });
+        if (!current.isDirectory() || current.dev !== dev || current.ino !== ino || realpathSync10.native(dir) !== dir)
+          throw new Error("handoff directory changed");
+      }
+    };
+    bytes = readRegular(handoff, handoff.path);
   } catch {
     return { check: "bundle-sha256" };
   }
@@ -50372,7 +50386,7 @@ function checkBundle(given, knowledgebase) {
     return { check: "launch-generation" };
   if (!isLanded(value))
     return { check: "landed-result" };
-  if (!everyCitedResolves(value, dirname11(handoff.path), knowledgebase))
+  if (!everyCitedResolves(value, handoff, knowledgebase))
     return { check: "cited-hash" };
   if (!excludesAll(value))
     return { check: "exclusions" };
@@ -50398,8 +50412,10 @@ function nearestGitMarkerRoot(dir) {
       return null;
   }
 }
-function insideProject(destination, project) {
+function insideProject(handoff, project) {
   try {
+    handoff.checkDirectory();
+    const destination = dirname11(handoff.path);
     const listed = listWorktrees(project);
     if (listed.status !== 0) {
       return nearestGitMarkerRoot(project) !== null || listed.status !== 128 || !listed.stderr.startsWith("fatal: not a git repository (or any ");
@@ -50439,7 +50455,8 @@ function insideProject(destination, project) {
 function stagingLink(file, ino) {
   return `${file}.${ino}.stage`;
 }
-function removeStage(stage) {
+function removeStage(handoff, stage) {
+  handoff.checkDirectory();
   try {
     unlinkSync2(stage);
   } catch (cause) {
@@ -50447,45 +50464,53 @@ function removeStage(stage) {
       throw cause;
   }
 }
-function checkExisting(file, record) {
+function checkExisting(handoff, file, record) {
+  handoff.checkDirectory();
   const info = lstatSync8(file, { bigint: true });
   if (info.isFile() && info.nlink === 2n) {
     const stage = stagingLink(file, info.ino);
     const other = lstatSync8(stage, { bigint: true, throwIfNoEntry: false });
     if (other?.isFile() && other.dev === info.dev && other.ino === info.ino) {
-      if (!readRegular(file, 2).equals(Buffer.from(record)))
+      if (!readRegular(handoff, file, 2).equals(Buffer.from(record)))
         throw new Error("conflicting staged record");
-      removeStage(stage);
+      removeStage(handoff, stage);
     }
   }
-  if (!readRegular(file).equals(Buffer.from(record)))
+  if (!readRegular(handoff, file).equals(Buffer.from(record)))
     throw new Error("conflicting pending record");
 }
-function queue(file, record) {
+function queue(handoff, file) {
+  const record = pendingRecord(handoff);
+  handoff.checkDirectory();
   if (lstatSync8(file, { throwIfNoEntry: false }) !== undefined)
-    return checkExisting(file, record);
+    return checkExisting(handoff, file, record);
   const scratch = `${file}.${randomUUID()}.tmp`;
+  handoff.checkDirectory();
   const fd = openSync3(scratch, "wx");
   let stage;
   try {
     try {
+      handoff.checkDirectory();
       writeFileSync7(fd, record);
     } finally {
       closeSync3(fd);
     }
     stage = stagingLink(file, lstatSync8(scratch, { bigint: true }).ino);
+    handoff.checkDirectory();
     linkSync(scratch, stage);
   } finally {
+    handoff.checkDirectory();
     unlinkSync2(scratch);
   }
   try {
+    handoff.checkDirectory();
     linkSync(stage, file);
   } catch (cause) {
     if (!(cause instanceof Error && ("code" in cause) && cause.code === "EEXIST"))
       throw cause;
-    checkExisting(file, record);
+    checkExisting(handoff, file, record);
   } finally {
-    removeStage(stage);
+    removeStage(handoff, stage);
   }
 }
 function intakeBundle(given, project, knowledgebase) {
@@ -50496,10 +50521,11 @@ function intakeBundle(given, project, knowledgebase) {
     return { result: "no-lesson", reason: "no trigger: the bundle offers no candidate" };
   }
   const file = pendingFile(verdict.handoff);
-  if (insideProject(dirname11(file), project))
+  if (insideProject(verdict.handoff, project))
     return { result: "refused", reason: "bundle-location" };
   try {
-    queue(file, pendingRecord(verdict.handoff));
+    queue(verdict.handoff, file);
+    verdict.handoff.checkDirectory();
   } catch {
     return { result: "refused", reason: "pending-record" };
   }
