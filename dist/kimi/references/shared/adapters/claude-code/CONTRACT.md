@@ -317,6 +317,8 @@ and form the rollback layer; raw rows are never rolled back.
 
 Judge tracing defaults to metadata only. With `AK_LEARN_TRACE=full`, scrubbed prompts and replies
 go into the runtime directory's `trace.sqlite`, in the `judge_bodies` table keyed by call id.
+Failed attempts (outcome other than `ok`) store only the filtered `error_reason` or an empty
+string, never raw `stdout` or `envelope.result`.
 `judge-calls.jsonl` and `spans.jsonl` remain JSONL, each rotating at 10 MiB and retaining one previous
 generation. Dropping a judge metadata generation deletes its body rows and any corresponding
 legacy `<call-id>.prompt` and `.reply` files under `judge-bodies/`. The database has no separate byte

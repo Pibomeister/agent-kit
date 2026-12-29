@@ -28080,8 +28080,10 @@ function traceAttempt(config, prompt, context, carrier, attempt, startedAt, resu
     if (existsSync15(trace) && statSync13(trace).size + Buffer.byteLength(line) > config.traceMaxBytes)
       rotateTrace(config, trace);
     appendFileSync6(trace, line);
-    if (config.traceFull)
-      writeBodies(config, callId, prompt, stringField(envelope.result) ?? result.stdout);
+    if (config.traceFull) {
+      const reply = outcome === "ok" ? stringField(envelope.result) ?? result.stdout : error2.error_reason ?? "";
+      writeBodies(config, callId, prompt, reply);
+    }
   } catch {
     return callId;
   }
@@ -28154,9 +28156,17 @@ function judgeOutcome(result, parsed) {
     return "unparseable";
   return declaredUnavailable(parsed) === null ? "ok" : "unavailable";
 }
+function judgeReplyResult(result) {
+  return /```/.test(result) || extractJson(result) !== null || /^\s*(?:\{|\[)/.test(result);
+}
+function diagnosticResult(result) {
+  return ERROR_LINE.test(result) || authenticationFailure(result) || availabilityFailure(result) || /\b(?:EACCES|command not found|no such file)\b/i.test(result);
+}
 function errorResult(field2) {
   const result = stringField(field2.result);
-  if (field2.is_error !== true || field2.subtype === "success" || !result || /^\s*(?:\{|\[)/.test(result))
+  if (field2.is_error !== true || field2.subtype === "success" || !result)
+    return null;
+  if (judgeReplyResult(result) || !diagnosticResult(result))
     return null;
   return result;
 }
@@ -28247,7 +28257,8 @@ function diagnostic(output) {
     const { end, closed } = scanObject(output, start);
     const record = closed ? jsonObject2(output.slice(start, end)) : null;
     if (record === null) {
-      unfinished = true;
+      if (!closed && /^\{\s*"/.test(output.slice(start)))
+        unfinished = true;
       rescan -= end - start;
       start = output.indexOf("{", start + 1);
       continue;
@@ -28337,11 +28348,11 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
       });
       const parsed = result.timedOut || result.code !== 0 ? null : extractJson(result.stdout);
       const outcome = judgeOutcome(result, parsed);
-      const scrub = (value) => gateText(config.runtimeDir, join26(config.runtimeDir, BREAKER_FILE), value);
+      const scrubStored = (value) => gateText(config.runtimeDir, join26(config.runtimeDir, TRACE_GENERATIONS[1]), value);
       const stderr = diagnostic(result.stderr);
       const stdout = diagnostic(outcome === "error" && !result.timedOut ? result.stdout : "");
-      const text = outcome === "error" ? scrub([stderr.text, stdout.text].join(`
-`).trim()) : "";
+      const text = outcome === "error" ? scrubSecrets([stderr.text, stdout.text].join(`
+`).trim()).text : "";
       const cause = outcome === "ok" || outcome === "unavailable" ? null : classifyAttempt({
         code: result.code,
         timedOut: result.timedOut,
@@ -28351,11 +28362,11 @@ function sendJudge(config, options, prompt, context, sendOptions = {}) {
       });
       const unavailable2 = outcome === "error" && serviceUnavailable(result, text);
       const hint = cause === "quota" ? retryHint(text, startedAt) : "";
-      const summary = outcome === "error" ? scrub([stderr.summary, stdout.summary].join(`
+      const summary = outcome === "error" ? scrubStored([stderr.summary, stdout.summary].join(`
 `).trim()) : "";
       const retained = hint && retryHint(summary, startedAt) !== hint ? [hint, summary].join(`
 `) : summary;
-      const error2 = judgeError(result, outcome, text, retained, unavailable2, scrub);
+      const error2 = judgeError(result, outcome, text, retained, unavailable2, scrubStored);
       const failure = error2.error_class;
       context.onProcessResult?.(failure === "timeout" || failure === "auth" ? failure : null);
       attempt += 1;
@@ -28393,6 +28404,7 @@ var import_ajv6, NESTED_SESSION_VARS, TRACE_CONTEXT_VARS, HOST_MODEL_FIELD = "mo
 var init_judge = __esm(() => {
   init_proc();
   init_breaker();
+  init_secrets();
   init_store();
   init_trace();
   init_binding2();
@@ -28446,7 +28458,7 @@ var init_judge = __esm(() => {
     },
     additionalProperties: true
   });
-  ERROR_LINE = /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b)/i;
+  ERROR_LINE = /^\s*(?:error:|fatal:|quota\b|rate limit\b|HTTP [45]\d\d\b|unauthorized\b|service unavailable\b|bad request\b|spawnSync\b|ENOENT\b|executable not found\b|command not found\b|no such file\b)/i;
   STATUS_KEY = /(?:error|code|status)(?:s?\[\])?$/i;
 });
 
