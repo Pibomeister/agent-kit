@@ -62334,7 +62334,7 @@ function unknownSelector2(kind2, input, candidates) {
   return `${head}; nearest of ${known2.length}: ${nearest.join(", ")}`;
 }
 var sessionGit;
-var SNAPSHOT_GIT_EXTRAS = ["GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_NO_LAZY_FETCH"];
+var SNAPSHOT_GIT_EXTRAS = ["GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"];
 function git6(cwd, args, extra, input) {
   let pinned = sessionGit;
   if (pinned === undefined) {
@@ -64995,7 +64995,8 @@ function finalShipEnv(project) {
   return {
     ...gitEnv({ path: TRUSTED_GIT_PATH, home: "/dev/null" }),
     ...boundWorkTreeEnv(project),
-    GIT_NO_LAZY_FETCH: "1"
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: ""
   };
 }
 function gitFinal(project, extra) {
