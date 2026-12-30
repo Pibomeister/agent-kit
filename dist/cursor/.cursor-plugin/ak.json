@@ -404,6 +404,7 @@
     ".cursor/schemas/verification-recipe.schema.json",
     ".cursor/schemas/verification.schema.json",
     ".cursor/skills/codebase-design/SKILL.md",
+    ".cursor/skills/compound/references/evidence-bundle.md",
     ".cursor/skills/compound/SKILL.md",
     ".cursor/skills/diagnose/references/feedback-loops.md",
     ".cursor/skills/diagnose/SKILL.md",

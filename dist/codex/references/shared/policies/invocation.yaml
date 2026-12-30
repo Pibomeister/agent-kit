@@ -141,10 +141,9 @@ entrypoints:
 #   authority    a value of common#/$defs/authority
 #   grant.covers a checkpoint_category, grantable_action or sensitive_action from `common`
 #   callable_by  the catalog skills that may invoke it as controllers; no other skill may
-#   external_callers  callers outside the catalog, such as a supervisor's closeout, that hand
-#                the operation its input. Each is named here, has no command surface and no
-#                entrypoint, and gets nothing the operation's own authority and side effects
-#                do not already allow
+#   external_callers  only lesson.capture may declare [firstmate]. This catalog adapter
+#                supplies evidence from outside the skill graph and gains no authority
+#                to start an entrypoint or operation.
 #   side_effects a subset of common#/$defs/side_effect
 #   on_unvalidatable_grant  always `stop-for-explicit-invocation` (see `no_side_door` below)
 # ---------------------------------------------------------------------------
@@ -286,7 +285,7 @@ operations:
       *candidate* from evidence already present in the run. It does not start the `compound`
       entrypoint, does not publish, and produces a draft the human or a granted publish step acts on.
       A Firstmate closeout invokes nothing. It runs the deterministic `ak kb bundle-intake` command
-      on one evidence bundle (version 1, whose members `skills/compound/SKILL.md` lists), and the
+      on one evidence bundle (version 1, whose members `skills/compound/references/evidence-bundle.md` lists), and the
       pending record that command writes is input to a run that an existing start route began. The
       bundle is validated before any judgment, by the command and again by that run, and each
       answer is one result line.

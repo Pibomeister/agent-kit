@@ -360,6 +360,7 @@
     "schemas/verification-recipe.schema.json",
     "schemas/verification.schema.json",
     "skills/codebase-design/SKILL.md",
+    "skills/compound/references/evidence-bundle.md",
     "skills/compound/SKILL.md",
     "skills/diagnose/references/feedback-loops.md",
     "skills/diagnose/SKILL.md",
