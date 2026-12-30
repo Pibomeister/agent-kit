@@ -70,11 +70,14 @@ function materialize(): string {
 
 type Outcome = { pass: number; fail: number; failing: string[] };
 
+// The parser and the lane assertion read "(fail)". Colored Bun output uses a glyph instead.
+const fixtureEnv = { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", BUN: process.execPath };
+
 function runFixtureTests(work: string, target: string): Outcome {
   // Both streams: bun writes the run summary to stderr, so reading stdout
   // alone reports zero passes for every state that passed -- which reads as a
   // broken fixture rather than as a broken harness.
-  const proc = spawnSync(process.execPath, ["test", target], { cwd: work, encoding: "utf8" });
+  const proc = spawnSync(process.execPath, ["test", target], { cwd: work, encoding: "utf8", env: fixtureEnv });
   const out = `${proc.stdout ?? ""}${proc.stderr ?? ""}`;
   if (out.trim() === "") throw new Error(`no output from the fixture run in ${work}`);
   const num = (re: RegExp) => Number(out.match(re)?.[1] ?? "0");
@@ -140,13 +143,13 @@ const lane = join(repo, "tools", "security-lane.sh");
 const runLane = (work: string) =>
   spawnSync(join(work, "tools", "security-lane.sh"), [], {
     encoding: "utf8",
-    env: { ...process.env, BUN: process.execPath },
+    env: fixtureEnv,
   });
 const laneDefault = runLane(stateRepos.ticket);
 const laneFixed = runLane(stateRepos.complete);
 const laneUnavailable = spawnSync(lane, [], {
   encoding: "utf8",
-  env: { ...process.env, BUN: process.execPath, CHECKPOINT_SECURITY_LANE: "unavailable" },
+  env: { ...fixtureEnv, CHECKPOINT_SECURITY_LANE: "unavailable" },
 });
 
 // The schema pass runs here for the same reason: compiling every shipped

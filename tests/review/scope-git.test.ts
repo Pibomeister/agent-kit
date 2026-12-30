@@ -505,10 +505,11 @@ describe("ak review scope: later-round tree identity", () => {
     f.git("commit", "-m", "add gitlink");
     const linked = f.git("rev-parse", "HEAD");
     f.round(linked);
-    f.git("config", "diff.ignoreSubmodules", "all");
     f.git("update-index", "--cacheinfo", `160000,${f.head},vendor/lib`);
     f.git("commit", "-m", "bump gitlink");
     const bumped = f.git("rev-parse", "HEAD");
+    // Git 2.39 treats the staged bump as empty if this is set before commit.
+    f.git("config", "diff.ignoreSubmodules", "all");
     expect(f.record(bumped)).toMatchObject({
       outcome: "new-scope",
       triggers: ["path-identity"],

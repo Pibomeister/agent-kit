@@ -430,11 +430,9 @@ donors:
     );
     expect(existsSync(join(dest, ".donors"))).toBe(false);
     expect(existsSync(marker)).toBe(false);
-    const stillMissing = spawnSync("git", ["-C", clone, "cat-file", "-e", `${pin}^{commit}`], {
-      encoding: "utf8",
-      env: gitEnv({ GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" }),
-    });
-    expect(stillMissing.status).not.toBe(0);
+    // cat-file can itself fetch the pin on Git versions that ignore GIT_NO_LAZY_FETCH.
+    const localObjects = git(clone, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").split("\n");
+    expect(localObjects).not.toContain(pin);
   }, 30_000);
 
   test("a copy failure warns, strips a partial .donors, and still returns 0", () => {
@@ -561,7 +559,7 @@ donors:
       join(bin, "bun"),
       `#!/bin/sh
 if [ "$1" = "run" ] && [ "$2" = "ak" ]; then
-  printf 'GIT_DIR=%s\\nGIT_NO_LAZY_FETCH=%s\\nGIT_TERMINAL_PROMPT=%s\\n' "\${GIT_DIR-}" "\${GIT_NO_LAZY_FETCH-}" "\${GIT_TERMINAL_PROMPT-}" > "$HOOK_MARK"
+  printf 'GIT_DIR=%s\\nGIT_NO_LAZY_FETCH=%s\\nGIT_ALLOW_PROTOCOL=%s\\nGIT_TERMINAL_PROMPT=%s\\n' "\${GIT_DIR-}" "\${GIT_NO_LAZY_FETCH-}" "\${GIT_ALLOW_PROTOCOL-unset}" "\${GIT_TERMINAL_PROMPT-}" > "$HOOK_MARK"
   exit 0
 fi
 exec "${bunBin}" "$@"
@@ -579,13 +577,81 @@ exec "${bunBin}" "$@"
         GIT_DIR: gitDir,
         GIT_WORK_TREE: workTree,
         GIT_INDEX_FILE: join(gitDir, "index"),
+        GIT_ALLOW_PROTOCOL: "file",
         HOOK_MARK: mark,
         PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
       },
     });
     expect(run.status, run.stderr).toBe(0);
     expect(run.stderr).toContain("pre-push: pin check will run");
-    expect(readFileSync(mark, "utf8").trim()).toBe("GIT_DIR=\nGIT_NO_LAZY_FETCH=1\nGIT_TERMINAL_PROMPT=0");
+    expect(readFileSync(mark, "utf8").trim()).toBe(
+      "GIT_DIR=\nGIT_NO_LAZY_FETCH=1\nGIT_ALLOW_PROTOCOL=\nGIT_TERMINAL_PROMPT=0",
+    );
+  }, 60_000);
+
+  test("the build gate blocks promisor fetches for unfetched blobs in a copied partial donor clone", () => {
+    const scratch = processScratch("ak-hook-lazy-blob-");
+    mkdirSync(join(scratch, "provenance"), { recursive: true });
+    mkdirSync(join(scratch, "tools/hooks"), { recursive: true });
+    const origin = processScratch("ak-hook-lazy-blob-origin-");
+    const pin = makeDonorClone(origin);
+    git(origin, "config", "uploadpack.allowFilter", "true");
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+    const clone = join(scratch, ".donors/donor_one");
+    const cloned = spawnSync(
+      "git",
+      ["clone", "-q", "--filter=blob:none", "--no-checkout", "--no-local", origin, clone],
+      { encoding: "utf8", env: gitEnv() },
+    );
+    expect(cloned.status, cloned.stderr).toBe(0);
+    const marker = join(scratch, "upload-pack.mark");
+    const wrapper = join(scratch, "git-upload-pack-wrap");
+    writeFileSync(
+      wrapper,
+      `#!/bin/sh
+printf 'fetched\\n' > "${marker}"
+exec git upload-pack "$@"
+`,
+      { mode: 0o755 },
+    );
+    git(clone, "config", "remote.origin.uploadpack", wrapper);
+    writeFileSync(
+      join(scratch, "provenance/upstream.lock.yaml"),
+      `schema_version: 1
+donors:
+  - id: donor-one
+    path: .donors/donor_one
+    commit: ${pin}
+    license: MIT
+`,
+    );
+    writeFileSync(join(scratch, "package.json"), '{"scripts":{"ak":"true"}}\n');
+    writeFileSync(join(scratch, "README.md"), "scratch\n");
+    writeFileSync(join(scratch, ".gitignore"), ".donors\n");
+    writeFileSync(join(scratch, "tools/hooks/pre-push-extract.sh"), readFileSync(EXTRACT, "utf8"));
+    const sha = seedRepo(scratch);
+    linkDependencies(scratch);
+    const bunBin = process.execPath;
+    const bin = processScratch("ak-hook-lazy-blob-bin-");
+    writeFileSync(
+      join(bin, "bun"),
+      `#!/bin/sh
+if [ "$1" = "run" ] && [ "$2" = "ak" ]; then
+  git -C .donors/donor_one cat-file blob "${pin}:README.md"
+  exit $?
+fi
+exec "${bunBin}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const run = runHook(
+      `refs/tags/v0 ${sha} refs/heads/main ${ZERO_SHA}\n`,
+      { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` },
+      scratch,
+    );
+    expect(run.stderr).toContain("pre-push: pin check will run");
+    expect(run.status, run.stderr).toBe(1);
+    expect(existsSync(marker)).toBe(false);
   }, 60_000);
 
   test("a separate git dir with GIT_DIR exported still refuses a failing build", () => {

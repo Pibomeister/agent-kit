@@ -237,6 +237,12 @@ function git(cwd: string, ...args: string[]) {
   }
 }
 
+// Git 2.39 can treat a staged bump as empty. Override both ignore settings
+// for the commit alone so the verdict still sees the original configuration.
+function commitGitlinkBump(worker: string, name: string, message: string) {
+  git(worker, "-c", "diff.ignoreSubmodules=none", "-c", `submodule.${name}.ignore=none`, "commit", "-qm", message);
+}
+
 function gitProc(cwd: string, args: readonly string[], stdin?: string) {
   return Bun.spawnSync(
     [
@@ -5079,7 +5085,7 @@ describe("runner guards", () => {
     writeFileSync(join(f.worker, "vendor", "lib.ts"), "export const v = 2;\n");
     git(join(f.worker, "vendor"), "commit", "-qam", "bump nested");
     git(f.worker, "add", "--force", "vendor");
-    git(f.worker, "commit", "-qm", "bump gitlink");
+    commitGitlinkBump(f.worker, "vendor", "bump gitlink");
     const head = Bun.spawnSync(["git", "-C", f.worker, "rev-parse", "HEAD"]).stdout.toString().trim();
     const context = resolveRunnerGit(f.worker);
     expect(patchIdentity(context, f.worker, "main", head)).not.toBe(
@@ -5131,7 +5137,7 @@ describe("runner guards", () => {
     writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: b\n");
     git(join(f.worker, ".github", "workflows"), "commit", "-qam", "ci b");
     git(f.worker, "add", "--force", ".github/workflows");
-    git(f.worker, "commit", "-qm", "bump workflows gitlink");
+    commitGitlinkBump(f.worker, ".github/workflows", "bump workflows gitlink");
     git(f.worker, "checkout", "feature");
     git(f.worker, "rebase", "main");
     const after = new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run");
@@ -5164,7 +5170,7 @@ describe("runner guards", () => {
     writeFileSync(join(f.worker, ".github", "workflows", "ci.yml"), "name: b\n");
     git(join(f.worker, ".github"), "commit", "-qam", "ci b");
     git(f.worker, "add", "--force", ".github");
-    git(f.worker, "commit", "-qm", "bump github gitlink");
+    commitGitlinkBump(f.worker, ".github", "bump github gitlink");
     git(f.worker, "checkout", "feature");
     git(f.worker, "rebase", "main");
     const after = new Runner(f.privateDir, f.worker, root, true).syncRevision("toy-run");
