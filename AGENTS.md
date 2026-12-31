@@ -223,8 +223,8 @@ bun run fmt:check        # oxfmt: code and JSON formatted; `bun run fmt` fixes i
 Run `ak build`, not `ak build --check`: `dist/` is never committed on `main`, so in a fresh clone
 `--check` reports the missing build and nothing about the commit. `--check` belongs in the release
 sequence. These lines are a gate, not a report: `ak build` must exit 0 on a clean `git archive`
-extract of the commit with `.donors/` copied in, and `tools/hooks/pre-push` runs that build on the
-exact commit being published. The reasons behind this section and the next three are in
+extract of the commit with `.donors/` copied in and write both `dist/claude-code` and `dist/codex`.
+`tools/hooks/pre-push` runs that build on the exact commit being published. The reasons behind this section and the next three are in
 `docs/maintainer-checks.md`; read it before changing a check, a baseline or a quoted figure.
 
 ## Lint and format
@@ -235,12 +235,15 @@ add a cast, a `!`, or a disable comment just to quiet a rule.
 
 `tools/oxlint/baseline.json` records the violations that predate a rule, and it only shrinks. After
 fixing one, record it with `bun run lint:baseline`. `--allow-growth` is only for adopting a new rule
-or moving a file that has recorded violations; `bun run lint:growth` refuses any other growth
-against the merge base. A move that also rewrites most of the file reads as new, so land the move on
+or moving a file that has recorded violations. `bun run lint:growth` refuses growth against the merge
+base, but any change to `.oxlintrc.json` lets all growth through, so the reviewer reads the baseline
+diff: a new rule adds only its own counts, and a move carries the same counts to the new path and
+removes the old one. A move that also rewrites most of the file reads as new, so land the move on
 main first.
 
-Markdown, YAML, fixtures, donor material and recorded eval evidence are never formatted
-(`.oxfmtrc.json` `ignorePatterns`). `tools/oxlint/anti-slop/` is vendored: update it as its
+Markdown, YAML, fixtures, donor material, recorded eval evidence and the eval inputs that receipts pin
+by sha256 (`tests/learn/evals/**/*.json`) are never formatted (`.oxfmtrc.json` `ignorePatterns`). Do
+not reformat a pinned input by hand either: that changes its receipt hash. `tools/oxlint/anti-slop/` is vendored: update it as its
 `UPSTREAM.md` describes, and never edit it in place.
 
 ## Token budget

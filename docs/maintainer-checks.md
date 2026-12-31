@@ -70,7 +70,7 @@ as its `UPSTREAM.md` describes, and never edit it in place.
 ## Token budget
 
 `tests/token-budget.test.ts` pins the size of every fixed text agent-kit hands an agent, in bytes
-and in chars/4 estimated tokens: this file, every file the bundle ships under `skills/` and
+and in chars/4 estimated tokens: `AGENTS.md`, every file the bundle ships under `skills/` and
 `references/`, role prompts, the learning hook's session-start block, the judge prompts and the
 Firstmate brief texts. `tools/budget/surfaces.ts` lists them, and new agent-facing text belongs
 there. Any change in size fails `bun test`, naming the file and the delta. `bun run
