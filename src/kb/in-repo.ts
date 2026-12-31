@@ -57,7 +57,7 @@ export interface InRepoLocation {
   projectPrefix: string;
 }
 
-export interface InRepoResolution {
+interface InRepoResolution {
   location: InRepoLocation | null;
   /** The git top level, by real path, when it was found. */
   top: string | null;
