@@ -348,7 +348,31 @@ describe("a gate that cannot read the adapter list", () => {
         "build-checks",
       ]);
       expect(checked.code).not.toBe(0);
-      expect(checked.stderr).toContain("cannot read the adapter list");
+      expect(checked.stderr).toContain(
+        `cannot read the adapter list: no adapter directory at ${join(tree, "adapters")}`,
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "the packaged gate reports the missing adapter directory when its embedded list is empty",
+    () => {
+      const f = openRun(["node", gate]);
+      // Keep the fallback lookup two levels above the script inside this fixture.
+      const installed = processScratch("ak-gate-no-embedded-");
+      const brokenGate = join(installed, "bundle", "bin", "ak-gate.mjs");
+      const script = readFileSync(gate, "utf8");
+      const broken = script.replace(/var BUNDLED_ADAPTER_IDS=\[[^\]]+\]/, "var BUNDLED_ADAPTER_IDS=[]");
+      expect(broken !== script, "failed to clear BUNDLED_ADAPTER_IDS in ak-gate.mjs").toBe(true);
+      mkdirSync(dirname(brokenGate), { recursive: true });
+      writeFileSync(brokenGate, broken);
+
+      const checked = run(f.worker, ["node", brokenGate, "check", "--gates", "build-checks"]);
+      expect(checked.code).not.toBe(0);
+      expect(checked.stderr).toContain(
+        `cannot read the adapter list: no adapter directory at ${join(installed, "adapters")}`,
+      );
     },
     TIMEOUT_MS,
   );
