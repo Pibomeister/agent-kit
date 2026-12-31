@@ -5843,7 +5843,7 @@
     },
     "judge:pattern-maintainer": {
       "file": "src/learn/review/maintain.ts",
-      "bytes": 7101,
+      "bytes": 7103,
       "tokens": 1776
     },
     "judge:reflector": {
@@ -6018,7 +6018,7 @@
     },
     "role:learn/pattern-maintainer": {
       "file": "roles/learn/pattern-maintainer/ROLE.md",
-      "bytes": 5781,
+      "bytes": 5783,
       "tokens": 1446
     },
     "role:learn/reflector": {

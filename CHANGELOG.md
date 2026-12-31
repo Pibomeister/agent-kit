@@ -7,6 +7,12 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.210
+
+The pattern-maintainer prompt lists each existing pattern once, by id, status, title, problem and
+fix. It no longer also carries `index.md`, whose rows repeated the listing and whose run history grew
+by one row per run.
+
 ## 0.1.208
 
 Final ship blocks Git transports when reading the attested head and default-branch
