@@ -17,7 +17,7 @@ import { error, type Issue } from "./types.ts";
 import { globToRegExp } from "../util/glob.ts";
 import { artifactHash, canonicalJson, sha256Hex } from "../util/hash.ts";
 import { asJsonObject } from "../lifecycle/behavior-policy.ts";
-import { loadArtifacts } from "./artifacts.ts";
+import { loadArtifacts, record as obj } from "./artifacts.ts";
 import { behaviorContractIntentProblems, RULE_PROPOSED_INTENT, type IntentLookup } from "./behavior-contract-intent.ts";
 
 const REMOTE_SIDE_EFFECTS = new Set([
@@ -72,12 +72,6 @@ export interface DocIndex {
   readonly all: readonly IndexedDoc[];
   readonly byId: ReadonlyMap<string, IndexedDoc>;
   readonly byCharterHash: ReadonlyMap<string, IndexedDoc>;
-}
-
-function obj(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function arr(value: unknown): unknown[] {
