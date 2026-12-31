@@ -30864,7 +30864,9 @@ function loadPatterns(ledger) {
     return out;
   for (const name of readdirSync9(dir).filter((file) => /^rp-.*\.md$/.test(file)).sort()) {
     const path = ledger.path("patterns", name);
-    const { meta, body } = parsePage(readFileSync24(path, "utf8"));
+    const { meta, body } = parsePage(readFileSync24(path, "utf8").replaceAll(`\r
+`, `
+`));
     const id = name.slice(0, -3);
     out.set(id, { id, meta: { ...meta, id }, body, path });
   }

@@ -21,7 +21,7 @@ import {
   statusFor,
   str,
 } from "../../src/learn/review/patterns.ts";
-import { propose } from "../../src/learn/review/propose.ts";
+import { propose, rollback } from "../../src/learn/review/propose.ts";
 import { buildReviewEvents } from "../../src/learn/memory/consolidate.ts";
 import { claimsTakenOver, ledgerBytes, scratch, testContext } from "./helpers.ts";
 
@@ -805,6 +805,32 @@ describe("maintain", () => {
     expect(inputs).not.toContain("repeat");
     expect(inputs).not.toContain("| 2026-09-");
     expect(inputs.length).toBeLessThan(index.length);
+  });
+
+  test("a page a rollback restored with CRLF still reaches the prompt whole", () => {
+    const { ledger } = seeded();
+    ledger.git(["config", "core.autocrlf", "true"]);
+    rebuildIndex(ledger, loadPatterns(ledger), "| 2026-09-02 | 1801 | 4 | 1 | 3 | 25% |");
+    ledger.commit("index");
+    const first = ledger.head() ?? "";
+    const page = ledger.path("patterns", "rp-001.md");
+    writeFileSync(page, EXISTING.replace("title: Vacuous assertion", "title: Renamed"));
+    rebuildIndex(ledger, loadPatterns(ledger), "| 2026-09-03 | 1802 | 4 | 1 | 3 | 25% |");
+    ledger.commit("rename");
+    rollback(ledger, first);
+    expect(readFileSync(page, "utf8")).toContain("title: Vacuous assertion\r\n");
+
+    appendEvents(ledger, [E1]);
+    const ctx = testContext({ env: { AK_LEARN_DRY_RUN: "1" } });
+    maintain(ctx, ledger, "shop");
+    const prompt = ctx.out.join("\n");
+    const inputs = prompt.slice(prompt.indexOf("## Inputs"));
+    expect(inputs).toContain(
+      "- rp-001 [candidate]: Vacuous assertion — Assertion cannot fail. → Take expected values from a spec literal.\n",
+    );
+    expect(inputs.split("rp-001")).toHaveLength(2);
+    expect(inputs).not.toContain("| 2026-09-");
+    expect(inputs).not.toContain("\r");
   });
 
   test("a dry run prints the first prompt and writes nothing", () => {
