@@ -385,24 +385,22 @@
     "anti-slop(no-known-value-widening)": 1
   },
   "src/validation/configrules.ts": {
-    "anti-slop(no-runtime-typeof)": 2,
-    "anti-slop(no-unknown-parameters)": 3,
-    "anti-slop(no-unsafe-dictionary-type)": 3,
-    "anti-slop(require-safety-comment-for-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 1
+    "anti-slop(no-runtime-typeof)": 1,
+    "anti-slop(no-unknown-parameters)": 2,
+    "anti-slop(no-unsafe-dictionary-type)": 1
   },
   "src/validation/content.ts": {
     "unicorn(no-array-sort)": 1
   },
   "src/validation/docrules.ts": {
     "anti-slop(no-known-value-widening)": 6,
-    "anti-slop(no-runtime-typeof)": 3,
-    "anti-slop(no-unknown-parameters)": 10,
+    "anti-slop(no-runtime-typeof)": 2,
+    "anti-slop(no-unknown-parameters)": 9,
     "anti-slop(no-unknown-returns)": 1,
-    "anti-slop(no-unsafe-dictionary-type)": 11,
-    "anti-slop(require-safety-comment-for-type-assertion)": 3,
+    "anti-slop(no-unsafe-dictionary-type)": 9,
+    "anti-slop(require-safety-comment-for-type-assertion)": 2,
     "typescript(no-base-to-string)": 6,
-    "typescript(no-unsafe-type-assertion)": 3,
+    "typescript(no-unsafe-type-assertion)": 2,
     "unicorn(consistent-function-scoping)": 1
   },
   "src/validation/documents.ts": {
@@ -461,19 +459,13 @@
   },
   "src/validation/partition.ts": {
     "anti-slop(no-known-value-widening)": 1,
-    "anti-slop(no-runtime-typeof)": 5,
-    "anti-slop(no-unknown-parameters)": 2,
-    "anti-slop(no-unsafe-dictionary-type)": 2,
-    "anti-slop(require-safety-comment-for-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 1
+    "anti-slop(no-runtime-typeof)": 4,
+    "anti-slop(no-unknown-parameters)": 1
   },
   "src/validation/policies.ts": {
     "anti-slop(no-known-value-widening)": 4,
-    "anti-slop(no-runtime-typeof)": 3,
-    "anti-slop(no-unknown-parameters)": 3,
-    "anti-slop(no-unsafe-dictionary-type)": 2,
-    "anti-slop(require-safety-comment-for-type-assertion)": 1,
-    "typescript(no-unsafe-type-assertion)": 1
+    "anti-slop(no-runtime-typeof)": 2,
+    "anti-slop(no-unknown-parameters)": 2
   },
   "src/validation/provenance.ts": {
     "anti-slop(no-known-value-widening)": 4,
@@ -522,11 +514,11 @@
   },
   "src/validation/sideeffects.ts": {
     "anti-slop(no-known-value-widening)": 3,
-    "anti-slop(no-runtime-typeof)": 6,
-    "anti-slop(no-unknown-parameters)": 2,
-    "anti-slop(no-unsafe-dictionary-type)": 3,
-    "anti-slop(require-safety-comment-for-type-assertion)": 3,
-    "typescript(no-unsafe-type-assertion)": 3
+    "anti-slop(no-runtime-typeof)": 5,
+    "anti-slop(no-unknown-parameters)": 1,
+    "anti-slop(no-unsafe-dictionary-type)": 1,
+    "anti-slop(require-safety-comment-for-type-assertion)": 2,
+    "typescript(no-unsafe-type-assertion)": 2
   },
   "src/validation/skill-style.ts": {
     "anti-slop(no-runtime-typeof)": 1,

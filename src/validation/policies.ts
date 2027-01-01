@@ -15,6 +15,7 @@
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
+import { record as obj } from "./artifacts.ts";
 import type { CheckContext } from "./context.ts";
 import { error, note, type Issue } from "./types.ts";
 import { readTextIfPresent } from "../util/fs.ts";
@@ -66,12 +67,6 @@ const FALLBACK_COVERS = [
   "lesson-publication",
   "plan-conflict-ruling",
 ];
-
-function obj(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function arr(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];

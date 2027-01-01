@@ -9,7 +9,7 @@ import { parse as parseYaml } from "yaml";
 import { CATALOG_FILE } from "../catalog/load.ts";
 import type { CheckContext } from "./context.ts";
 import { error, unavailable, warning, type Issue } from "./types.ts";
-import { loadArtifacts } from "./artifacts.ts";
+import { loadArtifacts, record as obj } from "./artifacts.ts";
 import { readTextIfPresent } from "../util/fs.ts";
 
 const RULE_CATALOG_IDS = "catalog.ids-unique-across-all-sections-and-every-entry-has-a-directory";
@@ -19,12 +19,6 @@ const RULE_SKILL_INVOCATION = "skill.user-invoked-never-starts-user-invoked";
 const RULE_SKILL_BUDGET = "skill.budget-enforces-only-declared-limits";
 const RULE_PACK_ACTIVATION = "pack.activation-requires-artifact-and-semantics";
 const RULE_PACK_ATTACHMENT = "pack.attachment-records-rationale-and-matched-rule";
-
-function obj(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function arr(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];

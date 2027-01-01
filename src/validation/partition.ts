@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 import { readTextIfPresent } from "../util/fs.ts";
+import { record as obj } from "./artifacts.ts";
 import type { CheckContext } from "./context.ts";
 import { error, skipped, warning, type Issue } from "./types.ts";
 
@@ -36,12 +37,6 @@ import { error, skipped, warning, type Issue } from "./types.ts";
 
 const POLICY_FILE = "policies/invocation.yaml";
 const CLOSURE_KEY = "no_operation_exposed";
-
-function obj(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
