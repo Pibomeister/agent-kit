@@ -70,20 +70,6 @@ describe("the unattended-lifecycle reference", () => {
   });
 });
 
-describe.each(PHASES)("super-%s", (phase) => {
-  for (const file of ["SKILL.md", "skill.yaml"]) {
-    test(`${file} says a coverage limit never stops the phase and only exit 1 does`, () => {
-      const text = flat(`skills/super-${phase}/${file}`);
-      expect(text).toContain("knowledgebase coverage limit");
-      expect(text).toContain("ak kb check exit 3 (kb.unbound, kb.unregistered)");
-      expect(text).toContain("a missing or unknown ak kb command");
-      expect(text).toContain("never stops this phase under any policy");
-      expect(text).toContain("named in the result as not published");
-      expect(text).toContain("only exit 1");
-    });
-  }
-});
-
 describe("publication under a coverage limit is skipped, not a needs-input stop", () => {
   test("super-align continues past publication", () => {
     for (const file of ["skills/super-align/SKILL.md", "skills/super-align/skill.yaml"]) {

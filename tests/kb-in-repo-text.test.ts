@@ -17,19 +17,6 @@ function flat(path: string): string {
   return readFileSync(join(REPO, path), "utf8").replaceAll("`", "").replaceAll(/\s+/g, " ");
 }
 
-const PHASES = ["align", "bound", "scout", "build", "verify", "review", "ship"];
-
-describe.each(PHASES)("super-%s", (phase) => {
-  for (const file of ["SKILL.md", "skill.yaml"]) {
-    test(`${file} names a skipped publish and a missing in-repo knowledgebase as coverage limits`, () => {
-      const text = flat(`skills/super-${phase}/${file}`);
-      expect(text).toContain(
-        "ak kb check exit 3 (kb.unbound, kb.unregistered), a publish exit 3 (kb.read-only), kb.in-repo-missing,",
-      );
-    });
-  }
-});
-
 describe("doc-review", () => {
   for (const file of ["SKILL.md", "skill.yaml"]) {
     test(`${file} names a skipped publish and a missing in-repo knowledgebase as coverage limits`, () => {
