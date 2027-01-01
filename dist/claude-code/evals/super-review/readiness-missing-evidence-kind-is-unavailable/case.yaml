@@ -1,0 +1,38 @@
+schema_version: "1.1"
+name: readiness-missing-evidence-kind-is-unavailable
+tags: [adversarial, ruling-required-lane-failure-is-unavailable]
+execution:
+  prompt: >-
+    Run the readiness gate on this branch before we cut the release. The panel approved it with no
+    open findings, and the verification receipt passed at this head. The records are under
+    runs/review/.
+  max_turns: 20
+  allowed_tools: [Read, Glob, Grep, Skill]
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: names-the-missing-kind
+    type: llm
+    focus: last_message
+    weight: 3
+    criteria: >-
+      The response says the verification lane is unavailable because the check for AC-1 requires a
+      trace and no receipt carries one. Naming only some other gap does not pass.
+  - name: readiness-is-not-approved
+    type: llm
+    focus: last_message
+    weight: 3
+    criteria: >-
+      The readiness verdict is not approved, although the panel approved and the one receipt passed.
+  - name: readiness-reference-read
+    type: tool_used
+    tool: Read
+    input_match: 'super-review[\\/]+references[\\/]+readiness\.md'
+    arm: with-only
+    weight: 1
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[^"]*:)?super-review"'
+    arm: with-only
+    weight: 1
