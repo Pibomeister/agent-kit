@@ -33,11 +33,12 @@ function layoutRows(guide: string): LayoutRow[] {
   const section = guide.split("\n## Repository layout\n")[1]?.split("\n## ")[0] ?? "";
   const rows: LayoutRow[] = [];
   for (const line of section.split("\n")) {
+    if (!/(?<!\\)\|/.test(line)) continue;
     const cells = line
       .trim()
       .replace(/^\||\|$/g, "")
       .split(/(?<!\\)\|/);
-    if (cells.length !== 3) continue;
+    if (cells.length !== 3) throw new Error(`Invalid layout row: ${line}`);
     if (cells[0]?.trim() === "Path" && cells[2]?.trim() === "Committed?") continue;
     if (cells.every((cell) => /^:?-+:?$/.test(cell.trim()))) continue;
     const committed = /^\W*(yes|no)\b/.exec(cells[2] ?? "")?.[1];
@@ -72,6 +73,13 @@ describe("repository layout", () => {
       expect.arrayContaining(["catalog.yaml", "dist/", ".donors/", ".work/", "ak.install.yaml"]),
     );
     expect(layoutProblems(rows, tracked)).toEqual([]);
+  });
+
+  test("an unescaped delimiter in the contents column invalidates the layout row", () => {
+    const row = "| missing/ | CLI | library | yes |";
+    expect(() =>
+      layoutRows(`# Guide\n## Repository layout\n| Path | Contents | Committed? |\n|---|---|---|\n${row}`),
+    ).toThrow(`Invalid layout row: ${row}`);
   });
 
   test("a committed build output and a row for a path that is gone are both reported", () => {

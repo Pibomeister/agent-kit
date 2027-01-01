@@ -202,7 +202,8 @@ After editing code, run `bun run fmt`, then `bun run lint` (Node 22.18 or later 
 code a violation names. Don't add a cast, a `!`, or a disable comment just to quiet a rule.
 `bun run lint:baseline` records a fix, and `bun run budget:baseline` records a
 changed size of agent-facing text; new agent-facing text is listed in `tools/budget/surfaces.ts`.
-Budget growth requires `-- --allow-growth`, and reviewers read the `tools/budget/baseline.json` diff.
+Budget growth requires `-- --allow-growth`, and reviewers read the diffs for
+`tools/budget/baseline.json` and `tools/oxlint/baseline.json`.
 
 ## Receipts name their instrument
 
