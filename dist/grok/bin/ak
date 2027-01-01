@@ -72172,6 +72172,8 @@ function ownCommits(repo, from, head) {
   });
 }
 function linesRewritten(repo, base2, reviewed, now, head) {
+  if (reviewed.reading.merge_base === now.merge_base && isAncestor2(repo, reviewed.reading.head, head))
+    return 0;
   const older = ownCommits(repo, reviewed.reading.merge_base, reviewed.reading.head);
   const newer = ownCommits(repo, now.merge_base, head);
   const kept = new Set(newer.map(({ patch }) => patch.id));
