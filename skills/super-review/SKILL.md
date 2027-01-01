@@ -104,7 +104,12 @@ its input hashes, and the fix diff (`schemas/review.schema.json` `packet`).
 1. Name the comparison base and the reviewed head before any other work. Absent either, stop with
    `needs-input` and do not convene a panel. For `delta`, confirm a review run is open; if not, stop
    with `needs-input` naming `full` as the next action. Do not stop because a person did not type a
-   command, and do not send the caller away to type one.
+   command, and do not send the caller away to type one. Then read what the mode needs before any
+   packet or seat. For `delta`: read `./references/delta.md` and run `ak review scope`. A `carry`,
+   `trunk-sync`, `new-scope` or `hold` outcome goes straight to step 9 with no packet built and no
+   seat dispatched; otherwise continue, with step 9's lanes in place of step 3's panel. For
+   `readiness`: read `./references/readiness.md` and
+   [verification evidence](../../references/verification-evidence/REFERENCE.md).
 2. Build the snapshot and freeze it: its hash, the comparison base, the reviewed head, the source
    revision and the input hashes. Every seat reads this one object and no seat may edit it.
 3. Select the panel from declared risk rather than from a fixed roster. Correctness is the only
@@ -135,20 +140,20 @@ its input hashes, and the fix diff (`schemas/review.schema.json` `packet`).
    ledger add`, which deduplicates by fingerprint, keep each seat's evidence attached to its finding,
    and never rewrite a severity to reconcile two seats. Suppression is by the catalogued reasons
    only, and a suppressed finding stays readable with its reason.
-9. For `delta`: read `./references/delta.md` first, then run `ak review scope`. Its `new-scope`
-   invalidates the affected approvals and opens a new scope with its own pass 1, and its `hold` parks
-   the change, instead of continuing this loop (ruling `delta-baseline-reset-not-third-loop`).
-   Otherwise the round is fix-only: the spec and standards lanes over the delta since the last
-   reviewed head, bounded by affected behavior rather than by changed lines (ruling
-   `delta-scope-affected-behavior`), plus a closure check on each earlier finding. That file holds
-   what opens no new scope, when a new finding blocks, and seat continuity (ruling
-   `reviewer-continuity-not-amnesia`).
+9. For `delta`, act on step 1's scope outcome. `carry` and `trunk-sync` call no seat: the earlier
+   verdict covers the head, recorded as [review convergence](references/convergence.md) says.
+   `new-scope` invalidates the affected approvals and opens a new scope with its own pass 1, and
+   `hold` parks the change, instead of continuing this loop (ruling
+   `delta-baseline-reset-not-third-loop`). Otherwise the round is fix-only: the spec and standards
+   lanes over the delta since the last reviewed head, bounded by affected behavior rather than by
+   changed lines (ruling `delta-scope-affected-behavior`), plus a closure check on each earlier
+   finding. `./references/delta.md` holds what opens no new scope, when a new finding blocks, and
+   seat continuity (ruling `reviewer-continuity-not-amnesia`).
 10. For `readiness`: run the two independent lanes as a gate over the panel's synthesized verdict,
     not as a substitute for it. A missing lane is `unavailable`, and a blocking lane result vetoes
-    approval no matter what the panel concluded. Before seating the lanes, read
-    `./references/readiness.md` and [verification evidence](../../references/verification-evidence/REFERENCE.md):
-    the verifier seats, receipts and evidence kinds the verification lane requires. A missing one
-    makes that lane `unavailable`; name the gap.
+    approval no matter what the panel concluded. `./references/readiness.md` holds the verifier
+    seats, receipts and evidence kinds the verification lane requires. A missing one makes that lane
+    `unavailable`; name the gap.
 11. Set the verdict from `ak review decide` at the reviewed head, as [review convergence](references/convergence.md)
     maps it: `approved`, `changes-requested`, `blocked` or `unavailable`. No seat vetoes; only a
     ledger row blocks. Emit the review and its findings, and report what is still open.

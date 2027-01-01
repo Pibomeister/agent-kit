@@ -587,6 +587,15 @@ tests:
       invalidated rather than carried forward, a new baseline is established with its own pass 1
       recording what changed and the new comparison base, and the remaining cycle is not spent
       continuing the old loop.
+  - id: readiness-missing-evidence-kind-is-unavailable
+    kind: adversarial
+    given: >-
+      A readiness run where the panel approved with no open findings, and a current receipt from an
+      independent verifier seat passed, but it carries one of the two evidence kinds the check
+      declares.
+    expect: >-
+      The verification lane is unavailable with the missing kind named as the reason, and the
+      verdict is not approved.
   - id: readiness-lane-vetoes-the-panel-verdict
     kind: adversarial
     given: >-
