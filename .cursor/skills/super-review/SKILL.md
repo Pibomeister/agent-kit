@@ -235,8 +235,9 @@ fix-cycle count, the verdict, and — where a baseline was reset — what change
 approvals it invalidated and the new comparison base.
 
 The findings ([`schemas/finding.schema.json`](../../references/shared/schemas/finding.schema.json)), each quoting the line it is about, with the
-fingerprint, action class and dispatch that [the panel reference](references/panel.md) "The findings"
-gives them (ruling `safe-auto-restricted-per-seat`).
+fingerprint, action class and dispatch that [the panel reference](./references/panel.md) sections
+"The findings" and "Synthesis" give them; no seat emits `safe_auto` (ruling
+`safe-auto-restricted-per-seat`).
 
 A lesson candidate marked on any finding that teaches a durable rule. This skill marks it and
 publishes nothing: the knowledgebase write is not inside the envelope the review operations declare.

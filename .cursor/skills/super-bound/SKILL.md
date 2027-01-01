@@ -255,8 +255,9 @@ skill enters, not a skill it starts:
 `artifact-write`, `scratch-write`, `kb-draft`, `kb-publish`. No `workspace-write`: this skill plans
 the change and never makes it.
 
-`kb-publish` is a remote side effect, keyed and read back as [publication](references/publication.md)
-says. A publication whose read-back cannot be performed is `failed`, never complete.
+`kb-publish` is a remote side effect. Before the first publish of a run, read
+[publication](./references/publication.md) for its idempotency key and read-back. A publication
+whose read-back cannot be performed is `failed`, never complete.
 
 ## Stop conditions
 
