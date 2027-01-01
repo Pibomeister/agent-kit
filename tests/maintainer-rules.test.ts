@@ -5,6 +5,7 @@
  * so a rule that stopped looking fails its own case. The tree cases read `git ls-files`; an extract
  * with no `.git` has no tracked list to read and skips them.
  */
+import { parse } from "@babel/parser";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -148,20 +149,26 @@ describe("files that are not edited in place", () => {
   });
 
   test("the reflect eval's input still has the sha256 its recorded receipt pins", () => {
-    const sha = createHash("sha256").update(read("tests/learn/evals/reflect/fixtures.json")).digest("hex");
-    expect(read("research/evals/2026-09-25-results/b2-reflect.json")).toContain(`"fixture_set_sha256": "${sha}"`);
+    const bytes = readFileSync(join(ROOT, "tests/learn/evals/reflect/fixtures.json"));
+    const result: unknown = JSON.parse(read("research/evals/2026-09-25-results/b2-reflect.json"));
+    expect(result).toMatchObject({ receipt: { fixture_set_sha256: createHash("sha256").update(bytes).digest("hex") } });
   });
 });
-
-const DIRECTIVE = /(?:ox|es)lint-(?:disable|enable)[^\n]*/g;
 
 /** Every lint directive in the linted trees. Fix the code instead of adding one. */
 const ALLOWED_DIRECTIVES = ["src/learn/review/maintain.ts: eslint/no-control-regex"];
 
 function directives(file: string, text: string): string[] {
-  return [...text.matchAll(DIRECTIVE)].map(([found]) => {
+  const { comments } = parse(text, {
+    sourceType: "unambiguous",
+    attachComment: false,
+    plugins: file.endsWith("x") ? ["typescript", "jsx"] : ["typescript"],
+  });
+  return (comments ?? []).flatMap(({ value }) => {
+    const found = value.trim();
+    if (!/^(?:ox|es)lint-(?:disable(?:-next-line|-line)?|enable)(?:\s|$)/.test(found)) return [];
     const rule = /^(?:ox|es)lint-disable-next-line (\S+) -- \S/.exec(found)?.[1];
-    return `${file}: ${rule ?? found.trim()}`;
+    return [`${file}: ${rule ?? found}`];
   });
 }
 
@@ -175,11 +182,19 @@ describe("lint directives", () => {
   });
 
   test("a file-wide directive and one with no reason are reported as written", () => {
-    const off = ["ox", "lint-disable"].join("");
-    expect(directives("src/a.ts", `/* ${off} */\n// ${off}-next-line no-var\n`)).toEqual([
-      `src/a.ts: ${off} */`,
-      `src/a.ts: ${off}-next-line no-var`,
+    const source = "/* oxlint-disable */\n// eslint-disable-next-line no-var\n/* eslint-enable */";
+    expect(directives("src/a.ts", source)).toEqual([
+      "src/a.ts: oxlint-disable",
+      "src/a.ts: eslint-disable-next-line no-var",
+      "src/a.ts: eslint-enable",
     ]);
+  });
+
+  test("a literal cannot add a directive or stand in for the recorded suppression", () => {
+    const file = "src/learn/review/maintain.ts";
+    const suppression = "// oxlint-disable-next-line eslint/no-control-regex -- control characters";
+    expect(directives(file, `const example = "${suppression}";`)).toEqual([]);
+    expect(directives(file, suppression)).toEqual(ALLOWED_DIRECTIVES);
   });
 });
 
