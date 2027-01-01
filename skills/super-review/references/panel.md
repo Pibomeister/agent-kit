@@ -134,6 +134,8 @@ The review emits its findings (`schemas/finding.schema.json`), each with its evi
 line it is about, its fingerprint — rule-or-cause plus location-or-symbol plus evidence, never the
 line number — and its action class. A finding has a single dispatch. For a `smell`, the review
 records which of sharpening, diagnosis or escalation it chose and never issues a fixer ticket.
+Which action classes a seat may emit, and how an inbound `safe_auto` is remapped, is under
+"Synthesis" below.
 
 ## Evidence
 

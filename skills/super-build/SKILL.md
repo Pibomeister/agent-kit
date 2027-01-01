@@ -98,7 +98,8 @@ absence is recorded (`policies/limits.yaml`).
    retired when the ticket integrates, never retasked. On the standalone path, open the task-bound
    run next, from inside that worktree with the ticket's branch checked out and before
    implementation: `node <this skill's directory>/../../bin/ak-gate.mjs open --ticket <ticket-file>`.
-   Every new task opens a new run; the binding form and why are in [gate run](references/gate-run.md).
+   Every new task opens a new run. Under a Firstmate binding, or on a branch that already has a run,
+   read [gate run](./references/gate-run.md) for the `--binding`/`--dir` form and the branch pointer.
 4. Dispatch one implementer (`roles/implementer/ROLE.md`) with the ticket as its single source of
    requirements. It spawns no implementers of its own, and no second implementer runs against this
    worktree. Hand each implementer [the work-trail protocol](../../protocols/work-trail/PROTOCOL.md)
