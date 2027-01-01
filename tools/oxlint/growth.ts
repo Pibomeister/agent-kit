@@ -10,17 +10,17 @@
  * reads as new, so land the move on main before the rewrite. A staged rename is also paired from the
  * index when the worktree diff lists a delete and an add instead: that is what git reports when it
  * cannot read the new file, and the worktree file is accepted only while it still matches the index.
- * A rule whose entry in `.oxlintrc.json` changed is being adopted, so its own counts may grow. A changed
- * category, plugin list, option or override turns rules on without naming them, so there a rule is
- * adopted when the base records it nowhere. Growth of any other rule fails in the same branch.
+ * A rule is adopted only when inactive at the merge base and active now, explicitly or by category.
+ * Reordering plugins, changing an active rule's severity or options, and editing ignore patterns
+ * adopt nothing.
  *
  *   bun tools/oxlint/growth.ts [--root <dir>] <base-ref>
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
-import { BASELINE, type Counts, parseBaseline, readBaseline } from "./ratchet.ts";
+import { BASELINE, type Counts, OXLINT, parseBaseline, readBaseline } from "./ratchet.ts";
 
 const CONFIG = ".oxlintrc.json";
 const GIT_ATTEMPTS = 3;
@@ -49,25 +49,14 @@ export function growth(base: Counts, now: Counts, renamed: ReadonlyMap<string, s
 
 type RuleSetting = string | number | (string | number | object)[];
 
-/** The parts of `.oxlintrc.json` that decide which rules run. */
-export interface LintConfig {
+interface LintConfig {
   rules?: Record<string, RuleSetting>;
-  categories?: Record<string, string>;
-  plugins?: string[];
-  jsPlugins?: (string | object)[];
-  options?: object;
-  overrides?: object[];
 }
 
 const validConfig = new Ajv2020({ strict: false }).compile<LintConfig>({
   type: "object",
   properties: {
     rules: { type: "object", additionalProperties: { type: ["string", "number", "array"] } },
-    categories: { type: "object", additionalProperties: { type: "string" } },
-    plugins: { type: "array", items: { type: "string" } },
-    jsPlugins: { type: "array" },
-    options: { type: "object" },
-    overrides: { type: "array" },
   },
 });
 
@@ -82,30 +71,25 @@ function configKey(rule: string): string {
   return rule.replace(/^([^()]+)\((.+)\)$/, "$1/$2");
 }
 
-function settings(config: LintConfig): Map<string, string> {
-  return new Map(
-    Object.entries(config.rules ?? {}).map(([name, setting]) => [
-      name.includes("/") ? name : `eslint/${name}`,
-      JSON.stringify(setting),
-    ]),
-  );
-}
-
-/** Settings that turn rules on without naming them. */
-function unnamed(config: LintConfig): string {
-  return JSON.stringify([config.categories, config.plugins, config.jsPlugins, config.options, config.overrides]);
-}
-
-/** Whether this branch adopts `rule`, so that its recorded counts may grow. */
-export function adopts(before: LintConfig, after: LintConfig, base: Counts): (rule: string) => boolean {
-  const was = settings(before);
-  const is = settings(after);
-  const widened = unnamed(before) !== unnamed(after);
-  const recorded = new Set([...base.values()].flatMap((rules) => [...rules.keys()]));
-  return (rule) => {
-    const key = configKey(rule);
-    return was.get(key) !== is.get(key) || (widened && !recorded.has(rule));
-  };
+function activeRules(root: string, text: string): Set<string> {
+  const config = parseConfig(text, CONFIG);
+  const file = join(root, `.oxlint-${crypto.randomUUID()}.json`);
+  writeFileSync(file, text, { flag: "wx" });
+  try {
+    const run = spawnSync(OXLINT, ["--print-config", "-c", file], { cwd: root, encoding: "utf8" });
+    if (run.status !== 0) throw new Error(`oxlint --print-config failed: ${run.error?.message ?? run.stderr}`);
+    const resolved = parseConfig(run.stdout, "oxlint --print-config");
+    const active = new Set<string>();
+    for (const [name, setting] of Object.entries({ ...resolved.rules, ...config.rules })) {
+      const severity = Array.isArray(setting) ? setting[0] : setting;
+      if (severity === "deny" || severity === "error" || severity === "warn" || severity === 1 || severity === 2) {
+        active.add(name.includes("/") ? name : `eslint/${name}`);
+      }
+    }
+    return active;
+  } finally {
+    unlinkSync(file);
+  }
 }
 
 interface GitRun {
@@ -215,16 +199,11 @@ function renamesSince(root: string, mergeBase: string): Map<string, string> {
   });
 }
 
-function configNow(root: string): LintConfig {
-  const file = join(root, CONFIG);
-  return existsSync(file) ? parseConfig(readFileSync(file, "utf8"), CONFIG) : {};
-}
-
-function configAt(root: string, commit: string): LintConfig {
-  if (git(root, ["cat-file", "-e", `${commit}:${CONFIG}`]).status !== 0) return {};
+function configAt(root: string, commit: string): string {
+  if (git(root, ["cat-file", "-e", `${commit}:${CONFIG}`]).status !== 0) return "{}";
   const shown = git(root, ["show", `${commit}:${CONFIG}`]);
   if (shown.status !== 0) throw new Error(`git show ${commit}:${CONFIG} failed`);
-  return parseConfig(shown.stdout, `${CONFIG} at ${commit.slice(0, 8)}`);
+  return shown.stdout;
 }
 
 export function main(argv: readonly string[]): number {
@@ -265,10 +244,13 @@ export function main(argv: readonly string[]): number {
     return 0;
   }
 
-  const adopted = adopts(configAt(root, mergeBase), configNow(root), base);
+  const file = join(root, CONFIG);
+  const before = activeRules(root, configAt(root, mergeBase));
+  const after = activeRules(root, existsSync(file) ? readFileSync(file, "utf8") : "{}");
   let refused = 0;
   for (const g of grown) {
-    const passes = adopted(g.rule);
+    const key = configKey(g.rule);
+    const passes = !before.has(key) && after.has(key);
     if (!passes) refused++;
     const why = passes ? ` (${CONFIG} adopts it)` : "";
     console.log(`${g.file}: ${g.rule} ${g.allowed} -> ${g.actual} since ${short}${why}`);

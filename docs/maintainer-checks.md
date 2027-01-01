@@ -58,8 +58,10 @@ passes it. `tools/oxlint/growth.ts` compares the baseline with its copy at the m
 and no more. "Renamed" is what `git diff -M` pairs between the merge base and the tree, which takes
 at least 50% similar content. A file rewritten past that in the same branch reads as new, so land
 the move on main before the rewrite. Any other growth passes only for a rule the same branch
-adopts in `.oxlintrc.json`: one whose entry under `rules` changed, or, when a category, plugin, option
-or override changed, one the merge base records nowhere. The growth is printed either way.
+adopts in `.oxlintrc.json`. The rule must be inactive at the merge base and active now. The check
+reads explicit rule settings and uses `oxlint --print-config` for both revisions to include rules
+enabled by category. Reordering plugins, changing an active rule's severity or options, and editing
+ignore patterns adopt nothing. The growth is printed either way.
 
 oxfmt owns whitespace, so anti-slop's `require-readable-spacing` is off. Markdown, YAML,
 fixtures, donor material, recorded eval evidence and the eval inputs that receipts pin by sha256

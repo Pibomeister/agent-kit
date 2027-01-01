@@ -173,6 +173,9 @@ The full contract is `AUTHORING.md`. `ak validate` reports what it can decide. I
    to prevent.
 3. **Long material goes behind `references/`**, never behind another plugin's hooks.
 
+Arch §2.6 excludes a second “run everything” entrypoint beside `autopilot` and visual-review HTML.
+These are deliberate selections. Adding either is a design change.
+
 ## Numeric heuristics are guidance, not gates
 
 The ~100-line PR target and the 80/15/5 test pyramid are configurable starting points, established
@@ -198,6 +201,7 @@ Read `docs/maintainer-checks.md` before changing a check, a baseline or a quoted
 After editing code, run `bun run fmt`, then `bun run lint` (Node 22.18 or later on the `PATH`). Fix the
 code a violation names. `bun run lint:baseline` records a fix, and `bun run budget:baseline` records a
 changed size of agent-facing text; new agent-facing text is listed in `tools/budget/surfaces.ts`.
+Budget growth requires `-- --allow-growth`, and reviewers read the `tools/budget/baseline.json` diff.
 
 ## Receipts name their instrument
 

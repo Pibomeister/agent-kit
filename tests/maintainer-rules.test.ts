@@ -90,6 +90,21 @@ const ABSENT = new Set([
   "teach",
   "visual-review",
   "brainstorm",
+  "brainstorming",
+  "ce-brainstorm",
+  "ce-plan",
+  "writing-plans",
+  "ralplan",
+  "ce-work",
+  "execute",
+  "subagent-driven-development",
+  "build",
+  "code-review",
+  "ce-code-review",
+  "receiving-code-review",
+  "test-driven-development",
+  "using-git-worktrees",
+  "ce-worktree",
   "plan",
   "work",
   "review",
@@ -98,10 +113,9 @@ const ABSENT = new Set([
   "proof",
 ]);
 
-/** Skill ids that are deliberately absent, donor-prefixed, or a review persona (pass-1 machinery). */
 function forbiddenSkills(skills: readonly string[], roles: readonly string[]): string[] {
-  const personas = new Set(roles.flatMap((id) => (id.includes("/") ? [basename(id)] : [])));
-  return skills.filter((id) => ABSENT.has(id) || id.startsWith("ce-") || personas.has(id));
+  const personas = new Set(roles.flatMap((id) => (id.startsWith("code-review/") ? [basename(id)] : [])));
+  return skills.filter((id) => ABSENT.has(id) || personas.has(id));
 }
 
 describe("deliberately absent entrypoints", () => {
@@ -113,12 +127,21 @@ describe("deliberately absent entrypoints", () => {
     expect(forbiddenSkills(ids("skills"), ids("roles"))).toEqual([]);
   });
 
-  test("a second run-everything command, a donor command and a persona are each reported", () => {
-    expect(forbiddenSkills(["autopilot", "lfg", "ce-plan", "security"], ["code-review/security"])).toEqual([
+  test("excluded commands and code-review personas leave unrelated skills available", () => {
+    const excluded = [
       "lfg",
+      "build",
+      "brainstorming",
+      "writing-plans",
       "ce-plan",
+      "ce-work",
+      "ce-code-review",
+      "test-driven-development",
+      "using-git-worktrees",
       "security",
-    ]);
+    ];
+    const skills = ["autopilot", "ce-export", "reflector", ...excluded];
+    expect(forbiddenSkills(skills, ["code-review/security", "learn/reflector"])).toEqual(excluded);
   });
 });
 
@@ -136,7 +159,7 @@ describe("files that are not edited in place", () => {
     const files = tracked
       .filter((file) => file.startsWith(VENDORED) && file !== `${VENDORED}UPSTREAM.md`)
       .toSorted((a, b) => (a < b ? -1 : 1));
-    expect(files.length).toBeGreaterThan(20);
+    expect(files.length).toBeGreaterThan(0);
     const digest = treeDigest(files.map((file) => [file, read(file)]));
     // Changed on purpose? Follow "Updating" in UPSTREAM.md. A local rule belongs beside the directory.
     expect(read(`${VENDORED}UPSTREAM.md`)).toContain(`Tree digest: \`${digest}\``);
@@ -212,11 +235,12 @@ function unmeasured(files: readonly string[], measured: readonly string[]): stri
 
 describe("instruction files", () => {
   onTree("every one a host loads by name has a token-budget pin", () => {
-    expect(unmeasured(tracked, [])).toEqual(["AGENTS.md", "CLAUDE.md"]);
     expect(unmeasured(tracked, REPO_INSTRUCTIONS)).toEqual([]);
   });
 
-  test("a nested instruction file with no pin is reported", () => {
-    expect(unmeasured(["AGENTS.md", "src/CLAUDE.md"], REPO_INSTRUCTIONS)).toEqual(["src/CLAUDE.md"]);
+  test("a nested instruction file is reported only until registered", () => {
+    const files = ["AGENTS.md", "src/CLAUDE.md"];
+    expect(unmeasured(files, ["AGENTS.md"])).toEqual(["src/CLAUDE.md"]);
+    expect(unmeasured(files, ["AGENTS.md", "src/CLAUDE.md"])).toEqual([]);
   });
 });

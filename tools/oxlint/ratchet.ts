@@ -95,7 +95,7 @@ const ajv = new Ajv2020({ strict: false, allErrors: true });
 const validReport = ajv.compile(REPORT_SCHEMA);
 const validBaseline = ajv.compile(BASELINE_SCHEMA);
 
-const OXLINT = join(import.meta.dir, "..", "..", "node_modules", ".bin", "oxlint");
+export const OXLINT = join(import.meta.dir, "..", "..", "node_modules", ".bin", "oxlint");
 export const BASELINE = join("tools", "oxlint", "baseline.json");
 
 /** Run oxlint with the root's own config and return its diagnostics. A run that produced no report throws. */
