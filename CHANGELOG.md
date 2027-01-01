@@ -7,6 +7,12 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.211
+
+`super-review` loads less text for a first pass. Rules that only a `delta` or `readiness` run needs
+moved from `SKILL.md` to `references/delta.md` and the new `references/readiness.md`, which those
+runs read first. No rule changed.
+
 ## 0.1.209
 
 The default learning judge passes `--system-prompt` with one short line, so a call no longer carries

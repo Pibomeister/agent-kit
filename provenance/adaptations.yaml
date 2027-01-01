@@ -1286,6 +1286,9 @@ adaptations:
   - path: skills/super-review/references/panel.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-code-review/references/select-and-route.md
     rationale: The donor's activation signals are the seat table's activation column, restated against this catalog's own pack vocabulary rather than the donor's.
+  - path: skills/super-review/references/readiness.md
+    source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L550-558
+    rationale: Readiness reads verifier-seat lineage and declared evidence kinds, and reports a missing one instead of supplying it.
   - path: skills/super-review/SKILL.md
     source: compound-engineering@05c42da94fd318fa081f29d17bf947762aa477b1:skills/ce-code-review/references/dispatch-reviewers.md
     rationale: "The donor's per-seat dispatch contract becomes the one-packet-per-seat rule and the list of what a seat never receives: the implementer's narrative, another seat's findings, and any approval context produced by the author lane."
