@@ -13,11 +13,19 @@ When a branch adds commits on top of the reviewed head and keeps the same merge 
 `ak review scope` now uses Git ancestry to rule out a rewrite. This prevents a small fix
 from reopening review as a large rebase. Scope growth and conflict checks still run.
 
+## 0.1.210
+
+The pattern-maintainer prompt lists each existing pattern once, by id, status, title, problem and
+fix. It no longer also carries `index.md`, whose rows repeated the listing and whose run history grew
+by one row per run.
+
 ## 0.1.209
 
 The default learning judge passes `--system-prompt` with one short line, so a call no longer carries
 the host's coding-agent system prompt. `AK_LEARN_JUDGE` commands are unchanged. The judge command's
-hash changes, so a breaker hold recorded against the old default command no longer applies.
+hash changes, so in `enforce` mode a binding hold recorded against the old default command no longer
+applies. The default `legacy` policy and `shadow` key a hold by role and prompt, so an open one still
+suppresses the same request until its window ends.
 
 ## 0.1.208
 
