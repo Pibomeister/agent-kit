@@ -95,17 +95,10 @@ absence is recorded ([`policies/limits.yaml`](../../references/shared/policies/l
    layer still dispatches together.
 3. Record the base commit, then open the worktree this ticket owns
    ([`protocols/worktree-ownership/PROTOCOL.md`](../../references/shared/protocols/worktree-ownership/PROTOCOL.md)). The worktree handle is bound to this ticket and is
-   retired when the ticket integrates, never retasked.
-   On the standalone path, open the task-bound run next, from inside that worktree with the
-   ticket's branch checked out and before implementation:
-   `node <this skill's directory>/../../bin/ak-gate.mjs open --ticket <ticket-file>`. A worker that
-   holds a Firstmate binding opens the run with the command its brief gives, which appends
-   `--binding <binding file> --dir <evidence store>`, so the run records the binding and the gate
-   finds its delegated grants. The run binds
-   to the branch checked out where it runs, and later gate commands on that branch resolve the
-   pointer it writes. A run never closed by `ship-preflight` stays the branch's default until a
-   new `open`, and the gate does not tell an earlier task's unclosed run from this one, so every
-   new task opens a new run, even on a branch that already has one.
+   retired when the ticket integrates, never retasked. On the standalone path, open the task-bound
+   run next, from inside that worktree with the ticket's branch checked out and before
+   implementation: `node <this skill's directory>/../../bin/ak-gate.mjs open --ticket <ticket-file>`.
+   Every new task opens a new run; the binding form and why are in [gate run](references/gate-run.md).
 4. Dispatch one implementer ([`roles/implementer/ROLE.md`](../../references/shared/roles/implementer/ROLE.md)) with the ticket as its single source of
    requirements. It spawns no implementers of its own, and no second implementer runs against this
    worktree. Hand each implementer [the work-trail protocol](../../references/shared/protocols/work-trail/PROTOCOL.md)
@@ -275,8 +268,12 @@ stands, and every open finding with its adjudication. It is not a pass and the t
 or a check seat that cannot be filled independently. Returns what is missing and the lane that owns
 it, never a narrowed version of the work.
 
-`failed`: no writable worktree, the branch is checked out elsewhere, or a configured knowledgebase refuses a
-receipt, ticket result or check result. The worktree and the ledger are left intact for the resume. A knowledgebase coverage limit — `.cursor/bin/ak kb check` exit 3 (kb.unbound, kb.unregistered), a publish exit 3 (kb.read-only), kb.in-repo-missing, or a missing or unknown `.cursor/bin/ak kb` command — never stops this phase under any policy: reads are unavailable, each skipped publish is named in the result as not published, and only exit 1 stops.
+`failed`: no writable worktree, the branch is checked out elsewhere, or a configured knowledgebase
+refuses a receipt, ticket result or check result. The worktree and the ledger are left intact for
+the resume. A knowledgebase coverage limit — `.cursor/bin/ak kb check` exit 3 (kb.unbound, kb.unregistered), a
+publish exit 3 (kb.read-only), kb.in-repo-missing, or a missing or unknown `.cursor/bin/ak kb` command — never
+stops this phase under any policy: reads are unavailable, each skipped publish is named in the
+result as not published, and only exit 1 stops.
 
 `cancelled`: the caller withdrew the ticket mid-run. The branch, the worktree and the recorded
 rulings are kept rather than cleaned up, because the next run reads them instead of re-deriving them.
