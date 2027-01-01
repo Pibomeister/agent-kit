@@ -13,6 +13,9 @@ provenance.
 Registered in `.oxlintrc.json` as the `anti-slop` JS plugin. The Effect plugin
 under `effect/` is copied but not registered: agent-kit has no `effect` dependency.
 
+Tree digest: `d9a7d85835b222de453317eb049ebdbbeab58d6f309bcfeabb4a1b1b40a592ac`, sha256 over every
+file here but this one. `tests/maintainer-rules.test.ts` computes it and fails on an edit in place.
+
 ## Local deviations
 
 None in the source. In configuration:
@@ -27,5 +30,5 @@ None in the source. In configuration:
 
 Clone upstream at an explicit revision, re-run its installer into a scratch
 directory, diff that against this directory, carry any change across, and update
-the commit above. Never edit these files in place: a local rule change is a fork,
+the commit and the tree digest above. Never edit these files in place: a local rule change is a fork,
 and belongs beside this directory rather than inside it.

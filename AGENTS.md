@@ -131,20 +131,15 @@ boundary is a declared run supervisor (ADR-0014). The evidence-consuming autonom
 requires `trusted-evidence`, supplied fail-closed by the runner contract; host permissions are not
 evidence provenance and never imply that capability.
 
-`ak validate` fails on any denylist hit outside `provenance/` and `research/sources/`, which quote the
-sources verbatim by design. License texts that ship into `dist/` from `provenance/licenses/` are still
-scanned, because nothing packaged into `dist/` is exempt. The non-routing concepts arch § tells us to keep — per-finding solution
-specificity, difficulty, evidence classification, independent roles, iteration limits — all survive,
-expressed without any classifier.
+The non-routing concepts arch § tells us to keep — per-finding solution specificity, difficulty,
+evidence classification, independent roles, iteration limits — all survive, expressed without any
+classifier.
 
 ---
 
 ## Repository layout
 
-`AUTHORING.md` §8 governs the prose in this file, including this table. Precedence decides which
-document is right where two disagree; it does not exempt the superior one from the writing standard,
-and a false claim about the tooling is worse here than anywhere else because readers treat this file
-as authoritative. Every row below is a claim about the tree, checkable against it.
+`AUTHORING.md` §8 governs the prose in this file.
 
 | Path | Contents | Committed? |
 |---|---|---|
@@ -164,41 +159,19 @@ as authoritative. Every row below is a claim about the tree, checkable against i
 | `.work/` | Scratch | **no** |
 | `ak.install.yaml` | Per-install adapter attachment | **no** |
 
-A PR that changes the Cursor bundle must re-vendor `.cursor/` with `tools/cursor/self-host.sh --vendor`.
-
 ---
 
 ## Authoring rules
 
-The full contract is `AUTHORING.md`. The parts that get violated most:
+The full contract is `AUTHORING.md`. `ak validate` reports what it can decide. It cannot decide these:
 
-1. **Canonical `SKILL.md` frontmatter carries only Agent Skills spec keys** — `name`, `description`,
-   optionally `license` and `metadata`. `name` must equal the directory name.
-   Host keys (`argument-hint`, `allowed-tools`) are **generated** by the packager from `skill.yaml`.
-   Hand-writing them, or `disable-model-invocation`, into a canonical file is a validation failure.
-   No bundle carries `disable-model-invocation`: every skill is loadable by the model, and a U
-   skill's gate is its own authority step (`docs/decisions/0003-model-invocation.md`).
-2. **≤150 lines, hard cap 300.** Longer material goes behind `references/`. Progressive disclosure is
-   the mechanism — not a full-body shim that depends on another plugin's hooks.
-3. **Every adapted file needs a provenance row** in `provenance/adaptations.yaml`:
-   `donor@commit:path`, whose path must exist at the pin, or the anchored-local form in
-   `AUTHORING.md` §5. A capability with no upstream source is
-   `origin: conversation` with a `G:L` locator — never a fabricated source path.
-4. **Cite the ruling.** Wherever a skill touches a resolved conflict, it references the row in
+1. **Every adapted file needs a provenance row** in `provenance/adaptations.yaml`:
+   `donor@commit:path`, or the anchored-local form in `AUTHORING.md` §5. A capability with no
+   upstream source is `origin: conversation` with a `G:L` locator — never a fabricated source path.
+2. **Cite the ruling.** Wherever a skill touches a resolved conflict, it references the row in
    `policies/resolved-conflicts.yaml`. Improvisation at those exact points is what the rulings exist
    to prevent.
-5. **No placeholders.** `TODO`, `TBD`, `lorem`, `placeholder` fail validation.
-
-## Things that are deliberately absent
-
-Arch §2.6. These are selections, not gaps — re-adding one is a design change, not a fix:
-
-- No second `/lfg` or "run everything" entrypoint beside `autopilot`
-- No `/teach`; no visual-review HTML
-- No duplicate donor brainstorm / plan / work / review / TDD / worktree commands
-- The 17 CE personas are pass-1 machinery, not individually invocable skills
-- CE Proof is an optional *publishing adapter*, not an engineering skill
-- Model routers and model price/effort tables are entirely out of scope for the catalog; `ak route` reads its table from `research/routing/` (ADR-0021)
+3. **Long material goes behind `references/`**, never behind another plugin's hooks.
 
 ## Numeric heuristics are guidance, not gates
 
@@ -220,53 +193,19 @@ bun run lint:growth      # the baseline records nothing beyond its copy at the m
 bun run fmt:check        # oxfmt: code and JSON formatted; `bun run fmt` fixes it
 ```
 
-Run `ak build`, not `ak build --check`: `dist/` is never committed on `main`, so in a fresh clone
-`--check` reports the missing build and nothing about the commit. `--check` belongs in the release
-sequence. These lines are a gate, not a report: `ak build` must exit 0 on a clean `git archive`
-extract of the commit with `.donors/` copied in and write both `dist/claude-code` and `dist/codex`.
-`tools/hooks/pre-push` runs that build on the exact commit being published. The reasons behind this section and the next three are in
-`docs/maintainer-checks.md`; read it before changing a check, a baseline or a quoted figure.
+Read `docs/maintainer-checks.md` before changing a check, a baseline or a quoted figure.
 
-## Lint and format
-
-After editing code, run `bun run fmt`, then `bun run lint` (Node 22.18 or later on the `PATH`). Each
-violation prints with its rule and, when it has one, the rule's fix instruction. Fix the code. Don't
-add a cast, a `!`, or a disable comment just to quiet a rule.
-
-`tools/oxlint/baseline.json` records the violations that predate a rule, and it only shrinks. After
-fixing one, record it with `bun run lint:baseline`. `--allow-growth` is only for adopting a new rule
-or moving a file that has recorded violations. `bun run lint:growth` refuses growth against the merge
-base, but any change to `.oxlintrc.json` lets all growth through, so the reviewer reads the baseline
-diff: a new rule adds only its own counts, and a move carries the same counts to the new path and
-removes the old one. A move that also rewrites most of the file reads as new, so land the move on
-main first.
-
-Markdown, YAML, fixtures, donor material, recorded eval evidence and the eval inputs that receipts pin
-by sha256 (`tests/learn/evals/**/*.json`) are never formatted (`.oxfmtrc.json` `ignorePatterns`). Do
-not reformat a pinned input by hand either: that changes its receipt hash. `tools/oxlint/anti-slop/` is vendored: update it as its
-`UPSTREAM.md` describes, and never edit it in place.
-
-## Token budget
-
-`tests/token-budget.test.ts` pins the size of every fixed text agent-kit hands an agent, this file
-included. `tools/budget/surfaces.ts` lists them, and new agent-facing text belongs there. After a
-shrink, run `bun run budget:baseline`; growth also needs `-- --allow-growth`, and review reads the
-`tools/budget/baseline.json` diff.
+After editing code, run `bun run fmt`, then `bun run lint` (Node 22.18 or later on the `PATH`). Fix the
+code a violation names. `bun run lint:baseline` records a fix, and `bun run budget:baseline` records a
+changed size of agent-facing text; new agent-facing text is listed in `tools/budget/surfaces.ts`.
 
 ## Receipts name their instrument
 
 A quoted check figure states the sha it measured, that `.donors/` was present, and the `install:`
-clause from the summary line. Only a `git archive` extract with `.donors/` **copied** in, never
-symlinked, is a receipt: `research/probes/validate-figure.sh` builds it, so run that rather than
-rebuilding it by hand. A bare extract skips `donor paths at pin`. Clone donors **without** `--depth`.
+clause from the summary line. `research/probes/validate-figure.sh` produces one; a figure from any other
+tree is not a receipt. `tools/donors/clone.sh` fetches the donors.
 
-`bunfig.toml` makes `tests/` the only root `bun test` runs. `tests/preload.ts` keeps the operator's
-learn settings out of the test process; its header states what it cannot reach.
-
-Commit messages end with the session's configured `Co-Authored-By:` attribution trailer. The
-assistant identity in that trailer is supplied by the harness at commit time; it is deliberately
-not written here, because every tracked file in this repo outside `provenance/` and
-`research/sources/` must survive the model-name denylist.
+Commit messages end with the session's configured `Co-Authored-By:` attribution trailer.
 
 ## Shipping
 

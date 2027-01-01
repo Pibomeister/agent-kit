@@ -49,7 +49,7 @@ export interface Surface {
 }
 
 /** Loaded into every agent session opened in this repository (`CLAUDE.md` imports `AGENTS.md`). */
-const REPO_INSTRUCTIONS = ["AGENTS.md", "CLAUDE.md"];
+export const REPO_INSTRUCTIONS = ["AGENTS.md", "CLAUDE.md"];
 
 /** Handed to a Firstmate worker or supervisor as written (`adapters/firstmate/CONTRACT.md`). */
 const FIRSTMATE_TEXTS = [

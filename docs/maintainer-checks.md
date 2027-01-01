@@ -47,8 +47,7 @@ because a slot left unrecorded would be spent by the next change. Growth is refu
 uses. Adopting a new rule: the diff adds that rule's counts and nothing else. Moving or renaming a
 file that has recorded violations: the baseline is keyed by path, so the new path reads as growth
 even though nothing grew, and `bun run lint:baseline -- --allow-growth` is how the entries follow
-the file. The reviewer checks that the counts moved with the file, with the old path removed and
-the new path added carrying the same counts, rather than any count rising. The ratchet counts per
+the file. The ratchet counts per
 file and rule, so fixing one violation while adding another of the same rule in the same file
 leaves the count unchanged and passes.
 
@@ -58,14 +57,27 @@ passes it. `tools/oxlint/growth.ts` compares the baseline with its copy at the m
 `origin/main`, and CI and the gate both run it. A renamed file may carry its old path's counts,
 and no more. "Renamed" is what `git diff -M` pairs between the merge base and the tree, which takes
 at least 50% similar content. A file rewritten past that in the same branch reads as new, so land
-the move on main before the rewrite. Any other growth passes only when `.oxlintrc.json` changed in
-the same branch, because that is a rule being adopted; the growth is printed either way.
+the move on main before the rewrite. Any other growth passes only for a rule the same branch
+adopts in `.oxlintrc.json`: one whose entry under `rules` changed, or, when a category, plugin, option
+or override changed, one the merge base records nowhere. The growth is printed either way.
 
 oxfmt owns whitespace, so anti-slop's `require-readable-spacing` is off. Markdown, YAML,
 fixtures, donor material, recorded eval evidence and the eval inputs that receipts pin by sha256
 (`tests/learn/evals/**/*.json`) are never formatted (`.oxfmtrc.json`
-`ignorePatterns`). `tools/oxlint/anti-slop/` is vendored upstream code: update it from upstream
-as its `UPSTREAM.md` describes, and never edit it in place.
+`ignorePatterns`). `tools/oxlint/anti-slop/` is vendored upstream code, updated as its `UPSTREAM.md`
+describes.
+
+## Maintainer rules held by a test
+
+`tests/maintainer-rules.test.ts` holds these, so `AGENTS.md` does not state them:
+
+- The "Repository layout" table matches the tracked tree, and nothing it marks as never committed is.
+- No skill takes an id left out on purpose: a second run-everything command beside `autopilot`, a
+  duplicate of a donor's own command, or a review persona.
+- The vendored lint plugin matches the digest in its `UPSTREAM.md`.
+- The reflect eval's input keeps the sha256 its recorded receipt pins.
+- No linted file carries a lint directive beyond the recorded one.
+- Every instruction file a host loads by name has a token-budget pin.
 
 ## Token budget
 

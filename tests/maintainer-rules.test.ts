@@ -1,0 +1,207 @@
+/**
+ * Maintainer rules that hold for the repository's own tree, checked here instead of stated in `AGENTS.md`.
+ *
+ * Each rule is a function over plain inputs, run once on this tree and once on an input that breaks it,
+ * so a rule that stopped looking fails its own case. The tree cases read `git ls-files`; an extract
+ * with no `.git` has no tracked list to read and skips them.
+ */
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+
+import { loadCatalog } from "../src/catalog/load.ts";
+import { REPO_INSTRUCTIONS } from "../tools/budget/surfaces.ts";
+
+const ROOT = join(import.meta.dir, "..");
+const read = (file: string): string => readFileSync(join(ROOT, file), "utf8");
+
+const listed = existsSync(join(ROOT, ".git"))
+  ? spawnSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26 })
+  : null;
+const tracked = (listed?.stdout ?? "").split("\0").filter((file) => file !== "" && existsSync(join(ROOT, file)));
+const onTree = test.skipIf(listed === null);
+
+interface LayoutRow {
+  paths: string[];
+  committed: boolean;
+}
+
+/** The rows of the "Repository layout" table: the paths in the first cell and the last cell's yes or no. */
+function layoutRows(guide: string): LayoutRow[] {
+  const section = guide.split("\n## Repository layout\n")[1]?.split("\n## ")[0] ?? "";
+  const rows: LayoutRow[] = [];
+  for (const line of section.split("\n")) {
+    const cells = line.split(" | ");
+    const paths = [...(cells[0] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "");
+    if (!line.startsWith("| `") || cells.length !== 3) continue;
+    rows.push({ paths, committed: /^\W*yes\b/.test(cells[2] ?? "") });
+  }
+  return rows;
+}
+
+/** Listed as committed although upstream holds none: a downstream fork's surface (ADR-0010). */
+const EMPTY_UPSTREAM = new Set(["catalog.d/*.yaml"]);
+
+function layoutProblems(rows: readonly LayoutRow[], files: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const { paths, committed } of rows) {
+    for (const path of paths) {
+      const pattern = path.replace(/<[^>]+>/g, "*");
+      const glob = new Bun.Glob(pattern.endsWith("/") ? `${pattern}**` : pattern);
+      const hit = files.find((file) => glob.match(file));
+      if (committed && hit === undefined && !EMPTY_UPSTREAM.has(path)) problems.push(`${path}: no tracked file`);
+      if (!committed && hit !== undefined) problems.push(`${hit}: tracked, but ${path} is never committed`);
+    }
+  }
+  return problems;
+}
+
+describe("repository layout", () => {
+  onTree("every row of the AGENTS.md table matches the tracked tree", () => {
+    const rows = layoutRows(read("AGENTS.md"));
+    expect(rows.flatMap((row) => row.paths)).toEqual(
+      expect.arrayContaining(["catalog.yaml", "dist/", ".donors/", ".work/", "ak.install.yaml"]),
+    );
+    expect(layoutProblems(rows, tracked)).toEqual([]);
+  });
+
+  test("a committed build output and a row for a path that is gone are both reported", () => {
+    const rows = [
+      { paths: ["dist/"], committed: false },
+      { paths: ["gone/"], committed: true },
+    ];
+    expect(layoutProblems(rows, ["dist/claude-code/bin/ak", "src/cli.ts"])).toEqual([
+      "dist/claude-code/bin/ak: tracked, but dist/ is never committed",
+      "gone/: no tracked file",
+    ]);
+  });
+});
+
+/**
+ * Entrypoints left out on purpose (arch §2.6): a second run-everything command beside `autopilot`,
+ * `teach`, visual-review HTML, duplicates of the donors' own commands, and the publishing adapter
+ * `proof`. Adding one is a design change: record the decision, then change this list.
+ */
+const ABSENT = new Set([
+  "lfg",
+  "teach",
+  "visual-review",
+  "brainstorm",
+  "plan",
+  "work",
+  "review",
+  "tdd",
+  "worktree",
+  "proof",
+]);
+
+/** Skill ids that are deliberately absent, donor-prefixed, or a review persona (pass-1 machinery). */
+function forbiddenSkills(skills: readonly string[], roles: readonly string[]): string[] {
+  const personas = new Set(roles.flatMap((id) => (id.includes("/") ? [basename(id)] : [])));
+  return skills.filter((id) => ABSENT.has(id) || id.startsWith("ce-") || personas.has(id));
+}
+
+describe("deliberately absent entrypoints", () => {
+  test("the catalog declares none of them as a skill", () => {
+    const { catalog } = loadCatalog(ROOT);
+    if (catalog === null) throw new Error("catalog.yaml did not load");
+    const ids = (section: "skills" | "roles") => catalog.bySection(section).map((entry) => entry.id);
+    expect(ids("skills")).toContain("autopilot");
+    expect(forbiddenSkills(ids("skills"), ids("roles"))).toEqual([]);
+  });
+
+  test("a second run-everything command, a donor command and a persona are each reported", () => {
+    expect(forbiddenSkills(["autopilot", "lfg", "ce-plan", "security"], ["code-review/security"])).toEqual([
+      "lfg",
+      "ce-plan",
+      "security",
+    ]);
+  });
+});
+
+const VENDORED = "tools/oxlint/anti-slop/";
+
+/** One digest over path and bytes. `UPSTREAM.md` is ours and carries the digest, so it is left out. */
+function treeDigest(files: ReadonlyArray<readonly [path: string, text: string]>): string {
+  const hash = createHash("sha256");
+  for (const [path, text] of files) hash.update(`${path}\0${text}\0`);
+  return hash.digest("hex");
+}
+
+describe("files that are not edited in place", () => {
+  onTree("the vendored lint plugin matches the digest its UPSTREAM.md records", () => {
+    const files = tracked
+      .filter((file) => file.startsWith(VENDORED) && file !== `${VENDORED}UPSTREAM.md`)
+      .toSorted((a, b) => (a < b ? -1 : 1));
+    expect(files.length).toBeGreaterThan(20);
+    const digest = treeDigest(files.map((file) => [file, read(file)]));
+    // Changed on purpose? Follow "Updating" in UPSTREAM.md. A local rule belongs beside the directory.
+    expect(read(`${VENDORED}UPSTREAM.md`)).toContain(`Tree digest: \`${digest}\``);
+  });
+
+  test("one changed byte or one renamed file changes the digest", () => {
+    const digest = treeDigest([["a.ts", "1"]]);
+    expect(treeDigest([["a.ts", "2"]])).not.toBe(digest);
+    expect(treeDigest([["b.ts", "1"]])).not.toBe(digest);
+  });
+
+  test("the reflect eval's input still has the sha256 its recorded receipt pins", () => {
+    const sha = createHash("sha256").update(read("tests/learn/evals/reflect/fixtures.json")).digest("hex");
+    expect(read("research/evals/2026-09-25-results/b2-reflect.json")).toContain(`"fixture_set_sha256": "${sha}"`);
+  });
+});
+
+const DIRECTIVE = /(?:ox|es)lint-(?:disable|enable)[^\n]*/g;
+
+/** Every lint directive in the linted trees. Fix the code instead of adding one. */
+const ALLOWED_DIRECTIVES = ["src/learn/review/maintain.ts: eslint/no-control-regex"];
+
+function directives(file: string, text: string): string[] {
+  return [...text.matchAll(DIRECTIVE)].map(([found]) => {
+    const rule = /^(?:ox|es)lint-disable-next-line (\S+) -- \S/.exec(found)?.[1];
+    return `${file}: ${rule ?? found.trim()}`;
+  });
+}
+
+describe("lint directives", () => {
+  onTree("no linted file turns a rule off beyond the recorded one", () => {
+    const linted = tracked.filter((file) => /^(?:src|tests|tools)\/.*\.[cm]?[jt]sx?$/.test(file));
+    const found = linted
+      .filter((file) => !file.startsWith(VENDORED) && !file.startsWith("tests/fixtures/"))
+      .flatMap((file) => directives(file, read(file)));
+    expect(found).toEqual(ALLOWED_DIRECTIVES);
+  });
+
+  test("a file-wide directive and one with no reason are reported as written", () => {
+    const off = ["ox", "lint-disable"].join("");
+    expect(directives("src/a.ts", `/* ${off} */\n// ${off}-next-line no-var\n`)).toEqual([
+      `src/a.ts: ${off} */`,
+      `src/a.ts: ${off}-next-line no-var`,
+    ]);
+  });
+});
+
+const QUOTED_TREES = /^(?:provenance|research|tests\/fixtures|evals|\.cursor)\//;
+
+/** Instruction files a host loads by name that `tools/budget/surfaces.ts` does not measure. */
+function unmeasured(files: readonly string[], measured: readonly string[]): string[] {
+  return files.filter(
+    (file) =>
+      /^(?:AGENTS|CLAUDE|GEMINI)(?:\.local|\.override)?\.md$/.test(basename(file)) &&
+      !QUOTED_TREES.test(file) &&
+      !measured.includes(file),
+  );
+}
+
+describe("instruction files", () => {
+  onTree("every one a host loads by name has a token-budget pin", () => {
+    expect(unmeasured(tracked, [])).toEqual(["AGENTS.md", "CLAUDE.md"]);
+    expect(unmeasured(tracked, REPO_INSTRUCTIONS)).toEqual([]);
+  });
+
+  test("a nested instruction file with no pin is reported", () => {
+    expect(unmeasured(["AGENTS.md", "src/CLAUDE.md"], REPO_INSTRUCTIONS)).toEqual(["src/CLAUDE.md"]);
+  });
+});
