@@ -61,7 +61,7 @@ describe.each(MOVES)("$skill", ({ skill, reference, link, phrase }) => {
 
   test("wraps the coverage-limit sentence at the file's normal width", () => {
     const all = lines(body);
-    const start = all.findIndex((line) => line.includes("knowledgebase coverage limit —"));
+    const start = all.findIndex((line) => line.includes("coverage limit —"));
     const end = all.findIndex((line, i) => i >= start && line.includes("only exit 1 stops"));
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);

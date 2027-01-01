@@ -128,6 +128,17 @@ In a delta, a regression found in a caller the fix never touched is still report
 affected behavior: the novelty evidence is the fix that reached it, and scope discipline is not a
 reason to drop it (ruling `delta-scope-affected-behavior`).
 
+## The findings
+
+The review emits its findings (`schemas/finding.schema.json`), each with its evidence quoting the
+line it is about, its fingerprint — rule-or-cause plus location-or-symbol plus evidence, never the
+line number — and its action class. No code-review seat emits `safe_auto`: at review time a code
+edit has no single mechanically correct answer, so classification is a proposal and applying it is
+the caller's decision under its own authorization. A `safe_auto` arriving from a peer lane is
+remapped to `gated_auto` and never dropped (ruling `safe-auto-restricted-per-seat`). A finding's
+dispatch is single-valued and a `smell` is dispatched only to sharpening, diagnosis or escalation,
+so the review records which of the three it took and never a fixer ticket.
+
 ## Evidence
 
 Before a finding is anchored at 75 or 100, its first evidence item is the verbatim line or lines,
