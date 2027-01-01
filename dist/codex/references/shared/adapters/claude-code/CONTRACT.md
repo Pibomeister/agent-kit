@@ -291,11 +291,13 @@ The default judge model follows the operator's current host selection. An operat
 judge model pins the complete command through `AK_LEARN_JUDGE` in their own environment; scheduler
 setup carries that setting into the unit. The default command disables session persistence and runs
 from the learning runtime directory so it neither leaves project transcripts nor discovers project
-instructions from its working directory. `ak learn setup doctor` checks scheduled auth without a
+instructions from its working directory. It passes `--system-prompt` with one short line in place of
+the host's coding-agent prompt, which changes prompt text only: the signed-in login is still read.
+`ak learn setup doctor` checks scheduled auth without a
 judge call. The host CLI documents
 `--disable-slash-commands` as disabling skills and `--setting-sources` as selecting settings inputs,
 but documents no login guarantee for either. The runtime therefore adopts neither: login
-preservation is required before a context-reduction flag can enter the scheduled path.
+preservation is required before a flag that selects settings or skills can enter the scheduled path.
 
 `ak learn doctor` hands the judge whole sessions, so its judge runs subscription-only. Every variable
 that could bill or reroute it (`*_API_KEY`, `*_AUTH_TOKEN`, `*_BEARER_TOKEN`, `*_BASE_URL`,
