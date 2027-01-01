@@ -17,7 +17,7 @@ import { describe, expect, test } from "bun:test";
 import { loadCatalog } from "../src/catalog/load.ts";
 import { runKb } from "../src/kb/cli.ts";
 import { HOST_IDS, relocateForHost } from "../src/packaging/hosts.ts";
-import { planBundle, SHARED_ROOT } from "../src/packaging/plan.ts";
+import { type BundlePlan, planBundle, SHARED_ROOT } from "../src/packaging/plan.ts";
 import { parseFrontmatter } from "../src/util/frontmatter.ts";
 import { packagingRoot } from "./helpers/dependencies.ts";
 import { markdown } from "./helpers/markdown.ts";
@@ -92,22 +92,22 @@ function visibleProse(contents: string) {
     .join("\n");
 }
 
+function visible({ host, files }: BundlePlan, path: string) {
+  const published = relocateForHost(host, path.startsWith("references/") ? `${SHARED_ROOT}/${path}` : path);
+  const file = files.get(published);
+  if (!file) throw new Error(`Missing ${published}`);
+  return visibleProse(file.contents);
+}
+
 const root = packagingRoot();
 const { catalog } = loadCatalog(root);
 if (!catalog) throw new Error("catalog missing");
 
 for (const host of HOST_IDS) {
-  const { files } = planBundle({ root, catalog }, host, { profile: "all" });
+  const bundle = planBundle({ root, catalog }, host, { profile: "all" });
   describe(host, () => {
-    function visible(path: string) {
-      const published = relocateForHost(host, path.startsWith("references/") ? `${SHARED_ROOT}/${path}` : path);
-      const file = files.get(published);
-      if (!file) throw new Error(`Missing ${published}`);
-      return visibleProse(file.contents);
-    }
-
     const skills = [...PHASES.map((phase) => `super-${phase}`), "doc-review"];
-    for (const { path, source, contents } of files.values()) {
+    for (const { path, source, contents } of bundle.files.values()) {
       if (!source?.endsWith(".md")) continue;
       if (
         !skills.some((skill) => source.startsWith(`skills/${skill}/`)) &&
@@ -122,7 +122,7 @@ for (const host of HOST_IDS) {
     }
 
     describe("the knowledgebase-binding reference", () => {
-      const text = visible("references/knowledgebase-binding/REFERENCE.md");
+      const text = visible(bundle, "references/knowledgebase-binding/REFERENCE.md");
 
       test("names both new causes and what check exit 0 on a read-only binding means", () => {
         expect(text).toContain(
@@ -161,7 +161,7 @@ for (const host of HOST_IDS) {
     });
 
     describe("the unattended-lifecycle reference", () => {
-      const text = visible("references/unattended-lifecycle/REFERENCE.md");
+      const text = visible(bundle, "references/unattended-lifecycle/REFERENCE.md");
 
       test("a coverage limit is not a missing prerequisite and has its own gate evidence", () => {
         expect(text).toContain("a knowledgebase coverage limit is not one");
@@ -171,7 +171,7 @@ for (const host of HOST_IDS) {
 
     describe("publication under a coverage limit is skipped, not a needs-input stop", () => {
       test("super-align continues past publication", () => {
-        const text = visible("skills/super-align/SKILL.md");
+        const text = visible(bundle, "skills/super-align/SKILL.md");
         expect(text).not.toContain("stop before publication with needs-input");
         expect(text).not.toContain("publish nothing and return needs-input");
         expect(text).not.toContain("publication reached an unavailable knowledgebase adapter");
@@ -184,7 +184,7 @@ for (const host of HOST_IDS) {
       });
 
       test("super-build stops on a failed receipt publish only for a configured knowledgebase", () => {
-        const text = visible("skills/super-build/SKILL.md");
+        const text = visible(bundle, "skills/super-build/SKILL.md");
         expect(text).not.toContain("a failed receipt publish stops the build as before");
         expect(text).toContain("a configured knowledgebase (exit 1) failing a receipt publish stops the build");
         expect(text).toContain(
@@ -196,11 +196,11 @@ for (const host of HOST_IDS) {
         ["super-scout", "under a knowledgebase coverage limit, skip it and name the dossier as not published"],
         ["super-verify", "under a knowledgebase coverage limit, skip it and name them as not published"],
       ])("%s's publish step skips the publish under a coverage limit", (skill, words) => {
-        expect(visible(`skills/${skill}/SKILL.md`)).toContain(words);
+        expect(visible(bundle, `skills/${skill}/SKILL.md`)).toContain(words);
       });
 
       test("doc-review returns its record unpublished under a coverage limit", () => {
-        const text = visible("skills/doc-review/SKILL.md");
+        const text = visible(bundle, "skills/doc-review/SKILL.md");
         expect(text).toContain(
           "a publish skipped as read-only (kb.read-only), a missing in-repo one (kb.in-repo-missing)",
         );
@@ -210,7 +210,7 @@ for (const host of HOST_IDS) {
 
     describe("review seats that read the knowledgebase under a coverage limit", () => {
       test("code-review/learnings is recorded skipped with the coverage limit as its reason", () => {
-        const text = visible("roles/code-review/learnings/ROLE.md");
+        const text = visible(bundle, "roles/code-review/learnings/ROLE.md");
         expect(text).not.toContain(
           "The knowledgebase adapter was unavailable, or readContext failed: return unavailable",
         );
@@ -228,7 +228,7 @@ for (const host of HOST_IDS) {
         "roles/reviewer-standards/ROLE.md",
         "roles/doc-review/comprehension/ROLE.md",
       ])("%s names the coverage limit instead of going unavailable, and exit 1 stays unavailable", (file) => {
-        const text = visible(file);
+        const text = visible(bundle, file);
         expect(text).toContain("knowledgebase coverage limit");
         expect(text).toContain("never makes this lane unavailable");
         expect(text).toContain("ak kb check exit 1");
@@ -237,7 +237,7 @@ for (const host of HOST_IDS) {
 
     describe("the super-scout return contract", () => {
       test("every return-gist sentence in SKILL.md carries the coverage-limit alternative", () => {
-        const sentences = visible("skills/super-scout/SKILL.md")
+        const sentences = visible(bundle, "skills/super-scout/SKILL.md")
           .split(/(?<=\.)\s+/)
           .filter((s) => /published record('s)? reference/.test(s));
         expect(sentences.length).toBeGreaterThan(1);
