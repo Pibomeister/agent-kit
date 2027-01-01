@@ -12,7 +12,7 @@
 import { dependencies, linkDependencies, packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { withStagedRenames } from "../tools/oxlint/growth.ts";
 import { readBaseline } from "../tools/oxlint/ratchet.ts";
@@ -20,7 +20,7 @@ import { processScratch } from "./helpers/process-tmp.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const RATCHET = join(packagingRoot(), "tools", "oxlint", "ratchet.ts");
-const GROWTH = join(REPO, "tools", "oxlint", "growth.ts");
+const GROWTH = join(packagingRoot(), "tools", "oxlint", "growth.ts");
 const BIN = join(dependencies, ".bin");
 
 function tree(files: Record<string, string>): string {
@@ -147,6 +147,8 @@ describe("the repository's tool configs", () => {
       // Eval inputs are pinned by sha256 in recorded receipts; reformatting one invalidates them.
       "tests/learn/evals/prompts/dev.json": '{"a":1}',
       "tests/learn/evals/reflect/fixtures.json": '{"a":1}',
+      // Recorded evidence keeps the bytes the run wrote.
+      "research/evals/2026-01-01-results/a.json": '{"a":1}',
     });
     copyFileSync(join(REPO, ".oxfmtrc.json"), join(root, ".oxfmtrc.json"));
     const run = spawnSync(join(BIN, "oxfmt"), ["--list-different", "."], { cwd: root, encoding: "utf8" });
@@ -284,7 +286,7 @@ describe("baseline growth since the merge base", () => {
     expect(run.out).toContain("src/loader.ts: r 3 -> 4");
   });
 
-  test("growth passes when .oxlintrc.json changed, because a rule is being adopted", () => {
+  test("growth passes for a newly enabled rule", () => {
     const root = repo({ ".oxlintrc.json": ONE_RULE, "src/a.ts": LOAD, [BASELINE_PATH]: recorded({}) });
     writeFileSync(
       join(root, ".oxlintrc.json"),
@@ -295,6 +297,166 @@ describe("baseline growth since the merge base", () => {
     const run = check(root);
     expect(run.status).toBe(0);
     expect(run.out).toContain("src/a.ts: eslint(no-var) 0 -> 5");
+  });
+
+  test("comments and trailing commas preserve rule adoption on both sides of the merge base", () => {
+    const root = repo({
+      ".oxlintrc.json": '{ /* base */ "rules": { "no-var": "off", }, }',
+      [BASELINE_PATH]: recorded({}),
+    });
+    writeFileSync(join(root, ".oxlintrc.json"), '{ "rules": { "no-var": "error", }, // adopted\n}');
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-var)": 1 } }));
+    const run = check(root);
+    expect(run.status, run.out).toBe(0);
+    expect(run.out).toContain("eslint(no-var) 0 -> 1");
+  });
+
+  test("rule adoption follows the overrides matching each file in both revisions", () => {
+    const rules = { "no-var": "error" };
+    const scoped = { overrides: [{ files: ["src/**/*.ts"], excludeFiles: ["src/generated/**"], rules }] };
+    const counts = { "eslint(no-var)": 1 };
+    const root = repo({ ".oxlintrc.json": "{}", "src/a.ts": "var a = 1;", [BASELINE_PATH]: recorded({}) });
+    writeFileSync(join(root, ".oxlintrc.json"), JSON.stringify(scoped));
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": counts }));
+    const adopted = check(root);
+    expect(adopted.status, adopted.out).toBe(0);
+
+    const mixed = recorded({ "src/a.ts": counts, "test/a.ts": counts, "src/generated/a.ts": counts });
+    writeFileSync(join(root, BASELINE_PATH), mixed);
+    const limited = check(root);
+    expect(limited.status, limited.out).toBe(1);
+    expect(limited.out).toContain("2 count(s) grew");
+
+    const expanded = repo({ ".oxlintrc.json": JSON.stringify(scoped), [BASELINE_PATH]: recorded({}) });
+    writeFileSync(join(expanded, ".oxlintrc.json"), JSON.stringify({ rules }));
+    writeFileSync(join(expanded, BASELINE_PATH), mixed);
+    const global = check(expanded);
+    expect(global.status, global.out).toBe(1);
+    expect(global.out).toContain("1 count(s) grew");
+    expect(global.out).toMatch(/test\/a.ts: eslint\(no-var\).*adopts it/);
+  });
+
+  test("adopting one rule does not let another rule's count grow in the same branch", () => {
+    const root = repo({
+      ".oxlintrc.json": ONE_RULE,
+      "src/a.ts": LOAD,
+      [BASELINE_PATH]: recorded({ "src/a.ts": { "eslint(no-debugger)": 1 } }),
+    });
+    writeFileSync(
+      join(root, ".oxlintrc.json"),
+      JSON.stringify({
+        plugins: ["eslint"],
+        categories: {},
+        rules: { "eslint/no-debugger": "error", "eslint/no-var": "error" },
+      }),
+    );
+    writeFileSync(
+      join(root, BASELINE_PATH),
+      recorded({ "src/a.ts": { "eslint(no-debugger)": 2, "eslint(no-var)": 5 } }),
+    );
+    commit(root, "adopt no-var and slip in a debugger");
+    const run = check(root);
+    expect(run.status).toBe(1);
+    expect(run.out).toContain("eslint(no-debugger) 1 -> 2");
+    expect(run.out).toContain("eslint(no-var) 0 -> 5 since");
+    expect(run.out).toContain("1 count(s) grew");
+  });
+
+  // no-debugger is on in oxlint's defaults and no-var is off, so an empty config would "adopt" no-var.
+  const NO_VAR = JSON.stringify({ plugins: ["eslint"], rules: { "eslint/no-var": "error" } });
+  function grownNoVar(files: Record<string, string>) {
+    const root = repo({
+      ...files,
+      "src/a.ts": LOAD,
+      [BASELINE_PATH]: recorded({ "src/a.ts": { "eslint(no-var)": 1 } }),
+    });
+    writeFileSync(join(root, ".oxlintrc.json"), NO_VAR);
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-var)": 2 } }));
+    commit(root, "grow");
+    return root;
+  }
+
+  test.each(["cat-file", "ls-tree", "show"])("a failed git %s of the merge base's config refuses growth", (read) => {
+    const root = grownNoVar({ ".oxlintrc.json": NO_VAR });
+    expect(check(root).status).toBe(1);
+    const shim = tree({
+      git: `#!/bin/sh
+case "$1 $*" in "${read} "*.oxlintrc.json|"ls-tree "*)
+  [ "$1" = "${read}" ] && exit 128 ;;
+esac
+exec "${Bun.which("git")}" "$@"
+`,
+    });
+    chmodSync(join(shim, "git"), 0o755);
+    const run = spawnSync("bun", [GROWTH, "--root", root, "base"], {
+      encoding: "utf8",
+      env: { ...gitEnv(), PATH: `${shim}:${process.env["PATH"]}` },
+    });
+    expect(run.status, `${run.stdout}${run.stderr}`).toBe(1);
+    expect(run.stdout).not.toContain("adopts it");
+  });
+
+  test("a merge base that has no config lets the branch adopt a rule", () => {
+    const run = check(grownNoVar({}));
+    expect(run.status, run.out).toBe(0);
+    expect(run.out).toContain("adopts it");
+  });
+
+  test("an ignore-pattern change adopts no rule", () => {
+    const root = repo({ ".oxlintrc.json": ONE_RULE, "src/a.ts": LOAD, [BASELINE_PATH]: recorded({}) });
+    writeFileSync(
+      join(root, ".oxlintrc.json"),
+      JSON.stringify({ ...JSON.parse(ONE_RULE), ignorePatterns: ["dist/**"] }),
+    );
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-debugger)": 1 } }));
+    commit(root, "touch the config");
+    expect(check(root).status).toBe(1);
+  });
+
+  test("a category adopts no-shadow but leaves no-var inactive and no-debugger already active", () => {
+    const root = repo({ ".oxlintrc.json": ONE_RULE, [BASELINE_PATH]: recorded({}) });
+    writeFileSync(
+      join(root, ".oxlintrc.json"),
+      JSON.stringify({ ...JSON.parse(ONE_RULE), categories: { suspicious: "error" } }),
+    );
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-shadow)": 4 } }));
+    expect(check(root).status).toBe(0);
+    writeFileSync(
+      join(root, BASELINE_PATH),
+      recorded({ "src/a.ts": { "eslint(no-shadow)": 4, "eslint(no-debugger)": 1, "eslint(no-var)": 1 } }),
+    );
+    expect(check(root).out).toContain("2 count(s) grew");
+  });
+
+  test("plugin order, severity and options cannot adopt an active rule with no recorded violations", () => {
+    const rule = "typescript/no-explicit-any";
+    const config = { plugins: ["eslint", "typescript"], rules: { [rule]: "error" } };
+    const root = repo({ ".oxlintrc.json": JSON.stringify(config), [BASELINE_PATH]: recorded({}) });
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "typescript(no-explicit-any)": 1 } }));
+    for (const change of [
+      { plugins: ["typescript", "eslint"] },
+      { rules: { [rule]: "warn" } },
+      { rules: { [rule]: ["error", { ignoreRestArgs: true }] } },
+      { rules: { [rule]: "off" } },
+    ]) {
+      writeFileSync(join(root, ".oxlintrc.json"), JSON.stringify({ ...config, ...change }));
+      expect(check(root).out).toContain("1 count(s) grew");
+    }
+  });
+
+  test("an explicit setting cannot readopt a category rule, but can enable a disabled rule", () => {
+    const categories = { suspicious: "error" };
+    const config = { plugins: ["eslint"], categories, rules: { "no-var": "off" } };
+    const root = repo({ ".oxlintrc.json": JSON.stringify(config), [BASELINE_PATH]: recorded({}) });
+    writeFileSync(
+      join(root, ".oxlintrc.json"),
+      JSON.stringify({ ...config, rules: { "no-shadow": "warn", "no-var": "error" } }),
+    );
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-shadow)": 1, "eslint(no-var)": 1 } }));
+    const run = check(root);
+    expect(run.status).toBe(1);
+    expect(run.out).toMatch(/eslint\(no-var\).*adopts it/);
+    expect(run.out).toContain("1 count(s) grew");
   });
 
   test("a baseline that only shrank passes", () => {

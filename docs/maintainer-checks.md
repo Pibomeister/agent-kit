@@ -47,8 +47,7 @@ because a slot left unrecorded would be spent by the next change. Growth is refu
 uses. Adopting a new rule: the diff adds that rule's counts and nothing else. Moving or renaming a
 file that has recorded violations: the baseline is keyed by path, so the new path reads as growth
 even though nothing grew, and `bun run lint:baseline -- --allow-growth` is how the entries follow
-the file. The reviewer checks that the counts moved with the file, with the old path removed and
-the new path added carrying the same counts, rather than any count rising. The ratchet counts per
+the file. The ratchet counts per
 file and rule, so fixing one violation while adding another of the same rule in the same file
 leaves the count unchanged and passes.
 
@@ -58,14 +57,37 @@ passes it. `tools/oxlint/growth.ts` compares the baseline with its copy at the m
 `origin/main`, and CI and the gate both run it. A renamed file may carry its old path's counts,
 and no more. "Renamed" is what `git diff -M` pairs between the merge base and the tree, which takes
 at least 50% similar content. A file rewritten past that in the same branch reads as new, so land
-the move on main before the rewrite. Any other growth passes only when `.oxlintrc.json` changed in
-the same branch, because that is a rule being adopted; the growth is printed either way.
+the move on main before the rewrite. Any other growth passes only for a rule the same branch
+adopts in `.oxlintrc.json` for the affected path. The rule must be inactive for that path at the
+merge base and active there now. For both revisions the check uses `oxlint --print-config` to
+include rules enabled by category, then applies explicit settings and matching file overrides.
+Reordering plugins, changing an active rule's severity or options, and editing
+ignore patterns adopt nothing. The growth is printed either way. A Git read that fails stops the
+check; a merge base counts as having no config only when its file listing shows none.
 
 oxfmt owns whitespace, so anti-slop's `require-readable-spacing` is off. Markdown, YAML,
 fixtures, donor material, recorded eval evidence and the eval inputs that receipts pin by sha256
 (`tests/learn/evals/**/*.json`) are never formatted (`.oxfmtrc.json`
-`ignorePatterns`). `tools/oxlint/anti-slop/` is vendored upstream code: update it from upstream
-as its `UPSTREAM.md` describes, and never edit it in place.
+`ignorePatterns`). `tools/oxlint/anti-slop/` is vendored upstream code, updated as its `UPSTREAM.md`
+describes.
+
+## Maintainer rules held by a test
+
+`tests/maintainer-rules.test.ts` checks the following rules. Cases that need the tracked file
+list skip in an archive without `.git`.
+
+- Every path the "Repository layout" table marks committed has a tracked file, and nothing it marks
+  as never committed is tracked. Reviewers check the descriptions.
+- No skill uses an id in the test's exclusion list or the name of a code or document review persona.
+  Reviewers check for the same capability under another name.
+- The vendored lint plugin matches the digest in its `UPSTREAM.md`.
+- The reflect eval's input keeps the sha256 its recorded receipt pins. Other pinned inputs have no
+  such case, so the rule against reformatting them stays in `AGENTS.md`.
+- `.gitattributes` keeps LF in the vendored plugin and the pinned eval inputs when Git checks text
+  out as CRLF.
+- The lint directive inventory matches the recorded exception. The scan can also flag directives
+  quoted inside strings.
+- Every instruction file a host loads by name has a token-budget pin.
 
 ## Token budget
 

@@ -6,9 +6,8 @@
 # The lint role runs the other
 # gates AGENTS.md lists under "Before you commit": `bun run lint` (oxlint
 # through tools/oxlint/ratchet.ts, failing on any violation beyond
-# tools/oxlint/baseline.json), `bun run lint:growth` (the baseline records
-# nothing beyond its copy at the merge base with origin/main, unless a file
-# moved or .oxlintrc.json changed), `bun run fmt:check` (oxfmt), `bun run
+# tools/oxlint/baseline.json), `bun run lint:growth` (see "Lint and format"
+# in docs/maintainer-checks.md), `bun run fmt:check` (oxfmt), `bun run
 # validate` (`ak validate`, the consistency/denylist gate) and `bun run build`
 # (`ak build`, which re-resolves references after the packager copies
 # transitive dependencies and writes only the gitignored dist/). The

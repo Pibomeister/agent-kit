@@ -10,14 +10,17 @@
  * reads as new, so land the move on main before the rewrite. A staged rename is also paired from the
  * index when the worktree diff lists a delete and an add instead: that is what git reports when it
  * cannot read the new file, and the worktree file is accepted only while it still matches the index.
- * A change to `.oxlintrc.json` means a rule is being adopted, so growth passes and the baseline diff
- * is what the reviewer reads.
+ * A rule is adopted only when inactive at the merge base and active now, explicitly or by category.
+ * Reordering plugins, changing an active rule's severity or options, and editing ignore patterns
+ * adopt nothing.
  *
  *   bun tools/oxlint/growth.ts [--root <dir>] <base-ref>
  */
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
-import { BASELINE, type Counts, parseBaseline, readBaseline } from "./ratchet.ts";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import { BASELINE, type Counts, OXLINT, parseBaseline, readBaseline } from "./ratchet.ts";
 
 const CONFIG = ".oxlintrc.json";
 const GIT_ATTEMPTS = 3;
@@ -44,6 +47,81 @@ export function growth(base: Counts, now: Counts, renamed: ReadonlyMap<string, s
   return grown;
 }
 
+type RuleSetting = string | number | (string | number | object)[];
+
+interface LintConfig {
+  rules?: Record<string, RuleSetting>;
+  overrides?: { files: string[]; excludeFiles?: string[]; rules?: Record<string, RuleSetting> }[];
+}
+
+const ruleSettings = { type: "object", additionalProperties: { type: ["string", "number", "array"] } };
+const patterns = { type: "array", items: { type: "string" } };
+
+const validConfig = new Ajv2020({ strict: false }).compile<LintConfig>({
+  type: "object",
+  properties: {
+    rules: ruleSettings,
+    overrides: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["files"],
+        properties: { files: patterns, excludeFiles: patterns, rules: ruleSettings },
+      },
+    },
+  },
+});
+
+function parseConfig(text: string, source: string): LintConfig {
+  const parsed = Bun.JSONC.parse(text);
+  if (!validConfig(parsed)) throw new Error(`${source} is malformed`);
+  return parsed;
+}
+
+/** `typescript(no-x)` in a report and `typescript/no-x` in the config are one rule. */
+function configKey(rule: string): string {
+  return rule.replace(/^([^()]+)\((.+)\)$/, "$1/$2");
+}
+
+function applyRules(active: Set<string>, rules: Record<string, RuleSetting> = {}): void {
+  for (const [name, setting] of Object.entries(rules)) {
+    const key = name.includes("/") ? name : `eslint/${name}`;
+    const severity = Array.isArray(setting) ? setting[0] : setting;
+    if (severity === "deny" || severity === "error" || severity === "warn" || severity === 1 || severity === 2) {
+      active.add(key);
+    } else {
+      active.delete(key);
+    }
+  }
+}
+
+function activeRules(root: string, text: string): (path: string) => Set<string> {
+  const config = parseConfig(text, CONFIG);
+  const file = join(root, `.oxlint-${crypto.randomUUID()}.json`);
+  writeFileSync(file, text, { flag: "wx" });
+  try {
+    const run = spawnSync(OXLINT, ["--print-config", "-c", file], { cwd: root, encoding: "utf8" });
+    if (run.status !== 0) throw new Error(`oxlint --print-config failed: ${run.error?.message ?? run.stderr}`);
+    const resolved = parseConfig(run.stdout, "oxlint --print-config");
+    const defaults = new Set<string>();
+    applyRules(defaults, resolved.rules);
+    applyRules(defaults, config.rules);
+    return (path) => {
+      if (!config.overrides?.length) return defaults;
+      const active = new Set(defaults);
+      const matches = (pattern: string) => new Bun.Glob(pattern).match(path);
+      for (const override of config.overrides) {
+        if (override.files.some(matches) && !override.excludeFiles?.some(matches)) {
+          applyRules(active, override.rules);
+        }
+      }
+      return active;
+    };
+  } finally {
+    unlinkSync(file);
+  }
+}
+
 interface GitRun {
   status: number | null;
   stdout: string;
@@ -56,7 +134,7 @@ function blank(text: string): boolean {
 /** Reads whose successful run always prints a path or a hash. An empty success is a lost spawn. */
 function readMustPrint(args: readonly string[]): boolean {
   if (args.includes("--quiet")) return false;
-  if (args.includes("rev-parse") || args.includes("hash-object")) return true;
+  if (args.includes("rev-parse") || args.includes("hash-object") || args.includes("ls-tree")) return true;
   if (args.includes("merge-base")) return !args.includes("--is-ancestor");
   if (args.includes("show")) return !args.includes("--format=");
   return false;
@@ -151,6 +229,20 @@ function renamesSince(root: string, mergeBase: string): Map<string, string> {
   });
 }
 
+/**
+ * A file's text at a commit, or undefined when the commit has no such file. `git cat-file -e` and
+ * `git show` exit the same way for an absent path and for an object they cannot read, so absence is
+ * taken only from a complete listing of the tree. Every other failure throws.
+ */
+function textAt(root: string, commit: string, path: string): string | undefined {
+  const listed = git(root, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", commit]);
+  if (listed.status !== 0 || listed.stdout === "") throw new Error(`git ls-tree ${commit} failed`);
+  if (!listed.stdout.split("\0").includes(path)) return undefined;
+  const shown = git(root, ["show", `${commit}:${path}`]);
+  if (shown.status !== 0) throw new Error(`git show ${commit}:${path} failed`);
+  return shown.stdout;
+}
+
 export function main(argv: readonly string[]): number {
   const args = [...argv];
   const rootAt = args.indexOf("--root");
@@ -174,12 +266,10 @@ export function main(argv: readonly string[]): number {
     return 2;
   }
   const short = mergeBase.slice(0, 8);
-  const recordedAtBase = git(root, ["cat-file", "-e", `${mergeBase}:${BASELINE}`]).status === 0;
+  const recordedAtBase = textAt(root, mergeBase, BASELINE);
   let base: Counts = new Map();
-  if (recordedAtBase) {
-    const shown = git(root, ["show", `${mergeBase}:${BASELINE}`]);
-    if (shown.status !== 0) throw new Error(`git show ${short}:${BASELINE} failed`);
-    base = parseBaseline(shown.stdout, `${BASELINE} at ${short}`);
+  if (recordedAtBase !== undefined) {
+    base = parseBaseline(recordedAtBase, `${BASELINE} at ${short}`);
   } else {
     console.log(`lint:growth: ${short} has no ${BASELINE}; every recorded count is growth.`);
   }
@@ -189,16 +279,23 @@ export function main(argv: readonly string[]): number {
     return 0;
   }
 
-  for (const g of grown) console.log(`${g.file}: ${g.rule} ${g.allowed} -> ${g.actual} since ${short}`);
-  const configDiff = git(root, ["diff", "--quiet", mergeBase, "--", CONFIG]).status;
-  if (configDiff !== 0 && configDiff !== 1) throw new Error(`git diff ${short} -- ${CONFIG} failed`);
-  const adopting = configDiff === 1;
-  if (adopting) {
-    console.log(`lint:growth: ${CONFIG} changed since ${short}, so a rule is being adopted; the growth above passes.`);
+  const before = activeRules(root, textAt(root, mergeBase, CONFIG) ?? "{}");
+  // A branch with no config adopts nothing, so a missing or unreadable file throws here.
+  const after = activeRules(root, readFileSync(join(root, CONFIG), "utf8"));
+  let refused = 0;
+  for (const g of grown) {
+    const key = configKey(g.rule);
+    const passes = !before(g.file).has(key) && after(g.file).has(key);
+    if (!passes) refused++;
+    const why = passes ? ` (${CONFIG} adopts it)` : "";
+    console.log(`${g.file}: ${g.rule} ${g.allowed} -> ${g.actual} since ${short}${why}`);
+  }
+  if (refused === 0) {
+    console.log(`lint:growth: every count above belongs to a rule ${CONFIG} adopts since ${short}; the growth passes.`);
     return 0;
   }
   console.log(
-    `lint:growth: the baseline grew since ${short} beyond what renamed files carry, and ${CONFIG} is unchanged. Fix the violations; the baseline only shrinks. A moved file counts as renamed once it is staged or committed and git pairs it with its old path.`,
+    `lint:growth: ${refused} count(s) grew since ${short} beyond what renamed files carry, for rules ${CONFIG} does not adopt in this branch. Fix the violations; the baseline only shrinks. A moved file counts as renamed once it is staged or committed and git pairs it with its old path.`,
   );
   return 1;
 }
