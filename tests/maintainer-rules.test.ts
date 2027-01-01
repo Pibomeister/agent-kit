@@ -34,9 +34,13 @@ function layoutRows(guide: string): LayoutRow[] {
   const section = guide.split("\n## Repository layout\n")[1]?.split("\n## ")[0] ?? "";
   const rows: LayoutRow[] = [];
   for (const line of section.split("\n")) {
-    const cells = line.split(" | ");
+    const cells = line
+      .trim()
+      .replace(/^\||\|$/g, "")
+      .split(/(?<!\\)\|/);
+    if (cells.length !== 3) continue;
     const paths = [...(cells[0] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "");
-    if (!line.startsWith("| `") || cells.length !== 3) continue;
+    if (paths.length === 0) continue;
     rows.push({ paths, committed: /^\W*yes\b/.test(cells[2] ?? "") });
   }
   return rows;
@@ -69,13 +73,20 @@ describe("repository layout", () => {
   });
 
   test("a committed build output and a row for a path that is gone are both reported", () => {
-    const rows = [
-      { paths: ["dist/"], committed: false },
-      { paths: ["gone/"], committed: true },
-    ];
-    expect(layoutProblems(rows, ["dist/claude-code/bin/ak", "src/cli.ts"])).toEqual([
+    const guide = [
+      "# Guide",
+      "## Repository layout",
+      "",
+      "| Path | Contents | Committed? |",
+      "|---|---|---|",
+      "`dist/`  | Generated output|**no**",
+      "|`gone/`| Missing directory | yes |",
+      "|  `src/`, `lost/`   | Sources \\| tests |yes|",
+    ].join("\n");
+    expect(layoutProblems(layoutRows(guide), ["dist/claude-code/bin/ak", "src/cli.ts"])).toEqual([
       "dist/claude-code/bin/ak: tracked, but dist/ is never committed",
       "gone/: no tracked file",
+      "lost/: no tracked file",
     ]);
   });
 });
