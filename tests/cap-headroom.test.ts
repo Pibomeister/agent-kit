@@ -20,7 +20,7 @@ const parser = new Parser();
 const moves = new Map([
   ["bound", ["publication.md", "publishArtifact", "stored hash"]],
   ["build", ["gate-run.md", "ship-preflight", "branch", "new run"]],
-  ["review", ["panel.md", "rule-or-cause", "location-or-symbol", "gated_auto"]],
+  ["review", ["panel.md", "rule-or-cause", "location-or-symbol", "evidence"]],
   ["ship", ["ship-evidence.md", "idempotency key", "read-back", "remote effects"]],
 ]);
 const phases = ["align", "scout", "verify", ...moves.keys()];

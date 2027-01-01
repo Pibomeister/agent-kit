@@ -132,12 +132,8 @@ reason to drop it (ruling `delta-scope-affected-behavior`).
 
 The review emits its findings (`schemas/finding.schema.json`), each with its evidence quoting the
 line it is about, its fingerprint — rule-or-cause plus location-or-symbol plus evidence, never the
-line number — and its action class. No code-review seat emits `safe_auto`: at review time a code
-edit has no single mechanically correct answer, so classification is a proposal and applying it is
-the caller's decision under its own authorization. A `safe_auto` arriving from a peer lane is
-remapped to `gated_auto` and never dropped (ruling `safe-auto-restricted-per-seat`). A finding's
-dispatch is single-valued and a `smell` is dispatched only to sharpening, diagnosis or escalation,
-so the review records which of the three it took and never a fixer ticket.
+line number — and its action class. A finding has a single dispatch. For a `smell`, the review
+records which of sharpening, diagnosis or escalation it chose and never issues a fixer ticket.
 
 ## Evidence
 
@@ -192,7 +188,9 @@ lane result; drop a finding because of its action class; let one seat's `block` 
 verdict, which `ak review decide` reads from the ledger rows alone.
 
 An inbound `safe_auto` from a peer lane is remapped to `gated_auto` and kept. No code-review seat
-emits `safe_auto` itself (ruling `safe-auto-restricted-per-seat`).
+emits `safe_auto` itself (ruling `safe-auto-restricted-per-seat`). At review time a code edit has
+no single mechanically correct answer, so classification is a proposal and applying it is the
+caller's decision under its own authorization.
 
 Canonical severities are P0, P1, P2 and P3. Critical, Nit and FYI are presentation and disposition
 labels, not a replacement for severity.

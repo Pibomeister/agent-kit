@@ -873,8 +873,8 @@
     },
     "bundle/claude-code:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14839,
-      "tokens": 3704
+      "bytes": 14640,
+      "tokens": 3654
     },
     "bundle/claude-code:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -1858,8 +1858,8 @@
     },
     "bundle/codex:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14839,
-      "tokens": 3704
+      "bytes": 14640,
+      "tokens": 3654
     },
     "bundle/codex:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -2838,8 +2838,8 @@
     },
     "bundle/cursor:.cursor/skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14839,
-      "tokens": 3704
+      "bytes": 14640,
+      "tokens": 3654
     },
     "bundle/cursor:.cursor/skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -3828,8 +3828,8 @@
     },
     "bundle/droid:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14839,
-      "tokens": 3704
+      "bytes": 14640,
+      "tokens": 3654
     },
     "bundle/droid:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -4813,8 +4813,8 @@
     },
     "bundle/grok:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14839,
-      "tokens": 3704
+      "bytes": 14640,
+      "tokens": 3654
     },
     "bundle/grok:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -5798,8 +5798,8 @@
     },
     "bundle/kimi:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14839,
-      "tokens": 3704
+      "bytes": 14640,
+      "tokens": 3654
     },
     "bundle/kimi:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
