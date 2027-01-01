@@ -143,8 +143,9 @@ export interface DeltaFacts {
   /** Changed lines of the patch at the last reviewed head that the patch at the new head no longer holds. */
   removed_lines: number;
   /**
-   * Changed lines that a rewrite changed: zero when every own commit of the
-   * last reviewed head has a commit of the new head with its patch. Otherwise
+   * Changed lines that a rewrite changed: zero when the new head descends from
+   * the last reviewed head on the same merge base, or when every own commit of
+   * the last reviewed head has a commit of the new head with its patch. Otherwise
    * the pull request at the last reviewed head is compared with the pull
    * request at the cut, the last own commit of the new head that is reviewed
    * work. Each later unpaired prefix is also compared as an aggregate patch.
