@@ -30,7 +30,8 @@ export function loadPatterns(ledger: Ledger): Map<string, Pattern> {
     .filter((file) => /^rp-.*\.md$/.test(file))
     .sort()) {
     const path = ledger.path("patterns", name);
-    const { meta, body } = parsePage(readFileSync(path, "utf8"));
+    // A git checkout under `core.autocrlf` leaves CRLF in the page, and the page and section readers expect LF.
+    const { meta, body } = parsePage(readFileSync(path, "utf8").replaceAll("\r\n", "\n"));
     // The file name is the id. A frontmatter `id` is a copy the page carries, never a source of truth.
     const id = name.slice(0, -3);
     out.set(id, { id, meta: { ...meta, id }, body, path });

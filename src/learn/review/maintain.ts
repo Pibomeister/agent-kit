@@ -13,11 +13,12 @@ import type { PatchOp } from "../core/pages.ts";
 import { patchBody } from "../core/pages.ts";
 import { buildPrompt } from "../core/roles.ts";
 import { type Candidate, contentKey, similarLine, similarTo } from "../core/similar.ts";
-import { readJson, readText, todayUtc, writeJson } from "../core/store.ts";
+import { readJson, todayUtc, writeJson } from "../core/store.ts";
 import { runOf } from "../core/trace.ts";
 import { isMachineCorrection, loadEvents, type ReviewEvent } from "./events.ts";
 import {
   addEvidence,
+  firstLine,
   impactRow,
   loadPatterns,
   logLine,
@@ -78,21 +79,30 @@ export function formatEvent(event: ReviewEvent): string {
   return `${fence}event ${head}\n${body}\n${fence}`;
 }
 
+/**
+ * One pattern as the judge matches against it. `index.md` stays out of the prompt: its rows repeat
+ * these fields, and its run history and counts are bookkeeping the judge may not set.
+ */
+function patternLine(p: Pattern): string {
+  const problem = section(p.body, "Problem").slice(0, 200);
+  const fix = firstLine(p.body, "Fix").slice(0, 80);
+  return `- ${p.id} [${str(p.meta, "status")}]: ${str(p.meta, "title")} — ${problem} → ${fix}`;
+}
+
 export function maintainerPrompt(
   ctx: LearnContext,
-  ledger: Ledger,
   patterns: ReadonlyMap<string, Pattern>,
   events: readonly ReviewEvent[],
 ): string {
-  const listing = [...patterns.values()]
-    .map((p) => `- ${p.id}: ${str(p.meta, "title")} — ${section(p.body, "Problem").slice(0, 200)}`)
-    .join("\n");
+  const listing = [...patterns.values()].map(patternLine).join("\n");
   return buildPrompt(
     "pattern-maintainer",
     MAINTAINER_CONTRACT,
     [
-      { title: "Current index", body: readText(ledger.path("index.md")) },
-      { title: "Existing patterns (id: title — problem)", body: listing === "" ? "(none)" : listing },
+      {
+        title: "Current pattern index (id [status]: title — problem → fix)",
+        body: listing === "" ? "(none)" : listing,
+      },
       { title: "New events", body: events.map(formatEvent).join("\n\n") },
     ],
     ctx.env,
@@ -345,7 +355,7 @@ export function maintain(ctx: LearnContext, ledger: Ledger, project: string): st
 
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
-    ctx.io.out(maintainerPrompt(ctx, ledger, state.patterns, pending.slice(0, size)));
+    ctx.io.out(maintainerPrompt(ctx, state.patterns, pending.slice(0, size)));
     return `dry run (${pending.length} unprocessed events, showing the first batch)`;
   }
 
@@ -356,7 +366,7 @@ export function maintain(ctx: LearnContext, ledger: Ledger, project: string): st
     const chunk = pending.slice(i, i + size);
     ctx.span?.attr("batches", i / size + 1);
     const judgment = work.begin(
-      maintainerPrompt(ctx, ledger, state.patterns, chunk),
+      maintainerPrompt(ctx, state.patterns, chunk),
       { ...runOf(ctx), loop: "review", role: "pattern-maintainer", project },
       {
         ledgerScope: ledger.dir,

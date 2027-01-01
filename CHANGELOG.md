@@ -11,13 +11,22 @@ child. Existing evidence requires replay under the new boundary.
 
 `super-review` loads less text for a first pass. Rules that only a `delta` or `readiness` run needs
 moved from `SKILL.md` to `references/delta.md` and the new `references/readiness.md`, which those
-runs read first. No rule changed.
+runs read before any seat. A `delta` now also takes the `ak review scope` decision before it builds a
+packet, so a carried or held review seats no one.
+
+## 0.1.210
+
+The pattern-maintainer prompt lists each existing pattern once, by id, status, title, problem and
+fix. It no longer also carries `index.md`, whose rows repeated the listing and whose run history grew
+by one row per run.
 
 ## 0.1.209
 
 The default learning judge passes `--system-prompt` with one short line, so a call no longer carries
 the host's coding-agent system prompt. `AK_LEARN_JUDGE` commands are unchanged. The judge command's
-hash changes, so a breaker hold recorded against the old default command no longer applies.
+hash changes, so in `enforce` mode a binding hold recorded against the old default command no longer
+applies. The default `legacy` policy and `shadow` key a hold by role and prompt, so an open one still
+suppresses the same request until its window ends.
 
 ## 0.1.208
 
