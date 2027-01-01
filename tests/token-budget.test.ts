@@ -67,6 +67,7 @@ describe("this tree's agent-facing text", () => {
         "session-scorer",
         "skill-doctor",
       ].map((r) => `judge:${r}`),
+      "judge:system-prompt",
       "judge:tidy",
       "distill:tool-calls",
       "hook:semantic-lint-questions",

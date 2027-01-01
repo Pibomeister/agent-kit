@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { entryBodyPath } from "../../src/catalog/layout.ts";
 import { loadCatalog, type Catalog } from "../../src/catalog/load.ts";
 import { stockBrief } from "../../src/firstmate/stock.ts";
-import { loadConfig } from "../../src/learn/core/config.ts";
+import { JUDGE_SYSTEM_PROMPT, loadConfig } from "../../src/learn/core/config.ts";
 import type { LearnContext } from "../../src/learn/core/context.ts";
 import { buildPrompt, type LearnRole } from "../../src/learn/core/roles.ts";
 import { OUTPUT_CONTRACT as CONSOLIDATOR_CONTRACT } from "../../src/learn/memory/consolidate.ts";
@@ -186,6 +186,7 @@ function judgeSurfaces(root: string): Surface[] {
     ["skill-doctor", "src/learn/doctor/suggest.ts", SKILL_DOCTOR_CONTRACT],
   ];
   return [
+    { id: "judge:system-prompt", file: "src/learn/core/config.ts", text: JUDGE_SYSTEM_PROMPT },
     ...judges.map(([role, file, contract]) => ({
       id: `judge:${role}`,
       file,

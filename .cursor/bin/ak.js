@@ -25449,7 +25449,7 @@ function loadConfig(env = process.env) {
     clientLanes: clientLanes(env, runtimeDir)
   };
 }
-var import_ajv2, DEFAULT_CLIENT_LANES, DEFAULT_JUDGE, validateJudgeFallbacks, DISTILL_BINDING;
+var import_ajv2, DEFAULT_CLIENT_LANES, JUDGE_SYSTEM_PROMPT = "You are a judge. Follow the role and output contract in the user message, and return only the JSON object it asks for.", DEFAULT_JUDGE, validateJudgeFallbacks, DISTILL_BINDING;
 var init_config = __esm(() => {
   init_binding2();
   init_policy();
@@ -25458,6 +25458,8 @@ var init_config = __esm(() => {
   DEFAULT_JUDGE = [
     "claude",
     "-p",
+    "--system-prompt",
+    JUDGE_SYSTEM_PROMPT,
     "--tools",
     "",
     "--strict-mcp-config",
