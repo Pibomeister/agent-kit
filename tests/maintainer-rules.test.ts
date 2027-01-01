@@ -203,17 +203,16 @@ describe("files that are not edited in place", () => {
   });
 });
 
-/** Every lint directive in the linted trees. Fix the code instead of adding one. */
+/** The inventory can also report a directive quoted inside a string. */
 const ALLOWED_DIRECTIVES = ["src/learn/review/maintain.ts: eslint/no-control-regex"];
 
 function directives(file: string, text: string): string[] {
-  const comments =
-    /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\\r\n])*`|\/\/([^\r\n]*)|\/\*([\s\S]*?)\*\//g;
-  return [...text.matchAll(comments)].flatMap(([, line, block]) => {
-    const found = (line ?? block)?.trim();
-    if (!found || !/^(?:ox|es)lint-(?:disable(?:-next-line|-line)?|enable)(?:\s|$)/.test(found)) return [];
+  const directive =
+    /\/(?:\/[^\S\r\n]*|\*\s*)(?:ox|es)lint-(?:disable(?:-next-line|-line)?|enable)(?=\s|\*\/|$).*?(?=\*\/|$)/gm;
+  return [...text.matchAll(directive)].map(([value]) => {
+    const found = value.slice(2).trim();
     const rule = /^(?:ox|es)lint-disable-next-line (\S+) -- \S/.exec(found)?.[1];
-    return [`${file}: ${rule ?? found}`];
+    return `${file}: ${rule ?? found}`;
   });
 }
 
@@ -227,7 +226,9 @@ describe("lint directives", () => {
   });
 
   test("a file-wide directive and one with no reason are reported as written", () => {
-    const source = "/* oxlint-disable */\n// eslint-disable-next-line no-var\n/* eslint-enable */";
+    const block = "/*";
+    const line = "//";
+    const source = `${block} oxlint-disable */\n${line} eslint-disable-next-line no-var\n${block} eslint-enable */`;
     expect(directives("src/a.ts", source)).toEqual([
       "src/a.ts: oxlint-disable",
       "src/a.ts: eslint-disable-next-line no-var",
@@ -235,9 +236,11 @@ describe("lint directives", () => {
     ]);
   });
 
-  test("only a comment opener introduces a directive, including after code", () => {
-    const source = 'const label = "oxlint-disable"; // eslint-disable-line no-var';
-    expect(directives("src/a.ts", source)).toEqual(["src/a.ts: eslint-disable-line no-var"]);
+  test("a regex literal ending in a slash cannot hide a trailing directive", () => {
+    const prefix = "const prefix = /^dist\\//; //";
+    expect(directives("src/a.ts", `${prefix} oxlint-disable-line no-unused-vars`)).toEqual([
+      "src/a.ts: oxlint-disable-line no-unused-vars",
+    ]);
   });
 });
 

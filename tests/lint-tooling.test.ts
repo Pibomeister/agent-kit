@@ -309,6 +309,24 @@ describe("baseline growth since the merge base", () => {
     expect(run.out).toContain("eslint(no-var) 0 -> 1");
   });
 
+  test("nonempty overrides in either revision prevent global adoption", () => {
+    const rules = { "no-var": "error" };
+    const overrides = [{ files: ["src/**/*.ts"], rules }];
+    for (const { base, current, expected } of [
+      { base: overrides, current: [], expected: 1 },
+      { base: [], current: overrides, expected: 1 },
+      { base: overrides, current: overrides, expected: 1 },
+      { base: [], current: [], expected: 0 },
+    ]) {
+      const root = repo({ ".oxlintrc.json": JSON.stringify({ overrides: base }), [BASELINE_PATH]: recorded({}) });
+      writeFileSync(join(root, ".oxlintrc.json"), JSON.stringify({ rules, overrides: current }));
+      writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-var)": 1 } }));
+      const run = check(root);
+      expect(run.status, run.out).toBe(expected);
+      expect(run.out.match(/overrides are not resolved here/g) ?? []).toHaveLength(expected);
+    }
+  });
+
   test("adopting one rule does not let another rule's count grow in the same branch", () => {
     const root = repo({
       ".oxlintrc.json": ONE_RULE,

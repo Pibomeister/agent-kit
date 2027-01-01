@@ -51,12 +51,14 @@ type RuleSetting = string | number | (string | number | object)[];
 
 interface LintConfig {
   rules?: Record<string, RuleSetting>;
+  overrides?: object[];
 }
 
 const validConfig = new Ajv2020({ strict: false }).compile<LintConfig>({
   type: "object",
   properties: {
     rules: { type: "object", additionalProperties: { type: ["string", "number", "array"] } },
+    overrides: { type: "array", items: { type: "object" } },
   },
 });
 
@@ -71,8 +73,9 @@ function configKey(rule: string): string {
   return rule.replace(/^([^()]+)\((.+)\)$/, "$1/$2");
 }
 
-function activeRules(root: string, text: string): Set<string> {
+function activeRules(root: string, text: string): Set<string> | null {
   const config = parseConfig(text, CONFIG);
+  if (config.overrides?.length) return null;
   const file = join(root, `.oxlint-${crypto.randomUUID()}.json`);
   writeFileSync(file, text, { flag: "wx" });
   try {
@@ -247,10 +250,13 @@ export function main(argv: readonly string[]): number {
   const file = join(root, CONFIG);
   const before = activeRules(root, configAt(root, mergeBase));
   const after = activeRules(root, existsSync(file) ? readFileSync(file, "utf8") : "{}");
+  if (before === null || after === null) {
+    console.log("lint:growth: overrides are not resolved here, so no rule adoption can be established.");
+  }
   let refused = 0;
   for (const g of grown) {
     const key = configKey(g.rule);
-    const passes = !before.has(key) && after.has(key);
+    const passes = before !== null && after !== null && !before.has(key) && after.has(key);
     if (!passes) refused++;
     const why = passes ? ` (${CONFIG} adopts it)` : "";
     console.log(`${g.file}: ${g.rule} ${g.allowed} -> ${g.actual} since ${short}${why}`);
