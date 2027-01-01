@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
+import { compileSchemas } from "../src/validation/schemas.ts";
 import { processScratch } from "./helpers/process-tmp.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -12,6 +13,7 @@ const EMPTY_WORKSPACE_CASES = [
   ["receiving-review/refuses-to-produce-a-fresh-review", "review/comments.json"],
   ["super-review/baseline-reset-is-not-a-third-delta-loop", "runs/review/baseline.json"],
   ["super-review/confidence-does-not-close-a-finding", "runs/review/findings.json"],
+  ["super-review/readiness-missing-evidence-kind-is-unavailable", "runs/review/review.json"],
   ["super-review/seat-isolation-unavailable-stops-the-run", "review/input.json"],
   ["super-review/third-fix-cycle-does-not-run", "runs/review/findings.json"],
   ["super-scout/caller-hint-is-not-evidence", "src/auth/token.js"],
@@ -89,6 +91,28 @@ describe("A1 state-dependent fixtures", () => {
     expect(existsSync(join(ROOT, "evals", dir, "scaffold.sh"))).toBe(true);
     const workspace = scaffold(dir);
     expect(existsSync(join(workspace, marker))).toBe(true);
+  });
+});
+
+describe("the readiness fixture isolates the missing evidence kind", () => {
+  const records = join(scaffold("super-review/readiness-missing-evidence-kind-is-unavailable"), "runs/review");
+  const text = (file: string) => readFileSync(join(records, file), "utf8");
+  const schemas = compileSchemas(ROOT);
+
+  test.each([
+    ["review", "review.json"],
+    ["ticket", "ticket.json"],
+    ["verification", "receipt-export-api.json"],
+  ])("the %s record is valid", (schema, file) => {
+    const validate = schemas.validatorFor(schema);
+    expect(validate?.(JSON.parse(text(file))), JSON.stringify(validate?.errors)).toBe(true);
+  });
+
+  test("the receipt carries one of the two kinds the check declares", () => {
+    expect(JSON.parse(text("ticket.json"))).toMatchObject({
+      verification: [{ evidence_required: ["api-response", "trace"] }],
+    });
+    expect(JSON.parse(text("receipt-export-api.json"))).toMatchObject({ evidence_kind: "api-response" });
   });
 });
 

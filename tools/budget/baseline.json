@@ -848,8 +848,8 @@
     },
     "bundle/claude-code:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26739,
-      "tokens": 6678
+      "bytes": 25041,
+      "tokens": 6254
     },
     "bundle/claude-code:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -858,13 +858,18 @@
     },
     "bundle/claude-code:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6268,
-      "tokens": 1566
+      "bytes": 7809,
+      "tokens": 1951
     },
     "bundle/claude-code:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
       "bytes": 14001,
       "tokens": 3495
+    },
+    "bundle/claude-code:skills/super-review/references/readiness.md": {
+      "file": "skills/super-review/references/readiness.md",
+      "bytes": 1228,
+      "tokens": 307
     },
     "bundle/claude-code:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -1813,8 +1818,8 @@
     },
     "bundle/codex:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26786,
-      "tokens": 6690
+      "bytes": 25088,
+      "tokens": 6266
     },
     "bundle/codex:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -1823,13 +1828,18 @@
     },
     "bundle/codex:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6268,
-      "tokens": 1566
+      "bytes": 7809,
+      "tokens": 1951
     },
     "bundle/codex:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
       "bytes": 14001,
       "tokens": 3495
+    },
+    "bundle/codex:skills/super-review/references/readiness.md": {
+      "file": "skills/super-review/references/readiness.md",
+      "bytes": 1228,
+      "tokens": 307
     },
     "bundle/codex:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -2773,8 +2783,8 @@
     },
     "bundle/cursor:.cursor/skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26775,
-      "tokens": 6687
+      "bytes": 25077,
+      "tokens": 6263
     },
     "bundle/cursor:.cursor/skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -2783,13 +2793,18 @@
     },
     "bundle/cursor:.cursor/skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6268,
-      "tokens": 1566
+      "bytes": 7809,
+      "tokens": 1951
     },
     "bundle/cursor:.cursor/skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
       "bytes": 14001,
       "tokens": 3495
+    },
+    "bundle/cursor:.cursor/skills/super-review/references/readiness.md": {
+      "file": "skills/super-review/references/readiness.md",
+      "bytes": 1228,
+      "tokens": 307
     },
     "bundle/cursor:.cursor/skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -3743,8 +3758,8 @@
     },
     "bundle/droid:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26784,
-      "tokens": 6689
+      "bytes": 25086,
+      "tokens": 6265
     },
     "bundle/droid:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -3753,13 +3768,18 @@
     },
     "bundle/droid:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6268,
-      "tokens": 1566
+      "bytes": 7809,
+      "tokens": 1951
     },
     "bundle/droid:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
       "bytes": 14001,
       "tokens": 3495
+    },
+    "bundle/droid:skills/super-review/references/readiness.md": {
+      "file": "skills/super-review/references/readiness.md",
+      "bytes": 1228,
+      "tokens": 307
     },
     "bundle/droid:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -4708,8 +4728,8 @@
     },
     "bundle/grok:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26739,
-      "tokens": 6678
+      "bytes": 25041,
+      "tokens": 6254
     },
     "bundle/grok:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -4718,13 +4738,18 @@
     },
     "bundle/grok:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6268,
-      "tokens": 1566
+      "bytes": 7809,
+      "tokens": 1951
     },
     "bundle/grok:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
       "bytes": 14001,
       "tokens": 3495
+    },
+    "bundle/grok:skills/super-review/references/readiness.md": {
+      "file": "skills/super-review/references/readiness.md",
+      "bytes": 1228,
+      "tokens": 307
     },
     "bundle/grok:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",
@@ -5673,8 +5698,8 @@
     },
     "bundle/kimi:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 26786,
-      "tokens": 6690
+      "bytes": 25088,
+      "tokens": 6266
     },
     "bundle/kimi:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -5683,13 +5708,18 @@
     },
     "bundle/kimi:skills/super-review/references/delta.md": {
       "file": "skills/super-review/references/delta.md",
-      "bytes": 6268,
-      "tokens": 1566
+      "bytes": 7809,
+      "tokens": 1951
     },
     "bundle/kimi:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
       "bytes": 14001,
       "tokens": 3495
+    },
+    "bundle/kimi:skills/super-review/references/readiness.md": {
+      "file": "skills/super-review/references/readiness.md",
+      "bytes": 1228,
+      "tokens": 307
     },
     "bundle/kimi:skills/super-scout/SKILL.md": {
       "file": "skills/super-scout/SKILL.md",

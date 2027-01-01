@@ -266,6 +266,7 @@ function candidateInputs(): unknown[] {
     { command: "./advisor" },
     { file_path: "src/cookie.ts", content: "x" },
     { file_path: "catalog.yaml", old_string: "x", new_string: "y" },
+    { file_path: "/plugins/ak/skills/super-review/references/readiness.md" },
   ];
 }
 

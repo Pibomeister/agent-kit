@@ -26,6 +26,9 @@ adaptations:
   - path: skills/super-review/SKILL.md
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L550-558
     rationale: Readiness consumes seat and surface coverage without manufacturing missing verification evidence.
+  - path: skills/super-review/references/readiness.md
+    source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L550-558
+    rationale: Readiness reads verifier-seat lineage and declared evidence kinds, and reports a missing one instead of supplying it.
   - path: skills/super-review/skill.yaml
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L550-558
     rationale: The readiness contract mirrors verifier-lineage and evidence-kind inputs.

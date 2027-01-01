@@ -38,6 +38,9 @@ A new finding requires novelty evidence — what changed, or what regressed, tha
 new. Without it the finding is rejected as out of scope. Restarting discovery for unrelated
 low-priority issues is forbidden; that is a new review scope, not a longer delta.
 
+A new finding blocks only with a reproduction red at the head and green at the merge base, or as a
+security, destructive or data-loss finding that names its asset and harm.
+
 ## Continuity
 
 "Fresh" means independent of the author. It does not mean ignorant of prior findings (ruling
@@ -84,7 +87,8 @@ The decision takes one of four values in `fix_cycles.exhausted_action`:
 
 The theme is the cause the findings share, not their fingerprints: two cycles that each tighten a
 different bound on the same input are one theme. A cycle a human authorizes after the decision is
-recorded in `fix_cycles.extensions` with `authorized_by: human` and when; the operator attests the
+recorded in `fix_cycles.extensions` with `authorized_by: human` and when, and as an `extension`
+ledger line; the operator attests the
 human authorization, and the record does not prove it. The cycle is reviewed here, as a delta
 over the commits since the last reviewed head. It never opens a new full scope over the whole
 change, and a cycle past the cap with no extension entry is refused. At the cap, including after
@@ -104,3 +108,11 @@ does a same-finding replan that changes only the patch while none of the trigger
 The run records its comparison base, its reviewed head and the last head verified in the delta loop,
 so the three are never conflated (ruling `delta-baseline-reset-not-third-loop`). A verification
 receipt names the head it verified and none of the other two.
+
+## Thoughts that break a delta
+
+| The thought | Why it is wrong | Do this instead |
+|---|---|---|
+| "The fix only touched three lines, so the delta reviews those three lines." | The impact of a fix reaches callers the fix never touched, and a line-based boundary suppresses exactly the class of issue the delta exists to catch (ruling `delta-scope-affected-behavior`). | Bound the delta by affected behavior, and report a serious issue in an untouched affected caller with its novelty evidence. |
+| "The base moved and the requirements were rewritten, but the delta loop still has a cycle left." | Continuing a loop whose comparison base no longer means what it meant spends a cycle comparing against a baseline nobody approved, and the approvals it carries forward were given for a different change (ruling `delta-baseline-reset-not-third-loop`). | Invalidate the affected approvals, record what changed materially, and open a new scope at pass 1 rather than spending the remaining cycle. |
+| "The third cycle is nearly there — one more round and it is clean." | Two cycles that did not converge are evidence about the plan, and a third loop spends the budget that the cap decision exists to protect (ruling `two-fix-cycles-then-stop`). | Stop, emit the cap decision, attach every open finding, and report what is unresolved. |

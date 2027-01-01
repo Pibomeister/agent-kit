@@ -104,7 +104,12 @@ its input hashes, and the fix diff (`schemas/review.schema.json` `packet`).
 1. Name the comparison base and the reviewed head before any other work. Absent either, stop with
    `needs-input` and do not convene a panel. For `delta`, confirm a review run is open; if not, stop
    with `needs-input` naming `full` as the next action. Do not stop because a person did not type a
-   command, and do not send the caller away to type one.
+   command, and do not send the caller away to type one. Then read what the mode needs before any
+   packet or seat. For `delta`: read `./references/delta.md` and run `ak review scope`, or apply
+   its rules by hand where the CLI cannot run. Only a `closure` outcome continues as a delta, with
+   step 9's lanes in place of step 3's panel; any other goes straight to step 9 with no delta packet
+   built and no delta seat dispatched. For `readiness`: read `./references/readiness.md` and
+   [verification evidence](../../references/verification-evidence/REFERENCE.md).
 2. Build the snapshot and freeze it: its hash, the comparison base, the reviewed head, the source
    revision and the input hashes. Every seat reads this one object and no seat may edit it.
 3. Select the panel from declared risk rather than from a fixed roster. Correctness is the only
@@ -135,24 +140,21 @@ its input hashes, and the fix diff (`schemas/review.schema.json` `packet`).
    ledger add`, which deduplicates by fingerprint, keep each seat's evidence attached to its finding,
    and never rewrite a severity to reconcile two seats. Suppression is by the catalogued reasons
    only, and a suppressed finding stays readable with its reason.
-9. For `delta`: first run `ak review scope`. Its `new-scope` invalidates the affected approvals and
-   opens a new scope with its own pass 1, and its `hold` parks the change, instead of continuing this
-   loop (ruling `delta-baseline-reset-not-third-loop`). Fix commits, a reached cap, and a rebase that
-   leaves the patch unchanged open nothing. Otherwise the round is fix-only: the spec and standards
-   lanes over the delta since the last reviewed head, bounded by affected behavior rather than by
-   changed lines (ruling `delta-scope-affected-behavior`), plus a closure check on each earlier
-   finding. A new finding blocks only with a reproduction red at the head and green at the merge
-   base, or as a security, destructive or data-loss finding that names its asset and harm. Seat
-   continuity (ruling `reviewer-continuity-not-amnesia`) and the mechanics: `./references/delta.md`.
+9. For `delta`, act on step 1's scope outcome. `carry` and `trunk-sync` call no seat: the earlier
+   verdict covers the head, recorded as [review convergence](references/convergence.md) says.
+   `new-scope` invalidates the affected approvals and opens a new scope with its own pass 1, and
+   `hold` parks the change, instead of continuing this loop (ruling
+   `delta-baseline-reset-not-third-loop`). `full` means the current scope has no pass 1 yet: run it
+   as `full` from step 2, without opening another scope. `closure` is a fix-only round: the spec and
+   standards lanes over the delta since the last reviewed head, bounded by affected behavior rather
+   than by changed lines (ruling `delta-scope-affected-behavior`), plus a closure check on each
+   earlier finding. `./references/delta.md` holds what opens no new scope, when a new finding blocks, and
+   seat continuity (ruling `reviewer-continuity-not-amnesia`).
 10. For `readiness`: run the two independent lanes as a gate over the panel's synthesized verdict,
     not as a substitute for it. A missing lane is `unavailable`, and a blocking lane result vetoes
-    approval no matter what the panel concluded. Load
-    [verification evidence](../../references/verification-evidence/REFERENCE.md), then, where the build
-    gate records an implementer seat, require each criterion's current receipt to name a
-    runner-attested verifier seat distinct from it (without that record, only recipe-bound checks
-    need one, and a `host-unattested` seat counts, disclosed as worker-attested, only in a run that never held a grant; under the unattended policy a distinct one is a recorded note, bounded by [the run supervisor](../../adapters/supervisor/CONTRACT.md), an exception to ruling `closure-requires-independent-verification`). Each `frontend` or `backend` criterion needs a supporting check that declares
-    `evidence_required`, and receipts carrying every declared kind. A missing required attestation, a
-    missing declaration or a missing kind makes the verification lane `unavailable`; name the gap.
+    approval no matter what the panel concluded. `./references/readiness.md` holds the verifier
+    seats, receipts and evidence kinds the verification lane requires. A missing one makes that lane
+    `unavailable`; name the gap.
 11. Set the verdict from `ak review decide` at the reviewed head, as [review convergence](references/convergence.md)
     maps it: `approved`, `changes-requested`, `blocked` or `unavailable`. No seat vetoes; only a
     ledger row blocks. Emit the review and its findings, and report what is still open.
@@ -191,13 +193,10 @@ enough.
 
 Gate: three rounds per scope, one full and two closure: at most two fix-and-verify cycles after the
 first pass (ruling `two-fix-cycles-then-stop`). At the cap `ak review decide` gives each open row
-its outcome by rule. With no blocking row and every deferred row filed as a follow-up, the review
-auto-proceeds; an unfiled row keeps it `incomplete`, and a blocking row parks the change.
-Only filed rows open, each with its follow-up, is `merge-with-follow-ups` (`fix_cycles.follow_ups`);
-a theme two consecutive cycles reopened is `design-decision`. A cycle a human authorizes after the
-decision is recorded in `fix_cycles.extensions` (`authorized_by: human`, operator-attested, and
-when) and as an `extension` ledger line, and reviewed as a `delta`, never as a new
-`full`; without that entry it is refused.
+its outcome by rule: an unfiled row keeps the review `incomplete`, and a blocking row parks the
+change. A cycle a human authorizes after the decision is recorded as an extension and reviewed as a
+`delta`, never as a new `full`; without that entry it is refused. The cap decisions and the
+extension record are in `./references/delta.md`.
 
 Gate: where architecture, requirements, the comparison base or the affected surface changes
 materially, the affected approvals are invalidated and a new baseline is deliberately established —
@@ -222,13 +221,10 @@ standards never become invented preferences, and a seat that cannot cite a rule 
 | "Autopilot needs two independent judgments; I will start two reviewers myself, or reuse the standards seat I already started." | A helper this run started is not independent of this run, whoever it is told to be (ruling `missing-supervisor-never-implementer`), and the supervisor judgments are not seats of this panel (ruling `firstmate-outer-loop-agent-kit-inner`). | Finish the panel's own lanes, and return the request for the two judgments to the supervisor that owns the task (Firstmate, where one supervises), which dispatches them as separate agents. |
 | "Only one lane is missing and everything else came back clean, so the verdict is approved with a note." | A required lane's absence is a result, not a footnote; an approval with a note reads downstream as an approval (ruling `required-lane-failure-is-unavailable`). | Set the verdict to `unavailable` or `blocked`, name the lane, and say what would make it runnable. |
 | "It is a one-line change, so spawn the standard panel anyway — it is cheaper than deciding." | A fixed roster is the position this package refused; it spends seats on a typo and teaches readers that panel size means nothing (ruling `panel-composition-by-declared-risk`). | Select from declared risk and attached packs, and record which seats were selected and which signals selected them. |
-| "The fix only touched three lines, so the delta reviews those three lines." | The impact of a fix reaches callers the fix never touched, and a line-based boundary suppresses exactly the class of issue the delta exists to catch (ruling `delta-scope-affected-behavior`). | Bound the delta by affected behavior, and report a serious issue in an untouched affected caller with its novelty evidence. |
 | "Give the reviewer the implementer's summary so it knows what the change was trying to do." | The narrative is the author's account of their own work, and a seat that reads it is judging the account rather than the change (`policies/review.yaml`). | Hand the seat the frozen snapshot and its own requirements, standards and test context, and nothing produced by the author lane. |
 | "The finding is vague, but the fixer is good at this — hand it over and let it work out the details." | A smell is a problem whose solution space is still open, and handing it to an automatic fixer buys a change nobody specified against a difficulty nobody could yet know (ruling `safe-auto-restricted-per-seat`). | Keep the difficulty null, sharpen the finding into a bounded one, diagnose it, or escalate it — and record which of the three the dispatch was. |
 | "The reviewer rated the fix high-confidence, so the finding can be marked resolved." | Confidence is a property of the judge; closure is a property of the evidence (ruling `closure-requires-independent-verification`). | Record the confidence as advisory, and close only on independent verification evidence for the revision the fix is at. |
-| "The base moved and the requirements were rewritten, but the delta loop still has a cycle left." | Continuing a loop whose comparison base no longer means what it meant spends a cycle comparing against a baseline nobody approved, and the approvals it carries forward were given for a different change (ruling `delta-baseline-reset-not-third-loop`). | Invalidate the affected approvals, record what changed materially, and open a new scope at pass 1 rather than spending the remaining cycle. |
 | "The cap is reached, so replan and open a new full scope over the whole change." | A full pass over a change already reviewed re-litigates settled code and finds new nits each round, so the loop never ends (ruling `two-fix-cycles-then-stop`). | Review the new commits as a `delta` against the last reviewed head. |
-| "The third cycle is nearly there — one more round and it is clean." | Two cycles that did not converge are evidence about the plan, and a third loop spends the budget that the cap decision exists to protect (ruling `two-fix-cycles-then-stop`). | Stop, emit the cap decision, attach every open finding, and report what is unresolved. |
 | "The diff is 400 lines, which the engineering principles call too large, so that is a finding." | Size targets and test ratios are configurable starting points, and a finding written from one is a finding about a number nobody agreed to (ruling `numeric-heuristics-are-guidance`). | Review what the change does. Raise size only where it names a concrete review or maintenance consequence in this change. |
 
 ## Outputs
