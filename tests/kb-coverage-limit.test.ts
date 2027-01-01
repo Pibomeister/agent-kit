@@ -2,15 +2,11 @@
  * An unbound or unregistered knowledgebase, or a missing `ak kb` command, is a recorded coverage
  * limit, never a lifecycle stop. A configured knowledgebase that is unreachable still stops.
  *
- * Pins the wording an agent following the packaged lifecycle reads: `ak kb check` exit 3
- * (`kb.unbound`, `kb.unregistered`) and a missing or unknown `ak kb` command are a coverage limit
- * that never stops align, bound, scout, build, verify, review or ship under any policy; only exit 1
- * (a configured knowledgebase that cannot be used) stops. Live runs stopped on the older wording
- * (exit 3 "a publish refuses", a missing command "is needs-input"). Beyond the required sentences,
- * it checks that no other sentence in those files, the review roles or the unattended reference
- * still ties a stop to a coverage limit, that the review seats reading the knowledgebase stay
- * covered under one while the learnings lane is skipped with it as the reason, and that the
- * executable evals grade the same contract, their configured-failure scaffolds exiting 1.
+ * cap-headroom.test.ts checks the required wording in lifecycle manifests and packaged prompts.
+ * Live runs stopped when other instructions called a skipped publish a refusal or treated a
+ * missing command as needs-input. Check for those contradictions across the source instructions,
+ * review roles and unattended reference, and verify the evals distinguish a coverage limit from
+ * a configured failure.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

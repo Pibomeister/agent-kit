@@ -3,11 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * The read-only in-repo knowledgebase in the text an agent follows: a publish
- * skipped with kb.read-only and a missing in-repo knowledgebase
- * (kb.in-repo-missing) are coverage limits in every phase that publishes, and
- * the contract and its decisions say why a read-only knowledgebase may sit
- * inside the application repository while a writable one never may.
+ * cap-headroom.test.ts covers the lifecycle phases. Check doc-review and the binding guidance
+ * here, including why an in-repo knowledgebase must be read-only.
  */
 
 const REPO = join(import.meta.dir, "..");
