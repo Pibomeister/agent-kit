@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 
 import { loadCatalog } from "../../src/catalog/load.ts";
 import { planBundle, type BundleFile } from "../../src/packaging/plan.ts";
-import { processScratch, removeProcessDir } from "../helpers/process-tmp.ts";
+import { processScratch, removeTree } from "../helpers/process-tmp.ts";
 import { makeTree } from "../helpers/tree.ts";
 import { makeBundle, makeProject, REPO } from "./fixture.ts";
 
@@ -50,6 +50,7 @@ interface Packed {
   run: (args: readonly string[]) => PackedRun;
 }
 
+const packageRoots: string[] = [];
 let entries: Packed[] = [];
 
 beforeAll(() => {
@@ -62,10 +63,12 @@ beforeAll(() => {
   }
 
   const claudeRoot = processScratch("ak-fm-pkg-claude-");
+  packageRoots.push(claudeRoot);
   writePlan(claudeRoot, claude.files.values(), (path) => path === "bin/ak" || path.startsWith("schemas/"));
   const claudeAk = join(claudeRoot, "bin", "ak");
 
   const overlayRoot = processScratch("ak-fm-pkg-overlay-");
+  packageRoots.push(overlayRoot);
   writePlan(
     overlayRoot,
     cursor.files.values(),
@@ -96,7 +99,9 @@ beforeAll(() => {
 }, TIMEOUT_MS);
 
 afterAll(() => {
-  removeProcessDir();
+  for (const root of packageRoots) removeTree(root);
+  packageRoots.length = 0;
+  entries = [];
 });
 
 describe("packaged firstmate dispatch", () => {

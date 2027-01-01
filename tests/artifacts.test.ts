@@ -2,11 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { checkArtifacts, loadArtifacts } from "../src/validation/artifacts.ts";
+import { checkArtifacts, loadArtifacts, record as asRecord } from "../src/validation/artifacts.ts";
 import { checkTemplateDocuments } from "../src/validation/documents.ts";
 import { artifactHash, canonicalJson, sha256Hex } from "../src/util/hash.ts";
 import { loadCatalog } from "../src/catalog/load.ts";
 import { makeTree } from "./helpers/tree.ts";
+
+test("record preserves objects and rejects arrays, null and scalar values", () => {
+  const input = { nested: [1] };
+  expect(asRecord(input)).toBe(input);
+  for (const value of [[], null, undefined, false, 0, "text"]) expect(asRecord(value)).toBeNull();
+});
 
 const CATALOG = `schema_version: 1
 package:

@@ -59,7 +59,7 @@ export function scoreMaintainer(
   });
   const ledger = reviewLedger(ctx.config, root);
   const state = emptyState(new Map());
-  const reply = ctx.judge(maintainerPrompt(ctx, ledger, state.patterns, events), {
+  const reply = ctx.judge(maintainerPrompt(ctx, state.patterns, events), {
     runId: null,
     loop: "review",
     role: "pattern-maintainer",

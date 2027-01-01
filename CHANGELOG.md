@@ -7,6 +7,20 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.210
+
+The pattern-maintainer prompt lists each existing pattern once, by id, status, title, problem and
+fix. It no longer also carries `index.md`, whose rows repeated the listing and whose run history grew
+by one row per run.
+
+## 0.1.209
+
+The default learning judge passes `--system-prompt` with one short line, so a call no longer carries
+the host's coding-agent system prompt. `AK_LEARN_JUDGE` commands are unchanged. The judge command's
+hash changes, so in `enforce` mode a binding hold recorded against the old default command no longer
+applies. The default `legacy` policy and `shadow` key a hold by role and prompt, so an open one still
+suppresses the same request until its window ends.
+
 ## 0.1.208
 
 Final ship blocks Git transports when reading the attested head and default-branch

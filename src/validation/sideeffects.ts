@@ -6,6 +6,7 @@ import { loadSkillManifest } from "../packaging/manifest.ts";
 import { parseFrontmatter } from "../util/frontmatter.ts";
 import { readTextIfPresent } from "../util/fs.ts";
 import { splitSections } from "./bodies.ts";
+import { record as obj } from "./artifacts.ts";
 import type { CheckContext } from "./context.ts";
 import { error, skipped, type Issue } from "./types.ts";
 
@@ -51,12 +52,6 @@ const BACKTICKED = /`([a-z][a-z0-9-]*)`/g;
 
 /** A denial: the word `no` immediately before a backticked effect. */
 const DENIAL = /\bno\s+`([a-z][a-z0-9-]*)`/gi;
-
-function obj(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];

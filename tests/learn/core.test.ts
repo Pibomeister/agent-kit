@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_JUDGE, loadConfig, splitCommand } from "../../src/learn/core/config.ts";
+import { DEFAULT_JUDGE, JUDGE_SYSTEM_PROMPT, loadConfig, splitCommand } from "../../src/learn/core/config.ts";
 import { parseLearnArgs } from "../../src/learn/core/context.ts";
 import {
   commandJudge,
@@ -116,6 +116,15 @@ describe("config", () => {
     expect(judge).toContain("--strict-mcp-config");
     expect(judge).not.toContain("--mcp-config");
     expect(judge[judge.indexOf("--settings") + 1]).toBe('{"disableAllHooks":true}');
+  });
+
+  test("the default judge replaces the host's system prompt with one short line", () => {
+    const at = DEFAULT_JUDGE.indexOf("--system-prompt");
+    expect(DEFAULT_JUDGE.filter((arg) => arg === "--system-prompt")).toHaveLength(1);
+    expect(DEFAULT_JUDGE[at + 1]).toBe(JUDGE_SYSTEM_PROMPT);
+    expect(DEFAULT_JUDGE).not.toContain("--append-system-prompt");
+    expect(JUDGE_SYSTEM_PROMPT).not.toContain("\n");
+    expect(JUDGE_SYSTEM_PROMPT.length).toBeLessThan(200);
   });
 
   test("AK_LEARN_JUDGE is split like a shell would, without expansion", () => {

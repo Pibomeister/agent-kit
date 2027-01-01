@@ -76,7 +76,11 @@ export function removeTree(path: string): void {
 
 /** Bun's test runner uses suite teardown instead of emitting the process exit event. */
 export function removeProcessDir(): void {
-  if (dir !== undefined) removeTree(dir);
+  const current = dir;
+  if (current === undefined) return;
+  dir = undefined;
+  process.off("exit", removeProcessDir);
+  removeTree(current);
 }
 
 export function processScratch(prefix: string): string {
