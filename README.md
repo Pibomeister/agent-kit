@@ -586,6 +586,7 @@ Attribution and full license text locations: [`NOTICE`](NOTICE).
 | `catalog.d/` | Fragments that add entries without editing `catalog.yaml`; upstream carries none, a downstream fork adds its own (`docs/decisions/0010-catalog-fragments.md`) |
 | `policies/resolved-conflicts.yaml` | Where the sources disagreed, and how it was settled |
 | `docs/decisions/` | ADRs |
+| `docs/maintainer-checks.md` | Why the commit, lint, budget and receipt rules in `AGENTS.md` are what they are |
 | `research/` | Design sources and ~7,000 lines of citation-verified donor dossiers |
 
 ## License
