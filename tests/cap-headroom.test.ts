@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, test } from "bun:test";
-import { Parser } from "commonmark";
 
 import { loadCatalog } from "../src/catalog/load.ts";
 import { HOST_IDS, relocateForHost } from "../src/packaging/hosts.ts";
@@ -10,11 +9,11 @@ import { planBundle } from "../src/packaging/plan.ts";
 import { parseFrontmatter } from "../src/util/frontmatter.ts";
 import { splitSections } from "../src/validation/bodies.ts";
 import { packagingRoot } from "./helpers/dependencies.ts";
+import { markdown } from "./helpers/markdown.ts";
 
 const root = packagingRoot();
 const { catalog } = loadCatalog(root);
 if (catalog === null) throw new Error("catalog missing");
-const parser = new Parser();
 const moves = new Map([
   ["bound", ["publication.md", "publishArtifact", "stored hash"]],
   ["build", ["gate-run.md", "ship-preflight", "branch", "new run"]],
@@ -22,38 +21,6 @@ const moves = new Map([
   ["ship", ["ship-evidence.md", "idempotency key", "read-back", "remote effects"]],
 ]);
 const phases = ["align", "scout", "verify", ...moves.keys()];
-
-function markdown(text: string) {
-  const walker = parser.parse(text).walker();
-  let links: string[] = [];
-  let heading = "";
-  const paragraphs: { prose: string; lines: string[]; links: string[]; heading: string }[] = [];
-  const lines = text.split(/\r?\n/);
-  let prose = "";
-  for (let event = walker.next(); event; event = walker.next()) {
-    const { node, entering } = event;
-    if (node.type === "heading" || node.type === "paragraph") {
-      if (entering) {
-        prose = "";
-        links = [];
-      } else if (node.type === "heading") {
-        heading = prose;
-      } else {
-        const [[start], [end]] = node.sourcepos;
-        paragraphs.push({
-          prose: prose.replaceAll(/\s+/g, " "),
-          lines: lines.slice(start - 1, end),
-          links,
-          heading,
-        });
-      }
-    } else if (entering && node.type === "link" && node.destination) {
-      links.push(node.destination);
-    } else if (node.type === "text" || node.type === "code") prose += node.literal;
-    else if (node.type === "softbreak" || node.type === "linebreak") prose += " ";
-  }
-  return { paragraphs };
-}
 
 function carriesGuidance(paragraphs: { prose: string }[], terms: string[]) {
   return paragraphs.some(({ prose }) => terms.every((term) => prose.includes(term)));
