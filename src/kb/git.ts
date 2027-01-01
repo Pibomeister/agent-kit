@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 
-export interface GitRun {
+interface GitRun {
   status: number;
   stdout: string;
   stderr: string;

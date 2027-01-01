@@ -2440,6 +2440,29 @@ describe("ak review scope: the scope count", () => {
     expect(claimed.err.join("\n")).toContain("ak review scope");
   });
 
+  test("an append cannot rewrite reviewed commits even if the new patch log ends early", () => {
+    const f = fixture();
+    f.round(f.head);
+    const fix = f.commit({ "src/a.ts": lines("a", 10) + lines("first", 30) + lines("fix", 1) }, "fix");
+    const real = snapshot.isolatedGitArgv;
+    const spy = spyOn(snapshot, "isolatedGitArgv").mockImplementation((project, args) => {
+      // Return just the first of three commits for the new head. Leave the reviewed log intact.
+      if (project === f.root && args.includes("log") && args.at(-1)?.endsWith(`..${fix}`)) {
+        return real(project, [...args.slice(0, -1), "--skip=2", ...args.slice(-1)]);
+      }
+      return real(project, args);
+    });
+    try {
+      expect(f.record(fix)).toMatchObject({
+        outcome: "closure",
+        triggers: [],
+        delta: { added_lines: 1, removed_lines: 0, rewritten_lines: 0 },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test("a forged review_surface_changed true does not open a scope after the cap", () => {
     const f = fixture();
     const fix = parkedTinyFix(f);

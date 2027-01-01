@@ -7,12 +7,18 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
-## 0.1.211
+## 0.1.213
 
 `super-review` loads less text for a first pass. Rules that only a `delta` or `readiness` run needs
 moved from `SKILL.md` to `references/delta.md` and the new `references/readiness.md`, which those
 runs read before any seat. A `delta` now also takes the `ak review scope` decision before it builds a
 packet, so a carried or held review seats no one.
+
+## 0.1.212
+
+When a branch adds commits on top of the reviewed head and keeps the same merge base,
+`ak review scope` now uses Git ancestry to rule out a rewrite. This prevents a small fix
+from reopening review as a large rebase. Scope growth and conflict checks still run.
 
 ## 0.1.210
 

@@ -398,6 +398,9 @@ function ownCommits(repo: string, from: string, head: string): { commit: string;
  * unpaired prefixes can lower the count when they retain aggregate reviewed work.
  */
 function linesRewritten(repo: string, base: string, reviewed: HeadPatch, now: HeadReading, head: string): number {
+  // With the same merge base, a descendant still contains every reviewed own commit.
+  if (reviewed.reading.merge_base === now.merge_base && isAncestor(repo, reviewed.reading.head, head)) return 0;
+
   const older = ownCommits(repo, reviewed.reading.merge_base, reviewed.reading.head);
   const newer = ownCommits(repo, now.merge_base, head);
   const kept = new Set(newer.map(({ patch }) => patch.id));

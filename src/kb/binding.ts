@@ -36,7 +36,7 @@ export interface KbBinding {
   locator: Record<string, string | Record<string, string>>;
 }
 
-export interface KbBindingResult {
+interface KbBindingResult {
   /** Null when the folder binds nothing or the file does not parse as a binding. */
   binding: KbBinding | null;
   issues: Issue[];
@@ -115,7 +115,7 @@ const hasKnowledgebaseId = ajv.compile<{ knowledgebase: string }>({
 });
 
 /** How to bind and register, said once: every unavailable result ends with it. */
-export const SETUP =
+const SETUP =
   `Bind the project by committing ${BINDING_FILE} at its root, and register the knowledgebase checkout once per machine with ` +
   "`ak kb register <knowledgebase-id> <path>`. ak.install.yaml is not part of this: it sets packaged mode ceilings and never makes a knowledgebase available.";
 
