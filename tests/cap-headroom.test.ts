@@ -52,7 +52,7 @@ const MOVES = [
   },
 ] as const;
 
-describe.each(MOVES)("$skill", ({ skill, reference, link, phrase }) => {
+describe.each([...MOVES])("$skill", ({ skill, reference, link, phrase }) => {
   const body = `skills/${skill}/SKILL.md`;
 
   test("stays under the line cap with room to spare", () => {
