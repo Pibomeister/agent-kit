@@ -39,9 +39,12 @@ function layoutRows(guide: string): LayoutRow[] {
       .replace(/^\||\|$/g, "")
       .split(/(?<!\\)\|/);
     if (cells.length !== 3) continue;
-    const paths = [...(cells[0] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "");
-    if (paths.length === 0) continue;
-    rows.push({ paths, committed: /^\W*yes\b/.test(cells[2] ?? "") });
+    if (cells[0]?.trim() === "Path" && cells[2]?.trim() === "Committed?") continue;
+    if (cells.every((cell) => /^:?-+:?$/.test(cell.trim()))) continue;
+    const committed = /^\W*(yes|no)\b/.exec(cells[2] ?? "")?.[1];
+    const paths = (cells[0] ?? "").split(",").map((path) => path.trim().replace(/^`(.*)`$/, "$1"));
+    if (!committed || paths.includes("")) throw new Error(`Invalid layout row: ${line}`);
+    rows.push({ paths, committed: committed === "yes" });
   }
   return rows;
 }
@@ -81,12 +84,16 @@ describe("repository layout", () => {
       "|---|---|---|",
       "`dist/`  | Generated output|**no**",
       "|`gone/`| Missing directory | yes |",
-      "|  `src/`, `lost/`   | Sources \\| tests |yes|",
+      "| missing/ | Sources | yes |",
+      "|  `src/`, lost/   | Sources \\| tests |yes|",
+      "| scratch/ | Local files | no |",
     ].join("\n");
-    expect(layoutProblems(layoutRows(guide), ["dist/claude-code/bin/ak", "src/cli.ts"])).toEqual([
+    expect(layoutProblems(layoutRows(guide), ["dist/claude-code/bin/ak", "src/cli.ts", "scratch/log"])).toEqual([
       "dist/claude-code/bin/ak: tracked, but dist/ is never committed",
       "gone/: no tracked file",
+      "missing/: no tracked file",
       "lost/: no tracked file",
+      "scratch/log: tracked, but scratch/ is never committed",
     ]);
   });
 });
