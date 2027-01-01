@@ -51,14 +51,24 @@ type RuleSetting = string | number | (string | number | object)[];
 
 interface LintConfig {
   rules?: Record<string, RuleSetting>;
-  overrides?: object[];
+  overrides?: { files: string[]; excludeFiles?: string[]; rules?: Record<string, RuleSetting> }[];
 }
+
+const ruleSettings = { type: "object", additionalProperties: { type: ["string", "number", "array"] } };
+const patterns = { type: "array", items: { type: "string" } };
 
 const validConfig = new Ajv2020({ strict: false }).compile<LintConfig>({
   type: "object",
   properties: {
-    rules: { type: "object", additionalProperties: { type: ["string", "number", "array"] } },
-    overrides: { type: "array", items: { type: "object" } },
+    rules: ruleSettings,
+    overrides: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["files"],
+        properties: { files: patterns, excludeFiles: patterns, rules: ruleSettings },
+      },
+    },
   },
 });
 
@@ -73,23 +83,40 @@ function configKey(rule: string): string {
   return rule.replace(/^([^()]+)\((.+)\)$/, "$1/$2");
 }
 
-function activeRules(root: string, text: string): Set<string> | null {
+function applyRules(active: Set<string>, rules: Record<string, RuleSetting> = {}): void {
+  for (const [name, setting] of Object.entries(rules)) {
+    const key = name.includes("/") ? name : `eslint/${name}`;
+    const severity = Array.isArray(setting) ? setting[0] : setting;
+    if (severity === "deny" || severity === "error" || severity === "warn" || severity === 1 || severity === 2) {
+      active.add(key);
+    } else {
+      active.delete(key);
+    }
+  }
+}
+
+function activeRules(root: string, text: string): (path: string) => Set<string> {
   const config = parseConfig(text, CONFIG);
-  if (config.overrides?.length) return null;
   const file = join(root, `.oxlint-${crypto.randomUUID()}.json`);
   writeFileSync(file, text, { flag: "wx" });
   try {
     const run = spawnSync(OXLINT, ["--print-config", "-c", file], { cwd: root, encoding: "utf8" });
     if (run.status !== 0) throw new Error(`oxlint --print-config failed: ${run.error?.message ?? run.stderr}`);
     const resolved = parseConfig(run.stdout, "oxlint --print-config");
-    const active = new Set<string>();
-    for (const [name, setting] of Object.entries({ ...resolved.rules, ...config.rules })) {
-      const severity = Array.isArray(setting) ? setting[0] : setting;
-      if (severity === "deny" || severity === "error" || severity === "warn" || severity === 1 || severity === 2) {
-        active.add(name.includes("/") ? name : `eslint/${name}`);
+    const defaults = new Set<string>();
+    applyRules(defaults, resolved.rules);
+    applyRules(defaults, config.rules);
+    return (path) => {
+      if (!config.overrides?.length) return defaults;
+      const active = new Set(defaults);
+      const matches = (pattern: string) => new Bun.Glob(pattern).match(path);
+      for (const override of config.overrides) {
+        if (override.files.some(matches) && !override.excludeFiles?.some(matches)) {
+          applyRules(active, override.rules);
+        }
       }
-    }
-    return active;
+      return active;
+    };
   } finally {
     unlinkSync(file);
   }
@@ -250,13 +277,10 @@ export function main(argv: readonly string[]): number {
   const file = join(root, CONFIG);
   const before = activeRules(root, configAt(root, mergeBase));
   const after = activeRules(root, existsSync(file) ? readFileSync(file, "utf8") : "{}");
-  if (before === null || after === null) {
-    console.log("lint:growth: overrides are not resolved here, so no rule adoption can be established.");
-  }
   let refused = 0;
   for (const g of grown) {
     const key = configKey(g.rule);
-    const passes = before !== null && after !== null && !before.has(key) && after.has(key);
+    const passes = !before(g.file).has(key) && after(g.file).has(key);
     if (!passes) refused++;
     const why = passes ? ` (${CONFIG} adopts it)` : "";
     console.log(`${g.file}: ${g.rule} ${g.allowed} -> ${g.actual} since ${short}${why}`);

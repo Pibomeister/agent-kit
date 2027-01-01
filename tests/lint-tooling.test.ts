@@ -309,22 +309,29 @@ describe("baseline growth since the merge base", () => {
     expect(run.out).toContain("eslint(no-var) 0 -> 1");
   });
 
-  test("nonempty overrides in either revision prevent global adoption", () => {
+  test("rule adoption follows the overrides matching each file in both revisions", () => {
     const rules = { "no-var": "error" };
-    const overrides = [{ files: ["src/**/*.ts"], rules }];
-    for (const { base, current, expected } of [
-      { base: overrides, current: [], expected: 1 },
-      { base: [], current: overrides, expected: 1 },
-      { base: overrides, current: overrides, expected: 1 },
-      { base: [], current: [], expected: 0 },
-    ]) {
-      const root = repo({ ".oxlintrc.json": JSON.stringify({ overrides: base }), [BASELINE_PATH]: recorded({}) });
-      writeFileSync(join(root, ".oxlintrc.json"), JSON.stringify({ rules, overrides: current }));
-      writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-var)": 1 } }));
-      const run = check(root);
-      expect(run.status, run.out).toBe(expected);
-      expect(run.out.match(/overrides are not resolved here/g) ?? []).toHaveLength(expected);
-    }
+    const scoped = { overrides: [{ files: ["src/**/*.ts"], excludeFiles: ["src/generated/**"], rules }] };
+    const counts = { "eslint(no-var)": 1 };
+    const root = repo({ ".oxlintrc.json": "{}", "src/a.ts": "var a = 1;", [BASELINE_PATH]: recorded({}) });
+    writeFileSync(join(root, ".oxlintrc.json"), JSON.stringify(scoped));
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": counts }));
+    const adopted = check(root);
+    expect(adopted.status, adopted.out).toBe(0);
+
+    const mixed = recorded({ "src/a.ts": counts, "test/a.ts": counts, "src/generated/a.ts": counts });
+    writeFileSync(join(root, BASELINE_PATH), mixed);
+    const limited = check(root);
+    expect(limited.status, limited.out).toBe(1);
+    expect(limited.out).toContain("2 count(s) grew");
+
+    const expanded = repo({ ".oxlintrc.json": JSON.stringify(scoped), [BASELINE_PATH]: recorded({}) });
+    writeFileSync(join(expanded, ".oxlintrc.json"), JSON.stringify({ rules }));
+    writeFileSync(join(expanded, BASELINE_PATH), mixed);
+    const global = check(expanded);
+    expect(global.status, global.out).toBe(1);
+    expect(global.out).toContain("1 count(s) grew");
+    expect(global.out).toMatch(/test\/a.ts: eslint\(no-var\).*adopts it/);
   });
 
   test("adopting one rule does not let another rule's count grow in the same branch", () => {
