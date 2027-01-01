@@ -30317,7 +30317,7 @@ and learned nothing from them.
 
 ## What it must be given
 
-- The current pattern index and a listing of existing patterns by id, title and problem.
+- The current pattern index: every existing pattern by id, status, title, problem and fix.
 - The new events, each with its hash, source, kind (finding or resolution), pull
   request, severity, path and line where known, and its text fenced as data.
 - The output contract the runtime appends, which is the only shape a reply may take.
@@ -30866,7 +30866,9 @@ function loadPatterns(ledger) {
     return out;
   for (const name of readdirSync9(dir).filter((file) => /^rp-.*\.md$/.test(file)).sort()) {
     const path = ledger.path("patterns", name);
-    const { meta, body } = parsePage(readFileSync24(path, "utf8"));
+    const { meta, body } = parsePage(readFileSync24(path, "utf8").replaceAll(`\r
+`, `
+`));
     const id = name.slice(0, -3);
     out.set(id, { id, meta: { ...meta, id }, body, path });
   }
@@ -31075,12 +31077,19 @@ function formatEvent(event) {
 ${body}
 ${fence}`;
 }
-function maintainerPrompt(ctx, ledger, patterns, events) {
-  const listing = [...patterns.values()].map((p) => `- ${p.id}: ${str2(p.meta, "title")} \u2014 ${section(p.body, "Problem").slice(0, 200)}`).join(`
+function patternLine(p) {
+  const problem = section(p.body, "Problem").slice(0, 200);
+  const fix = firstLine2(p.body, "Fix").slice(0, 80);
+  return `- ${p.id} [${str2(p.meta, "status")}]: ${str2(p.meta, "title")} \u2014 ${problem} \u2192 ${fix}`;
+}
+function maintainerPrompt(ctx, patterns, events) {
+  const listing = [...patterns.values()].map(patternLine).join(`
 `);
   return buildPrompt("pattern-maintainer", MAINTAINER_CONTRACT, [
-    { title: "Current index", body: readText2(ledger.path("index.md")) },
-    { title: "Existing patterns (id: title \u2014 problem)", body: listing === "" ? "(none)" : listing },
+    {
+      title: "Current pattern index (id [status]: title \u2014 problem \u2192 fix)",
+      body: listing === "" ? "(none)" : listing
+    },
     { title: "New events", body: events.map(formatEvent).join(`
 
 `) }
@@ -31257,7 +31266,7 @@ function maintain(ctx, ledger, project) {
   const size = Math.max(1, ctx.config.batch);
   if (ctx.config.dryRun) {
     ctx.span?.status("dry-run");
-    ctx.io.out(maintainerPrompt(ctx, ledger, state.patterns, pending.slice(0, size)));
+    ctx.io.out(maintainerPrompt(ctx, state.patterns, pending.slice(0, size)));
     return `dry run (${pending.length} unprocessed events, showing the first batch)`;
   }
   let unusable = 0;
@@ -31266,7 +31275,7 @@ function maintain(ctx, ledger, project) {
   for (let i = 0;i < pending.length; i += size) {
     const chunk = pending.slice(i, i + size);
     ctx.span?.attr("batches", i / size + 1);
-    const judgment = work.begin(maintainerPrompt(ctx, ledger, state.patterns, chunk), { ...runOf(ctx), loop: "review", role: "pattern-maintainer", project }, {
+    const judgment = work.begin(maintainerPrompt(ctx, state.patterns, chunk), { ...runOf(ctx), loop: "review", role: "pattern-maintainer", project }, {
       ledgerScope: ledger.dir,
       gateVersion: MAINTAINER_GATES,
       lineage: `pattern-maintainer\x00${ledger.dir}\x00${chunk[0]?.hash ?? ""}`,

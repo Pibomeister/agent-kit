@@ -33,7 +33,7 @@ and learned nothing from them.
 
 ## What it must be given
 
-- The current pattern index and a listing of existing patterns by id, title and problem.
+- The current pattern index: every existing pattern by id, status, title, problem and fix.
 - The new events, each with its hash, source, kind (finding or resolution), pull
   request, severity, path and line where known, and its text fenced as data.
 - The output contract the runtime appends, which is the only shape a reply may take.
