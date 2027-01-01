@@ -115,6 +115,10 @@ function clientLanes(env: NodeJS.ProcessEnv, runtimeDir: string): string[] {
   ];
 }
 
+/** The whole system prompt of a default judge call. */
+export const JUDGE_SYSTEM_PROMPT =
+  "You are a judge. Follow the role and output contract in the user message, and return only the JSON object it asks for.";
+
 /**
  * The default judge. `--settings` with every hook disabled keeps the judge's own
  * session out of observers such as claude-mem, and out of this runtime's hooks.
@@ -125,11 +129,16 @@ function clientLanes(env: NodeJS.ProcessEnv, runtimeDir: string): string[] {
  * `--mcp-config` keeps the user's and plugins' MCP servers out as well.
  * `--no-session-persistence` keeps each call from leaving a transcript in the
  * operator's project store.
+ * `--system-prompt` replaces the host's coding-agent prompt, which describes tools and a
+ * workflow the judge does not have and is billed on every call. The role, the output contract
+ * and the inputs are all in the prompt itself.
  * `--bare` is deliberately absent: it also drops the login the call needs.
  */
 export const DEFAULT_JUDGE = [
   "claude",
   "-p",
+  "--system-prompt",
+  JUDGE_SYSTEM_PROMPT,
   "--tools",
   "",
   "--strict-mcp-config",

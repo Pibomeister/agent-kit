@@ -7,6 +7,12 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.209
+
+The default learning judge passes `--system-prompt` with one short line, so a call no longer carries
+the host's coding-agent system prompt. `AK_LEARN_JUDGE` commands are unchanged. The judge command's
+hash changes, so a breaker hold recorded against the old default command no longer applies.
+
 ## 0.1.208
 
 Final ship blocks Git transports when reading the attested head and default-branch
