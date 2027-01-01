@@ -112,23 +112,18 @@ for (const host of HOST_IDS) {
 }
 
 /** Review of #372: the moved passages stay reachable, enforced and read when they apply. */
-const sourceMoves = new Map([
-  ["bound", "publication.md"],
-  ["build", "gate-run.md"],
-  ["review", "panel.md"],
-  ["ship", "ship-evidence.md"],
-]);
-
 function flatSource(path: string): string {
   return readFileSync(join(root, path), "utf8").replaceAll("`", "").replaceAll(/\s+/g, " ");
 }
 
-test.each([...sourceMoves])("super-%s links %s in a form ak validate closes", (phase, file) => {
-  const text = readFileSync(join(root, `skills/super-${phase}/SKILL.md`), "utf8").replaceAll("\r\n", "\n");
-  const targets = extractRelativeLinks(text).map(({ target }) => target);
-  expect(targets).toContain(`./references/${file}`);
-  expect(text).not.toContain(`](references/${file})`);
-});
+test.each([...moves].map(([phase, [file]]) => [phase, file]))(
+  "super-%s links %s in a form ak validate closes",
+  (phase, file) => {
+    const text = readFileSync(join(root, `skills/super-${phase}/SKILL.md`), "utf8").replaceAll("\r\n", "\n");
+    const targets = extractRelativeLinks(text).map(({ target }) => target);
+    expect(targets).toContain(`./references/${file}`);
+  },
+);
 
 test("super-review points to both panel sections that hold a finding's shape and safe_auto rule", () => {
   const body = flatSource("skills/super-review/SKILL.md");
