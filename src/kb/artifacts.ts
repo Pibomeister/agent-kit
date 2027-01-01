@@ -97,7 +97,7 @@ const validHeader = new Ajv2020({ strict: false }).compile<RunArtifact>({
   },
 });
 
-export interface ArtifactCheck {
+interface ArtifactCheck {
   artifact: RunArtifact | null;
   /** Why it is not a publishable run artifact; empty when it is. */
   problem: string;

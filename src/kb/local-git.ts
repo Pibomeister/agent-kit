@@ -92,7 +92,7 @@ export interface PublishOutcome {
   effect: "published" | "none";
 }
 
-export interface DocumentRequest {
+interface DocumentRequest {
   kind: string;
   scope: string;
   id: string;
@@ -854,7 +854,7 @@ function projectIdentityId(artifact: JsonObject): string | undefined {
   return isText(id) && id !== "" ? id : undefined;
 }
 
-export type ArtifactLookup =
+type ArtifactLookup =
   | { status: "found"; artifact: JsonObject }
   | { status: "absent" }
   | { status: "unavailable"; reason: string };
@@ -864,7 +864,7 @@ type ArtifactsFile =
   | { status: "absent" }
   | { status: "unavailable"; reason: string };
 
-export interface ArtifactRead {
+interface ArtifactRead {
   revision?: string;
   git?: GitFn;
 }
@@ -940,9 +940,4 @@ export function lookupCommittedArtifact(
   }
   if (found === undefined) return { status: "absent" };
   return { status: "found", artifact: accepted ?? found };
-}
-
-export function readCommittedArtifact(kb: ResolvedKb, id: string): JsonObject | undefined {
-  const looked = lookupCommittedArtifact(kb, id);
-  return looked.status === "found" ? looked.artifact : undefined;
 }

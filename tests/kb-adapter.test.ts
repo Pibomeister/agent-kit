@@ -344,6 +344,10 @@ describe("a task copy reaches the knowledgebase its project binds", () => {
     const io = { out: (line: string) => out.push(line), err: (line: string) => out.push(line) };
     expect(runCli(["kb", "help"], { cwd: fx.project, io })).toBe(0);
     expect(out.join("\n")).toContain("ak kb publish document");
+    const help = out.slice();
+    out.length = 0;
+    expect(runCli(["kb"], { cwd: fx.project, io })).toBe(2);
+    expect(out).toEqual(help);
     out.length = 0;
     expect(runCli([], { cwd: fx.project, io })).not.toBe(0);
     expect(out.join("\n")).toContain("ak kb ");

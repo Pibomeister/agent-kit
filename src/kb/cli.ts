@@ -38,12 +38,12 @@ import {
   type ReadOutcome,
 } from "./local-git.ts";
 
-export interface KbIo {
+interface KbIo {
   out: (line: string) => void;
   err: (line: string) => void;
 }
 
-export interface KbOptions {
+interface KbOptions {
   cwd: string;
   io: KbIo;
   /** The operator's registry file; defaults to the account's (`registryPath`). */
@@ -357,10 +357,6 @@ function bundleIntake(options: KbOptions, args: KbArgs): number {
   const outcome = intakeBundle(given, root, knowledgebase);
   options.io.out(resultLine(outcome));
   return outcome.result === "refused" ? 1 : 0;
-}
-
-export function kbUsage(): readonly string[] {
-  return USAGE;
 }
 
 export function runKb(argv: readonly string[], options: KbOptions): number {
