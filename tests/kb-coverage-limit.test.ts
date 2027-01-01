@@ -2,7 +2,7 @@
  * An unbound or unregistered knowledgebase, or a missing `ak kb` command, is a recorded coverage
  * limit, never a lifecycle stop. A configured knowledgebase that is unreachable still stops.
  *
- * cap-headroom.test.ts checks the required wording in lifecycle manifests and packaged prompts.
+ * cap-headroom.test.ts checks the required wording in packaged prompts.
  * Live runs stopped when other instructions called a skipped publish a refusal or treated a
  * missing command as needs-input. Check for those contradictions across the source instructions,
  * review roles and unattended reference, and verify the evals distinguish a coverage limit from
