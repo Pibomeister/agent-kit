@@ -143,7 +143,7 @@ const ABSENT = new Set([
 ]);
 
 function forbiddenSkills(skills: readonly string[], roles: readonly string[]): string[] {
-  const personas = new Set(roles.flatMap((id) => (id.startsWith("code-review/") ? [basename(id)] : [])));
+  const personas = new Set(roles.flatMap((id) => (/^(?:code|doc)-review\//.test(id) ? [basename(id)] : [])));
   return skills.filter((id) => ABSENT.has(id) || personas.has(id));
 }
 
@@ -156,7 +156,7 @@ describe("deliberately absent entrypoints", () => {
     expect(forbiddenSkills(ids("skills"), ids("roles"))).toEqual([]);
   });
 
-  test("excluded commands and code-review personas leave unrelated skills available", () => {
+  test("excluded commands and review personas leave unrelated skills available", () => {
     const excluded = [
       "lfg",
       "build",
@@ -172,9 +172,11 @@ describe("deliberately absent entrypoints", () => {
       "test-driven-development",
       "using-git-worktrees",
       "security",
+      "coherence",
     ];
     const skills = ["autopilot", "ce-export", "reflector", ...excluded];
-    expect(forbiddenSkills(skills, ["code-review/security", "learn/reflector"])).toEqual(excluded);
+    const roles = ["code-review/security", "doc-review/coherence", "learn/reflector"];
+    expect(forbiddenSkills(skills, roles)).toEqual(excluded);
   });
 });
 
