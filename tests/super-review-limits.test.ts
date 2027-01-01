@@ -46,7 +46,7 @@ const wrong = (body: string, caps: Caps): string[] =>
     .filter(({ found, cap }) => found.length !== 1 || found[0] !== cap)
     .map(({ where, found, cap }) => `${where}: states [${found.join(", ")}], policy says ${cap}`);
 
-const skill = readFileSync(join(REPO, "skills/super-review/SKILL.md"), "utf8");
+const skill = readFileSync(join(REPO, "skills/super-review/SKILL.md"), "utf8").replaceAll("\r\n", "\n");
 const policy = parseDocument(readFileSync(join(REPO, "policies/limits.yaml"), "utf8"));
 /** A missing value reads as NaN, which equals no stated cap. */
 const enforced = (id: string): number => Number(policy.getIn(["enforced", id, "value"]));
