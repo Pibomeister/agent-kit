@@ -9,7 +9,7 @@ import { loadCatalog } from "../src/catalog/load.ts";
 import { HOST_IDS, relocateForHost } from "../src/packaging/hosts.ts";
 import { planBundle } from "../src/packaging/plan.ts";
 import { parseFrontmatter } from "../src/util/frontmatter.ts";
-import { resolveFromFile } from "../src/util/links.ts";
+import { extractRelativeLinks, resolveFromFile } from "../src/util/links.ts";
 import { splitSections } from "../src/validation/bodies.ts";
 import { packagingRoot } from "./helpers/dependencies.ts";
 
@@ -110,3 +110,43 @@ for (const host of HOST_IDS) {
     }
   });
 }
+
+/** Review of #372: the moved passages stay reachable, enforced and read when they apply. */
+const sourceMoves = new Map([
+  ["bound", "publication.md"],
+  ["build", "gate-run.md"],
+  ["review", "panel.md"],
+  ["ship", "ship-evidence.md"],
+]);
+
+function flatSource(path: string): string {
+  return readFileSync(join(root, path), "utf8").replaceAll("`", "").replaceAll(/\s+/g, " ");
+}
+
+test.each([...sourceMoves])("super-%s links %s in a form ak validate closes", (phase, file) => {
+  const text = readFileSync(join(root, `skills/super-${phase}/SKILL.md`), "utf8").replaceAll("\r\n", "\n");
+  const targets = extractRelativeLinks(text).map(({ target }) => target);
+  expect(targets).toContain(`./references/${file}`);
+  expect(text).not.toContain(`](references/${file})`);
+});
+
+test("super-review points to both panel sections that hold a finding's shape and safe_auto rule", () => {
+  const body = flatSource("skills/super-review/SKILL.md");
+  expect(body).toContain('"The findings" and "Synthesis"');
+  const panel = flatSource("skills/super-review/references/panel.md");
+  expect(panel).toContain("An inbound safe_auto from a peer lane is remapped to gated_auto and kept");
+  expect(panel).toContain("No code-review seat emits safe_auto itself");
+  const findings = splitSections(readFileSync(join(root, "skills/super-review/references/panel.md"), "utf8")).find(
+    ({ heading }) => heading === "## The findings",
+  );
+  expect(findings?.text ?? "").toContain("Synthesis");
+});
+
+test("super-bound and super-build say when to open the moved reference", () => {
+  expect(flatSource("skills/super-bound/SKILL.md")).toContain(
+    "Before the first publish of a run, read [publication](./references/publication.md)",
+  );
+  expect(flatSource("skills/super-build/SKILL.md")).toContain(
+    "Under a Firstmate binding, or on a branch that already has a run, read [gate run](./references/gate-run.md)",
+  );
+});
