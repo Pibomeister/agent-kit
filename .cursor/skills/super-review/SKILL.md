@@ -105,10 +105,10 @@ its input hashes, and the fix diff ([`schemas/review.schema.json`](../../referen
    `needs-input` and do not convene a panel. For `delta`, confirm a review run is open; if not, stop
    with `needs-input` naming `full` as the next action. Do not stop because a person did not type a
    command, and do not send the caller away to type one. Then read what the mode needs before any
-   packet or seat. For `delta`: read `./references/delta.md` and run `ak review scope`. A `carry`,
-   `trunk-sync`, `new-scope` or `hold` outcome goes straight to step 9 with no packet built and no
-   seat dispatched; otherwise continue, with step 9's lanes in place of step 3's panel. For
-   `readiness`: read `./references/readiness.md` and
+   packet or seat. For `delta`: read `./references/delta.md` and run `ak review scope`, or apply
+   its rules by hand where the CLI cannot run. Only a `closure` outcome continues as a delta, with
+   step 9's lanes in place of step 3's panel; any other goes straight to step 9 with no delta packet
+   built and no delta seat dispatched. For `readiness`: read `./references/readiness.md` and
    [verification evidence](../../references/shared/references/verification-evidence/REFERENCE.md).
 2. Build the snapshot and freeze it: its hash, the comparison base, the reviewed head, the source
    revision and the input hashes. Every seat reads this one object and no seat may edit it.
@@ -144,10 +144,11 @@ its input hashes, and the fix diff ([`schemas/review.schema.json`](../../referen
    verdict covers the head, recorded as [review convergence](references/convergence.md) says.
    `new-scope` invalidates the affected approvals and opens a new scope with its own pass 1, and
    `hold` parks the change, instead of continuing this loop (ruling
-   `delta-baseline-reset-not-third-loop`). Otherwise the round is fix-only: the spec and standards
-   lanes over the delta since the last reviewed head, bounded by affected behavior rather than by
-   changed lines (ruling `delta-scope-affected-behavior`), plus a closure check on each earlier
-   finding. `./references/delta.md` holds what opens no new scope, when a new finding blocks, and
+   `delta-baseline-reset-not-third-loop`). `full` means the current scope has no pass 1 yet: run it
+   as `full` from step 2, without opening another scope. `closure` is a fix-only round: the spec and
+   standards lanes over the delta since the last reviewed head, bounded by affected behavior rather
+   than by changed lines (ruling `delta-scope-affected-behavior`), plus a closure check on each
+   earlier finding. `./references/delta.md` holds what opens no new scope, when a new finding blocks, and
    seat continuity (ruling `reviewer-continuity-not-amnesia`).
 10. For `readiness`: run the two independent lanes as a gate over the panel's synthesized verdict,
     not as a substitute for it. A missing lane is `unavailable`, and a blocking lane result vetoes
