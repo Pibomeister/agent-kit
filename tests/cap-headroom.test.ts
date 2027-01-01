@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, test } from "bun:test";
 import { Parser } from "commonmark";
-import { isSeq, parseDocument } from "yaml";
+import { isSeq, parseDocument, type Scalar } from "yaml";
 
 import { loadCatalog } from "../src/catalog/load.ts";
 import { HOST_IDS, relocateForHost } from "../src/packaging/hosts.ts";
@@ -47,6 +47,10 @@ function markdown(text: string) {
   return { links, paragraphs };
 }
 
+function carriesGuidance(paragraphs: { prose: string }[], terms: string[]) {
+  return paragraphs.some(({ prose }) => terms.every((term) => prose.includes(term)));
+}
+
 function checkCoverage(phase: string, rule: string) {
   expect(rule).toContain("knowledgebase coverage limit");
   expect(rule).toContain("ak kb check exit 3 (kb.unbound, kb.unregistered)");
@@ -72,9 +76,9 @@ test.each([...moves.keys()])("super-%s retains headroom below the AUTHORING.md Â
 test.each(phases)("super-%s declares the knowledgebase-binding exit contract in stop_conditions", (phase) => {
   const manifest = parseDocument(readFileSync(join(root, `skills/super-${phase}/skill.yaml`), "utf8"));
   const stops = manifest.get("stop_conditions");
-  if (!isSeq(stops)) throw new Error("missing stop conditions");
-  const rule: unknown = stops.toJSON().find((item: unknown) => typeof item === "string" && item.includes("kb.unbound"));
-  if (typeof rule !== "string") throw new Error("missing coverage limit");
+  if (!isSeq<Scalar<string>>(stops)) throw new Error("missing stop conditions");
+  const rule = stops.items.find(({ value }) => value.includes("kb.unbound"))?.value;
+  if (!rule) throw new Error("missing coverage limit");
   checkCoverage(phase, rule);
 });
 
@@ -100,9 +104,8 @@ for (const host of HOST_IDS) {
         const target = relocateForHost(host, `skills/super-${phase}/references/${file}`);
         expect(prompt.links.map((link) => resolveFromFile(path, link))).toContain(target);
         const reference = markdown(files.get(target)?.contents ?? "");
-        const carriesGuidance = ({ prose }: { prose: string }) => terms.every((term) => prose.includes(term));
-        expect(reference.paragraphs.some(carriesGuidance)).toBe(true);
-        expect(prompt.paragraphs.some(carriesGuidance)).toBe(false);
+        expect(carriesGuidance(reference.paragraphs, terms)).toBe(true);
+        expect(carriesGuidance(prompt.paragraphs, terms)).toBe(false);
       });
     }
   });
