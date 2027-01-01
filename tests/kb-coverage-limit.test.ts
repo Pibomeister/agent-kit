@@ -211,15 +211,6 @@ describe("review seats that read the knowledgebase under a coverage limit", () =
     expect(text).toContain("never makes this lane unavailable");
     expect(text).toContain("ak kb check exit 1");
   });
-
-  test("super-review says a lane whose only gap is a coverage limit is covered, and learnings is skipped", () => {
-    for (const file of ["skills/super-review/SKILL.md", "skills/super-review/skill.yaml"]) {
-      expect(flat(file)).toContain("a lane whose only gap is that limit is covered, not unavailable");
-      expect(flat(file)).toContain(
-        "the learnings lane, which activates only on a readable corpus with hits, is recorded skipped with the limit as its reason",
-      );
-    }
-  });
 });
 
 describe.each(["super-align", "super-bound", "doc-review"])("%s knowledgebase evals", (skill) => {

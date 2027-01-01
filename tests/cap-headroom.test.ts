@@ -47,7 +47,7 @@ function markdown(text: string) {
   return { links, paragraphs };
 }
 
-function checkCoverage(rule: string) {
+function checkCoverage(phase: string, rule: string) {
   expect(rule).toContain("knowledgebase coverage limit");
   expect(rule).toContain("ak kb check exit 3 (kb.unbound, kb.unregistered)");
   expect(rule).toContain("publish exit 3 (kb.read-only)");
@@ -56,6 +56,12 @@ function checkCoverage(rule: string) {
   expect(rule).toContain("never stops this phase under any policy");
   expect(rule).toContain("named in the result as not published");
   expect(rule).toContain("only exit 1 stops");
+  if (phase === "review") {
+    expect(rule).toContain("a lane whose only gap is that limit is covered, not unavailable");
+    expect(rule).toContain(
+      "the learnings lane, which activates only on a readable corpus with hits, is recorded skipped with the limit as its reason",
+    );
+  }
 }
 
 test.each([...moves.keys()])("super-%s retains headroom below the AUTHORING.md §1 cap", (phase) => {
@@ -69,7 +75,7 @@ test.each(phases)("super-%s declares the knowledgebase-binding exit contract in 
   if (!isSeq(stops)) throw new Error("missing stop conditions");
   const rule: unknown = stops.toJSON().find((item: unknown) => typeof item === "string" && item.includes("kb.unbound"));
   if (typeof rule !== "string") throw new Error("missing coverage limit");
-  checkCoverage(rule);
+  checkCoverage(phase, rule);
 });
 
 for (const host of HOST_IDS) {
@@ -81,7 +87,7 @@ for (const host of HOST_IDS) {
       const stops = splitSections(body).find((section) => section.heading === "## Stop conditions");
       const rule = markdown(stops?.text ?? "").paragraphs.find(({ prose }) => prose.includes("kb.unbound"));
       if (!rule) throw new Error(`missing coverage limit in ${path}`);
-      checkCoverage(rule.prose.replaceAll(".cursor/bin/ak", "ak"));
+      checkCoverage(phase, rule.prose.replaceAll(".cursor/bin/ak", "ak"));
       if (moves.has(phase) && host === "claude-code") {
         expect(rule.lines.filter((line) => line.length > 100)).toEqual([]);
       }
