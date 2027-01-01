@@ -8,7 +8,6 @@ import { loadCatalog } from "../src/catalog/load.ts";
 import { HOST_IDS, relocateForHost } from "../src/packaging/hosts.ts";
 import { planBundle } from "../src/packaging/plan.ts";
 import { parseFrontmatter } from "../src/util/frontmatter.ts";
-import { extractRelativeLinks, resolveFromFile } from "../src/util/links.ts";
 import { splitSections } from "../src/validation/bodies.ts";
 import { packagingRoot } from "./helpers/dependencies.ts";
 
@@ -102,9 +101,7 @@ for (const host of HOST_IDS) {
         const path = relocateForHost(host, `skills/super-${phase}/SKILL.md`);
         const prompt = markdown(parseFrontmatter(files.get(path)?.contents ?? "").body);
         const target = relocateForHost(host, `skills/super-${phase}/references/${file}`);
-        const linked = prompt.paragraphs.filter(({ links }) =>
-          links.some((link) => resolveFromFile(path, link) === target),
-        );
+        const linked = prompt.paragraphs.filter(({ links }) => links.includes(`./references/${file}`));
         expect(linked.length).toBeGreaterThan(0);
         const reference = markdown(files.get(target)?.contents ?? "");
         if (phase === "bound") {
@@ -129,12 +126,3 @@ for (const host of HOST_IDS) {
     }
   });
 }
-
-test.each([...moves].map(([phase, [file]]) => [phase, file]))(
-  "super-%s links %s in a form ak validate closes",
-  (phase, file) => {
-    const text = readFileSync(join(root, `skills/super-${phase}/SKILL.md`), "utf8").replaceAll("\r\n", "\n");
-    const targets = extractRelativeLinks(text).map(({ target }) => target);
-    expect(targets).toContain(`./references/${file}`);
-  },
-);
