@@ -7,6 +7,12 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.212
+
+When a branch adds commits on top of the reviewed head and keeps the same merge base,
+`ak review scope` now uses Git ancestry to rule out a rewrite. This prevents a small fix
+from reopening review as a large rebase. Scope growth and conflict checks still run.
+
 ## 0.1.209
 
 The default learning judge passes `--system-prompt` with one short line, so a call no longer carries
