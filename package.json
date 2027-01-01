@@ -26,7 +26,6 @@
     "fmt:check": "oxfmt --check ."
   },
   "devDependencies": {
-    "@babel/parser": "7.28.5",
     "@oxlint/plugins": "1.86.0",
     "@types/bun": "1.4.2",
     "ajv": "8.20.0",

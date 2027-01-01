@@ -5,7 +5,6 @@
  * so a rule that stopped looking fails its own case. The tree cases read `git ls-files`; an extract
  * with no `.git` has no tracked list to read and skips them.
  */
-import { parse } from "@babel/parser";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -119,6 +118,10 @@ const ABSENT = new Set([
   "build",
   "code-review",
   "ce-code-review",
+  "ce-proof",
+  "ce-doc-review",
+  "executing-plans",
+  "requesting-code-review",
   "receiving-code-review",
   "test-driven-development",
   "using-git-worktrees",
@@ -154,6 +157,10 @@ describe("deliberately absent entrypoints", () => {
       "ce-plan",
       "ce-work",
       "ce-code-review",
+      "ce-proof",
+      "ce-doc-review",
+      "executing-plans",
+      "requesting-code-review",
       "test-driven-development",
       "using-git-worktrees",
       "security",
@@ -200,14 +207,11 @@ describe("files that are not edited in place", () => {
 const ALLOWED_DIRECTIVES = ["src/learn/review/maintain.ts: eslint/no-control-regex"];
 
 function directives(file: string, text: string): string[] {
-  const { comments } = parse(text, {
-    sourceType: "unambiguous",
-    attachComment: false,
-    plugins: file.endsWith("x") ? ["typescript", "jsx"] : ["typescript"],
-  });
-  return (comments ?? []).flatMap(({ value }) => {
-    const found = value.trim();
-    if (!/^(?:ox|es)lint-(?:disable(?:-next-line|-line)?|enable)(?:\s|$)/.test(found)) return [];
+  const comments =
+    /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\\r\n])*`|\/\/([^\r\n]*)|\/\*([\s\S]*?)\*\//g;
+  return [...text.matchAll(comments)].flatMap(([, line, block]) => {
+    const found = (line ?? block)?.trim();
+    if (!found || !/^(?:ox|es)lint-(?:disable(?:-next-line|-line)?|enable)(?:\s|$)/.test(found)) return [];
     const rule = /^(?:ox|es)lint-disable-next-line (\S+) -- \S/.exec(found)?.[1];
     return [`${file}: ${rule ?? found}`];
   });
@@ -231,29 +235,49 @@ describe("lint directives", () => {
     ]);
   });
 
-  test("a literal cannot add a directive or stand in for the recorded suppression", () => {
-    const file = "src/learn/review/maintain.ts";
-    const suppression = "// oxlint-disable-next-line eslint/no-control-regex -- control characters";
-    expect(directives(file, `const example = "${suppression}";`)).toEqual([]);
-    expect(directives(file, suppression)).toEqual(ALLOWED_DIRECTIVES);
+  test("only a comment opener introduces a directive, including after code", () => {
+    const source = 'const label = "oxlint-disable"; // eslint-disable-line no-var';
+    expect(directives("src/a.ts", source)).toEqual(["src/a.ts: eslint-disable-line no-var"]);
   });
 });
 
-const QUOTED_TREES = /^(?:provenance|research|tests\/fixtures|evals|\.cursor)\//;
+const INSTRUCTIONS = new Set(["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md"]);
+const QUOTED_TREES = /^(?:provenance\/donor-snapshots|tests\/fixtures|evals\/(?:.*\/)?_fixtures|\.cursor)\//;
 
 /** Instruction files a host loads by name that `tools/budget/surfaces.ts` does not measure. */
 function unmeasured(files: readonly string[], measured: readonly string[]): string[] {
   return files.filter(
-    (file) =>
-      /^(?:AGENTS|CLAUDE|GEMINI)(?:\.local|\.override)?\.md$/.test(basename(file)) &&
-      !QUOTED_TREES.test(file) &&
-      !measured.includes(file),
+    (file) => INSTRUCTIONS.has(basename(file)) && !QUOTED_TREES.test(file) && !measured.includes(file),
   );
 }
 
 describe("instruction files", () => {
   onTree("every one a host loads by name has a token-budget pin", () => {
     expect(unmeasured(tracked, REPO_INSTRUCTIONS)).toEqual([]);
+  });
+
+  test("working directories require pins only for supported host filenames", () => {
+    const required = [
+      "research/probes/AGENTS.md",
+      "provenance/AGENTS.override.md",
+      "evals/CLAUDE.md",
+      "src/CLAUDE.local.md",
+      "GEMINI.md",
+    ];
+    const files = [
+      ...required,
+      "AGENTS.local.md",
+      "CLAUDE.override.md",
+      "GEMINI.override.md",
+      "GEMINI.local.md",
+      "provenance/donor-snapshots/example/AGENTS.md",
+      "tests/fixtures/CLAUDE.md",
+      "evals/_fixtures/AGENTS.md",
+      "evals/super-build/_fixtures/example/GEMINI.md",
+      ".cursor/AGENTS.md",
+    ];
+    expect(unmeasured(files, [])).toEqual(required);
+    expect(unmeasured(files, required)).toEqual([]);
   });
 
   test("a nested instruction file is reported only until registered", () => {

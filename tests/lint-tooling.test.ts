@@ -297,6 +297,18 @@ describe("baseline growth since the merge base", () => {
     expect(run.out).toContain("src/a.ts: eslint(no-var) 0 -> 5");
   });
 
+  test("comments and trailing commas preserve rule adoption on both sides of the merge base", () => {
+    const root = repo({
+      ".oxlintrc.json": '{ /* base */ "rules": { "no-var": "off", }, }',
+      [BASELINE_PATH]: recorded({}),
+    });
+    writeFileSync(join(root, ".oxlintrc.json"), '{ "rules": { "no-var": "error", }, // adopted\n}');
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-var)": 1 } }));
+    const run = check(root);
+    expect(run.status, run.out).toBe(0);
+    expect(run.out).toContain("eslint(no-var) 0 -> 1");
+  });
+
   test("adopting one rule does not let another rule's count grow in the same branch", () => {
     const root = repo({
       ".oxlintrc.json": ONE_RULE,

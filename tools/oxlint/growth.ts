@@ -61,7 +61,7 @@ const validConfig = new Ajv2020({ strict: false }).compile<LintConfig>({
 });
 
 function parseConfig(text: string, source: string): LintConfig {
-  const parsed: unknown = JSON.parse(text);
+  const parsed = Bun.JSONC.parse(text);
   if (!validConfig(parsed)) throw new Error(`${source} is malformed`);
   return parsed;
 }

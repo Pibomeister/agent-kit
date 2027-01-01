@@ -78,7 +78,8 @@ describes.
   duplicate of a donor's own command, or a review persona.
 - The vendored lint plugin matches the digest in its `UPSTREAM.md`.
 - The reflect eval's input keeps the sha256 its recorded receipt pins.
-- No linted file carries a lint directive beyond the recorded one.
+- No linted file carries a lint directive beyond the recorded one. The comment scan can also report
+  a directive on its own line inside a multiline string.
 - Every instruction file a host loads by name has a token-budget pin.
 
 ## Token budget
