@@ -173,8 +173,12 @@ The full contract is `AUTHORING.md`. `ak validate` reports what it can decide. I
    to prevent.
 3. **Long material goes behind `references/`**, never behind another plugin's hooks.
 
-Arch §2.6 excludes a second “run everything” entrypoint beside `autopilot` and visual-review HTML.
-These are deliberate selections. Adding either is a design change.
+Arch §2.6 leaves these out on purpose, under any name. Adding one is a design change:
+
+- A second "run everything" entrypoint beside `autopilot`; visual-review HTML
+- Duplicates of the donors' brainstorm / plan / work / review / TDD / worktree commands
+- The 17 CE personas as individually invocable skills: they are pass-1 machinery
+- CE Proof as an engineering skill: it is an optional *publishing adapter*
 
 ## Numeric heuristics are guidance, not gates
 
@@ -204,6 +208,8 @@ code a violation names. Don't add a cast, a `!`, or a disable comment just to qu
 changed size of agent-facing text; new agent-facing text is listed in `tools/budget/surfaces.ts`.
 Budget growth requires `-- --allow-growth`, and reviewers read the diffs for
 `tools/budget/baseline.json` and `tools/oxlint/baseline.json`.
+
+Do not reformat an input that a receipt pins by sha256, by hand or with a tool: that changes its hash.
 
 ## Receipts name their instrument
 

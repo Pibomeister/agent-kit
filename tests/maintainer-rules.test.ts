@@ -8,11 +8,12 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import { loadCatalog } from "../src/catalog/load.ts";
 import { REPO_INSTRUCTIONS } from "../tools/budget/surfaces.ts";
+import { processScratch } from "./helpers/process-tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (file: string): string => readFileSync(join(ROOT, file), "utf8");
@@ -30,7 +31,8 @@ interface LayoutRow {
 
 /** The rows of the "Repository layout" table: the paths in the first cell and the last cell's yes or no. */
 function layoutRows(guide: string): LayoutRow[] {
-  const section = guide.split("\n## Repository layout\n")[1]?.split("\n## ")[0] ?? "";
+  const lines = guide.replaceAll("\r\n", "\n");
+  const section = lines.split("\n## Repository layout\n")[1]?.split("\n## ")[0] ?? "";
   const rows: LayoutRow[] = [];
   for (const line of section.split("\n")) {
     if (!/(?<!\\)\|/.test(line)) continue;
@@ -108,7 +110,8 @@ describe("repository layout", () => {
 /**
  * Entrypoints left out on purpose (arch §2.6): a second run-everything command beside `autopilot`,
  * `teach`, visual-review HTML, duplicates of the donors' own commands, and the publishing adapter
- * `proof`. Adding one is a design change: record the decision, then change this list.
+ * `proof`. Adding one is a design change: record the decision, then change this list. An id is all
+ * this can see; `AGENTS.md` states the rule for the same capability under another name.
  */
 const ABSENT = new Set([
   "lfg",
@@ -210,6 +213,35 @@ describe("files that are not edited in place", () => {
     const bytes = readFileSync(join(ROOT, "tests/learn/evals/reflect/fixtures.json"));
     const result: unknown = JSON.parse(read("research/evals/2026-09-25-results/b2-reflect.json"));
     expect(result).toMatchObject({ receipt: { fixture_set_sha256: createHash("sha256").update(bytes).digest("hex") } });
+  });
+});
+
+describe("a checkout that turns text into CRLF", () => {
+  onTree("keeps the pinned files byte for byte and still yields every layout row", () => {
+    const pinned = tracked.filter((file) => file.startsWith(VENDORED) || /^tests\/learn\/evals\/.*\.json$/.test(file));
+    const root = processScratch("ak-crlf-");
+    const git = (...args: string[]) => {
+      const run = spawnSync("git", ["-c", "core.autocrlf=true", "-c", "core.safecrlf=false", ...args], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(run.status, run.stderr).toBe(0);
+    };
+    const files = [".gitattributes", "AGENTS.md", ...pinned];
+    for (const file of files) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      copyFileSync(join(ROOT, file), join(root, file));
+    }
+    git("init", "-q");
+    git("add", "-A");
+    for (const file of files) rmSync(join(root, file));
+    git("checkout-index", "-a");
+
+    const guide = readFileSync(join(root, "AGENTS.md"), "utf8");
+    expect(guide).toContain("\r\n");
+    expect(layoutRows(guide)).toEqual(layoutRows(read("AGENTS.md")));
+    expect(pinned.length).toBeGreaterThan(0);
+    expect(pinned.filter((file) => !readFileSync(join(root, file)).equals(readFileSync(join(ROOT, file))))).toEqual([]);
   });
 });
 

@@ -12,7 +12,7 @@
 import { dependencies, linkDependencies, packagingRoot } from "./helpers/dependencies.ts";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { withStagedRenames } from "../tools/oxlint/growth.ts";
 import { readBaseline } from "../tools/oxlint/ratchet.ts";
@@ -147,6 +147,8 @@ describe("the repository's tool configs", () => {
       // Eval inputs are pinned by sha256 in recorded receipts; reformatting one invalidates them.
       "tests/learn/evals/prompts/dev.json": '{"a":1}',
       "tests/learn/evals/reflect/fixtures.json": '{"a":1}',
+      // Recorded evidence keeps the bytes the run wrote.
+      "research/evals/2026-01-01-results/a.json": '{"a":1}',
     });
     copyFileSync(join(REPO, ".oxfmtrc.json"), join(root, ".oxfmtrc.json"));
     const run = spawnSync(join(BIN, "oxfmt"), ["--list-different", "."], { cwd: root, encoding: "utf8" });
@@ -358,6 +360,46 @@ describe("baseline growth since the merge base", () => {
     expect(run.out).toContain("eslint(no-debugger) 1 -> 2");
     expect(run.out).toContain("eslint(no-var) 0 -> 5 since");
     expect(run.out).toContain("1 count(s) grew");
+  });
+
+  // no-debugger is on in oxlint's defaults and no-var is off, so an empty config would "adopt" no-var.
+  const NO_VAR = JSON.stringify({ plugins: ["eslint"], rules: { "eslint/no-var": "error" } });
+  function grownNoVar(files: Record<string, string>) {
+    const root = repo({
+      ...files,
+      "src/a.ts": LOAD,
+      [BASELINE_PATH]: recorded({ "src/a.ts": { "eslint(no-var)": 1 } }),
+    });
+    writeFileSync(join(root, ".oxlintrc.json"), NO_VAR);
+    writeFileSync(join(root, BASELINE_PATH), recorded({ "src/a.ts": { "eslint(no-var)": 2 } }));
+    commit(root, "grow");
+    return root;
+  }
+
+  test.each(["cat-file", "ls-tree", "show"])("a failed git %s of the merge base's config refuses growth", (read) => {
+    const root = grownNoVar({ ".oxlintrc.json": NO_VAR });
+    expect(check(root).status).toBe(1);
+    const shim = tree({
+      git: `#!/bin/sh
+case "$1 $*" in "${read} "*.oxlintrc.json|"ls-tree "*)
+  [ "$1" = "${read}" ] && exit 128 ;;
+esac
+exec "${Bun.which("git")}" "$@"
+`,
+    });
+    chmodSync(join(shim, "git"), 0o755);
+    const run = spawnSync("bun", [GROWTH, "--root", root, "base"], {
+      encoding: "utf8",
+      env: { ...gitEnv(), PATH: `${shim}:${process.env["PATH"]}` },
+    });
+    expect(run.status, `${run.stdout}${run.stderr}`).toBe(1);
+    expect(run.stdout).not.toContain("adopts it");
+  });
+
+  test("a merge base that has no config lets the branch adopt a rule", () => {
+    const run = check(grownNoVar({}));
+    expect(run.status, run.out).toBe(0);
+    expect(run.out).toContain("adopts it");
   });
 
   test("an ignore-pattern change adopts no rule", () => {

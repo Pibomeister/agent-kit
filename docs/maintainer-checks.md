@@ -62,7 +62,8 @@ adopts in `.oxlintrc.json` for the affected path. The rule must be inactive for 
 merge base and active there now. For both revisions the check uses `oxlint --print-config` to
 include rules enabled by category, then applies explicit settings and matching file overrides.
 Reordering plugins, changing an active rule's severity or options, and editing
-ignore patterns adopt nothing. The growth is printed either way.
+ignore patterns adopt nothing. The growth is printed either way. A Git read that fails stops the
+check; a merge base counts as having no config only when its file listing shows none.
 
 oxfmt owns whitespace, so anti-slop's `require-readable-spacing` is off. Markdown, YAML,
 fixtures, donor material, recorded eval evidence and the eval inputs that receipts pin by sha256
@@ -75,10 +76,15 @@ describes.
 `tests/maintainer-rules.test.ts` checks the following rules. Cases that need the tracked file
 list skip in an archive without `.git`.
 
-- The "Repository layout" table matches the tracked tree, and nothing it marks as never committed is.
+- Every path the "Repository layout" table marks committed has a tracked file, and nothing it marks
+  as never committed is tracked. Reviewers check the descriptions.
 - No skill uses an id in the test's exclusion list or the name of a code or document review persona.
+  Reviewers check for the same capability under another name.
 - The vendored lint plugin matches the digest in its `UPSTREAM.md`.
-- The reflect eval's input keeps the sha256 its recorded receipt pins.
+- The reflect eval's input keeps the sha256 its recorded receipt pins. Other pinned inputs have no
+  such case, so the rule against reformatting them stays in `AGENTS.md`.
+- `.gitattributes` keeps LF in the vendored plugin and the pinned eval inputs when Git checks text
+  out as CRLF.
 - The lint directive inventory matches the recorded exception. The scan can also flag directives
   quoted inside strings.
 - Every instruction file a host loads by name has a token-budget pin.

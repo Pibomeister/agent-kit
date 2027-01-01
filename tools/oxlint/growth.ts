@@ -17,7 +17,7 @@
  *   bun tools/oxlint/growth.ts [--root <dir>] <base-ref>
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import { BASELINE, type Counts, OXLINT, parseBaseline, readBaseline } from "./ratchet.ts";
@@ -134,7 +134,7 @@ function blank(text: string): boolean {
 /** Reads whose successful run always prints a path or a hash. An empty success is a lost spawn. */
 function readMustPrint(args: readonly string[]): boolean {
   if (args.includes("--quiet")) return false;
-  if (args.includes("rev-parse") || args.includes("hash-object")) return true;
+  if (args.includes("rev-parse") || args.includes("hash-object") || args.includes("ls-tree")) return true;
   if (args.includes("merge-base")) return !args.includes("--is-ancestor");
   if (args.includes("show")) return !args.includes("--format=");
   return false;
@@ -229,10 +229,17 @@ function renamesSince(root: string, mergeBase: string): Map<string, string> {
   });
 }
 
-function configAt(root: string, commit: string): string {
-  if (git(root, ["cat-file", "-e", `${commit}:${CONFIG}`]).status !== 0) return "{}";
-  const shown = git(root, ["show", `${commit}:${CONFIG}`]);
-  if (shown.status !== 0) throw new Error(`git show ${commit}:${CONFIG} failed`);
+/**
+ * A file's text at a commit, or undefined when the commit has no such file. `git cat-file -e` and
+ * `git show` exit the same way for an absent path and for an object they cannot read, so absence is
+ * taken only from a complete listing of the tree. Every other failure throws.
+ */
+function textAt(root: string, commit: string, path: string): string | undefined {
+  const listed = git(root, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", commit]);
+  if (listed.status !== 0 || listed.stdout === "") throw new Error(`git ls-tree ${commit} failed`);
+  if (!listed.stdout.split("\0").includes(path)) return undefined;
+  const shown = git(root, ["show", `${commit}:${path}`]);
+  if (shown.status !== 0) throw new Error(`git show ${commit}:${path} failed`);
   return shown.stdout;
 }
 
@@ -259,12 +266,10 @@ export function main(argv: readonly string[]): number {
     return 2;
   }
   const short = mergeBase.slice(0, 8);
-  const recordedAtBase = git(root, ["cat-file", "-e", `${mergeBase}:${BASELINE}`]).status === 0;
+  const recordedAtBase = textAt(root, mergeBase, BASELINE);
   let base: Counts = new Map();
-  if (recordedAtBase) {
-    const shown = git(root, ["show", `${mergeBase}:${BASELINE}`]);
-    if (shown.status !== 0) throw new Error(`git show ${short}:${BASELINE} failed`);
-    base = parseBaseline(shown.stdout, `${BASELINE} at ${short}`);
+  if (recordedAtBase !== undefined) {
+    base = parseBaseline(recordedAtBase, `${BASELINE} at ${short}`);
   } else {
     console.log(`lint:growth: ${short} has no ${BASELINE}; every recorded count is growth.`);
   }
@@ -274,9 +279,9 @@ export function main(argv: readonly string[]): number {
     return 0;
   }
 
-  const file = join(root, CONFIG);
-  const before = activeRules(root, configAt(root, mergeBase));
-  const after = activeRules(root, existsSync(file) ? readFileSync(file, "utf8") : "{}");
+  const before = activeRules(root, textAt(root, mergeBase, CONFIG) ?? "{}");
+  // A branch with no config adopts nothing, so a missing or unreadable file throws here.
+  const after = activeRules(root, readFileSync(join(root, CONFIG), "utf8"));
   let refused = 0;
   for (const g of grown) {
     const key = configKey(g.rule);
