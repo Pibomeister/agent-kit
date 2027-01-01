@@ -58,9 +58,10 @@ passes it. `tools/oxlint/growth.ts` compares the baseline with its copy at the m
 and no more. "Renamed" is what `git diff -M` pairs between the merge base and the tree, which takes
 at least 50% similar content. A file rewritten past that in the same branch reads as new, so land
 the move on main before the rewrite. Any other growth passes only for a rule the same branch
-adopts in `.oxlintrc.json`. The rule must be inactive at the merge base and active now. The check
-reads explicit rule settings and uses `oxlint --print-config` for both revisions to include rules
-enabled by category. Reordering plugins, changing an active rule's severity or options, and editing
+adopts in `.oxlintrc.json` for the affected path. The rule must be inactive for that path at the
+merge base and active there now. For both revisions the check uses `oxlint --print-config` to
+include rules enabled by category, then applies explicit settings and matching file overrides.
+Reordering plugins, changing an active rule's severity or options, and editing
 ignore patterns adopt nothing. The growth is printed either way.
 
 oxfmt owns whitespace, so anti-slop's `require-readable-spacing` is off. Markdown, YAML,
@@ -71,15 +72,15 @@ describes.
 
 ## Maintainer rules held by a test
 
-`tests/maintainer-rules.test.ts` holds these, so `AGENTS.md` does not state them:
+`tests/maintainer-rules.test.ts` checks the following rules. Cases that need the tracked file
+list skip in an archive without `.git`.
 
 - The "Repository layout" table matches the tracked tree, and nothing it marks as never committed is.
-- No skill takes an id left out on purpose: a second run-everything command beside `autopilot`, a
-  duplicate of a donor's own command, or a review persona.
+- No skill uses an id in the test's exclusion list or the name of a code or document review persona.
 - The vendored lint plugin matches the digest in its `UPSTREAM.md`.
 - The reflect eval's input keeps the sha256 its recorded receipt pins.
-- No linted file carries a lint directive beyond the recorded one. The comment scan can also report
-  a directive on its own line inside a multiline string.
+- The lint directive inventory matches the recorded exception. The scan can also flag directives
+  quoted inside strings.
 - Every instruction file a host loads by name has a token-budget pin.
 
 ## Token budget

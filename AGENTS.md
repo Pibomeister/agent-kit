@@ -192,7 +192,7 @@ bun run test             # full suite; lane contract: README.md
 bun run ak validate      # catalog complete, schemas valid, links closed, no denylist hits
 bun run ak build         # the packager runs on this tree and writes dist/ for every host
 bun run lint             # oxlint through the ratchet: no violation beyond tools/oxlint/baseline.json
-bun run lint:growth      # the baseline records nothing beyond its copy at the merge base with origin/main
+bun run lint:growth      # checks lint baseline growth against origin/main (see docs/maintainer-checks.md)
 bun run fmt:check        # oxfmt: code and JSON formatted; `bun run fmt` fixes it
 ```
 
