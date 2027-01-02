@@ -1,0 +1,3 @@
+{"v":1,"record":"defect","event_id":"late-1","defect_id":"D-2","task_id":"agent-os:linear:Q-2","at":"2026-11-16T21:00:00Z","found_at":"2026-11-16T20:00:00Z","status":"confirmed","attributable":true,"severity":"P0","production":true}
+{"v":1,"record":"defect","event_id":"late-1","defect_id":"D-2","task_id":"agent-os:linear:Q-2","at":"2026-11-16T21:00:00Z","found_at":"2026-11-16T20:00:00Z","status":"confirmed","attributable":true,"severity":"P0","production":true}
+{"v":1,"record":"defect","event_id":"late-2","defect_id":"D-2","task_id":"agent-os:linear:Q-2","at":"2026-11-18T12:00:00Z","found_at":"2026-11-16T20:00:00Z","status":"confirmed","attributable":true,"severity":"P0","production":true,"corrective_task_ids":["agent-os:linear:Q-9"]}

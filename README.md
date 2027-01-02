@@ -198,6 +198,8 @@ the tasks appends to, under `<config dir>/agent-kit/learn/`:
   failures of several pull requests together, each that is left stays failed until a later line about it.
   Disputed versions also need a later line that states one. `failed`, `abandoned`, `pending` and
   `missing` are counted apart.
+  `stats quality` and `stats baseline` instead give every record one place, also at one instant
+  (ADR-0024, "Order").
 - `work-inventory.jsonl` (`schemas/work-inventory.schema.json`) lists the work, its attempts and its
   exclusions. Completeness is `unknown` without it, when its coverage starts after the window does, or
   when a task is known to have started at or after the coverage ends. Otherwise the report prints when
@@ -209,7 +211,25 @@ To attribute history recorded before they existed, `stats tasks --legacy-fleet-l
 Firstmate's fleet ledger instead (PATH, else `AK_LEARN_FLEET_LEDGER`). It is read only, and an outcome
 it says was checked shows as `attested`, never `verified`. Without the flag the variable is ignored.
 
-A row is complete when its arm, shown ids, corrections, tokens and outcome are all known. A field is
+`ak learn stats quality --workspace W [--from DAY] [--to DAY] [--by NAME[,NAME]]` groups one workspace's
+tasks into cohorts and reconciles them with the inventory. Use the workspace prefix of the task id and
+`YYYY-MM-DD` dates. The range includes `--from` and excludes `--to`, and defaults to the last 28 complete
+America/Mexico_City days. `ak learn stats baseline --workspace W [--start DAY]` reports a 28-day snapshot
+without starting an experiment.
+
+Both commands accept `--installs DIR[,DIR]`, `--as-of ISO` (a timestamp with an offset or `Z`) and `--json`.
+They also read `quality-events.jsonl` (`schemas/quality-event.schema.json`) beside the inventory and
+session starts from the memory ledgers registered through `projects.json`. Without event coverage,
+an empty day cannot establish zero activity.
+[ADR-0024](docs/decisions/0024-quality-cohorts-and-baseline.md) explains the inputs, measures and how to
+reproduce a report.
+
+`ak learn stats quality-compare --control FILE --candidate FILE` takes saved JSON from either command.
+A baseline snapshot must contain a report. Exit 0 means the comparison is evaluable and grants no
+approval. Exit 1 lists the reasons promotion is blocked. The command exits 2 if it cannot parse the
+arguments or load either report.
+
+A row of `stats tasks` is complete when its arm, shown ids, corrections, tokens and outcome are all known. A field is
 filled only when every session of the task has its evidence. C1 counts from the prompt hook;
 review-ledger `correction` events from other detectors count under their `class` (C1-C7), and an event
 with no class is not counted. Corrections are measured only for sessions whose host has a prompt hook
