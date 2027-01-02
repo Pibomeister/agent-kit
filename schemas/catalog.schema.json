@@ -183,6 +183,7 @@
           "id": {
             "enum": [
               "common",
+              "factory-v1",
               "catalog",
               "skill",
               "pack",

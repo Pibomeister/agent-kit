@@ -1,0 +1,1054 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-kit.local/schemas/factory-v1.schema.json",
+  "description": "Factory v1 wire events. Mission SHA-256: b1a3fc56b7d8ac721f12d2d58e3e458ed1a66ff9734f358ebb503fa0521ef686. Structural validation grants no authority.",
+  "$defs": {
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ticket_ref",
+        "tracker",
+        "type",
+        "status",
+        "title",
+        "client",
+        "blocked_by",
+        "blocks",
+        "write_ownership",
+        "delegation_class",
+        "undo",
+        "ready_for_agent"
+      ],
+      "properties": {
+        "ticket_ref": {
+          "allOf": [
+            {
+              "$ref": "common.schema.json#/$defs/artifact_ref"
+            },
+            {
+              "properties": {
+                "schema": {
+                  "const": "ticket"
+                }
+              },
+              "required": ["schema"]
+            }
+          ]
+        },
+        "tracker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["system", "id", "url"],
+          "properties": {
+            "system": {
+              "type": "string",
+              "minLength": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        },
+        "type": {
+          "enum": ["implementation", "decision"]
+        },
+        "status": {
+          "enum": ["draft", "approved", "in-progress", "blocked", "done", "cancelled"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "client": {
+          "type": "string",
+          "minLength": 1
+        },
+        "blocked_by": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "write_ownership": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["paths", "generated_artifacts", "migration_sequence"],
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "generated_artifacts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "migration_sequence": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "delegation_class": {
+          "enum": ["green", "yellow-agent", "yellow-owner", "red", null]
+        },
+        "undo": {
+          "enum": ["easy", "hard"]
+        },
+        "ready_for_agent": {
+          "type": "boolean"
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "ticket_id", "attempt", "state", "head", "cap", "usage", "machine", "seat"],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticket_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "$ref": "common.schema.json#/$defs/run_state"
+        },
+        "head": {
+          "$ref": "common.schema.json#/$defs/revision_ref"
+        },
+        "cap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["limit", "used", "value"],
+          "properties": {
+            "limit": {
+              "enum": ["ticket-budget", "fix-cycles", "review-rounds", "ci-repair-attempts", "concurrency"]
+            },
+            "used": {
+              "type": "number",
+              "minimum": 0
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tokens_in",
+                "tokens_out",
+                "cache_read",
+                "cache_write",
+                "ieq",
+                "usd_real_cents",
+                "usd_estimate_cents",
+                "price_table"
+              ],
+              "properties": {
+                "tokens_in": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tokens_out": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cache_read": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cache_write": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ieq": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "usd_real_cents": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "usd_estimate_cents": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "price_table": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "machine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seat": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authorized_by": {
+          "const": "human"
+        },
+        "authorized_at": {
+          "$ref": "common.schema.json#/$defs/timestamp"
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "review_ref",
+        "mode",
+        "round",
+        "comparison_base",
+        "reviewed_head",
+        "verdict",
+        "lanes",
+        "findings",
+        "standards_hash",
+        "fleet_gate",
+        "undo",
+        "merge_eligible"
+      ],
+      "properties": {
+        "review_ref": {
+          "$ref": "common.schema.json#/$defs/artifact_ref"
+        },
+        "mode": {
+          "enum": ["full", "delta", "readiness"]
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "comparison_base": {
+          "$ref": "common.schema.json#/$defs/revision"
+        },
+        "reviewed_head": {
+          "$ref": "common.schema.json#/$defs/revision"
+        },
+        "verdict": {
+          "enum": ["approved", "changes-requested", "blocked", "unavailable"]
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "state", "verdict"],
+            "properties": {
+              "role": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "enum": ["covered", "skipped", "unavailable"]
+              },
+              "verdict": {
+                "enum": ["approve", "request-changes", "block", "no-opinion"]
+              }
+            }
+          }
+        },
+        "findings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["blocking", "open", "deferred_filed"],
+          "properties": {
+            "blocking": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "open": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "deferred_filed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "standards_hash": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fleet_gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["first", "second"],
+          "properties": {
+            "first": {
+              "enum": ["pending", "approved", "changes-requested"]
+            },
+            "second": {
+              "enum": ["pending", "approved", "changes-requested"]
+            }
+          }
+        },
+        "undo": {
+          "enum": ["easy", "hard"]
+        },
+        "merge_eligible": {
+          "type": "boolean"
+        }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "run_id",
+        "ticket_id",
+        "operation",
+        "question",
+        "options",
+        "evidence_refs",
+        "blocked_artifact_hash",
+        "resume",
+        "expires_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticket_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "recommended"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "recommended": {
+                "type": "boolean"
+              }
+            }
+          },
+          "minItems": 2,
+          "maxItems": 6,
+          "contains": {
+            "properties": {
+              "recommended": {
+                "const": true
+              }
+            },
+            "required": ["recommended"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/artifact_ref"
+          }
+        },
+        "blocked_artifact_hash": {
+          "$ref": "common.schema.json#/$defs/hash"
+        },
+        "resume": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["entrypoint", "args_ref", "charter_hash"],
+          "properties": {
+            "entrypoint": {
+              "type": "string",
+              "minLength": 1
+            },
+            "args_ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "charter_hash": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/hash"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "expires_at": {
+          "$ref": "common.schema.json#/$defs/timestamp"
+        }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer_id", "option_id", "artifact_hash", "confirmed"],
+      "properties": {
+        "answer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "option_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "artifact_hash": {
+          "$ref": "common.schema.json#/$defs/hash"
+        },
+        "confirmed": {
+          "const": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "option_id": {
+                "const": "free-text"
+              }
+            },
+            "required": ["option_id"]
+          },
+          "then": {
+            "required": ["text"],
+            "properties": {
+              "text": {
+                "minLength": 1
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": ["text"]
+            }
+          }
+        }
+      ]
+    },
+    "wake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wake_id", "question_id", "answer", "resume", "run_id"],
+      "properties": {
+        "wake_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "answer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["answer_id", "option_id", "artifact_hash", "confirmed"],
+          "properties": {
+            "answer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "option_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "artifact_hash": {
+              "$ref": "common.schema.json#/$defs/hash"
+            },
+            "confirmed": {
+              "const": true
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "option_id": {
+                    "const": "free-text"
+                  }
+                },
+                "required": ["option_id"]
+              },
+              "then": {
+                "required": ["text"],
+                "properties": {
+                  "text": {
+                    "minLength": 1
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": ["text"]
+                }
+              }
+            }
+          ]
+        },
+        "resume": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["entrypoint", "args_ref", "charter_hash"],
+          "properties": {
+            "entrypoint": {
+              "type": "string",
+              "minLength": 1
+            },
+            "args_ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "charter_hash": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/hash"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "wake_ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "session_id", "reason"],
+      "properties": {
+        "outcome": {
+          "enum": ["resumed", "respawned", "refused"]
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "retro": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lesson_ref", "trigger_kind", "check", "evidence_refs"],
+      "properties": {
+        "lesson_ref": {
+          "$ref": "common.schema.json#/$defs/artifact_ref"
+        },
+        "trigger_kind": {
+          "enum": ["failure", "correction", "surprising-review-result"]
+        },
+        "check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "enforcement"],
+          "properties": {
+            "id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(doctor|gate|lint|cruiser)\\.[a-z0-9]+(-[a-z0-9]+)*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enforcement": {
+              "enum": ["enforced", "available", "prose-only"]
+            }
+          }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/artifact_ref"
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "kind", "id", "task_id", "ts", "actor", "trust", "payload"],
+  "properties": {
+    "schema": {
+      "const": "factory/v1"
+    },
+    "kind": {
+      "enum": [
+        "factory.ticket",
+        "factory.review.verdict",
+        "factory.question",
+        "factory.question.answer",
+        "factory.question.wake",
+        "factory.question.wake.ack",
+        "factory.retro.lesson",
+        "factory.run.started",
+        "factory.run.state",
+        "factory.run.finished",
+        "factory.cap.charged",
+        "factory.cap.warned",
+        "factory.cap.reached",
+        "factory.cap.extended"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ts": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role"],
+      "properties": {
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "machine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seat": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "trust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grants_authority"],
+      "properties": {
+        "grants_authority": {
+          "const": false
+        }
+      }
+    },
+    "payload": {}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.ticket"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/ticket"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.review.verdict"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/review"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.question"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/question"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.question.answer"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/answer"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.question.wake"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/wake"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.question.wake.ack"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/wake_ack"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.retro.lesson"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/retro"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.run.started"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/run"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.run.state"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/run"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.run.finished"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/run"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.cap.charged"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/run"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.cap.warned"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/run"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.cap.reached"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/run"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.cap.extended"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/run"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "factory.cap.extended"
+          }
+        },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": ["authorized_by", "authorized_at"]
+          }
+        }
+      }
+    }
+  ]
+}

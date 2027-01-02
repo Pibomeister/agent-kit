@@ -1,0 +1,44 @@
+{
+  "schema": "factory/v1",
+  "kind": "factory.review.verdict",
+  "id": "event",
+  "task_id": "personal:tracker:SF-01",
+  "ts": "2027-01-02T19:00:00Z",
+  "actor": {
+    "role": "implementer"
+  },
+  "trust": {
+    "grants_authority": false
+  },
+  "payload": {
+    "review_ref": {
+      "id": "artifact",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "mode": "full",
+    "round": 1,
+    "comparison_base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "reviewed_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "verdict": "approved",
+    "lanes": [
+      {
+        "role": "reviewer-standards",
+        "state": "covered",
+        "verdict": "approve"
+      }
+    ],
+    "findings": {
+      "blocking": 0,
+      "open": 0,
+      "deferred_filed": 0
+    },
+    "standards_hash": null,
+    "fleet_gate": {
+      "first": "pending",
+      "second": "pending"
+    },
+    "undo": "hard",
+    "merge_eligible": false,
+    "unexpected": true
+  }
+}

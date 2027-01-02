@@ -1,0 +1,30 @@
+{
+  "schema": "factory/v1",
+  "kind": "factory.retro.lesson",
+  "id": "event",
+  "task_id": "personal:tracker:SF-01",
+  "ts": "2027-01-02T19:00:00Z",
+  "actor": {
+    "role": "implementer"
+  },
+  "trust": {
+    "grants_authority": false
+  },
+  "payload": {
+    "lesson_ref": {
+      "id": "artifact",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "trigger_kind": "failure",
+    "check": {
+      "id": null,
+      "enforcement": "prose-only"
+    },
+    "evidence_refs": [
+      {
+        "id": "artifact",
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  }
+}

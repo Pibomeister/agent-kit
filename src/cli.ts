@@ -22,6 +22,7 @@ import { runRunner } from "./runner/cli.ts";
 import { runCouncil } from "./council/cli.ts";
 import { runReview } from "./review/cli.ts";
 import { runRoute } from "./routing/cli.ts";
+import { runFactory } from "./factory/cli.ts";
 import { loadCatalog } from "./catalog/load.ts";
 import type { BuildOptions } from "./packaging/build.ts";
 import { checkBundles, writeAdaptations, writeBundles } from "./packaging/build.ts";
@@ -79,6 +80,7 @@ const USAGE = [
   "  ak council run --card <file> ...           ask the council one question; the record grants no authority",
   "  ak review ledger add|show ... | scope ... | decide ... the review convergence ledger, what the next review covers and the verdict; the record grants no authority",
   "  ak route select|tiers|scenarios|check ...  inspect and resolve runtime model routing tiers and scenarios (ADR-0021)",
+  "  ak factory validate <file...>              validate factory/v1 event JSON",
   "",
   "Exit 0 when nothing failed, non-zero on any error.",
 ];
@@ -113,6 +115,7 @@ const COMMANDS = [
   "council",
   "review",
   "route",
+  "factory",
 ];
 
 const VALUE_FLAGS = new Set(["profile", "host", "project", "out", "stage", "base", "head", "evidence", "previous"]);
@@ -404,6 +407,7 @@ function trackerCommand(parsed: Parsed, options: CliOptions): number {
 }
 
 export function runCli(argv: readonly string[], options: CliOptions): number {
+  if (argv[0] === "factory") return runFactory(argv.slice(1), options);
   if (argv[0] === "doctor" || argv[0] === "update") {
     const result = spawnSync(process.execPath, [join(import.meta.dir, "maintenance", "cli.ts"), ...argv], {
       cwd: options.cwd,
