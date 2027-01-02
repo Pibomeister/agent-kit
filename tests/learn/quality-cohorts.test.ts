@@ -183,7 +183,7 @@ describe("every measure, recomputed from the frozen records", () => {
       by_severity: { P0: 0, P1: 1, P2: 0, P3: 0, unrated: 0 },
       production: 0,
     });
-    expect(total.defect_incidence.affected_by_severity.P1).toBe(1);
+    expect(total.defect_incidence.affected_by_severity?.P1).toBe(1);
     expect(parts(total.first_pass)).toEqual({ ...whole(4, 6, 0.6667), missing: 1 });
     expect(parts(total.rework)).toEqual(whole(1, 7, 0.1429));
     expect(total.rework.scope_changes).toBe(1);
@@ -610,7 +610,11 @@ describe("T11: a candidate that looks better for what it leaves out", () => {
   });
 
   test("only easier tasks: the imbalance is exposed and promotion is blocked", () => {
-    const comparison = candidate("candidate-easier");
+    const asOf = Date.parse("2026-12-19T06:00:00Z");
+    const comparison = compareReports(
+      parsed(quality(load(ctx, "control"), { asOf })),
+      parsed(quality(load(ctx, "candidate-easier"), { asOf })),
+    );
     expect(comparison.promotion).toBe("blocked");
     expect(comparison.mix_distance).toEqual({ listed: 0.5714, verified: 0.6, integrated: 0.5, max: 0.1 });
     expect(reasons(comparison)).toEqual([
@@ -1646,6 +1650,17 @@ describe("quality evidence at the reporting cutoff", () => {
     expect(report.sources.work_inventory.malformed).toBe(1);
     expect(report.reconciliation.tasks.with_every_field).toBe(6);
     expect(report.total.evidence_coverage.missing_fields.assigned_at).toBe(1);
+    expect(report.total.latency.outstanding).toMatchObject({ aged_from_start: 1, median_hours: null });
+    expect(report.reconciliation.completeness.state).toBe("unknown");
+    expect(snapshot(ctx, new Date(AS_OF).toISOString()).gaps).toContain(
+      "completeness unknown: 1 malformed work inventory record(s)",
+    );
+  });
+
+  test("an omitted assignment allows outstanding age from a valid start", () => {
+    const report = quality(
+      loaded((row) => (row.record === "task" && row.task_id === Q(7) ? [{ ...row, assigned_at: undefined }] : [row])),
+    );
     expect(report.total.latency.outstanding).toMatchObject({ aged_from_start: 1, median_hours: 719 });
   });
 });
@@ -1939,5 +1954,205 @@ describe("quality source completeness and task lifetimes", () => {
     });
     expect(report.defects).toEqual([]);
     expect(report.total.verified_volume.corrective).toBe(0);
+  });
+});
+
+describe("quality evidence across attempts and reporting intervals", () => {
+  test("each change submitted before the first verdict counts even a second apart", () => {
+    for (const attempt of [1, undefined]) {
+      for (const verdict of ["failed", "passed", undefined]) {
+        const report = quality(
+          loaded((row) => {
+            if (row.task_id !== Q(2) || (row.record !== "submission" && row.record !== "evaluation")) return [row];
+            if (row.event_id === "e-9") return [{ ...row, attempt, at: "2026-11-03T15:00:01Z" }];
+            if (row.event_id === "e-11") return verdict ? [{ ...row, attempt, verdict }] : [];
+            return [{ ...row, attempt }];
+          }),
+        );
+        expect(report.total.first_pass).toMatchObject({
+          numerator: verdict === "passed" ? 4 : 3,
+          denominator: verdict ? 6 : 5,
+          missing: verdict ? 1 : 2,
+        });
+      }
+    }
+  });
+
+  test("a later attempt or a change submitted after feedback cannot alter the first verdict", () => {
+    for (const [at, attempt] of [
+      ["2026-11-03T15:00:01Z", 2],
+      ["2026-11-03T16:00:01Z", 1],
+      ["2026-11-03T16:00:01Z", undefined],
+    ]) {
+      const report = quality(
+        loaded((row) => {
+          if (row.event_id === "e-9") return [{ ...row, at, attempt }];
+          if (row.event_id === "e-11") return [{ ...row, attempt, verdict: "failed" }];
+          return [row];
+        }),
+      );
+      expect(report.total.first_pass).toMatchObject({ numerator: 4, denominator: 6, missing: 1 });
+    }
+  });
+
+  test("a return closes the initial submission even before a verdict arrives", () => {
+    const ctx = loaded((row) => {
+      if (row.event_id === "e-9") return [{ ...row, at: "2026-11-03T15:30:00Z" }];
+      if (row.event_id === "e-11") return [{ ...row, verdict: "failed" }];
+      return [row];
+    });
+    append(ctx, QUALITY_EVENTS_FILE, {
+      v: 1,
+      record: "return",
+      task_id: Q(2),
+      event_id: "early-return",
+      at: "2026-11-03T15:15:00Z",
+      reason: "scope-change",
+    });
+    expect(quality(ctx).total.first_pass).toMatchObject({ numerator: 4, denominator: 6, missing: 1 });
+  });
+
+  test("a covered check and merge cannot rule out another open change before outcome coverage", () => {
+    const ctx = loaded((row, file) => {
+      if (row.of === "outcomes") return [{ ...row, since: "2026-11-02T06:00:00Z" }];
+      if (row.task_id !== Q(1)) return [row];
+      if (file === WORK_INVENTORY_FILE) return [{ ...row, started_at: "2026-10-31T12:00:00Z", assigned_at: undefined }];
+      if (file === TASK_OUTCOMES_FILE || row.record === "integration") return [{ ...row, change: "pr/1" }];
+      return [row];
+    });
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toMatchObject({
+      numerator: 3,
+      unresolved: 1,
+      value: null,
+      lower_bound: 0.1071,
+    });
+    expect(report.total.defect_incidence).toMatchObject({ denominator: 3, missing: 1 });
+    expect(report.strata.reduce((sum, row) => sum + row.integrated, 0)).toBe(3);
+    expect(kinds(report)).toContain("integrated-acceptance-unknown");
+  });
+
+  test("one invalid assignment blocks both arms even with 99 complete tasks out of 100", () => {
+    let event = 0;
+    const ctx = loaded((row) => {
+      if (row.record === "task" && row.task_id === Q(7)) return [{ ...row, assigned_at: "2026-11-21T00:00:00Z" }];
+      if (row.task_id !== Q(1)) return [row];
+      return [
+        row,
+        ...Array.from({ length: 93 }, (_, i) => ({
+          ...row,
+          task_id: Q(100 + i),
+          event_id: row.event_id ? `copy-${event++}` : undefined,
+        })),
+      ];
+    });
+    const report = quality(ctx);
+    expect(report.total.evidence_coverage).toMatchObject({ numerator: 99, denominator: 100, value: null });
+    expect(report.sources.work_inventory.malformed).toBe(1);
+    const saved = parsed(report);
+    expect(reasons(compareReports(saved, saved))).toEqual(
+      expect.arrayContaining(["control:incomplete-inventory", "candidate:incomplete-inventory"]),
+    );
+  });
+
+  test("the duplicate exclusion for old Q-8 cannot remove new work under that id", () => {
+    const ctx = loaded();
+    const task_id = Q(8),
+      started_at = "2026-11-15T12:00:00Z",
+      head_sha = "8".repeat(40);
+    append(
+      ctx,
+      WORK_INVENTORY_FILE,
+      { v: 1, record: "task", kind: "ship", task_id, started_at },
+      { v: 1, record: "attempt", task_id, attempt: 1, started_at },
+    );
+    append(ctx, TASK_OUTCOMES_FILE, {
+      v: 2,
+      task_id,
+      state: "verified",
+      at: "2026-11-15T15:00:00Z",
+      head_sha,
+      evidence: check(head_sha),
+    });
+    const report = quality(ctx);
+    expect(report.total.tasks).toBe(8);
+    expect(report.reconciliation.attempts.listed).toBe(9);
+    expect(report.total.verified_volume).toMatchObject({ numerator: 6, lower_bound: null, value: null });
+    expect(kinds(report)).toContain("task-id-reused");
+    expect(report.reconciliation.differences).toContainEqual({
+      dimension: "task",
+      task: reported(ctx, 8),
+      kind: "inventory-conflict",
+      field: "reason",
+    });
+    expect(readTaskSource([ctx.config], AS_OF).inventory.excluded.get(taskKey(ctx.config, task_id) ?? "")).toBe(
+      "duplicate",
+    );
+  });
+
+  test("day 14 ends discovery, but a day 16 report can still add a day 12 defect", () => {
+    const ctx = loaded((row) => (row.of === "defects" ? [{ ...row, until: "2026-11-18T20:00:00Z" }] : [row]));
+    const days = { from: "2026-11-04", to: "2026-11-05", asOf: Date.parse("2026-11-24T20:00:00Z") };
+    const before = quality(ctx, days);
+    expect(before.total.defect_incidence).toMatchObject({
+      denominator: 1,
+      numerator: null,
+      missing: 1,
+      value: null,
+      incidents_complete: false,
+    });
+    expect(before.total.defect_incidence.incidents).toEqual({ total: null, by_severity: null, production: null });
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      {
+        v: 1,
+        record: "defect",
+        task_id: Q(2),
+        event_id: "late",
+        defect_id: "D-late",
+        found_at: "2026-11-16T20:00:00Z",
+        at: "2026-11-20T20:00:00Z",
+        status: "confirmed",
+        attributable: true,
+        production: true,
+        severity: "P0",
+      },
+      {
+        v: 1,
+        record: "coverage",
+        workspace: "agent-os",
+        of: "defects",
+        since: "2026-11-18T20:00:00Z",
+        until: "2026-11-24T20:00:00Z",
+      },
+    );
+    const after = quality(ctx, days);
+    expect(after.total.defect_incidence).toMatchObject({
+      value: 1,
+      missing: 0,
+      incidents: { total: 1, production: 1 },
+    });
+    expect(after.defects[0]?.days_after_merge).toBe(12);
+  });
+
+  test("an uncovered update blocks incident comparison and repair credit even for a known affected task", () => {
+    const ctx = loaded((row) => {
+      if (row.of === "defects") return [{ ...row, until: "2026-11-26T00:00:00Z" }];
+      if (row.record === "integration" && row.task_id !== Q(3)) return [];
+      return [row];
+    });
+    const report = quality(ctx);
+    expect(report.total.defect_incidence).toMatchObject({ value: 1, missing: 0, incidents_complete: false });
+    expect(report.defects).toEqual([]);
+    expect(report.total.verified_volume.corrective).toBeNull();
+    expect(report.total.defect_incidence.affected_by_severity).toBeNull();
+    expect(snapshot(ctx, new Date(AS_OF).toISOString()).gaps).toContain(
+      "defect incidents incomplete at the reporting cutoff",
+    );
+    const saved = parsed(report);
+    expect(reasons(compareReports(saved, saved))).toEqual(
+      expect.arrayContaining(["control:defects-not-observed", "candidate:defects-not-observed"]),
+    );
   });
 });

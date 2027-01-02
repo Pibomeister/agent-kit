@@ -22,7 +22,7 @@ function measureLines(measures: Measures): string[] {
   const { outstanding } = latency;
   return [
     `tasks started: ${shown(measures.tasks)}; outcomes: ${counts(measures.outcomes)}`,
-    `verified volume: ${figureText(verified_volume)}; ${verified_volume.corrective} of them corrective`,
+    `verified volume: ${figureText(verified_volume)}; ${shown(verified_volume.corrective)} of them corrective`,
     `integrated volume: ${figureText(integrated_volume)}; ${shown(integrated_volume.unaccepted)} merged without acceptance; ${integrated_volume.unresolved} unresolved`,
     `verified, not merged: ${shown(backlog.tasks)}, age median ${shown(backlog.median_hours)} h, p95 ${shown(backlog.p95_hours)} h; ${backlog.unknown} more unknown`,
     `defect incidence: ${figureText(defects)}; ${defects.unresolved_integrations} unresolved mature integrations`,

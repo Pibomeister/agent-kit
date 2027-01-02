@@ -1,6 +1,6 @@
 {"v":1,"record":"coverage","workspace":"agent-os","of":"outcomes","since":"2026-10-30T06:00:00Z","until":"2026-12-20T00:00:00Z"}
 {"v":1,"record":"coverage","workspace":"agent-os","of":"integrations","since":"2026-10-30T06:00:00Z","until":"2026-12-20T00:00:00Z"}
-{"v":1,"record":"coverage","workspace":"agent-os","of":"defects","since":"2026-10-30T06:00:00Z","until":"2026-12-19T06:00:00Z"}
+{"v":1,"record":"coverage","workspace":"agent-os","of":"defects","since":"2026-10-30T06:00:00Z","until":"2026-12-20T00:00:00Z"}
 {"v":1,"record":"coverage","workspace":"agent-os","of":"returns","since":"2026-10-30T06:00:00Z","until":"2026-12-20T00:00:00Z"}
 {"v":1,"record":"run","event_id":"e-1","task_id":"agent-os:linear:Q-1","at":"2026-11-02T15:10:00Z","attempt":1,"agentkit_version":"0.1.215","runtime":"orca","harness":"host-a","model":"model-a"}
 {"v":1,"record":"submission","event_id":"e-2","task_id":"agent-os:linear:Q-1","at":"2026-11-02T18:00:00Z","attempt":1,"revision":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}

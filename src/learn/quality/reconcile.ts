@@ -60,7 +60,7 @@ function acceptedHeads(task: QualityTask) {
   if (history === undefined || verifiedAt(task) === null) return [];
   const accepted = history.timeline
     .filter((instant) => instant.state === "verified")
-    .flatMap(({ heads }) => [...heads].map(([name, { head }]) => ({ name, head })));
+    .flatMap(({ heads }) => [...heads].map(([name, head]) => ({ name, head })));
   return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
 }
 

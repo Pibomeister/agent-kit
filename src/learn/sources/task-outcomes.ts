@@ -106,13 +106,12 @@ export interface TaskHistory {
     time: number;
     state: OutcomeState;
     changes: string[];
-    heads: Map<string, { head: string; since: number }>;
+    heads: Map<string, string>;
     rework?: boolean;
   }>;
 }
 
 interface Inventory {
-  invalidAssignments: number;
   state: ReadState;
   malformed: number;
   tasks: Map<string, ListedTask>;
@@ -320,7 +319,6 @@ export function outsideScope(
 
 function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?: string): Inventory {
   const inventory: Inventory = {
-    invalidAssignments: 0,
     state: "absent",
     malformed: 0,
     tasks: new Map(),
@@ -360,7 +358,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
           row.assigned_at !== undefined &&
           timestamp(row.assigned_at) > timestamp(row.started_at)
         ) {
-          inventory.invalidAssignments += 1;
+          inventory.malformed += 1;
           delete row.assigned_at;
         }
         listings.set(key, [...(listings.get(key) ?? []), { ...row, install }]);
@@ -389,7 +387,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
   }
   for (const [key, reasons] of exclusions) {
     const [first, ...rest] = new Set(reasons.values());
-    if (rest.length > 0) inventory.profiles.get(key)?.conflicts.push("reason");
+    if (rest.length > 0 || inventory.tasks.get(key)?.after) inventory.profiles.get(key)?.conflicts.push("reason");
     else if (first !== undefined) inventory.excluded.set(key, first);
   }
   return { ...inventory, state: joined(states) };
@@ -775,23 +773,18 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
 function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
   let progress: Progress = { changes: new Map(), metrics: {} };
   const timeline: TaskHistory["timeline"] = [];
-  const checkedAt = new Map<string, number>();
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
     const { state } = viewOf(progress);
-    const heads = new Map<string, { head: string; since: number }>();
+    const heads = new Map<string, string>();
     const changes: string[] = [];
-    for (const row of instant)
-      if (row.state === "verified" && row.evidence !== undefined) checkedAt.set(row.change ?? "", time);
     for (const [name, change] of progress.changes) {
-      if (!change.checked) checkedAt.delete(name);
       if (change.state === "abandoned") continue;
       if (name !== "") changes.push(name);
-      const since = checkedAt.get(name);
-      if (since !== undefined && change.head !== undefined && missingChecks(change).length === 0)
-        heads.set(name, { head: change.head.toLowerCase(), since });
+      if (change.checked && change.head !== undefined && missingChecks(change).length === 0)
+        heads.set(name, change.head.toLowerCase());
     }
     timeline.push({ time, state, changes, heads, rework: progress.metrics.rework });
   }

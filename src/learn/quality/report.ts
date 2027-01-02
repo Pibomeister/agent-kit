@@ -6,7 +6,7 @@
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
 import { addDays, dayOf, DEFINITION, DEFINITION_REF, MATURITY_MS, startOfDay } from "./definition.ts";
-import { concerns, coverageRatio, escaped, matureAt, measure, type Measures } from "./measures.ts";
+import { concerns, coverageRatio, defectsCovered, escaped, matureAt, measure, type Measures } from "./measures.ts";
 import { type Reconciliation, reconcile } from "./reconcile.ts";
 import {
   type Dimension,
@@ -123,7 +123,12 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
   const reconciliation: Reconciliation = reconcile(config, workspace, window);
   const listed = reconciliation.completeness.state === "known";
   const scope = { window, asOf, events, listed };
-  const repairs = new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
+  const integrated = tasks.filter((task) => integratedAt(task) !== null);
+  const covered = integrated.filter((task) => defectsCovered(task, scope));
+  const repairs =
+    covered.length === integrated.length
+      ? new Set(covered.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)))
+      : null;
   const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
   return {
     schema: "agent-kit.quality-cohorts/v1" as const,
@@ -145,7 +150,7 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
       task_outcomes: { state: source.outcomes.state, malformed: source.outcomes.malformed },
       work_inventory: {
         state: source.inventory.state,
-        malformed: source.inventory.malformed + source.inventory.invalidAssignments,
+        malformed: source.inventory.malformed,
       },
       quality_events: { state: events.state, malformed: events.malformed, conflicting: events.conflicting },
     },
@@ -167,7 +172,7 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
       measures: measure(members, repairs, scope),
     })),
     strata: strataOf(tasks, window),
-    defects: defectLinks(config, tasks, window, asOf),
+    defects: defectLinks(config, covered, window, asOf),
     agent_os: agentOsCohorts(started, window, unlinked, listed),
   };
 }
@@ -238,8 +243,7 @@ function gapsIn(found: QualityReport, versions: readonly string[]): string[] {
     gaps.push(`${total.verified_volume.missing} day(s) nobody says every outcome was recorded for`);
   if (total.integrated_volume.missing > 0)
     gaps.push(`${total.integrated_volume.missing} day(s) without complete integration coverage`);
-  if (total.defect_incidence.missing > 0)
-    gaps.push(`${total.defect_incidence.missing} mature task(s) whose defects nobody says were all recorded`);
+  if (!total.defect_incidence.incidents_complete) gaps.push("defect incidents incomplete at the reporting cutoff");
   if (versions.includes(UNKNOWN)) gaps.push("AgentKit version missing from a run");
   const known = versions.filter((version) => version !== UNKNOWN);
   if (known.length > 1) gaps.push(`the policy changed: AgentKit versions ${known.join(", ")}`);

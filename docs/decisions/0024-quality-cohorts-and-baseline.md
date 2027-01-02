@@ -23,8 +23,9 @@ failures were never reported, would look better under each of them.
    and makes completeness `unknown`.
 3. **Silence is zero only when somebody says so.** A `coverage` line of `quality-events.jsonl` states that
    every outcome, merge, defect or return of a stretch of time was written. Without it, or while the
-   inventory is not whole, an empty day is `null`, and a rate that a missing record could raise has no `value`, only a `lower_bound`. A malformed
-   or conflicting line voids these statements, because it may be the missing record.
+   inventory is incomplete, an empty day is `null`. A rate has a `lower_bound` only when the denominator
+   is known and missing records can only raise the rate. Malformed or conflicting events void event
+   coverage. An unreadable or malformed outcome log also voids outcome coverage.
 4. **The definition is frozen in a file**, `src/learn/quality/baseline-v1.json`: who is eligible, which
    exclusions are admitted, the severity rubric, the risk classes, the required fields, the 28-day window,
    the 14-day horizon and the time zone. A report carries its version and digest. A change is a new file
@@ -52,9 +53,9 @@ written after it are not read.
 | Measure | Tasks it is about | Calculation |
 |---|---|---|
 | Verified volume | First accepted in the window | Tasks per day, zero days included. Acceptance is the first time the AK-10 reader says `verified`. A later check, reopening or pull request moves nothing. Tasks that repair a recorded defect are also counted apart |
-| Integrated volume | Accepted, and merged in the window | A task is merged when the last of its pull requests is. A merge of a head the evidence is not for counts apart, as `unaccepted` |
+| Integrated volume | Accepted, and merged in the window | Integration completes when all changes then required have merged, including when a remaining change is abandoned. A merge of a head the evidence is not for counts apart, as `unaccepted` |
 | Backlog | Verified and not merged | Count, and age at `as_of` |
-| Defect incidence | Integrated in the window, 14 days or more before `as_of` | Tasks with at least one confirmed, attributable defect that appeared from the merge up to 14 days after it, over all such tasks. A defect still to be confirmed or attributed leaves its task `missing`. Incidents, severities and production incidents are counts beside it. Younger tasks show as `immature` |
+| Defect incidence | Integrated in the window, 14 days or more before `as_of` | Tasks with at least one confirmed, attributable defect that appeared from the merge up to 14 days after it, over all such tasks. An undecided defect leaves incidence unknown unless another confirmed defect already establishes it. Incidents, severities and production incidents are counts beside it. Younger tasks show as `immature` |
 | First-pass acceptance | First submitted in the window | Passed over completed first evaluations. Missing evaluations are counted apart |
 | Rework | First submitted in the window | Sent back to be corrected after submission, over submitted. An outcome line's `rework: true` counts too. Scope changes are counted apart |
 | Evidence coverage | Eligible and started in the window | Tasks with every required field, over all of them. No value while completeness is `unknown` |
@@ -68,6 +69,24 @@ that adds one is refused. Tokens come from dated `usage` events. Current session
 Every figure has `numerator`, `denominator`, `value`, `lower_bound`, `unit`, `window`, `source`,
 `sample_size` and `missing`.
 
+### Evidence intervals
+
+Coverage spans include their start and exclude their end. Adjacent spans combine. A span that
+establishes a first event must include the instant of that event. Current state uses the report
+cutoff (`as_of`), even when the last day counted ended earlier.
+
+| Measure | Required evidence |
+|---|---|
+| Daily volume | Inventory for the entire window and outcomes for the whole day. Integrated volume also needs merges for the whole day. |
+| First acceptance and latency | Continuous outcomes from task start through first acceptance. Latency also needs a valid assignment. Later reopenings leave the first date unchanged. |
+| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Earlier gaps can hide another required change. |
+| Backlog and outstanding age | Outcomes from task start to the cutoff for present status. Backlog also needs a first acceptance before the window closes and merge coverage from task start to the cutoff to establish that work is still waiting. Outstanding work without an assignment ages from its start. |
+| First pass | Take the first submission per change on the earliest attempt before its first evaluation or return. Use chronology when attempts are absent. Match verdicts by submission time, attempt, change and revision. Every change must pass its first evaluation. A failure settles the result, otherwise a missing or ambiguous verdict leaves it unknown. |
+| Rework and scope changes | A recorded return is evidence immediately. Absence needs returns from first submission to the cutoff. Rework also needs outcomes from task start to the cutoff because a later statement can correct the flag. |
+| Evidence coverage | Current outcome through the cutoff, valid assignment and inventory labels, and run labels for every evidenced attempt and session. |
+| Attention and efficiency | Count measured events through the cutoff for all starts in the window. Usage must account for every known run, session and attempt. The denominator needs first acceptance or uninterrupted outcome evidence from start to cutoff ruling it out. |
+| Defect incidence and incidents | Use discovery time for the 14-day horizon and defect event coverage from integration to the cutoff for completeness. |
+
 ## Defects
 
 A defect belongs to the task that caused it, whenever it is found. Lines that share a `defect_id` update
@@ -75,10 +94,19 @@ one defect, and an `event_id` counts once across files and installs. So a defect
 changes the cohort its task was already in, once, and the report links the tasks that repair it. Those
 are listed work of their own.
 
+A discovery (`found_at`) on day 12 still qualifies when first recorded or confirmed (`at`) on day 16.
+A confirmed attributable defect settles whether a task was affected. Missing updates can still change
+incident counts, severities, production status or repair links. Without coverage through the cutoff the
+report withholds those totals and links for uncovered work, and cannot establish corrective volume.
+Incomplete incidents block baseline use and comparison even when every task's incidence is known.
+
 ## Reconciliation
 
 Completeness is `known` when the inventory is readable and has no malformed line, its coverage reaches
-from the first day to the end of the window, and nothing reported on is unlisted. The report counts
+from the first day to the end of the window, no relevant listings conflict, and nothing reported on is
+unlisted. An assignment later than the task start makes the inventory malformed. The task stays listed.
+An undated exclusion against a reused id cannot identify which listing it describes. The report keeps
+the new work eligible and records a conflict on the exclusion reason. The report counts
 tasks, attempts and revisions on each side and lists every difference by kind (`src/learn/quality/reconcile.ts`).
 An exclusion for a reason the definition does not admit is one of them, and the task stays in.
 

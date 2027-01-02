@@ -41047,7 +41047,6 @@ function outsideScope(row, workspace, asOf, source) {
 }
 function readInventory(configs, asOf, workspace) {
   const inventory = {
-    invalidAssignments: 0,
     state: "absent",
     malformed: 0,
     tasks: new Map,
@@ -41087,7 +41086,7 @@ function readInventory(configs, asOf, workspace) {
           exclusions.set(key, (exclusions.get(key) ?? new Map).set(install, row.reason));
       } else if (row.record === "task") {
         if (workspace !== undefined && workspaceOf(row.task_id) === workspace && row.assigned_at !== undefined && timestamp(row.assigned_at) > timestamp(row.started_at)) {
-          inventory.invalidAssignments += 1;
+          inventory.malformed += 1;
           delete row.assigned_at;
         }
         listings.set(key, [...listings.get(key) ?? [], { ...row, install }]);
@@ -41116,7 +41115,7 @@ function readInventory(configs, asOf, workspace) {
   }
   for (const [key, reasons] of exclusions) {
     const [first, ...rest] = new Set(reasons.values());
-    if (rest.length > 0)
+    if (rest.length > 0 || inventory.tasks.get(key)?.after)
       inventory.profiles.get(key)?.conflicts.push("reason");
     else if (first !== undefined)
       inventory.excluded.set(key, first);
@@ -41390,7 +41389,6 @@ function together(before, installs) {
 function folded(rows2) {
   let progress = { changes: new Map, metrics: {} };
   const timeline = [];
-  const checkedAt = new Map;
   for (const [time, instant] of Map.groupBy(rows2, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1)
@@ -41401,19 +41399,13 @@ function folded(rows2) {
     const { state } = viewOf(progress);
     const heads = new Map;
     const changes = [];
-    for (const row of instant)
-      if (row.state === "verified" && row.evidence !== undefined)
-        checkedAt.set(row.change ?? "", time);
     for (const [name, change] of progress.changes) {
-      if (!change.checked)
-        checkedAt.delete(name);
       if (change.state === "abandoned")
         continue;
       if (name !== "")
         changes.push(name);
-      const since = checkedAt.get(name);
-      if (since !== undefined && change.head !== undefined && missingChecks(change).length === 0)
-        heads.set(name, { head: change.head.toLowerCase(), since });
+      if (change.checked && change.head !== undefined && missingChecks(change).length === 0)
+        heads.set(name, change.head.toLowerCase());
     }
     timeline.push({ time, state, changes, heads, rework: progress.metrics.rework });
   }
@@ -42328,9 +42320,8 @@ function mergeOf({ integrations }, history, events, started) {
       const head = first.head_sha?.toLowerCase();
       return [
         {
-          mismatch: head !== undefined && (check2?.head !== head || current?.heads.get(key)?.head !== head),
-          unrecorded: first.head_sha === undefined,
-          uncertain: !covers(events, "outcomes", check2?.since ?? started, at + 1)
+          mismatch: head !== undefined && (check2 !== head || current?.heads.get(key) !== head),
+          unrecorded: first.head_sha === undefined
         }
       ];
     });
@@ -42338,7 +42329,7 @@ function mergeOf({ integrations }, history, events, started) {
       return {
         merge: {
           at,
-          state: !coveredFirst(events, "integrations", started, at) || done.some((row) => row.uncertain || row.unrecorded) ? "uncertain" : current?.state !== "verified" || done.some((row) => row.mismatch) ? "unaccepted" : "established",
+          state: !coveredFirst(events, "integrations", started, at) || !coveredFirst(events, "outcomes", started, at) || done.some((row) => row.unrecorded) ? "uncertain" : current?.state !== "verified" || done.some((row) => row.mismatch) ? "unaccepted" : "established",
           unrecorded: done.some((row) => row.unrecorded)
         },
         partly: false
@@ -42433,7 +42424,7 @@ function readWorkspace(config, others, workspace, asOf) {
     if (profile.workspace !== workspace || listed === undefined)
       continue;
     const reason = inventory.excluded.get(key);
-    const disputed = profile.conflicts.some((field3) => field3 === "kind" || field3 === "reason");
+    const disputed = profile.conflicts.includes("kind");
     if (!disputed && DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
       found.excluded.kind = (found.excluded.kind ?? 0) + 1;
       continue;
@@ -42577,7 +42568,7 @@ function volume(tasks, repairs, scope2) {
     })),
     verified: {
       ...accepted.figure,
-      corrective: verified.filter((task) => repairs.has(task.key)).length
+      corrective: repairs === null ? null : verified.filter((task) => repairs.has(task.key)).length
     },
     integrated: {
       ...integrated.figure,
@@ -42593,6 +42584,10 @@ function volume(tasks, repairs, scope2) {
 function bySeverity(values) {
   const count2 = (severity) => values.filter((value) => value === severity).length;
   return { P0: count2("P0"), P1: count2("P1"), P2: count2("P2"), P3: count2("P3"), unrated: count2("unrated") };
+}
+function defectsCovered(task, scope2) {
+  const at = integratedAt(task);
+  return at !== null && covers(scope2.events, "defects", at, scope2.asOf);
 }
 function escaped(task) {
   const merged = integratedAt(task);
@@ -42614,7 +42609,7 @@ function defects(tasks, scope2, complete) {
   const mature = merged.filter(({ at }) => matureAt(at, scope2.asOf));
   const unresolved = tasks.filter(({ merge }) => merge?.state === "uncertain" && within(merge.at, scope2.window) && matureAt(merge.at, scope2.asOf)).length;
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
-  const incomplete = mature.filter(({ task, at }) => undecided(task, at) || !covers(scope2.events, "defects", at, at + MATURITY_MS));
+  const incomplete = mature.filter(({ task, at }) => undecided(task, at) || !defectsCovered(task, scope2));
   const silent = incomplete.filter(({ task }) => escaped(task).length === 0);
   const incidents = mature.flatMap(({ task }) => escaped(task));
   const certain = complete && incomplete.length === 0;
@@ -42631,7 +42626,7 @@ function defects(tasks, scope2, complete) {
       missing: silent.length + unresolved
     }),
     unresolved_integrations: unresolved,
-    affected_by_severity: bySeverity(affected.map(({ task }) => worst(escaped(task)))),
+    affected_by_severity: incomplete.length ? null : bySeverity(affected.map(({ task }) => worst(escaped(task)))),
     incidents_complete: certain,
     incidents: {
       total: incomplete.length ? null : counted(incidents.length, certain),
@@ -42658,14 +42653,21 @@ function firstSubmission({ events, history, outcome }) {
   return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
 }
 function firstVerdict({ events }) {
-  const firstAt = events.submissions[0]?.time;
-  if (firstAt === undefined)
+  const [first] = events.submissions;
+  if (!first)
     return null;
-  const changes = new Set(events.submissions.filter((row) => row.time === firstAt).map((row) => row.change));
-  const evaluations = events.evaluations.filter((row) => evaluatedSubmission(events.submissions, row)?.time === firstAt);
+  const sameAttempt = (row) => first.attempt === undefined || row.attempt === undefined || row.attempt === first.attempt;
+  const end = Math.min(events.evaluations.find(sameAttempt)?.time ?? Infinity, events.returns[0]?.time ?? Infinity);
+  const changes = new Set;
+  const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
   let missing2 = false;
-  for (const change of changes) {
-    const rows2 = evaluations.filter((row) => row.change === change);
+  for (const submission of events.submissions) {
+    if (submission.time > first.time && submission.time >= end)
+      break;
+    if (!sameAttempt(submission) || changes.has(submission.change))
+      continue;
+    changes.add(submission.change);
+    const rows2 = verdicts.get(submission) ?? [];
     const [earliest] = rows2;
     if (!earliest)
       missing2 = true;
@@ -42898,7 +42900,7 @@ function armBlocks(arm, report) {
   const silent = strata.reduce((sum2, stratum) => sum2 + stratum.no_outcome, 0);
   const refused2 = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
   const unclassified = strata.filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown")).reduce((sum2, stratum) => sum2 + Math.max(stratum.listed, stratum.verified, stratum.integrated), 0);
-  const { missing: missing2, immature, denominator } = total2.defect_incidence;
+  const { missing: missing2, incidents_complete: complete, immature, denominator } = total2.defect_incidence;
   if (total2.tasks === null || total2.tasks === 0)
     add("no-tasks", "no eligible task started in the window");
   if (completeness.state !== "known" || tasks.not_listed > 0)
@@ -42915,8 +42917,8 @@ function armBlocks(arm, report) {
     add("exclusion-not-admitted", `${refused2} task(s) excluded for a reason the definition does not admit`);
   if (unclassified > 0)
     add("unclassified-tasks", `${unclassified} task(s) with no repository, work class or risk`);
-  if (missing2 > 0)
-    add("defects-not-observed", `${missing2} mature task(s) whose defects may not all be recorded`);
+  if (missing2 > 0 || !complete)
+    add("defects-not-observed", "defect incidents incomplete at the reporting cutoff");
   if (immature.tasks > 0 || denominator === null || denominator === 0)
     add("defects-immature", `${immature.tasks} merged task(s) not yet mature, ${denominator ?? 0} mature`);
   return blocks;
@@ -43012,8 +43014,9 @@ var init_compare = __esm(() => {
           verified_volume: { type: "object", required: ["missing"], properties: { missing: count2 } },
           defect_incidence: {
             type: "object",
-            required: ["missing", "denominator", "immature"],
+            required: ["missing", "denominator", "immature", "incidents_complete"],
             properties: {
+              incidents_complete: { type: "boolean" },
               missing: count2,
               denominator: { type: ["integer", "null"], minimum: 0 },
               immature: { type: "object", required: ["tasks"], properties: { tasks: count2 } }
@@ -43068,7 +43071,7 @@ function measureLines(measures) {
   const { outstanding: outstanding2 } = latency2;
   return [
     `tasks started: ${shown(measures.tasks)}; outcomes: ${counts(measures.outcomes)}`,
-    `verified volume: ${figureText(verified_volume)}; ${verified_volume.corrective} of them corrective`,
+    `verified volume: ${figureText(verified_volume)}; ${shown(verified_volume.corrective)} of them corrective`,
     `integrated volume: ${figureText(integrated_volume)}; ${shown(integrated_volume.unaccepted)} merged without acceptance; ${integrated_volume.unresolved} unresolved`,
     `verified, not merged: ${shown(backlog.tasks)}, age median ${shown(backlog.median_hours)} h, p95 ${shown(backlog.p95_hours)} h; ${backlog.unknown} more unknown`,
     `defect incidence: ${figureText(defects2)}; ${defects2.unresolved_integrations} unresolved mature integrations`,
@@ -43154,7 +43157,7 @@ function acceptedHeads(task) {
   const { history } = task;
   if (history === undefined || verifiedAt(task) === null)
     return [];
-  const accepted = history.timeline.filter((instant) => instant.state === "verified").flatMap(({ heads }) => [...heads].map(([name, { head }]) => ({ name, head })));
+  const accepted = history.timeline.filter((instant) => instant.state === "verified").flatMap(({ heads }) => [...heads].map(([name, head]) => ({ name, head })));
   return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
 }
 function taskDifferences(task, refused2) {
@@ -43338,7 +43341,9 @@ function report({ config, others }, workspace, window, by) {
   const reconciliation = reconcile(config, workspace, window);
   const listed = reconciliation.completeness.state === "known";
   const scope2 = { window, asOf, events, listed };
-  const repairs = new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
+  const integrated = tasks.filter((task) => integratedAt(task) !== null);
+  const covered = integrated.filter((task) => defectsCovered(task, scope2));
+  const repairs = covered.length === integrated.length ? new Set(covered.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective))) : null;
   const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
   return {
     schema: "agent-kit.quality-cohorts/v1",
@@ -43358,7 +43363,7 @@ function report({ config, others }, workspace, window, by) {
       task_outcomes: { state: source2.outcomes.state, malformed: source2.outcomes.malformed },
       work_inventory: {
         state: source2.inventory.state,
-        malformed: source2.inventory.malformed + source2.inventory.invalidAssignments
+        malformed: source2.inventory.malformed
       },
       quality_events: { state: events.state, malformed: events.malformed, conflicting: events.conflicting }
     },
@@ -43375,7 +43380,7 @@ function report({ config, others }, workspace, window, by) {
       measures: measure(members, repairs, scope2)
     })),
     strata: strataOf(tasks, window),
-    defects: defectLinks(config, tasks, window, asOf),
+    defects: defectLinks(config, covered, window, asOf),
     agent_os: agentOsCohorts(started, window, unlinked, listed)
   };
 }
@@ -43425,8 +43430,8 @@ function gapsIn(found, versions) {
     gaps.push(`${total2.verified_volume.missing} day(s) nobody says every outcome was recorded for`);
   if (total2.integrated_volume.missing > 0)
     gaps.push(`${total2.integrated_volume.missing} day(s) without complete integration coverage`);
-  if (total2.defect_incidence.missing > 0)
-    gaps.push(`${total2.defect_incidence.missing} mature task(s) whose defects nobody says were all recorded`);
+  if (!total2.defect_incidence.incidents_complete)
+    gaps.push("defect incidents incomplete at the reporting cutoff");
   if (versions.includes(UNKNOWN2))
     gaps.push("AgentKit version missing from a run");
   const known2 = versions.filter((version2) => version2 !== UNKNOWN2);

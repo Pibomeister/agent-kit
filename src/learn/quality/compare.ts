@@ -38,7 +38,12 @@ interface ComparedReport {
     evidence_coverage: { value: number | null; numerator: number; denominator: number };
     integrated_volume: { missing: number };
     verified_volume: { missing: number };
-    defect_incidence: { missing: number; denominator: number | null; immature: { tasks: number } };
+    defect_incidence: {
+      incidents_complete: boolean;
+      missing: number;
+      denominator: number | null;
+      immature: { tasks: number };
+    };
   };
   strata: ComparedStratum[];
 }
@@ -87,8 +92,9 @@ const isReport = new Ajv({ strict: false }).compile<ComparedReport>({
         verified_volume: { type: "object", required: ["missing"], properties: { missing: count } },
         defect_incidence: {
           type: "object",
-          required: ["missing", "denominator", "immature"],
+          required: ["missing", "denominator", "immature", "incidents_complete"],
           properties: {
+            incidents_complete: { type: "boolean" },
             missing: count,
             denominator: { type: ["integer", "null"], minimum: 0 },
             immature: { type: "object", required: ["tasks"], properties: { tasks: count } },
@@ -202,7 +208,7 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
   const unclassified = strata
     .filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown"))
     .reduce((sum, stratum) => sum + Math.max(stratum.listed, stratum.verified, stratum.integrated), 0);
-  const { missing, immature, denominator } = total.defect_incidence;
+  const { missing, incidents_complete: complete, immature, denominator } = total.defect_incidence;
   if (total.tasks === null || total.tasks === 0) add("no-tasks", "no eligible task started in the window");
   if (completeness.state !== "known" || tasks.not_listed > 0)
     add("incomplete-inventory", completeness.reason ?? `${tasks.not_listed} task(s) not listed`);
@@ -219,7 +225,7 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
   if (refused > 0)
     add("exclusion-not-admitted", `${refused} task(s) excluded for a reason the definition does not admit`);
   if (unclassified > 0) add("unclassified-tasks", `${unclassified} task(s) with no repository, work class or risk`);
-  if (missing > 0) add("defects-not-observed", `${missing} mature task(s) whose defects may not all be recorded`);
+  if (missing > 0 || !complete) add("defects-not-observed", "defect incidents incomplete at the reporting cutoff");
   if (immature.tasks > 0 || denominator === null || denominator === 0)
     add("defects-immature", `${immature.tasks} merged task(s) not yet mature, ${denominator ?? 0} mature`);
   return blocks;

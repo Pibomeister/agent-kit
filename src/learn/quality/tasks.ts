@@ -177,9 +177,8 @@ function mergeOf(
       const head = first.head_sha?.toLowerCase();
       return [
         {
-          mismatch: head !== undefined && (check?.head !== head || current?.heads.get(key)?.head !== head),
+          mismatch: head !== undefined && (check !== head || current?.heads.get(key) !== head),
           unrecorded: first.head_sha === undefined,
-          uncertain: !covers(events, "outcomes", check?.since ?? started, at + 1),
         },
       ];
     });
@@ -188,7 +187,9 @@ function mergeOf(
         merge: {
           at,
           state:
-            !coveredFirst(events, "integrations", started, at) || done.some((row) => row.uncertain || row.unrecorded)
+            !coveredFirst(events, "integrations", started, at) ||
+            !coveredFirst(events, "outcomes", started, at) ||
+            done.some((row) => row.unrecorded)
               ? "uncertain"
               : current?.state !== "verified" || done.some((row) => row.mismatch)
                 ? "unaccepted"
@@ -301,7 +302,7 @@ export function readWorkspace(
     const listed = inventory.tasks.get(key);
     if (profile.workspace !== workspace || listed === undefined) continue;
     const reason = inventory.excluded.get(key);
-    const disputed = profile.conflicts.some((field) => field === "kind" || field === "reason");
+    const disputed = profile.conflicts.includes("kind");
     if (!disputed && DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
       found.excluded.kind = (found.excluded.kind ?? 0) + 1;
       continue;

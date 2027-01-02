@@ -162,7 +162,7 @@ function inBacklog(task: QualityTask, window: Span) {
   );
 }
 
-function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, scope: Scope) {
+function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | null, scope: Scope) {
   const { window, asOf } = scope;
   const verified = tasks.filter((task) => within(verifiedAt(task), window));
   const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
@@ -200,7 +200,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
     verified: {
       ...accepted.figure,
       /** Verified tasks that repair a recorded defect: new work, and also the cost of old work. */
-      corrective: verified.filter((task) => repairs.has(task.key)).length,
+      corrective: repairs === null ? null : verified.filter((task) => repairs.has(task.key)).length,
     },
     integrated: {
       ...integrated.figure,
@@ -229,6 +229,11 @@ const worst = (found: readonly Defect[]): Severity | "unrated" =>
 function bySeverity(values: ReadonlyArray<Severity | "unrated">): Record<Severity | "unrated", number> {
   const count = (severity: Severity | "unrated") => values.filter((value) => value === severity).length;
   return { P0: count("P0"), P1: count("P1"), P2: count("P2"), P3: count("P3"), unrated: count("unrated") };
+}
+
+export function defectsCovered(task: QualityTask, scope: Pick<Scope, "events" | "asOf">) {
+  const at = integratedAt(task);
+  return at !== null && covers(scope.events, "defects", at, scope.asOf);
 }
 
 /** The confirmed defects `task` caused that appeared within the horizon after its merge. */
@@ -265,9 +270,7 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
     ({ merge }) => merge?.state === "uncertain" && within(merge.at, scope.window) && matureAt(merge.at, scope.asOf),
   ).length;
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
-  const incomplete = mature.filter(
-    ({ task, at }) => undecided(task, at) || !covers(scope.events, "defects", at, at + MATURITY_MS),
-  );
+  const incomplete = mature.filter(({ task, at }) => undecided(task, at) || !defectsCovered(task, scope));
   const silent = incomplete.filter(({ task }) => escaped(task).length === 0);
   const incidents = mature.flatMap(({ task }) => escaped(task));
   // With no inventory there is no task to have a defect, which is not the same as no defect.
@@ -286,7 +289,7 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
     }),
     unresolved_integrations: unresolved,
     /** Tasks by the worst defect of each. */
-    affected_by_severity: bySeverity(affected.map(({ task }) => worst(escaped(task)))),
+    affected_by_severity: incomplete.length ? null : bySeverity(affected.map(({ task }) => worst(escaped(task)))),
     incidents_complete: certain,
     incidents: {
       total: incomplete.length ? null : counted(incidents.length, certain),
@@ -328,15 +331,19 @@ function firstSubmission({ events, history, outcome }: QualityTask) {
 }
 
 function firstVerdict({ events }: QualityTask): "passed" | "failed" | null {
-  const firstAt = events.submissions[0]?.time;
-  if (firstAt === undefined) return null;
-  const changes = new Set(events.submissions.filter((row) => row.time === firstAt).map((row) => row.change));
-  const evaluations = events.evaluations.filter(
-    (row) => evaluatedSubmission(events.submissions, row)?.time === firstAt,
-  );
+  const [first] = events.submissions;
+  if (!first) return null;
+  const sameAttempt = (row: { attempt?: number }) =>
+    first.attempt === undefined || row.attempt === undefined || row.attempt === first.attempt;
+  const end = Math.min(events.evaluations.find(sameAttempt)?.time ?? Infinity, events.returns[0]?.time ?? Infinity);
+  const changes = new Set<string | undefined>();
+  const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
   let missing = false;
-  for (const change of changes) {
-    const rows = evaluations.filter((row) => row.change === change);
+  for (const submission of events.submissions) {
+    if (submission.time > first.time && submission.time >= end) break;
+    if (!sameAttempt(submission) || changes.has(submission.change)) continue;
+    changes.add(submission.change);
+    const rows = verdicts.get(submission) ?? [];
     const [earliest] = rows;
     if (!earliest) missing = true;
     else if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
@@ -557,7 +564,7 @@ function outcomes(started: readonly QualityTask[]) {
 }
 
 /** Every measure over `tasks`. `repairs` are the tasks that repair a recorded defect. */
-export function measure(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, scope: Scope) {
+export function measure(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | null, scope: Scope) {
   const started = tasks.filter((task) => within(task.started, scope.window));
   const { days, verified, integrated, backlog } = volume(tasks, repairs, scope);
   return {
