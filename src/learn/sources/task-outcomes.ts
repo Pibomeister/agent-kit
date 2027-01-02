@@ -109,10 +109,16 @@ export interface TaskHistory {
   alternatives: Array<TaskHistory["timeline"]>;
   /** From when on there are too many orders to follow, so that the alternatives are not all of them. */
   unfollowed: number | null;
+  /** Every course leaves the task in one state. */
+  settled: boolean;
+  /** The last lines that say whether work was redone are of one instant, and say both. */
+  reworkOpen: boolean;
   timeline: Array<{
     time: number;
     state: OutcomeState;
     changes: string[];
+    /** Work under no name is still live beside `changes`, at a head none of them has: it is not known to be one of them. */
+    apart: boolean;
     abandoned: boolean;
     heads: Map<string, string>;
     /** When the check under each of `heads` was given, by change. */
@@ -893,10 +899,15 @@ function momentOf(
       checks.set(name, given.get(name) ?? time);
     }
   }
+  const unnamed = progress.changes.get("");
+  const named = changes.some(
+    (name) => unnamed?.head && progress.changes.get(name)?.head?.toLowerCase() === unnamed.head.toLowerCase(),
+  );
   return {
     time,
     state: viewOf(progress).state,
     changes,
+    apart: unnamed !== undefined && unnamed.state !== "abandoned" && changes.length > 0 && !named,
     heads,
     checks,
     checked,
@@ -924,7 +935,13 @@ function followed(
     for (const progress of ends) {
       const given = new Map(course.given);
       const timeline = [...course.timeline, momentOf(progress, given, time, instant, checked)];
-      const path = timeline.map(({ state, changes, heads, checks }) => [state, changes, [...heads], [...checks]]);
+      const path = timeline.map(({ state, changes, apart, heads, checks }) => [
+        state,
+        changes,
+        apart,
+        [...heads],
+        [...checks],
+      ]);
       found.set(JSON.stringify([stateKey(progress), path]), { progress, given, timeline });
       if (found.size > MAX_COURSES) return null;
     }
@@ -952,7 +969,17 @@ function historyOf(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
     else for (const row of instant) advance(progress, row);
     timeline.push(momentOf(progress, given, time, instant, checked));
   }
-  return { view: viewOf(progress), timeline, alternatives: courses.map((course) => course.timeline), unfollowed };
+  const view = viewOf(progress);
+  const redone = rows.filter((row) => row.rework !== undefined);
+  const last = new Set(redone.flatMap((row) => (row.time === redone.at(-1)?.time ? [row.rework] : [])));
+  return {
+    view,
+    reworkOpen: last.size > 1,
+    timeline,
+    alternatives: courses.map((course) => course.timeline),
+    unfollowed,
+    settled: unfollowed === null && courses.every((course) => viewOf(course.progress).state === view.state),
+  };
 }
 
 function folded(rows: readonly TimedRow[]): OutcomeView {
@@ -1048,9 +1075,12 @@ export function readTaskSource(
     const own = rows.filter((row) => row.time >= after && row.time <= asOf).toSorted((a, b) => a.time - b.time);
     const [first] = own;
     if (first === undefined) continue;
-    const scoped = workspace === undefined ? undefined : historyOf(own);
-    if (scoped) history.set(key, { workspace: workspaceOf(first.task_id), ...scoped });
+    const owner = workspaceOf(first.task_id);
+    const scoped = workspace !== undefined && owner === workspace ? historyOf(own) : undefined;
     const view = scoped?.view ?? folded(own);
+    // Of another workspace's task only its presence matters, so its courses are not followed.
+    const elsewhere = { view, timeline: [], alternatives: [], unfollowed: null, settled: true, reworkOpen: false };
+    if (workspace !== undefined) history.set(key, { workspace: owner, ...(scoped ?? elsewhere) });
     outcomes.set(key, view);
   }
   return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes, history } };

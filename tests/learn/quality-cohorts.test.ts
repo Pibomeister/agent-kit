@@ -3729,4 +3729,105 @@ describe("evidence has to be established, and named when it is not", () => {
       expect(kinds(quality(ctx))).toContain("return-not-recorded");
     }
   });
+
+  test("R135: a status the order of one instant decides is unknown", () => {
+    load(ctx, "control");
+    append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(5), state: "pending", at: "2026-11-12T04:30:00Z" });
+    const { total, strata: rows } = quality(ctx);
+    expect(total.outcomes).toMatchObject({ verified: 4, pending: 0, missing: 1 });
+    expect(total.backlog).toMatchObject({ tasks: null, unknown: 1 });
+    expect(total.latency.outstanding.tasks).toBeNull();
+    expect(rows.reduce((all, row) => all + (row.no_outcome ?? 0), 0)).toBe(1);
+    expect(reasons(compared(quality(ctx)))).toContain("candidate:outcomes-missing");
+  });
+
+  test("R136: a verdict given at the instant both changes were submitted leaves the first pass unknown", () => {
+    const report = edited({ "e-10": { at: hourOf(15) }, "e-11": { verdict: "failed" } });
+    expect(firstPass(report)).toEqual([3, 5, 2]);
+    expect(kinds(report)).toContain("first-verdict-unknown");
+  });
+
+  test("R137: one failure accounts for one return", () => {
+    const sent = { ...submission, task_id: Q(2) };
+    const opening = { ...sent, attempt: 1, change: "pr/1", revision: "b1".repeat(20) };
+    const returned = { ...sentBack, task_id: Q(2) };
+    const records = [
+      { ...opening, event_id: "a", at: hourOf(15) },
+      { ...evaluation, ...opening, record: "evaluation", event_id: "f", verdict: "failed", at: hourOf(16) },
+      { ...returned, at: hourOf(17) },
+      { ...sent, attempt: 2, change: "pr/2", revision: "b2".repeat(20), event_id: "b", at: hourOf(18) },
+    ];
+    load(ctx, "control", (row) =>
+      row.task_id === Q(2) && row.record !== "task" && row.record !== "attempt" ? [] : [row],
+    );
+    append(ctx, QUALITY_EVENTS_FILE, ...records);
+    expect(kinds(quality(ctx))).not.toContain("submission-not-evaluated");
+    append(ctx, QUALITY_EVENTS_FILE, { ...returned, event_id: "again", at: hourOf(19) });
+    expect(revisionsNamed(quality(ctx))).toContainEqual(["submission-not-evaluated", 2, revisionKey("b2".repeat(20))]);
+  });
+
+  test("R138: merging a change named later does not integrate work accepted under no name", () => {
+    for (const [sha, state] of [
+      ["9".repeat(40), { numerator: 3, unresolved: 1 }],
+      // At the same head it is the same work, which only now has its name.
+      ["a1".repeat(20), { numerator: 4, unresolved: 0 }],
+    ] as const) {
+      const row = { task_id: Q(1), change: "pr/new" };
+      const sent = { ...row, attempt: 1, revision: sha };
+      load(ctx, "control", dropping("e-4"));
+      append(
+        ctx,
+        QUALITY_EVENTS_FILE,
+        { ...submission, ...sent, event_id: "s", at: hourOf(10) },
+        { ...evaluation, ...sent, event_id: "v", at: hourOf(11), verdict: "passed" },
+        { ...merge, ...row, head_sha: sha, event_id: "m", at: hourOf(13) },
+      );
+      append(ctx, TASK_OUTCOMES_FILE, {
+        v: 2,
+        ...row,
+        state: "verified",
+        head_sha: sha,
+        evidence: check(sha),
+        at: hourOf(12),
+      });
+      expect(quality(ctx).total.integrated_volume).toMatchObject(state);
+    }
+  });
+
+  test("R139: a merge without a head at the instant of another leaves the integration unknown", () => {
+    load(ctx, "control");
+    append(ctx, QUALITY_EVENTS_FILE, { ...merge, event_id: "bare", task_id: Q(1), at: "2026-11-02T21:00:00Z" });
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, value: null, unresolved: 1 });
+    expect(kinds(report)).toContain("integrated-revision-not-recorded");
+    expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+  });
+
+  test("R141: the courses of another workspace's tasks are not followed", () => {
+    load(ctx, "control");
+    const line = { v: 2, task_id: "other:linear:Q-1", at: "2026-11-02T19:00:00Z" };
+    append(ctx, TASK_OUTCOMES_FILE, { ...line, state: "pending" }, { ...line, state: "failed" });
+    const { outcomes } = readTaskSource([ctx.config], AS_OF, "agent-os");
+    const foreign = outcomes.history.get(taskKey(ctx.config, "other:linear:Q-1") ?? "");
+    expect(foreign).toMatchObject({ workspace: "other", timeline: [], alternatives: [] });
+    expect(quality(ctx)).toEqual(control);
+  });
+
+  test("rework that was stated stays known beside an unknown status, and is unknown where one instant says both", () => {
+    const line = { v: 2, task_id: Q(5), at: "2026-11-12T04:30:00Z" };
+    for (const [rows, found] of [
+      [[{ ...line, state: "pending", rework: true }], { numerator: 2, missing: 0 }],
+      [
+        [
+          { ...line, state: "claimed", rework: true },
+          { ...line, state: "claimed", rework: false },
+        ],
+        { numerator: 1, value: null, missing: 1 },
+      ],
+    ] as const) {
+      load(ctx, "control");
+      append(ctx, TASK_OUTCOMES_FILE, ...rows);
+      expect(quality(ctx).total.rework).toMatchObject(found);
+    }
+  });
 });

@@ -41455,10 +41455,13 @@ function momentOf(progress, given, time, instant, checked) {
       checks.set(name, given.get(name) ?? time);
     }
   }
+  const unnamed = progress.changes.get("");
+  const named = changes.some((name) => unnamed?.head && progress.changes.get(name)?.head?.toLowerCase() === unnamed.head.toLowerCase());
   return {
     time,
     state: viewOf(progress).state,
     changes,
+    apart: unnamed !== undefined && unnamed.state !== "abandoned" && changes.length > 0 && !named,
     heads,
     checks,
     checked,
@@ -41480,7 +41483,13 @@ function followed(courses, time, instant, checked) {
     for (const progress of ends) {
       const given = new Map(course.given);
       const timeline = [...course.timeline, momentOf(progress, given, time, instant, checked)];
-      const path = timeline.map(({ state, changes, heads, checks }) => [state, changes, [...heads], [...checks]]);
+      const path = timeline.map(({ state, changes, apart, heads, checks }) => [
+        state,
+        changes,
+        apart,
+        [...heads],
+        [...checks]
+      ]);
       found.set(JSON.stringify([stateKey(progress), path]), { progress, given, timeline });
       if (found.size > MAX_COURSES)
         return null;
@@ -41511,7 +41520,17 @@ function historyOf(rows2) {
         advance(progress, row);
     timeline.push(momentOf(progress, given, time, instant, checked));
   }
-  return { view: viewOf(progress), timeline, alternatives: courses.map((course) => course.timeline), unfollowed };
+  const view = viewOf(progress);
+  const redone = rows2.filter((row) => row.rework !== undefined);
+  const last = new Set(redone.flatMap((row) => row.time === redone.at(-1)?.time ? [row.rework] : []));
+  return {
+    view,
+    reworkOpen: last.size > 1,
+    timeline,
+    alternatives: courses.map((course) => course.timeline),
+    unfollowed,
+    settled: unfollowed === null && courses.every((course) => viewOf(course.progress).state === view.state)
+  };
 }
 function folded(rows2) {
   let progress = { changes: new Map, metrics: {} };
@@ -41604,10 +41623,12 @@ function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY, workspace) {
     const [first] = own;
     if (first === undefined)
       continue;
-    const scoped = workspace === undefined ? undefined : historyOf(own);
-    if (scoped)
-      history.set(key, { workspace: workspaceOf(first.task_id), ...scoped });
+    const owner = workspaceOf(first.task_id);
+    const scoped = workspace !== undefined && owner === workspace ? historyOf(own) : undefined;
     const view = scoped?.view ?? folded(own);
+    const elsewhere = { view, timeline: [], alternatives: [], unfollowed: null, settled: true, reworkOpen: false };
+    if (workspace !== undefined)
+      history.set(key, { workspace: owner, ...scoped ?? elsewhere });
     outcomes.set(key, view);
   }
   return { inventory, outcomes: { state: joined3(states), valid, malformed, byTask: outcomes, history } };
@@ -42429,9 +42450,10 @@ function namedBy(history, at) {
 function changesOf({ events, history }, { change, time }) {
   if (change !== undefined)
     return [change];
-  const required = standingAt(history, time)?.changes ?? [];
+  const standing = standingAt(history, time);
+  const required = standing?.changes ?? [];
   if (required.length > 0)
-    return required;
+    return standing?.apart ? [...required, undefined] : required;
   const spoken = new Set(statedBy(history, time).map((row) => row.change));
   const submitted = events.submissions.flatMap((row) => row.time <= time && row.change ? [row.change] : []);
   const open = [...new Set(submitted)].filter((name) => !spoken.has(name));
@@ -42512,14 +42534,17 @@ function unevaluated(task) {
     ...redoneAt(task)
   ];
   const attempts = [...attemptStarts, ...events.runs, ...submissions, ...evaluations, ...events.usage];
-  const judgedAt = (row, at) => {
+  const began = new Map;
+  for (const { attempt = 1, time } of attempts)
+    began.set(attempt, Math.min(time, began.get(attempt) ?? Infinity));
+  const judgedAt = (row, at, spent) => {
     const outstanding = outstandingAt(submissions, at);
-    const failed2 = established.some((one) => one.row.verdict === "failed" && one.row.time <= at && outstanding.includes(one.of));
-    return !failed2 && outstanding.includes(row);
+    const accounted = established.some((one) => one.row.verdict === "failed" && one.row.time <= at && outstanding.includes(one.of) && !spent(one.of, one.row.time));
+    return !accounted && outstanding.includes(row);
   };
   return open.filter((row) => {
     const { time, attempt = 1, change } = row;
-    return submissions.some((one) => one.time > time && compatible({ change: one.change }, { change })) || merges.some((one) => one.time >= time && compatible(one, { change, revision: row.revision })) || verdicts.some((one) => one.time >= time && compatible({ change: one.change }, { change }) && (compatible({ revision: one.revision }, { revision: row.revision }) || !submissions.some((other) => other.time <= one.time && sameRevision(other, one)))) || returns.some((at) => at >= time && judgedAt(row, at)) || attempts.some((one) => (one.attempt ?? 1) > attempt && one.time >= time && judgedAt(row, one.time));
+    return submissions.some((one) => one.time > time && compatible({ change: one.change }, { change })) || merges.some((one) => one.time >= time && compatible(one, { change, revision: row.revision })) || verdicts.some((one) => one.time >= time && compatible({ change: one.change }, { change }) && (compatible({ revision: one.revision }, { revision: row.revision }) || !submissions.some((other) => other.time <= one.time && sameRevision(other, one)))) || returns.some((at) => at >= time && judgedAt(row, at, (_, since) => returns.some((other) => other >= since && other < at))) || [...began].some(([next, at]) => next > attempt && at >= time && judgedAt(row, at, (failed2, since) => (failed2.attempt ?? 1) >= next || [...began].some(([other, from]) => other > (failed2.attempt ?? 1) && other < next && from >= since)));
   });
 }
 function failedBy(submissions, failure) {
@@ -42602,8 +42627,13 @@ function firstAcceptance(history, events, started, asOf) {
   return at === null ? { state: "none", at, possible } : { state: "established", at, possible };
 }
 function atCutoff(history, merge, events, started, asOf) {
+  const said2 = { ...history?.view ?? NO_OUTCOME };
+  if (history?.settled === false)
+    Object.assign(said2, NO_OUTCOME);
+  if (history?.reworkOpen)
+    delete said2.rework;
   return {
-    outcome: history && covers(events, "outcomes", started, asOf) ? history.view : NO_OUTCOME,
+    outcome: covers(events, "outcomes", started, asOf) ? said2 : NO_OUTCOME,
     mergeKnown: merge === null ? covers(events, "integrations", started, asOf) : merge.state !== "uncertain"
   };
 }
@@ -42643,9 +42673,10 @@ function mergeIn(own, history, events, started) {
   const instants = new Set([...integrations, ...timeline.filter((row) => row.abandoned)].map((row) => row.time));
   for (const at of [...instants].toSorted((a, b) => a - b)) {
     const current = standingAt(history, at);
-    const needed = current?.changes.length ? current.changes : [""];
+    const apart = current?.apart === true;
+    const needed = current?.changes.length ? [...current.changes, ...apart ? [""] : []] : [""];
     const done = needed.flatMap((name) => {
-      const merges = integrations.filter((row) => row.time <= at && (name === "" || row.change === undefined || row.change === name));
+      const merges = integrations.filter((row) => row.time <= at && (row.change === undefined || row.change === name || name === "" && (!apart || row.head_sha?.toLowerCase() === current?.heads.get(""))));
       const [first] = merges;
       if (!first)
         return [];
@@ -42661,7 +42692,7 @@ function mergeIn(own, history, events, started) {
         {
           mismatch: mismatches.includes(true),
           contested: mismatches.includes(true) && mismatches.includes(false),
-          unrecorded: mismatches.length === 0
+          unrecorded: merges.some((row) => row.time === first.time && row.head_sha === undefined)
         }
       ];
     });
@@ -42671,7 +42702,8 @@ function mergeIn(own, history, events, started) {
     const outcomesCovered = coversThrough(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
     const contested = done.some((row) => row.contested);
-    if (!mergesCovered || !outcomesCovered || complete && (unrecorded || contested)) {
+    const withheld = apart && !complete && done.length === needed.length - 1;
+    if (!mergesCovered || !outcomesCovered || withheld || complete && (unrecorded || contested)) {
       if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
         merge ??= { at, state: "uncertain", unrecorded };
@@ -43046,20 +43078,91 @@ function firstSubmission({ events, history, outcome, attempted, attemptStarts })
     closed: retry < Infinity || resubmitted !== undefined || events.returns.some(({ reason }) => reason === "corrective")
   };
 }
+function ordersOf(items, apt) {
+  if (items.length === 0)
+    return [[]];
+  return items.flatMap((item, index) => {
+    const others = items.toSpliced(index, 1);
+    return apt(item, others) ? ordersOf(others, apt).map((rest) => [item, ...rest]) : [];
+  });
+}
+function firstOrders(task) {
+  const { events, history, attemptStarts } = task;
+  const { evaluations, returns, runs } = events;
+  const timeline = history?.timeline ?? [];
+  const retried = [...attemptStarts, ...runs, ...events.usage].filter((row) => (row.attempt ?? 1) > 1);
+  const closing = new Set([evaluations[0]?.time, firstSubmission(task).boundary]);
+  let orders = [new Map];
+  const parting = new Set([...events.submissions, ...returns, ...retried]);
+  const placedIn = (order, before) => {
+    const found = new Map(before);
+    let place = 1;
+    for (const item of order) {
+      if (parting.has(item))
+        place += 1;
+      found.set(item, place);
+      if (parting.has(item))
+        place += 1;
+    }
+    return found;
+  };
+  for (const at of closing) {
+    const of = (rows2) => rows2.filter((row) => row.time === at);
+    const [sent, judged2] = [
+      events.submissions.filter((row) => row.time === at),
+      evaluations.filter((row) => row.time === at)
+    ];
+    const spoken = of(timeline);
+    const items = [...sent, ...judged2, ...of(returns), ...of(retried), ...spoken];
+    if (items.length < 2)
+      continue;
+    if (items.length > MAX_TIED)
+      return null;
+    const own = new Map([
+      ...judged2.map((row) => [row, sent.filter((one) => compatible(one, row))]),
+      ...spoken.map((row) => [row, sent])
+    ]);
+    const tied = ordersOf(items, (item, later) => !own.get(item)?.some((one) => later.includes(one)));
+    orders = orders.flatMap((before) => tied.map((order) => placedIn(order, before)));
+  }
+  const times = [
+    ...events.submissions,
+    ...evaluations,
+    ...returns,
+    ...runs,
+    ...events.usage,
+    ...attemptStarts,
+    ...timeline
+  ];
+  const ranks = new Map([...new Set(times.map(({ time }) => time))].toSorted((a, b) => a - b).map((at, n) => [at, n]));
+  return orders.map((order) => {
+    const placed = (rows2) => rows2.map((row) => ({ ...row, time: (ranks.get(row.time) ?? 0) * (2 * MAX_TIED + 2) + (order.get(row) ?? 0) })).toSorted((a, b) => a.time - b.time);
+    return {
+      ...task,
+      attemptStarts: placed(attemptStarts),
+      history: history && { ...history, timeline: placed(timeline) },
+      events: {
+        ...events,
+        submissions: placed(events.submissions),
+        evaluations: placed(evaluations),
+        returns: placed(returns),
+        runs: placed(runs),
+        usage: placed(events.usage)
+      }
+    };
+  });
+}
 function firstVerdict(task) {
-  const [result = null, ...others] = new Set(TIES.map((tie) => verdictWith(task, tie)));
+  const [result = null, ...others] = new Set(firstOrders(task)?.map(verdictIn));
   return others.length > 0 ? null : result;
 }
-function verdictWith(task, tie) {
+function verdictIn(task) {
   const { events, history } = task;
   const { boundary: end } = firstSubmission(task);
-  const feedback = events.evaluations[0]?.time ?? Infinity;
-  const early = (at, tied) => at < end || tied && at === end;
-  const mayBeFirst = (row) => (row.attempt ?? 1) === 1 && row.time <= feedback;
-  const initial = events.submissions.filter((row) => early(row.time, tie.sent && mayBeFirst(row)));
+  const initial = events.submissions.filter((row) => row.time < end);
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => establishedSubmission(events.submissions, row));
-  const loose = (verdicts.get(undefined) ?? []).filter((row) => early(row.time, tie.judged && (row.attempt ?? 1) === 1));
+  const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
   const accounted = (row) => initial.some((one) => one.time <= row.time && one.revision !== undefined && one.revision.toLowerCase() === row.revision?.toLowerCase() && compatible(one, row));
   const settled2 = (rows2, of, from = 0) => {
     const [earliest] = rows2;
@@ -43090,8 +43193,7 @@ function verdictWith(task, tie) {
   ];
   if (first.includes("failed"))
     return "failed";
-  const retried = new Set(events.submissions.flatMap((row) => row.time === end && !mayBeFirst(row) ? [row.change] : []));
-  const unsubmitted = history?.timeline.some((row) => early(row.time, tie.named) && row.changes.some((name) => !changes.has(name) && !(row.time === end && retried.has(name))));
+  const unsubmitted = history?.timeline.some((row) => row.time < end && row.changes.some((name) => !changes.has(name)));
   return initial.length === 0 || unsubmitted || first.includes(null) ? null : "passed";
 }
 function submissionConcerns(task, window, first = firstSubmission(task)) {
@@ -43113,7 +43215,7 @@ function submissions(tasks, scope2) {
   const recorded = [...submitted, ...evidenced];
   const reworked = recorded.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
   const unstated = new Set(submitted.filter((task) => !covers(events, "returns", firstSubmission(task).time, scope2.asOf)));
-  const silent = submitted.filter((task) => !reworked.includes(task) && (unstated.has(task) || returnLost(task) || !covers(events, "outcomes", task.started, scope2.asOf))).length;
+  const silent = submitted.filter((task) => !reworked.includes(task) && (unstated.has(task) || returnLost(task) || task.history?.reworkOpen === true || !covers(events, "outcomes", task.started, scope2.asOf))).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
   return {
     first_pass: {
@@ -43282,7 +43384,7 @@ function measure(tasks, repairs, scope2) {
 function concerns(task, window) {
   return within(task.started, window) || task.acceptance.possible.some((at) => within(at, window)) || within(task.merge?.at, window) || task.unresolved.some((at) => within(at, window)) || submissionConcerns(task, window) || task.started < window.to && outstanding(task) || inBacklog(task, window);
 }
-var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, rounded = (value) => Math.round(value * 1e4) / 1e4, roundedDown = (value) => rounded(value) <= value ? rounded(value) : Math.max(0, rounded(value - 0.0001)), ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", mayCredit = (found) => found.some((one) => one.corrective.length > 0 && one.status !== "dismissed" && one.attributable !== false), EITHER, TIES, returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
+var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, rounded = (value) => Math.round(value * 1e4) / 1e4, roundedDown = (value) => rounded(value) <= value ? rounded(value) : Math.max(0, rounded(value - 0.0001)), ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", mayCredit = (found) => found.some((one) => one.corrective.length > 0 && one.status !== "dismissed" && one.attributable !== false), MAX_TIED = 7, returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
 var init_measures = __esm(() => {
   init_task_outcomes();
   init_definition();
@@ -43290,8 +43392,6 @@ var init_measures = __esm(() => {
   init_evidence();
   init_tasks();
   HOUR_MS3 = 60 * MINUTE_MS;
-  EITHER = [false, true];
-  TIES = EITHER.flatMap((sent) => EITHER.flatMap((judged2) => EITHER.map((named) => ({ sent, judged: judged2, named }))));
 });
 
 // src/learn/quality/reconcile.ts

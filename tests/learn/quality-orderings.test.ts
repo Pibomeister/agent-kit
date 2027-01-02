@@ -96,6 +96,9 @@ interface Sent {
   verdicts: Set<string>;
   over: boolean;
   returned: boolean;
+  /** Its failure has not been answered by a return yet, or by a later attempt than this. */
+  unanswered: boolean;
+  passedTo: number;
 }
 
 const headOf = ({ change, revision }: Subject) => JSON.stringify([change, revision]);
@@ -114,11 +117,23 @@ function replay(steps: readonly Step[]) {
   const heads = new Set<string>();
   let failures: Array<{ change?: string; of: Sent | undefined; returned: boolean }> = [];
 
-  /** Someone moved on from everything before `attempt`, and named no change. */
-  const passOver = (attempt: number) => {
+  let latest = 1;
+  /** The work was sent back, or went on to attempt `to`, and neither names a change. */
+  const moveOn = (to?: number) => {
+    if (to !== undefined && to <= latest) return;
     const open = [...waiting.values()];
-    if (!open.some(({ verdicts }) => verdicts.has("failed")))
-      for (const one of open) if (one.step.attempt < attempt) one.over = true;
+    const cause = open.filter(
+      (one) =>
+        one.verdicts.has("failed") &&
+        (to === undefined ? one.unanswered : one.step.attempt < to && one.passedTo === Infinity),
+    );
+    if (cause.length === 0) for (const one of open) if (to === undefined || one.step.attempt < to) one.over = true;
+    for (const one of submitted)
+      if (one.verdicts.has("failed")) {
+        if (to === undefined) one.unanswered = false;
+        else if (one.step.attempt < to) one.passedTo = to;
+      }
+    latest = to ?? latest;
   };
   const fail = (subject: Subject, exact?: Sent) => {
     const of = exact ?? submitted.findLast(({ step }) => same(step, subject)) ?? waiting.get(subject.change);
@@ -131,7 +146,7 @@ function replay(steps: readonly Step[]) {
 
   for (const step of steps) {
     if (step.is === "submission") {
-      passOver(step.attempt);
+      moveOn(step.attempt);
       const before = waiting.get(step.change);
       if (before) before.over = true;
       failures = failures.filter(({ change, of, returned }) => {
@@ -139,18 +154,27 @@ function replay(steps: readonly Step[]) {
         if (!returned && !of?.returned) found.add("return-not-recorded");
         return false;
       });
-      const one = { step, verdicts: new Set<string>(), over: false, returned: false };
+      const one = {
+        step,
+        verdicts: new Set<string>(),
+        over: false,
+        returned: false,
+        unanswered: false,
+        passedTo: Infinity,
+      };
       submitted.push(one);
       waiting.set(step.change, one);
       heads.add(headOf(step));
     } else if (step.is === "evaluation") {
       const of = submitted.find((one) => same(one.step, step) && one.step.attempt === step.attempt);
-      if (of) of.verdicts.add(step.verdict);
-      else found.add("evaluation-not-submitted");
-      passOver(step.attempt);
+      if (of) {
+        of.verdicts.add(step.verdict);
+        if (step.verdict === "failed") Object.assign(of, { unanswered: true, passedTo: Infinity });
+      } else found.add("evaluation-not-submitted");
+      moveOn(step.attempt);
       if (step.verdict === "failed") fail(step, of);
     } else if (step.is === "return") {
-      passOver(Infinity);
+      moveOn();
       for (const one of submitted) one.returned = true;
       for (const one of failures) one.returned = true;
     } else if (step.is === "outcome") {
@@ -416,6 +440,7 @@ const someMerges = [
   merged("b1"),
   merged("a1", "pr/2"),
   merged(undefined, "pr/1"),
+  merged(),
 ];
 const doubles = someMerges.flatMap((one, n) =>
   someMerges
@@ -453,19 +478,43 @@ const contested = [
   ),
 ];
 
+/** A failure that one return or attempt already answered, and what comes after it. */
+const answered = [[], [judged(2, "b1", "failed", "pr/2")]].flatMap((evaluation) =>
+  after(
+    [[sent(1, "a1", "pr/1")], [judged(1, "a1", "failed", "pr/1")], [sentBack]],
+    tiedOrders([sent(2, "b1", "pr/2"), ...evaluation, { is: "return" }, sent(3, "a2", "pr/1")]),
+  ),
+);
+
+/** Work verified under no name, and a change that is named later. */
+const renamed = ["a1", "b1"].flatMap((head) =>
+  [merged(head, "pr/1"), merged("a1"), merged(head)].flatMap((merge) =>
+    after(
+      [[sent(1, "a1")], [judged(1, "a1", "passed")], [ended("verified", "a1")]],
+      orders([sent(1, head, "pr/1"), judged(1, head, "passed", "pr/1"), ended("verified", head, "pr/1"), merge]),
+    ),
+  ),
+);
+
 /** A change first submitted about when the first one is judged or sent back. */
-const openings = (["passed", "failed"] as const).flatMap((verdict) =>
-  [sentBack, sent(2, "a2", "pr/1"), ended("claimed", "b1", "pr/2")].flatMap((last) =>
+const openings = (["passed", "failed"] as const).flatMap((verdict) => [
+  ...tiedOrders([
+    sent(1, "a1", "pr/1"),
+    judged(1, "a1", "passed", "pr/1"),
+    sent(1, "b1", "pr/2"),
+    judged(1, "b1", verdict, "pr/2"),
+  ]),
+  ...[sentBack, sent(2, "a2", "pr/1"), ended("claimed", "b1", "pr/2")].flatMap((last) =>
     after(
       [[sent(1, "a1", "pr/1")]],
       tiedOrders([judged(1, "a1", "passed", "pr/1"), sent(1, "b1", "pr/2"), judged(1, "b1", verdict, "pr/2"), last]),
     ),
   ),
-);
+]);
 
 const all = [
   ...new Map(
-    [...retries, ...siblings, ...ties, ...doubles, ...crossed, ...openings].map((one) => [told(one), one]),
+    [...retries, ...siblings, ...ties, ...doubles, ...crossed, ...openings, ...answered].map((one) => [told(one), one]),
   ).values(),
 ];
 const MINUTES = { apart: 600_000_000 };
@@ -503,15 +552,23 @@ describe("the reconciliation rules, over every order of the records", () => {
   test("each sequence is named for exactly what it lacks", () => {
     const found = every(MINUTES).named;
     expect(all.length).toBeGreaterThan(5000);
-    const wanted = all.map((sequence, n) => {
-      const each = replays(sequence).map(({ kinds }) => kinds);
-      // Of an instant whose order is unknown, the report names what every order breaks, and nothing that none does.
-      return RULES.filter((rule) => {
-        const broken = each.filter((kinds) => kinds.includes(rule)).length;
-        return broken === each.length || (broken > 0 && found[n]?.includes(rule));
-      }).toSorted();
-    });
-    expect(unlike(found, wanted)).toEqual(none);
+    const each = all.map((sequence) => replays(sequence).map(({ kinds }) => kinds));
+    const brokenIn = (some: "every" | "some") =>
+      each.map((ways) => RULES.filter((rule) => ways[some]((kinds) => kinds.includes(rule))).toSorted());
+    const [required, allowed] = [brokenIn("every"), brokenIn("some")];
+    // What every order breaks is named, and what none breaks is not. Where there is one order, that is everything.
+    const [lacks, adds] = [required, allowed].map((rules, upper) =>
+      found.map((kinds, n) => kinds.filter((kind) => (rules[n]?.includes(kind) ?? false) || upper === 1)),
+    );
+    expect(unlike(lacks ?? [], required)).toEqual(none);
+    expect(
+      unlike(
+        (adds ?? []).map((kinds, n) => kinds.filter((kind) => !allowed[n]?.includes(kind))),
+        all.map(() => []),
+      ),
+    ).toEqual(none);
+    const open = all.filter((_, n) => required[n]?.length !== allowed[n]?.length);
+    expect(open.every((sequence) => sequence.some((instant) => instant.length > 1))).toBe(true);
     // Every rule is both broken and kept somewhere, so none of them is tested by silence.
     for (const rule of RULES) expect(new Set(found.map((kinds) => kinds.includes(rule))).size).toBe(2);
   });
@@ -528,8 +585,9 @@ describe("the reconciliation rules, over every order of the records", () => {
   });
 
   test("acceptance and integration are certain only when every order of the outcomes gives them", () => {
-    const given = read(contested, MINUTES);
-    const cases = contested.flatMap((sequence, n) => courses(sequence).map((course) => ({ n, course })));
+    const unsure = [...contested, ...doubles, ...renamed];
+    const given = read(unsure, MINUTES);
+    const cases = unsure.flatMap((sequence, n) => courses(sequence).map((course) => ({ n, course })));
     const each = read(
       cases.map(({ course }) => course.map(({ step }) => [step])),
       MINUTES,
@@ -552,14 +610,23 @@ describe("the reconciliation rules, over every order of the records", () => {
       return !first || !whole;
     });
     expect(
-      wrong.map(({ n, course }) => `${told(contested[n] ?? [])} | ${told(course.map(({ step }) => [step]))}`),
+      wrong.map(({ n, course }) => `${told(unsure[n] ?? [])} | ${told(course.map(({ step }) => [step]))}`),
     ).toEqual([]);
+    // Named work that leaves the unnamed head unmerged is never integrated for certain.
+    const left = renamed.filter((sequence) =>
+      sequence.flat().some((step) => step.is === "merge" && step.change === "pr/1" && step.revision === "b1"),
+    );
+    expect(new Set(read(left, MINUTES).merges)).not.toContain("established");
     for (const states of [given.acceptance, given.integration])
       expect(new Set(states.map((one) => one?.state)).has("uncertain")).toBe(true);
   });
 
   test("a first verdict is given only when every order of an instant gives it", () => {
-    const tied = openings.filter((sequence) => sequence.some((instant) => instant.length > 1));
+    const tied = openings.filter(
+      // A verdict before any submission leaves the first submission missing, and then there is no first pass to give.
+      (sequence) =>
+        sequence.some((instant) => instant.length > 1) && sequence[0]?.some(({ is }) => is === "submission"),
+    );
     const given = read(tied, MINUTES).first;
     const cases = tied.flatMap((sequence, n) =>
       courses(sequence).map((course) => ({ n, one: course.map(({ step }) => [step]) })),

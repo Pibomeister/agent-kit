@@ -56,8 +56,9 @@ function changesOf(
   { change, time }: Merge,
 ): Array<string | undefined> {
   if (change !== undefined) return [change];
-  const required = standingAt(history, time)?.changes ?? [];
-  if (required.length > 0) return required;
+  const standing = standingAt(history, time);
+  const required = standing?.changes ?? [];
+  if (required.length > 0) return standing?.apart ? [...required, undefined] : required;
   const spoken = new Set(statedBy(history, time).map((row) => row.change));
   const submitted = events.submissions.flatMap((row) => (row.time <= time && row.change ? [row.change] : []));
   const open = [...new Set(submitted)].filter((name) => !spoken.has(name));
@@ -160,7 +161,8 @@ function redoneAt({ events, history, outcome }: Recorded): number[] {
  * The submissions that are no longer awaiting a verdict and have no evaluation established to be of them.
  * A verdict on its change, a merge of it, or a later submission of its change settles one. So does sending
  * the work back or going on to another attempt, which name no change: a failed evaluation of anything then
- * outstanding accounts for those, and without one each outstanding submission may be what they judged.
+ * outstanding accounts for those, and without one each outstanding submission may be what they judged. One
+ * failure accounts for one return and for one step to a later attempt, never for the next of either.
  */
 export function unevaluated(task: Recorded): Submission[] {
   const { events, attemptStarts } = task;
@@ -185,12 +187,20 @@ export function unevaluated(task: Recorded): Submission[] {
     ...redoneAt(task),
   ];
   const attempts = [...attemptStarts, ...events.runs, ...submissions, ...evaluations, ...events.usage];
-  const judgedAt = (row: Submission, at: number) => {
+  /** When each later attempt began: the first record of it, whatever that is. */
+  const began = new Map<number, number>();
+  for (const { attempt = 1, time } of attempts) began.set(attempt, Math.min(time, began.get(attempt) ?? Infinity));
+  /** Whether `row` may be what was judged at `at`, where no failure before it that is not `spent` accounts for that. */
+  const judgedAt = (row: Submission, at: number, spent: (failed: Submission, since: number) => boolean) => {
     const outstanding = outstandingAt(submissions, at);
-    const failed = established.some(
-      (one) => one.row.verdict === "failed" && one.row.time <= at && outstanding.includes(one.of),
+    const accounted = established.some(
+      (one) =>
+        one.row.verdict === "failed" &&
+        one.row.time <= at &&
+        outstanding.includes(one.of) &&
+        !spent(one.of, one.row.time),
     );
-    return !failed && outstanding.includes(row);
+    return !accounted && outstanding.includes(row);
   };
   return open.filter((row) => {
     const { time, attempt = 1, change } = row;
@@ -205,8 +215,21 @@ export function unevaluated(task: Recorded): Submission[] {
             // A verdict on a revision nobody had submitted may have been on this one.
             !submissions.some((other) => other.time <= one.time && sameRevision(other, one))),
       ) ||
-      returns.some((at) => at >= time && judgedAt(row, at)) ||
-      attempts.some((one) => (one.attempt ?? 1) > attempt && one.time >= time && judgedAt(row, one.time))
+      returns.some(
+        (at) => at >= time && judgedAt(row, at, (_, since) => returns.some((other) => other >= since && other < at)),
+      ) ||
+      [...began].some(
+        ([next, at]) =>
+          next > attempt &&
+          at >= time &&
+          judgedAt(
+            row,
+            at,
+            (failed, since) =>
+              (failed.attempt ?? 1) >= next ||
+              [...began].some(([other, from]) => other > (failed.attempt ?? 1) && other < next && from >= since),
+          ),
+      )
     );
   });
 }

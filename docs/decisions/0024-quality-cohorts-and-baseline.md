@@ -77,7 +77,7 @@ The report describes rates and latency with `numerator`, `denominator`, `value`,
 ### Evidence intervals
 
 Coverage spans include their start and exclude their end. Adjacent spans for the same kind of quality
-event combine. One inventory span must cover the entire window. Coverage establishing a first event
+event combine. Inventory spans that meet or overlap combine too, and one combined span must cover the entire window. Coverage establishing a first event
 must include its instant. Current state uses the report cutoff (`as_of`), even when the last day counted
 ended earlier.
 
@@ -157,7 +157,7 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 - `submission-not-evaluated`: the submission no longer awaits a verdict, and no evaluation is established to be
   of it. A verdict on its change, a merge of it or a later submission of its change ends the wait. So does a
   corrective return, a later attempt or a first `rework: true`, at any attempt, unless something then outstanding
-  had failed its evaluation: that accounts for it. Work awaiting its verdict is exempt.
+  had failed its evaluation: that accounts for it, once. A later return or attempt needs a failure of its own. Work awaiting its verdict is exempt.
 - `evaluation-not-submitted`: no earlier submission is established to be the one evaluated.
 - `accepted-revision-not-submitted`, `accepted-revision-not-evaluated`, `failed-revision-not-submitted`,
   `failed-revision-not-evaluated`: when the outcome was given for that change, its head had no submission, or the latest
@@ -167,7 +167,8 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 - `integration-not-matched`: the merge, even one after the task was integrated or on a day no figure is about,
   names a change no outcome had named by then, or a head nobody had by then submitted or stated for that change,
   or no head. A merge that names no change is of every change the outcomes then required, and each must have
-  had that head. While they require none, it is of the submitted changes no outcome spoke of.
+  had that head. While they require none, it is of the submitted changes no outcome spoke of. Accepted work under no name
+  counts beside the named changes unless one of them has its head, and integration is unknown until it has a merge.
 
 Reconciliation, baseline gaps, comparison, rework and volume read these rules from one place
 (`src/learn/quality/evidence.ts`), and these hold for all of them:
@@ -177,7 +178,7 @@ Reconciliation, baseline gaps, comparison, rework and volume read these rules fr
 2. A record that names a change is of that change alone. Each change needs its own evidence.
 3. Whatever ends the wait for a verdict, at any attempt, leaves an evaluation or a difference.
 4. Ambiguity is never evidence. Nothing orders the records of one instant, neither their ids nor their places
-   in a file. Where their possible orders disagree on acceptance or on the first verdict, it is unknown. A record
+   in a file. Where their possible orders disagree on acceptance, integration, present status or the first verdict, it is unknown. A record
    still counts as known at its own instant (rule 1). Every day it may have happened on is then unknown. Inventory
    lines do not say when they were written, so there a later line of one file corrects an earlier one.
 5. Order holds to the microsecond, at boundaries too, and a printed time reads back as the same time.

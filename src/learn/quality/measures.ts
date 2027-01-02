@@ -390,36 +390,103 @@ export function firstSubmission({ events, history, outcome, attempted, attemptSt
   };
 }
 
-/** Which records of the very instant that closed the first attempt are taken to have come before it. */
-interface Tie {
-  sent: boolean;
-  judged: boolean;
-  named: boolean;
-}
-const EITHER = [false, true];
-const TIES: Tie[] = EITHER.flatMap((sent) =>
-  EITHER.flatMap((judged) => EITHER.map((named) => ({ sent, judged, named }))),
-);
+/** More records of one instant than this are not put in every order, and a verdict that rests on them is unknown. */
+const MAX_TIED = 7;
 
-/** The first verdict, when it is the same whatever came first at the instant that closed the first attempt. */
+function ordersOf<Item>(items: readonly Item[], apt: (item: Item, after: readonly Item[]) => boolean): Item[][] {
+  if (items.length === 0) return [[]];
+  return items.flatMap((item, index) => {
+    const others = items.toSpliced(index, 1);
+    return apt(item, others) ? ordersOf(others, apt).map((rest) => [item, ...rest]) : [];
+  });
+}
+
+/**
+ * `task` in each order its first feedback and what closed its first attempt may have had with the other
+ * records of their instants. What an instant holds is known at it, so an evaluation follows its own
+ * submission and an outcome those of its instant. Null when there are too many orders.
+ */
+function firstOrders(task: QualityTask): QualityTask[] | null {
+  const { events, history, attemptStarts } = task;
+  const { evaluations, returns, runs } = events;
+  const timeline = history?.timeline ?? [];
+  const retried = [...attemptStarts, ...runs, ...events.usage].filter((row) => (row.attempt ?? 1) > 1);
+  const closing = new Set([evaluations[0]?.time, firstSubmission(task).boundary]);
+  let orders = [new Map<object, number>()];
+  const parting = new Set<object>([...events.submissions, ...returns, ...retried]);
+  // Verdicts that only an outcome, or nothing, stands between are still of one instant, and decide together.
+  const placedIn = (order: readonly object[], before: ReadonlyMap<object, number>) => {
+    const found = new Map(before);
+    let place = 1;
+    for (const item of order) {
+      if (parting.has(item)) place += 1;
+      found.set(item, place);
+      if (parting.has(item)) place += 1;
+    }
+    return found;
+  };
+  for (const at of closing) {
+    const of = (rows: ReadonlyArray<{ time: number }>) => rows.filter((row) => row.time === at);
+    const [sent, judged] = [
+      events.submissions.filter((row) => row.time === at),
+      evaluations.filter((row) => row.time === at),
+    ];
+    const spoken = of(timeline);
+    const items: object[] = [...sent, ...judged, ...of(returns), ...of(retried), ...spoken];
+    if (items.length < 2) continue;
+    if (items.length > MAX_TIED) return null;
+    const own = new Map<object, readonly object[]>([
+      ...judged.map((row) => [row, sent.filter((one) => compatible(one, row))] as const),
+      ...spoken.map((row) => [row, sent] as const),
+    ]);
+    // `own` come first, so nothing is placed while one of those it follows is still to come.
+    const tied = ordersOf(items, (item, later) => !own.get(item)?.some((one) => later.includes(one)));
+    orders = orders.flatMap((before) => tied.map((order) => placedIn(order, before)));
+  }
+  const times = [
+    ...events.submissions,
+    ...evaluations,
+    ...returns,
+    ...runs,
+    ...events.usage,
+    ...attemptStarts,
+    ...timeline,
+  ];
+  const ranks = new Map([...new Set(times.map(({ time }) => time))].toSorted((a, b) => a - b).map((at, n) => [at, n]));
+  return orders.map((order) => {
+    const placed = <Row extends { time: number }>(rows: readonly Row[]): Row[] =>
+      rows
+        .map((row) => ({ ...row, time: (ranks.get(row.time) ?? 0) * (2 * MAX_TIED + 2) + (order.get(row) ?? 0) }))
+        .toSorted((a, b) => a.time - b.time);
+    return {
+      ...task,
+      attemptStarts: placed(attemptStarts),
+      history: history && { ...history, timeline: placed(timeline) },
+      events: {
+        ...events,
+        submissions: placed(events.submissions),
+        evaluations: placed(evaluations),
+        returns: placed(returns),
+        runs: placed(runs),
+        usage: placed(events.usage),
+      },
+    };
+  });
+}
+
+/** The first verdict, when it is the same in every order the records of one instant may have had. */
 export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
-  const [result = null, ...others] = new Set(TIES.map((tie) => verdictWith(task, tie)));
+  const [result = null, ...others] = new Set(firstOrders(task)?.map(verdictIn));
   return others.length > 0 ? null : result;
 }
 
-function verdictWith(task: QualityTask, tie: Tie): "passed" | "failed" | null {
+function verdictIn(task: QualityTask): "passed" | "failed" | null {
   const { events, history } = task;
   const { boundary: end } = firstSubmission(task);
-  const feedback = events.evaluations[0]?.time ?? Infinity;
-  const early = (at: number, tied: boolean) => at < end || (tied && at === end);
-  /** One numbered as a later attempt, or sent after a verdict was given, is a retry whatever came first. */
-  const mayBeFirst = (row: TaskEvents["submissions"][number]) => (row.attempt ?? 1) === 1 && row.time <= feedback;
-  const initial = events.submissions.filter((row) => early(row.time, tie.sent && mayBeFirst(row)));
+  const initial = events.submissions.filter((row) => row.time < end);
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => establishedSubmission(events.submissions, row));
-  const loose = (verdicts.get(undefined) ?? []).filter((row) =>
-    early(row.time, tie.judged && (row.attempt ?? 1) === 1),
-  );
+  const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
   /** Whether a submission of the first attempt, made by then, already accounts for `row`. */
   const accounted = (row: TaskEvents["evaluations"][number]) =>
     initial.some(
@@ -473,14 +540,7 @@ function verdictWith(task: QualityTask, tie: Tie): "passed" | "failed" | null {
     ),
   ];
   if (first.includes("failed")) return "failed";
-  const retried = new Set(
-    events.submissions.flatMap((row) => (row.time === end && !mayBeFirst(row) ? [row.change] : [])),
-  );
-  const unsubmitted = history?.timeline.some(
-    (row) =>
-      early(row.time, tie.named) &&
-      row.changes.some((name) => !changes.has(name) && !(row.time === end && retried.has(name))),
-  );
+  const unsubmitted = history?.timeline.some((row) => row.time < end && row.changes.some((name) => !changes.has(name)));
   return initial.length === 0 || unsubmitted || first.includes(null) ? null : "passed";
 }
 
@@ -519,7 +579,10 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
   const silent = submitted.filter(
     (task) =>
       !reworked.includes(task) &&
-      (unstated.has(task) || returnLost(task) || !covers(events, "outcomes", task.started, scope.asOf)),
+      (unstated.has(task) ||
+        returnLost(task) ||
+        task.history?.reworkOpen === true ||
+        !covers(events, "outcomes", task.started, scope.asOf)),
   ).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
   return {

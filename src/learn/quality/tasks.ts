@@ -161,8 +161,12 @@ function atCutoff(
   started: number,
   asOf: number,
 ) {
+  // Where the possible orders leave different states, how the task stands is not known. What else was said is.
+  const said: OutcomeView = { ...(history?.view ?? NO_OUTCOME) };
+  if (history?.settled === false) Object.assign(said, NO_OUTCOME);
+  if (history?.reworkOpen) delete said.rework;
   return {
-    outcome: history && covers(events, "outcomes", started, asOf) ? history.view : NO_OUTCOME,
+    outcome: covers(events, "outcomes", started, asOf) ? said : NO_OUTCOME,
     mergeKnown: merge === null ? covers(events, "integrations", started, asOf) : merge.state !== "uncertain",
   };
 }
@@ -215,10 +219,15 @@ function mergeIn(own: TaskEvents, history: TaskHistory | undefined, events: Qual
   const instants = new Set([...integrations, ...timeline.filter((row) => row.abandoned)].map((row) => row.time));
   for (const at of [...instants].toSorted((a, b) => a - b)) {
     const current = standingAt(history, at);
-    const needed = current?.changes.length ? current.changes : [""];
+    const apart = current?.apart === true;
+    const needed = current?.changes.length ? [...current.changes, ...(apart ? [""] : [])] : [""];
     const done = needed.flatMap((name) => {
       const merges = integrations.filter(
-        (row) => row.time <= at && (name === "" || row.change === undefined || row.change === name),
+        (row) =>
+          row.time <= at &&
+          (row.change === undefined ||
+            row.change === name ||
+            (name === "" && (!apart || row.head_sha?.toLowerCase() === current?.heads.get("")))),
       );
       const [first] = merges;
       if (!first) return [];
@@ -237,7 +246,7 @@ function mergeIn(own: TaskEvents, history: TaskHistory | undefined, events: Qual
         {
           mismatch: mismatches.includes(true),
           contested: mismatches.includes(true) && mismatches.includes(false),
-          unrecorded: mismatches.length === 0,
+          unrecorded: merges.some((row) => row.time === first.time && row.head_sha === undefined),
         },
       ];
     });
@@ -247,7 +256,9 @@ function mergeIn(own: TaskEvents, history: TaskHistory | undefined, events: Qual
     const outcomesCovered = coversThrough(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
     const contested = done.some((row) => row.contested);
-    if (!mergesCovered || !outcomesCovered || (complete && (unrecorded || contested))) {
+    // Work under no name may be one of the named changes or not, so without a merge of its own nothing is settled.
+    const withheld = apart && !complete && done.length === needed.length - 1;
+    if (!mergesCovered || !outcomesCovered || withheld || (complete && (unrecorded || contested))) {
       if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
         merge ??= { at, state: "uncertain", unrecorded };
