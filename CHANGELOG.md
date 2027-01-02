@@ -7,6 +7,23 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.216
+
+`ak learn stats quality` reports one workspace's tasks as quality cohorts over America/Mexico_City days:
+verified and integrated volume, defect incidence within 14 days of merge, first-pass acceptance, rework,
+evidence coverage, attention, efficiency and latency. Every figure carries its numerator, denominator,
+window, sources, sample and what is missing. The denominators are reconciled with the work inventory by
+task, attempt and revision, and every difference is listed.
+`ak learn stats baseline` takes the 28-day baseline snapshot under a frozen definition and starts no
+experiment. `ak learn stats quality-compare` blocks a promotion when the task mix differs or evidence is
+missing, and never approves one. All three are read only. See
+[ADR-0024](docs/decisions/0024-quality-cohorts-and-baseline.md).
+
+A third local file feeds them, `quality-events.jsonl` (`schemas/quality-event.schema.json`), which nothing
+in this package writes. A task line of `work-inventory.jsonl` may now state `assigned_at`, `repository`,
+`work_class` and `risk`. **An older install counts such a line as malformed** and reports completeness as
+`unknown`, so update every install before writing them.
+
 ## 0.1.215
 
 `AK_LEARN_TASK_ID`, in the form `<workspace>:<source>:<native task id>`, now identifies a task on

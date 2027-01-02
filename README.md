@@ -209,7 +209,17 @@ To attribute history recorded before they existed, `stats tasks --legacy-fleet-l
 Firstmate's fleet ledger instead (PATH, else `AK_LEARN_FLEET_LEDGER`). It is read only, and an outcome
 it says was checked shows as `attested`, never `verified`. Without the flag the variable is ignored.
 
-A row is complete when its arm, shown ids, corrections, tokens and outcome are all known. A field is
+`ak learn stats quality --workspace W [--from DAY] [--to DAY] [--by NAME[,NAME]]` groups one workspace's
+tasks into quality cohorts, over whole America/Mexico_City days (default the last 28), and reconciles them
+with the work inventory. It also reads `quality-events.jsonl` (`schemas/quality-event.schema.json`) in the
+same directory. Until something writes that file, the figures that need it are `unknown`.
+`ak learn stats baseline --workspace W` is the 28-day baseline snapshot: the first collected task starts
+it, and it starts no experiment. `ak learn stats quality-compare --control FILE --candidate FILE` takes two
+saved `--json` reports and exits 1 with the reasons when promotion is blocked; it never approves one.
+[ADR-0024](docs/decisions/0024-quality-cohorts-and-baseline.md) defines each measure and the way to
+reproduce it.
+
+A row of `stats tasks` is complete when its arm, shown ids, corrections, tokens and outcome are all known. A field is
 filled only when every session of the task has its evidence. C1 counts from the prompt hook;
 review-ledger `correction` events from other detectors count under their `class` (C1-C7), and an event
 with no class is not counted. Corrections are measured only for sessions whose host has a prompt hook

@@ -22,6 +22,7 @@ import inventorySchema from "../../../schemas/work-inventory.schema.json" with {
 import outcomeSchema from "../../../schemas/task-outcome.schema.json" with { type: "json" };
 import type { LearnConfig } from "../core/config.ts";
 import { taskKey } from "../core/task.ts";
+import { isStableTaskId } from "../../util/task-identity.ts";
 
 export const TASK_OUTCOMES_FILE = "task-outcomes.jsonl";
 export const WORK_INVENTORY_FILE = "work-inventory.jsonl";
@@ -69,7 +70,7 @@ export function settled(outcome: OutcomeView): boolean {
   return ["verified", "attested", "failed", "abandoned"].includes(outcome.state);
 }
 
-type ReadState = "absent" | "unreadable" | "read";
+export type ReadState = "absent" | "unreadable" | "read";
 
 export interface ListedTask {
   kind: string | null;
@@ -81,6 +82,31 @@ export interface ListedTask {
   attempts: number | null;
 }
 
+/** What the inventory says of a task beside its start: who it belongs to, and what it is compared with. */
+export interface TaskProfile {
+  /** The first part of a stable id; null for an id that names no workspace. */
+  workspace: string | null;
+  /** When the assignment was accepted, in epoch milliseconds. */
+  assigned: number | null;
+  repository: string | null;
+  work_class: string | null;
+  risk: string | null;
+  /** The attempt numbers listed since the latest work under the id started. */
+  attempts: number[];
+}
+
+/** How a task got to where it is. */
+export interface TaskHistory {
+  workspace: string | null;
+  view: OutcomeView;
+  /** When the task first had complete evidence for every change then known, in epoch milliseconds. */
+  first_verified: number | null;
+  /** The changes not abandoned, each with its latest known head; the name is empty when no line names one. */
+  changes: Array<{ name: string; head: string | null }>;
+  /** The times of its first and latest line, in epoch milliseconds. */
+  span: { since: number; until: number };
+}
+
 interface Inventory {
   state: ReadState;
   malformed: number;
@@ -88,6 +114,7 @@ interface Inventory {
   /** Excluded task keys, each with its reason. */
   excluded: Map<string, string>;
   coverage: Array<{ since: number; until: number }>;
+  profiles: Map<string, TaskProfile>;
 }
 
 export interface TaskSource {
@@ -97,6 +124,7 @@ export interface TaskSource {
     valid: number;
     malformed: number;
     byTask: Map<string, OutcomeView>;
+    history: Map<string, TaskHistory>;
   };
 }
 
@@ -132,7 +160,13 @@ interface FirstOutcomeRow extends Metrics {
 }
 
 type InventoryRow =
-  | { v: 1; record: "task"; task_id: string; kind?: string; started_at: string }
+  | (Partial<Record<"assigned_at" | "repository" | "work_class" | "risk", string>> & {
+      v: 1;
+      record: "task";
+      task_id: string;
+      kind?: string;
+      started_at: string;
+    })
   | { v: 1; record: "attempt"; task_id: string; attempt: number; started_at: string; ended_at?: string }
   | { v: 1; record: "exclusion"; task_id: string; reason: string }
   | { v: 1; record: "coverage"; since: string; until: string };
@@ -154,15 +188,16 @@ const isFirstOutcome = ajv.compile<FirstOutcomeRow>({
   },
 });
 
-interface Lines {
+interface SourceLines {
   state: ReadState;
   rows: unknown[];
   /** Lines that are not JSON. */
   malformed: number;
 }
 
-function linesOf(path: string): Lines {
-  const lines: Lines = { state: "read", rows: [], malformed: 0 };
+/** The JSON lines of a local file, and whether it could be read at all. */
+export function linesOf(path: string): SourceLines {
+  const lines: SourceLines = { state: "read", rows: [], malformed: 0 };
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -183,7 +218,7 @@ function linesOf(path: string): Lines {
 }
 
 /** One file that cannot be read makes the whole read unreadable; otherwise one that is there makes it read. */
-function joined(states: readonly ReadState[]): ReadState {
+export function joined(states: readonly ReadState[]): ReadState {
   if (states.includes("unreadable")) return "unreadable";
   return states.includes("read") ? "read" : "absent";
 }
@@ -195,14 +230,46 @@ function times(...values: ReadonlyArray<string | undefined>): boolean {
 function validInventoryRow(row: unknown): row is InventoryRow {
   if (!isInventoryRow(row)) return false;
   if (row.record === "exclusion") return true;
+  if (row.record === "task") return times(row.started_at, row.assigned_at);
   return row.record === "coverage" ? times(row.since, row.until) : times(row.started_at);
 }
 
+/** The workspace a stable id names; null for any other id. */
+export function workspaceOf(taskId: string): string | null {
+  const id = taskId.trim();
+  return isStableTaskId(id) ? id.slice(0, id.indexOf(":")) : null;
+}
+
+type TaskListing = Extract<InventoryRow, { record: "task" }>;
+
+/** What several lines for one start say together: a later line replaces only the members it states. */
+function profileOf(rows: readonly TaskListing[], attempts: ReadonlySet<number>): TaskProfile {
+  const last = (pick: (row: TaskListing) => string | undefined) =>
+    rows.flatMap((row) => pick(row) ?? []).at(-1) ?? null;
+  const assigned = last((row) => row.assigned_at);
+  return {
+    workspace: workspaceOf(rows[0]?.task_id ?? ""),
+    assigned: assigned === null ? null : Date.parse(assigned),
+    repository: last((row) => row.repository),
+    work_class: last((row) => row.work_class),
+    risk: last((row) => row.risk),
+    attempts: [...attempts].toSorted((a, b) => a - b),
+  };
+}
+
 function readInventory(configs: readonly LearnConfig[]): Inventory {
-  const inventory: Inventory = { state: "absent", malformed: 0, tasks: new Map(), excluded: new Map(), coverage: [] };
+  const inventory: Inventory = {
+    state: "absent",
+    malformed: 0,
+    tasks: new Map(),
+    excluded: new Map(),
+    coverage: [],
+    profiles: new Map(),
+  };
   const states: ReadState[] = [];
   const starts = new Map<string, Map<number, string | null>>();
   const attempts = new Map<string, Array<{ attempt: number; at: number }>>();
+  const listings = new Map<string, TaskListing[]>();
   for (const config of configs) {
     const lines = linesOf(join(config.runtimeDir, WORK_INVENTORY_FILE));
     states.push(lines.state);
@@ -219,9 +286,11 @@ function readInventory(configs: readonly LearnConfig[]): Inventory {
       const key = taskKey(config, row.task_id);
       if (key === null) inventory.malformed += 1;
       else if (row.record === "exclusion") inventory.excluded.set(key, row.reason);
-      else if (row.record === "task")
+      else if (row.record === "task") {
         starts.set(key, (starts.get(key) ?? new Map()).set(Date.parse(row.started_at), row.kind ?? null));
-      else attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: Date.parse(row.started_at) }]);
+        listings.set(key, [...(listings.get(key) ?? []), row]);
+      } else
+        attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: Date.parse(row.started_at) }]);
     }
   }
   for (const [key, kinds] of starts) {
@@ -234,6 +303,8 @@ function readInventory(configs: readonly LearnConfig[]): Inventory {
       after,
       attempts: numbers.size === 0 ? null : numbers.size,
     });
+    const current = (listings.get(key) ?? []).filter((row) => Date.parse(row.started_at) === started);
+    inventory.profiles.set(key, profileOf(current, numbers));
   }
   return { ...inventory, state: joined(states) };
 }
@@ -615,14 +686,26 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
   };
 }
 
-/** One task's lines, oldest first, as the outcome they add up to. */
-function folded(rows: readonly TimedRow[]): OutcomeView {
+/** One task's lines, oldest first, as the outcome they add up to and the first time that was `verified`. */
+function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace" | "span"> {
   let progress: Progress = { changes: new Map(), metrics: {} };
-  for (const instant of Map.groupBy(rows, (row) => row.time).values()) {
+  let verified: number | null = null;
+  for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
+    if (verified === null && viewOf(progress).state === "verified") verified = time;
   }
+  const live = [...progress.changes].filter(([, change]) => change.state !== "abandoned");
+  return {
+    view: viewOf(progress),
+    first_verified: verified,
+    changes: live.map(([name, change]) => ({ name, head: change.head?.toLowerCase() ?? null })),
+  };
+}
+
+/** The outcome the lines so far add up to. */
+function viewOf(progress: Progress): OutcomeView {
   const { changes, whole, metrics } = progress;
   const view = (state: OutcomeState, missing: readonly MissingCheck[] = []): OutcomeView => ({
     state,
@@ -652,8 +735,11 @@ function withoutBlanks<Row extends Pick<OutcomeRow, "head_sha" | "acceptance_ver
   };
 }
 
-/** The outcomes and inventory of one or more installs, as one set of tasks. */
-export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
+/**
+ * The outcomes and inventory of one or more installs, as one set of tasks. Outcome lines written after
+ * `asOf` are left out, so a report for a past moment reads what was known of the work by then.
+ */
+export function readTaskSource(configs: readonly LearnConfig[], asOf = Number.POSITIVE_INFINITY): TaskSource {
   const inventory = readInventory(configs);
   const states: ReadState[] = [];
   const byTask = new Map<string, TimedRow[]>();
@@ -683,12 +769,18 @@ export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
     }
   }
   const outcomes = new Map<string, OutcomeView>();
+  const history = new Map<string, TaskHistory>();
   for (const [key, rows] of byTask) {
     const after = inventory.tasks.get(key)?.after ?? 0;
-    const own = rows.filter((row) => row.time >= after).toSorted((a, b) => a.time - b.time);
-    if (own.length > 0) outcomes.set(key, folded(own));
+    const own = rows.filter((row) => row.time >= after && row.time <= asOf).toSorted((a, b) => a.time - b.time);
+    const [first] = own;
+    if (first === undefined) continue;
+    const span = { since: first.time, until: own.at(-1)?.time ?? first.time };
+    const found = { workspace: workspaceOf(first.task_id), span, ...folded(own) };
+    history.set(key, found);
+    outcomes.set(key, found.view);
   }
-  return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes } };
+  return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes, history } };
 }
 
 /** Whether the inventory can carry a completeness figure, and for work started when; otherwise why it cannot. */

@@ -25,7 +25,7 @@ schema_version: 1
 package:
   id: ak
   name: agent-kit
-  version: 0.1.215
+  version: 0.1.216
   # Canonical explicit-start namespace. Host adapters render this plus a skill
   # id into the host's native form when packaging (ADR-0011).
   namespace: "/ak:"
@@ -1208,6 +1208,12 @@ schemas:
     summary: >-
       One line of work-inventory.jsonl: the tasks, attempts, exclusions and coverage behind a
       completeness figure.
+  - id: quality-event
+    batch: 9
+    status: authored
+    summary: >-
+      One line of quality-events.jsonl: a submission, evaluation, merge, defect or measured cost of a
+      task, which the quality cohorts are computed from.
   - id: learn-span
     batch: 9
     status: authored

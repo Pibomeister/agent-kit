@@ -1,0 +1,47 @@
+{
+  "id": "ak-quality-baseline",
+  "version": 1,
+  "status": "frozen",
+  "frozen_on": "2027-01-02",
+  "timezone": "America/Mexico_City",
+  "event_storage": "UTC",
+  "window_days": 28,
+  "maturity_days": 14,
+  "eligible_task": {
+    "rule": "A task the work inventory lists under a stable id of the workspace, of no excluded kind and with no admitted exclusion. How it ended, and whether anything reported on it, never decides eligibility.",
+    "excluded_kinds": ["secondmate"]
+  },
+  "exclusion_reasons": {
+    "duplicate": "The same work is listed under another id, which stays eligible.",
+    "withdrawn": "The requester withdrew the work before its first attempt started.",
+    "fixture": "The task exists to test the tooling and delivers nothing.",
+    "non-engineering": "The work changes no repository."
+  },
+  "severity_rubric": {
+    "P0": "Data loss, a security or scope breach, or an outage with no workaround.",
+    "P1": "A main function is wrong or unavailable for some users, or only a costly workaround exists.",
+    "P2": "A secondary function is wrong, and a reasonable workaround exists.",
+    "P3": "Cosmetic, or an inconvenience that changes no result."
+  },
+  "risk_classes": {
+    "low": "A wrong change is contained to the repository and undone by a revert.",
+    "medium": "A wrong change reaches users or other repositories, and a revert undoes it.",
+    "high": "The change touches authentication, authority, money, personal data, a migration or a public contract.",
+    "critical": "A wrong change cannot be undone, or crosses a workspace boundary."
+  },
+  "required_fields": [
+    "repository",
+    "work_class",
+    "risk",
+    "assigned_at",
+    "agentkit_version",
+    "runtime",
+    "harness",
+    "model",
+    "outcome"
+  ],
+  "comparison": {
+    "min_evidence_coverage": 0.98,
+    "max_mix_distance": 0.1
+  }
+}

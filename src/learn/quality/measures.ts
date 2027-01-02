@@ -1,0 +1,480 @@
+/**
+ * The measures of spec section 7 over a set of tasks. Every figure says what it was computed from: its
+ * numerator and denominator, its window, its sources, how many tasks it rests on and how many it lacks.
+ *
+ * Silence is never read as zero. A count of events that did not happen (no defect, no return, nothing
+ * verified that day) needs a `coverage` line that says such events were all written down. While something
+ * that could raise a figure is missing, `value` is null and `lower_bound` says what is already certain.
+ */
+import { settled } from "../sources/task-outcomes.ts";
+import { dayOf, daysBetween, DEFINITION, MATURITY_MS, percentileOf, startOfDay } from "./definition.ts";
+import { type Covered, covers, type Defect, type QualityEvents, SEVERITIES, type Severity } from "./events.ts";
+import { integratedAt, outstanding, type QualityTask, type Span, UNKNOWN, within } from "./tasks.ts";
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+
+type Source = "work-inventory" | "task-outcomes" | "quality-events" | "session-records";
+
+export interface Figure {
+  numerator: number | null;
+  denominator: number | null;
+  /** Null while unknown. */
+  value: number | null;
+  /** What the figure is at least, while something missing could only raise it. */
+  lower_bound: number | null;
+  unit: string;
+  window: { from: string; to: string };
+  source: Source[];
+  /** Tasks, or days, the figure rests on. */
+  sample_size: number;
+  /** Tasks, or days, that belong in the figure and have no record that decides them. */
+  missing: number;
+}
+
+interface Scope {
+  window: Span;
+  asOf: number;
+  events: QualityEvents;
+  /** The work inventory is known to list every task of the window. */
+  listed: boolean;
+  /** The inventory and the outcome file were there to be read. */
+  read: { inventory: boolean; outcomes: boolean };
+}
+
+/** A count of what was recorded; nothing recorded is zero only when it is certain that nothing was lost. */
+const counted = (count: number, certain: boolean) => (count === 0 && !certain ? null : count);
+
+const iso = (at: number) => new Date(at).toISOString();
+const rounded = (value: number) => Math.round(value * 10_000) / 10_000;
+const ratio = (part: number | null, whole: number | null) =>
+  part === null || whole === null || whole === 0 ? null : rounded(part / whole);
+const sum = (values: readonly number[]) => rounded(values.reduce((all, value) => all + value, 0));
+const hours = (ms: number | null) => (ms === null ? null : rounded(ms / HOUR_MS));
+
+interface Parts {
+  numerator: number | null;
+  denominator: number;
+  unit: string;
+  source: Source[];
+  sample: number;
+  missing: number;
+  /** The missing ones are left out of the denominator, so they bound nothing. */
+  apart?: boolean;
+}
+
+function figure({ window }: Scope, parts: Parts): Figure {
+  const { numerator, denominator, unit, source, sample, missing, apart = false } = parts;
+  const rate = ratio(numerator, denominator);
+  return {
+    numerator,
+    denominator,
+    value: missing === 0 || apart ? rate : null,
+    lower_bound: missing === 0 || apart ? null : rate,
+    unit,
+    window: { from: iso(window.from), to: iso(window.to) },
+    source,
+    sample_size: sample,
+    missing,
+  };
+}
+
+interface Day {
+  day: string;
+  /** Null when nothing was recorded and nobody says everything was. */
+  verified: number | null;
+  integrated: number | null;
+}
+
+/**
+ * One sort of event per calendar day: a day nobody vouches for is unknown when it is empty. No day is
+ * vouched for while the inventory is not whole, because work nobody listed is in no count here.
+ */
+function perDay(scope: Scope, of: Covered, times: readonly number[]) {
+  const counts = new Map<string, number>();
+  for (const at of times) counts.set(dayOf(at), (counts.get(dayOf(at)) ?? 0) + 1);
+  const days = daysBetween(dayOf(scope.window.from), dayOf(scope.window.to));
+  const starts = [...days.map((day) => startOfDay(day) ?? scope.window.to), scope.window.to];
+  const whole = days.map(
+    (_, index) =>
+      scope.listed &&
+      covers(scope.events, of, starts[index] ?? scope.window.from, starts[index + 1] ?? scope.window.to),
+  );
+  const missing = whole.filter((covered) => !covered).length;
+  return {
+    days: days.map((day, index) => ({ day, count: counts.get(day) ?? (whole[index] === true ? 0 : null) })),
+    figure: figure(scope, {
+      numerator: times.length === 0 && missing === days.length ? null : times.length,
+      denominator: days.length,
+      unit: "tasks per day",
+      source: of === "outcomes" ? ["task-outcomes", "quality-events"] : ["quality-events", "task-outcomes"],
+      sample: days.length - missing,
+      missing,
+    }),
+  };
+}
+
+interface Ages {
+  tasks: number | null;
+  median_hours: number | null;
+  p95_hours: number | null;
+  max_hours: number | null;
+}
+
+function ages(values: readonly number[], certain: boolean): Ages {
+  return {
+    tasks: counted(values.length, certain),
+    median_hours: hours(percentileOf(values, 50)),
+    p95_hours: hours(percentileOf(values, 95)),
+    max_hours: hours(percentileOf(values, 100)),
+  };
+}
+
+function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, scope: Scope) {
+  const { window, asOf, events } = scope;
+  const verified = tasks.filter((task) => within(task.verified, window));
+  const merged = tasks.filter((task) => within(integratedAt(task), window));
+  const accepted = perDay(
+    scope,
+    "outcomes",
+    verified.flatMap((task) => task.verified ?? []),
+  );
+  const integrated = perDay(
+    scope,
+    "integrations",
+    merged.flatMap((task) => integratedAt(task) ?? []),
+  );
+  const waiting = tasks.filter(
+    (task) => task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to,
+  );
+  const known = waiting.filter((task) => covers(events, "integrations", task.verified ?? 0, window.to));
+  return {
+    days: accepted.days.map(({ day, count }, index): Day => ({
+      day,
+      verified: count,
+      integrated: integrated.days[index]?.count ?? null,
+    })),
+    verified: {
+      ...accepted.figure,
+      /** Verified tasks that repair a recorded defect: new work, and also the cost of old work. */
+      corrective: verified.filter((task) => repairs.has(task.key)).length,
+    },
+    integrated: {
+      ...integrated.figure,
+      /** Merged in the window without being accepted at the merged head. In no other figure. */
+      unaccepted: counted(
+        tasks.filter((task) => within(task.merge?.at, window) && integratedAt(task) === null).length,
+        integrated.figure.missing === 0,
+      ),
+    },
+    /** Verified and not merged, by how long ago it was verified. */
+    backlog: {
+      ...ages(
+        known.map((task) => asOf - (task.verified ?? asOf)),
+        scope.read.inventory && scope.read.outcomes && waiting.length === known.length,
+      ),
+      /** Verified, no merge recorded, and nobody says every merge was. */
+      unknown: waiting.length - known.length,
+    },
+  };
+}
+
+const worst = (found: readonly Defect[]): Severity | "unrated" =>
+  SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated";
+
+function bySeverity(values: ReadonlyArray<Severity | "unrated">): Record<Severity | "unrated", number> {
+  const count = (severity: Severity | "unrated") => values.filter((value) => value === severity).length;
+  return { P0: count("P0"), P1: count("P1"), P2: count("P2"), P3: count("P3"), unrated: count("unrated") };
+}
+
+/** The confirmed defects `task` caused that appeared within the horizon after its merge. */
+export function escaped(task: QualityTask): Defect[] {
+  const merged = integratedAt(task);
+  if (merged === null) return [];
+  return task.events.defects.filter(
+    ({ status, attributable, found }) =>
+      status === "confirmed" && attributable && within(found, { from: merged, to: merged + MATURITY_MS }),
+  );
+}
+
+/** Mature tasks with a defect over all mature tasks; each task once, however many defects it has. */
+function defects(tasks: readonly QualityTask[], scope: Scope) {
+  const merged = tasks.flatMap((task) => {
+    const at = integratedAt(task);
+    return at !== null && within(at, scope.window) ? [{ task, at }] : [];
+  });
+  const mature = merged.filter(({ at }) => at + MATURITY_MS <= scope.asOf);
+  const affected = mature.filter(({ task }) => escaped(task).length > 0);
+  const silent = mature.filter(
+    ({ task, at }) => escaped(task).length === 0 && !covers(scope.events, "defects", at, at + MATURITY_MS),
+  );
+  const incidents = mature.flatMap(({ task }) => escaped(task));
+  // With no inventory there is no task to have a defect, which is not the same as no defect.
+  const certain = scope.read.inventory && silent.length === 0;
+  const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
+  const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
+  return {
+    ...figure(scope, {
+      numerator: mature.length > 0 && silent.length === mature.length ? null : affected.length,
+      denominator: mature.length,
+      unit: "share of mature integrated tasks",
+      source: ["quality-events", "task-outcomes"],
+      sample: mature.length - silent.length,
+      missing: silent.length,
+    }),
+    /** Tasks by the worst defect of each. */
+    affected_by_severity: bySeverity(affected.map(({ task }) => worst(escaped(task)))),
+    incidents: {
+      total: counted(incidents.length, certain),
+      by_severity: bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
+      production: counted(incidents.filter((defect) => defect.production).length, certain),
+    },
+    /** Merged less than the horizon ago: reported, and in no rate yet. */
+    immature: {
+      tasks: merged.length - mature.length,
+      affected: merged.filter(({ task, at }) => at + MATURITY_MS > scope.asOf && escaped(task).length > 0).length,
+    },
+    /** Defects of these tasks that the rate leaves out, and why. */
+    left_out: {
+      unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
+      dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
+      unattributed: confirmed.filter(({ defect }) => !defect.attributable).length,
+      before_merge: confirmed.filter(({ defect, at }) => defect.attributable && defect.found < at).length,
+      after_horizon: confirmed.filter(({ defect, at }) => defect.attributable && defect.found >= at + MATURITY_MS)
+        .length,
+    },
+  };
+}
+
+/** Evaluation or a reported end implies a submission: one that was not recorded is missing, not absent. */
+function impliesSubmission({ events, outcome }: QualityTask): boolean {
+  return events.evaluations.length > 0 || ["claimed", "verified", "failed"].includes(outcome.state);
+}
+
+/** The verdict of the earliest completed evaluation; of several at that instant, a failure wins. */
+function firstVerdict({ events: { evaluations } }: QualityTask): "passed" | "failed" | null {
+  const [first] = evaluations;
+  if (first === undefined) return null;
+  return evaluations.some((row) => row.time === first.time && row.verdict === "failed") ? "failed" : "passed";
+}
+
+function submissions(tasks: readonly QualityTask[], scope: Scope) {
+  const { window, events } = scope;
+  const submitted = tasks.filter(({ events: { submissions: rows } }) => within(rows[0]?.time, window));
+  const unrecorded = tasks.filter(
+    (task) => task.events.submissions.length === 0 && within(task.started, window) && impliesSubmission(task),
+  ).length;
+  const verdicts = submitted.flatMap((task) => firstVerdict(task) ?? []);
+  const since = (task: QualityTask) => task.events.submissions[0]?.time ?? window.to;
+  const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
+    task.events.returns.some((row) => row.reason === reason && row.time >= since(task));
+  const reworked = submitted.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
+  const silent = submitted.filter(
+    (task) =>
+      !reworked.includes(task) &&
+      task.outcome.rework !== false &&
+      !covers(events, "returns", since(task), task.verified ?? window.to),
+  ).length;
+  const unstated = submitted.filter(
+    (task) => !covers(events, "returns", since(task), task.verified ?? window.to),
+  ).length;
+  const nothing = submitted.length === 0 && unrecorded > 0;
+  return {
+    first_pass: {
+      ...figure(scope, {
+        numerator: verdicts.length === 0 ? null : verdicts.filter((verdict) => verdict === "passed").length,
+        denominator: verdicts.length,
+        unit: "share of tasks with a completed first evaluation",
+        source: ["quality-events", "task-outcomes"],
+        sample: verdicts.length,
+        missing: submitted.length - verdicts.length + unrecorded,
+        apart: true,
+      }),
+      submission_unrecorded: unrecorded,
+    },
+    rework: {
+      ...figure(scope, {
+        numerator: nothing || (submitted.length > 0 && silent === submitted.length) ? null : reworked.length,
+        denominator: submitted.length,
+        unit: "share of submitted tasks",
+        source: ["quality-events", "task-outcomes"],
+        sample: submitted.length - silent,
+        missing: silent + unrecorded,
+      }),
+      scope_changes: counted(
+        submitted.filter((task) => returned(task, "scope-change")).length,
+        scope.read.inventory && unrecorded === 0 && unstated === 0,
+      ),
+    },
+  };
+}
+
+/** Which required field of the definition a task lacks. */
+export function lacking({ labels, assigned, outcome }: QualityTask): string[] {
+  const fields = new Map<string, boolean>([
+    ...Object.entries(labels).map(([name, label]) => [name, label !== UNKNOWN] as const),
+    ["assigned_at", assigned !== null],
+    ["outcome", outcome.state !== "missing"],
+  ]);
+  return DEFINITION.required_fields.filter((name) => fields.get(name) !== true);
+}
+
+/** Of the tasks that started in the window, how many carry every required field. */
+function coverage(started: readonly QualityTask[], scope: Scope) {
+  const gaps = started.map(lacking);
+  const whole = gaps.filter((names) => names.length === 0).length;
+  const shown = figure(scope, {
+    numerator: whole,
+    denominator: started.length,
+    unit: "share of eligible listed tasks",
+    source: ["work-inventory", "task-outcomes", "quality-events"],
+    sample: started.length,
+    missing: started.length - whole,
+    apart: true,
+  });
+  return {
+    ...shown,
+    // Work nobody listed would lower the share unseen, so a list that is not whole gives none.
+    value: scope.listed ? shown.value : null,
+    missing_fields: Object.fromEntries(
+      DEFINITION.required_fields.map((name) => [name, gaps.filter((names) => names.includes(name)).length]),
+    ),
+  };
+}
+
+/** What a set of tasks consumed, failures and retries included, for each one that was verified. */
+function perVerified(
+  started: readonly QualityTask[],
+  scope: Scope,
+  unit: string,
+  source: Source[],
+  used: (task: QualityTask) => { amount: number; whole: boolean } | null,
+): Figure {
+  const amounts = started.map(used);
+  const measured = amounts.flatMap((one) => one ?? []);
+  return figure(scope, {
+    numerator: measured.length === 0 ? null : sum(measured.map((one) => one.amount)),
+    denominator: started.filter((task) => task.verified !== null).length,
+    unit,
+    source,
+    sample: measured.length,
+    missing: amounts.filter((one) => one === null || !one.whole).length,
+  });
+}
+
+/** The sum of one member over the events that state it; not whole when one of them leaves it out. */
+function total<Row>(rows: readonly Row[], member: (row: Row) => number | undefined) {
+  const stated = rows.flatMap((row) => member(row) ?? []);
+  return stated.length === 0 ? null : { amount: sum(stated), whole: stated.length === rows.length };
+}
+
+/** The task's tokens from its usage events, or, with none, from its sessions' own records: never both. */
+function tokensOf({ events, session_tokens: own }: QualityTask) {
+  const stated = total(events.usage, (row) => row.tokens);
+  return stated ?? (own === null ? null : { amount: own.total, whole: own.whole });
+}
+
+/** A sum of what was recorded; null when nothing was. */
+function recorded(values: readonly number[]): number | null {
+  return values.length === 0 ? null : sum(values);
+}
+
+function resources(started: readonly QualityTask[], scope: Scope) {
+  const events: Source[] = ["quality-events", "task-outcomes"];
+  const people = started.flatMap((task) => task.events.attention);
+  return {
+    attention: {
+      ...perVerified(started, scope, "active human minutes per verified task", events, (task) =>
+        total(task.events.attention, (row) => row.minutes),
+      ),
+      decisions: recorded(people.flatMap((row) => row.decisions ?? [])),
+      wait_minutes: recorded(people.flatMap((row) => row.wait_minutes ?? [])),
+    },
+    efficiency: {
+      tokens: perVerified(started, scope, "tokens per verified task", [...events, "session-records"], tokensOf),
+      judge_calls: perVerified(started, scope, "judge calls per verified task", events, (task) =>
+        total(task.events.usage, (row) => row.judge_calls),
+      ),
+      cost_usd: perVerified(started, scope, "measured USD per verified task", events, (task) =>
+        total(task.events.usage, (row) => row.cost_usd),
+      ),
+    },
+  };
+}
+
+function latency(tasks: readonly QualityTask[], scope: Scope) {
+  const verified = tasks.filter((task) => within(task.verified, scope.window));
+  const waits = verified.flatMap(({ assigned, verified: at }) =>
+    assigned === null || at === null || at < assigned ? [] : [at - assigned],
+  );
+  const open = tasks.filter((task) => task.started < scope.window.to && outstanding(task));
+  return {
+    ...figure(scope, {
+      numerator: waits.length,
+      denominator: verified.length,
+      unit: "hours from accepted assignment to verification",
+      source: ["work-inventory", "task-outcomes"],
+      sample: waits.length,
+      missing: verified.length - waits.length,
+      apart: true,
+    }),
+    value: hours(percentileOf(waits, 50)),
+    p95: hours(percentileOf(waits, 95)),
+    /** Not verified and not ended, by age since assignment, or since the start where none is recorded. */
+    outstanding: {
+      ...ages(
+        open.map((task) => scope.asOf - (task.assigned ?? task.started)),
+        scope.read.inventory,
+      ),
+      aged_from_start: open.filter((task) => task.assigned === null).length,
+    },
+  };
+}
+
+/** How many of the tasks that started in the window stand where, by their outcome at `asOf`. */
+function outcomes(started: readonly QualityTask[]) {
+  const count = (state: QualityTask["outcome"]["state"]) =>
+    started.filter((task) => task.outcome.state === state).length;
+  return {
+    verified: count("verified"),
+    claimed: count("claimed"),
+    failed: count("failed"),
+    abandoned: count("abandoned"),
+    pending: count("pending"),
+    missing: count("missing"),
+  };
+}
+
+/** Every measure over `tasks`. `repairs` are the tasks that repair a recorded defect. */
+export function measure(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, scope: Scope) {
+  const started = tasks.filter((task) => within(task.started, scope.window));
+  const { days, verified, integrated, backlog } = volume(tasks, repairs, scope);
+  return {
+    /** Tasks that started in the window: the denominator every rate about the work itself is held to. */
+    tasks: counted(started.length, scope.read.inventory),
+    outcomes: outcomes(started),
+    verified_volume: verified,
+    integrated_volume: integrated,
+    backlog,
+    days,
+    defect_incidence: defects(tasks, scope),
+    ...submissions(tasks, scope),
+    evidence_coverage: coverage(started, scope),
+    ...resources(started, scope),
+    latency: latency(tasks, scope),
+  };
+}
+
+export type Measures = ReturnType<typeof measure>;
+
+/** Whether any figure of the window is about `task`. */
+export function concerns(task: QualityTask, window: Span): boolean {
+  return (
+    within(task.started, window) ||
+    within(task.verified, window) ||
+    within(task.merge?.at, window) ||
+    within(task.events.submissions[0]?.time, window) ||
+    (task.started < window.to && !settled(task.outcome)) ||
+    (task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to)
+  );
+}

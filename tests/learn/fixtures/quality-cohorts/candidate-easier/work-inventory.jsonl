@@ -1,0 +1,15 @@
+{"v":1,"record":"coverage","since":"2026-10-30T06:00:00Z","until":"2026-12-15T06:00:00Z"}
+{"v":1,"record":"task","task_id":"agent-os:linear:E-1","kind":"ship","started_at":"2026-11-02T14:10:00Z","assigned_at":"2026-11-02T14:00:00Z","repository":"example/app","work_class":"feature","risk":"low"}
+{"v":1,"record":"attempt","task_id":"agent-os:linear:E-1","attempt":1,"started_at":"2026-11-02T14:10:00Z"}
+{"v":1,"record":"task","task_id":"agent-os:linear:E-2","kind":"ship","started_at":"2026-11-03T14:10:00Z","assigned_at":"2026-11-03T14:00:00Z","repository":"example/app","work_class":"feature","risk":"low"}
+{"v":1,"record":"attempt","task_id":"agent-os:linear:E-2","attempt":1,"started_at":"2026-11-03T14:10:00Z"}
+{"v":1,"record":"task","task_id":"agent-os:linear:E-3","kind":"ship","started_at":"2026-11-04T14:10:00Z","assigned_at":"2026-11-04T14:00:00Z","repository":"example/app","work_class":"feature","risk":"low"}
+{"v":1,"record":"attempt","task_id":"agent-os:linear:E-3","attempt":1,"started_at":"2026-11-04T14:10:00Z"}
+{"v":1,"record":"task","task_id":"agent-os:linear:E-4","kind":"ship","started_at":"2026-11-05T14:10:00Z","assigned_at":"2026-11-05T14:00:00Z","repository":"example/app","work_class":"feature","risk":"low"}
+{"v":1,"record":"attempt","task_id":"agent-os:linear:E-4","attempt":1,"started_at":"2026-11-05T14:10:00Z"}
+{"v":1,"record":"task","task_id":"agent-os:linear:E-5","kind":"ship","started_at":"2026-11-06T14:10:00Z","assigned_at":"2026-11-06T14:00:00Z","repository":"example/app","work_class":"feature","risk":"low"}
+{"v":1,"record":"attempt","task_id":"agent-os:linear:E-5","attempt":1,"started_at":"2026-11-06T14:10:00Z"}
+{"v":1,"record":"task","task_id":"agent-os:linear:E-6","kind":"ship","started_at":"2026-11-07T14:10:00Z","assigned_at":"2026-11-07T14:00:00Z","repository":"example/app","work_class":"feature","risk":"low"}
+{"v":1,"record":"attempt","task_id":"agent-os:linear:E-6","attempt":1,"started_at":"2026-11-07T14:10:00Z"}
+{"v":1,"record":"task","task_id":"agent-os:linear:E-7","kind":"ship","started_at":"2026-11-08T14:10:00Z","assigned_at":"2026-11-08T14:00:00Z","repository":"example/app","work_class":"feature","risk":"low"}
+{"v":1,"record":"attempt","task_id":"agent-os:linear:E-7","attempt":1,"started_at":"2026-11-08T14:10:00Z"}
