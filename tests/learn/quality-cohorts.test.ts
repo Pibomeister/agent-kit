@@ -3214,4 +3214,72 @@ describe("evidence has to be established, and named when it is not", () => {
     append(ctx, QUALITY_EVENTS_FILE, { ...twin, at: "2026-11-10T14:00:00Z" });
     expect(kinds(quality(ctx))).toContain("failed-revision-not-evaluated");
   });
+
+  const first = { task_id: Q(1), attempt: 1, revision: "a1".repeat(20) };
+
+  test("R109: order holds below a millisecond, and finer times than a microsecond are refused", () => {
+    const second = "2026-11-02T18:00:00";
+    for (const [sent, judged, passes] of [
+      ["000900", "000100", 3],
+      ["000100", "000900", 4],
+    ] as const)
+      expect(
+        edited({ "e-2": { at: `${second}.${sent}Z` }, "e-3": { at: `${second}.${judged}Z` } }).total.first_pass
+          .numerator,
+      ).toBe(passes);
+    expect(edited({ "e-2": { at: `${second}.0000001Z` } }).sources.quality_events.malformed).toBe(1);
+    expect(edited({ "e-2": { at: `${second}.000000000Z` } }).sources.quality_events.malformed).toBe(0);
+  });
+
+  test("R110: submissions of one instant decide together, whichever event id sorts first", () => {
+    for (const event_id of ["a-first", "z-last"]) {
+      load(ctx, "control");
+      const twin = { ...first, revision: "9".repeat(40) };
+      append(
+        ctx,
+        QUALITY_EVENTS_FILE,
+        { ...submission, ...twin, event_id, at: "2026-11-02T18:00:00Z" },
+        { ...evaluation, ...twin, event_id: `v-${event_id}`, at: "2026-11-02T18:30:00Z", verdict: "failed" },
+      );
+      expect(firstPass(quality(ctx))).toEqual([3, 5, 2]);
+      load(ctx, "control", headlessFailure("failed"));
+      const other = { ...twin, task_id: Q(4) };
+      append(
+        ctx,
+        QUALITY_EVENTS_FILE,
+        { ...submission, ...other, event_id, at: "2026-11-10T14:00:00Z" },
+        { ...evaluation, ...other, event_id: `v-${event_id}`, at: "2026-11-10T14:30:00Z", verdict: "passed" },
+      );
+      expect(kinds(quality(ctx))).toContain("failed-revision-not-evaluated");
+    }
+  });
+
+  test("R111: a submission without a revision makes the next evaluation ambiguous", () => {
+    load(ctx, "control");
+    const bare = { ...submission, ...first, revision: undefined, event_id: "bare", at: "2026-11-02T18:30:00Z" };
+    append(ctx, QUALITY_EVENTS_FILE, bare);
+    const report = quality(ctx);
+    expect(firstPass(report)).toEqual([3, 5, 2]);
+    expect(reasons(compared(report))).toEqual(blocked);
+  });
+
+  test("R112: a failure reopened at the same instant still shows the return is missing", () => {
+    load(ctx, "control", dropping("e-19", "e-20"));
+    append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(3), state: "pending", at: "2026-11-05T16:00:00Z" });
+    const report = quality(ctx);
+    for (const { rework } of both(report, "bugfix")) expect(rework).toMatchObject({ value: null, missing: 1 });
+    expect(kinds(report)).toContain("return-not-recorded");
+  });
+
+  test("R113: a check replaced within its own instant still needs its evidence", () => {
+    const sha = "9".repeat(40);
+    load(ctx, "control", (row) =>
+      row.task_id === Q(1) && row.state === "verified" ? [{ ...row, head_sha: sha, evidence: check(sha) }, row] : [row],
+    );
+    const report = quality(ctx);
+    expect(report.total).toEqual(control.total);
+    expect(kinds(report)).toEqual(["accepted-revision-not-submitted", "accepted-revision-not-evaluated"]);
+    expect(report.reconciliation.differences[0]?.revision).toBe(revisionKey(sha));
+    expect(reasons(compared(report))).toEqual(blocked);
+  });
 });

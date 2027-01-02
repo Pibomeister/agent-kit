@@ -47,7 +47,7 @@ A task is in one cohort only. A risk class outside the definition is `unknown`.
 ## Measures
 
 "In the window" means from the start of the first day up to the start of the day after the last, in
-America/Mexico_City. Records hold UTC. Only days over at `--as-of` count. The cutoff applies to recorded
+America/Mexico_City. Records hold UTC, to the microsecond; a line with a finer time is malformed. Only days over at `--as-of` count. The cutoff applies to recorded
 event times, so a later write with an earlier timestamp can change a past report.
 
 | Measure | Tasks it is about | Calculation |

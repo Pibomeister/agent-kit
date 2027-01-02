@@ -111,6 +111,8 @@ export interface TaskHistory {
     heads: Map<string, string>;
     /** When the check under each of `heads` was given, by change. */
     checks: Map<string, number>;
+    /** Every head a line of this instant left standing on a check, also where a later line replaced it. */
+    checked: Array<{ change?: string; revision: string }>;
     /** What each line of this instant says, and the head it says it of. A failure may name only what was tested. */
     stated: Array<{ state: OutcomeState; change?: string; revision?: string }>;
     rework?: boolean;
@@ -240,13 +242,20 @@ export function joined(states: readonly ReadState[]): ReadState {
   return states.includes("read") ? "read" : "absent";
 }
 
+/**
+ * Epoch milliseconds, with microseconds as their fraction so that close records keep their order. NaN for
+ * anything that is no such time, and for a finer one, whose order would be lost.
+ */
 export function timestamp(value: string): number {
   const match =
-    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(value);
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,3})(\d{0,3})0*)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(
+      value,
+    );
   if (!match) return NaN;
   const day = Date.parse(match[1] + "T00:00:00Z");
   if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== match[1]) return NaN;
-  return Date.parse(value);
+  const finer = Number((match[3] ?? "").padEnd(3, "0")) / 1000;
+  return Date.parse(value) + finer;
 }
 
 function validInventoryRow(row: unknown, quality: boolean): row is InventoryRow {
@@ -336,6 +345,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     orphanAttempts: new Map(),
     unassignable: new Map(),
   };
+  const parse = workspace === undefined ? Date.parse : timestamp;
   const states: ReadState[] = [];
   const futureListings = new Set<string>();
   const exclusions = new Map<string, Map<number, string>>();
@@ -352,16 +362,16 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
         continue;
       }
       if (row.record === "coverage") {
-        inventory.coverage.push({ since: Date.parse(row.since), until: Date.parse(row.until) });
+        inventory.coverage.push({ since: parse(row.since), until: parse(row.until) });
         continue;
       }
       const key = taskKey(config, row.task_id);
-      if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf) {
+      if (row.record !== "exclusion" && parse(row.started_at) > asOf) {
         if (workspace !== undefined && row.record === "task" && key !== null) futureListings.add(key);
         continue;
       }
       if (workspace !== undefined && key !== null && workspaceOf(row.task_id) === null) {
-        const at = row.record === "exclusion" ? -Infinity : Date.parse(row.started_at);
+        const at = row.record === "exclusion" ? -Infinity : parse(row.started_at);
         inventory.unassignable.set(key, Math.min(at, inventory.unassignable.get(key) ?? Infinity));
       }
       if (key === null) inventory.malformed += 1;
@@ -380,14 +390,14 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
         }
         listings.set(key, [...(listings.get(key) ?? []), { ...row, install }]);
       } else if (workspace === undefined || workspaceOf(row.task_id) === workspace)
-        attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: Date.parse(row.started_at) }]);
+        attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: parse(row.started_at) }]);
     }
   }
   for (const [key, rows] of listings) {
-    const starts = new Set(rows.map((row) => Date.parse(row.started_at)));
+    const starts = new Set(rows.map((row) => parse(row.started_at)));
     const started = Math.max(...starts);
     const after = starts.size > 1 ? started : 0;
-    const current = rows.filter((row) => Date.parse(row.started_at) === started);
+    const current = rows.filter((row) => parse(row.started_at) === started);
     const listedAttempts = attempts.get(key) ?? [];
     const boundary = workspace === undefined ? after : started;
     const active = listedAttempts.filter((row) => row.at >= boundary);
@@ -790,11 +800,24 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
   };
 }
 
+/** The heads each `verified` line of one install leaves standing on its check, in the order of the lines. */
+function checksAmong(before: Progress, lines: readonly TimedRow[]): Array<{ change?: string; revision: string }> {
+  const changes = new Map([...before.changes].map(([name, change]) => [name, { ...change }]));
+  const progress: Progress = { ...before, changes, metrics: {} };
+  return lines.flatMap((row) => {
+    advance(progress, row);
+    const change = changes.get(row.change ?? "");
+    if (row.state !== "verified" || aboutTask(row) || change?.head === undefined) return [];
+    return missingChecks(change).length === 0 ? [{ change: row.change, revision: change.head.toLowerCase() }] : [];
+  });
+}
+
 function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): OutcomeView {
   let progress: Progress = { changes: new Map(), metrics: {} };
   const given = new Map<string, number>();
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
+    const checked = timeline ? installs.flatMap((lines) => checksAmong(progress, lines)) : [];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
     if (!timeline) continue;
@@ -819,6 +842,7 @@ function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): 
       changes,
       heads,
       checks,
+      checked,
       stated: instant.map((row) => ({
         state: row.state,
         change: row.change,

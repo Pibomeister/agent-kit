@@ -40982,13 +40982,14 @@ function joined3(states) {
   return states.includes("read") ? "read" : "absent";
 }
 function timestamp(value) {
-  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(value);
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,3})(\d{0,3})0*)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(value);
   if (!match)
     return NaN;
   const day = Date.parse(match[1] + "T00:00:00Z");
   if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== match[1])
     return NaN;
-  return Date.parse(value);
+  const finer = Number((match[3] ?? "").padEnd(3, "0")) / 1000;
+  return Date.parse(value) + finer;
 }
 function validInventoryRow(row, quality) {
   if (!isInventoryRow(row))
@@ -41056,6 +41057,7 @@ function readInventory(configs, asOf, workspace) {
     orphanAttempts: new Map,
     unassignable: new Map
   };
+  const parse = workspace === undefined ? Date.parse : timestamp;
   const states = [];
   const futureListings = new Set;
   const exclusions = new Map;
@@ -41073,17 +41075,17 @@ function readInventory(configs, asOf, workspace) {
         continue;
       }
       if (row.record === "coverage") {
-        inventory.coverage.push({ since: Date.parse(row.since), until: Date.parse(row.until) });
+        inventory.coverage.push({ since: parse(row.since), until: parse(row.until) });
         continue;
       }
       const key = taskKey(config, row.task_id);
-      if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf) {
+      if (row.record !== "exclusion" && parse(row.started_at) > asOf) {
         if (workspace !== undefined && row.record === "task" && key !== null)
           futureListings.add(key);
         continue;
       }
       if (workspace !== undefined && key !== null && workspaceOf(row.task_id) === null) {
-        const at = row.record === "exclusion" ? -Infinity : Date.parse(row.started_at);
+        const at = row.record === "exclusion" ? -Infinity : parse(row.started_at);
         inventory.unassignable.set(key, Math.min(at, inventory.unassignable.get(key) ?? Infinity));
       }
       if (key === null)
@@ -41100,14 +41102,14 @@ function readInventory(configs, asOf, workspace) {
         }
         listings.set(key, [...listings.get(key) ?? [], { ...row, install }]);
       } else if (workspace === undefined || workspaceOf(row.task_id) === workspace)
-        attempts.set(key, [...attempts.get(key) ?? [], { attempt: row.attempt, at: Date.parse(row.started_at) }]);
+        attempts.set(key, [...attempts.get(key) ?? [], { attempt: row.attempt, at: parse(row.started_at) }]);
     }
   }
   for (const [key, rows2] of listings) {
-    const starts = new Set(rows2.map((row) => Date.parse(row.started_at)));
+    const starts = new Set(rows2.map((row) => parse(row.started_at)));
     const started = Math.max(...starts);
     const after = starts.size > 1 ? started : 0;
-    const current = rows2.filter((row) => Date.parse(row.started_at) === started);
+    const current = rows2.filter((row) => parse(row.started_at) === started);
     const listedAttempts = attempts.get(key) ?? [];
     const boundary = workspace === undefined ? after : started;
     const active = listedAttempts.filter((row) => row.at >= boundary);
@@ -41398,11 +41400,23 @@ function together(before, installs) {
     metrics: { ...before.metrics, ...metricsOf(alone.map(({ progress }) => progress.metrics)) }
   };
 }
+function checksAmong(before, lines) {
+  const changes = new Map([...before.changes].map(([name, change]) => [name, { ...change }]));
+  const progress = { ...before, changes, metrics: {} };
+  return lines.flatMap((row) => {
+    advance(progress, row);
+    const change = changes.get(row.change ?? "");
+    if (row.state !== "verified" || aboutTask(row) || change?.head === undefined)
+      return [];
+    return missingChecks(change).length === 0 ? [{ change: row.change, revision: change.head.toLowerCase() }] : [];
+  });
+}
 function folded(rows2, timeline) {
   let progress = { changes: new Map, metrics: {} };
   const given = new Map;
   for (const [time, instant] of Map.groupBy(rows2, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
+    const checked = timeline ? installs.flatMap((lines) => checksAmong(progress, lines)) : [];
     if (installs.length > 1)
       progress = together(progress, installs);
     else
@@ -41435,6 +41449,7 @@ function folded(rows2, timeline) {
       changes,
       heads,
       checks,
+      checked,
       stated: instant.map((row) => ({
         state: row.state,
         change: row.change,
@@ -42142,8 +42157,8 @@ function evaluatedSubmission(submissions, evaluation) {
 function establishedSubmission(submissions, evaluation) {
   if (evaluation.revision === undefined)
     return;
-  const possible = submissions.filter((one) => one.revision !== undefined && one.time <= evaluation.time && compatible(one, evaluation));
-  return possible.every((one) => one.attempt === evaluation.attempt && one.change === evaluation.change) ? evaluatedSubmission(submissions, evaluation) : undefined;
+  const possible = submissions.filter((one) => one.time <= evaluation.time && compatible(one, evaluation));
+  return possible.every((one) => one.revision !== undefined && one.attempt === evaluation.attempt && one.change === evaluation.change) ? evaluatedSubmission(submissions, evaluation) : undefined;
 }
 function compatible(a, b) {
   return (a.attempt === undefined || b.attempt === undefined || a.attempt === b.attempt) && (a.change === undefined || b.change === undefined || a.change === b.change) && (a.revision === undefined || b.revision === undefined || a.revision.toLowerCase() === b.revision.toLowerCase());
@@ -42183,7 +42198,7 @@ function defectOf(id, updates, config, inventory, events) {
       return values.values().next().value ?? previous;
     };
     const key = agreed2((row) => row.key);
-    const found = agreed2((row) => Date.parse(row.found_at));
+    const found = agreed2((row) => timestamp(row.found_at));
     if (current?.key !== key)
       current = undefined;
     const status3 = agreed2((row) => row.status);
@@ -42273,11 +42288,11 @@ function readQualityEvents(configs, workspace, asOf, inventory) {
       }
       if (row.record === "coverage") {
         if (row.workspace === workspace)
-          found.coverage.push({ of: row.of, since: Date.parse(row.since), until: Date.parse(row.until) });
+          found.coverage.push({ of: row.of, since: timestamp(row.since), until: timestamp(row.until) });
         continue;
       }
       const key = taskKey(config, row.task_id);
-      const time = Date.parse(row.at);
+      const time = timestamp(row.at);
       if (key === null || workspaceOf(row.task_id) !== workspace)
         continue;
       const known2 = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set };
@@ -42804,9 +42819,15 @@ function firstVerdict(task) {
   };
   const unmatched = loose.filter((row) => row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time);
   const first = [
-    ...[...changes.values()].map(([submission]) => {
-      const rows2 = verdicts.get(submission) ?? [];
-      return settled2(rows2, rows2[0], submission?.time);
+    ...[...changes.values()].map((sent) => {
+      const tied = sent.filter((row) => row.time === sent[0]?.time);
+      const distinct2 = new Map(tied.toReversed().map((row) => [JSON.stringify([row.attempt, row.revision?.toLowerCase()]), row]));
+      const results = new Set([...distinct2.values()].map((submission) => {
+        const rows2 = verdicts.get(submission) ?? [];
+        return settled2(rows2, rows2[0], submission.time);
+      }));
+      const [result = null] = results;
+      return results.size === 1 ? result : null;
     }),
     ...[...Map.groupBy(unmatched, (row) => row.change).values()].map((rows2) => settled2(rows2, rows2[0]) === "failed" ? "failed" : null)
   ];
@@ -42819,7 +42840,7 @@ function submissionConcerns(task, window, first = firstSubmission(task)) {
   return within(first.time, window) || first.missing && (within(task.started, window) || within(first.attemptAt, window));
 }
 function returnLost({ events, history, outcome }) {
-  const failure = Math.min(events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity, history?.timeline.find(({ state }) => state === "failed")?.time ?? Infinity);
+  const failure = Math.min(events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity, history?.timeline.find(({ stated }) => stated.some(({ state }) => state === "failed"))?.time ?? Infinity);
   return outcome.rework !== true && events.submissions.some(({ time }) => time > failure) && !events.returns.some(({ reason }) => reason === "corrective");
 }
 function submissions(tasks, scope2) {
@@ -43044,7 +43065,14 @@ function evidenceFor({ events }, head, verdict, time) {
   return { submitted: own.length > 0, evaluated };
 }
 function checksOf({ history }) {
-  const rows2 = (history?.timeline ?? []).flatMap(({ heads, checks, time }) => [...heads].map(([name, revision]) => ({ change: name || undefined, revision, time: checks.get(name) ?? time })));
+  const rows2 = (history?.timeline ?? []).flatMap(({ heads, checks, checked, time }) => [
+    ...checked.map(({ change, revision }) => ({ change, revision, time })),
+    ...[...heads].map(([name, revision]) => ({
+      change: name || undefined,
+      revision,
+      time: checks.get(name) ?? time
+    }))
+  ]);
   return [...new Map(rows2.map((row) => [JSON.stringify(row), row])).values()];
 }
 function failuresOf({ history }) {
@@ -43054,10 +43082,10 @@ function failureEvidence(task, failure) {
   if (failure.revision !== undefined)
     return evidenceFor(task, failure, "failed", failure.time);
   const before = task.events.submissions.filter((row) => row.time <= failure.time && (failure.change === undefined || row.change === failure.change));
-  const latest = [...Map.groupBy(before, (row) => row.change).values()].flatMap((rows2) => rows2.at(-1) ?? []);
+  const changes = [...Map.groupBy(before, (row) => row.change).values()];
   return {
-    submitted: latest.length > 0,
-    evaluated: latest.some((row) => evidenceFor(task, row, "failed", failure.time).evaluated)
+    submitted: changes.length > 0,
+    evaluated: changes.some((rows2) => rows2.filter((row) => row.time === rows2.at(-1)?.time).every((row) => evidenceFor(task, row, "failed", failure.time).evaluated))
   };
 }
 function lostEvidence(task, window) {

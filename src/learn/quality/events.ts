@@ -146,10 +146,10 @@ export function establishedSubmission(
   evaluation: TaskEvents["evaluations"][number],
 ) {
   if (evaluation.revision === undefined) return undefined;
-  const possible = submissions.filter(
-    (one) => one.revision !== undefined && one.time <= evaluation.time && compatible(one, evaluation),
-  );
-  return possible.every((one) => one.attempt === evaluation.attempt && one.change === evaluation.change)
+  const possible = submissions.filter((one) => one.time <= evaluation.time && compatible(one, evaluation));
+  return possible.every(
+    (one) => one.revision !== undefined && one.attempt === evaluation.attempt && one.change === evaluation.change,
+  )
     ? evaluatedSubmission(submissions, evaluation)
     : undefined;
 }
@@ -219,7 +219,7 @@ function defectOf(
       return values.values().next().value ?? previous;
     };
     const key = agreed((row) => row.key);
-    const found = agreed((row) => Date.parse(row.found_at));
+    const found = agreed((row) => timestamp(row.found_at));
     if (current?.key !== key) current = undefined;
     const status = agreed((row) => row.status);
     const attributable: Defect["attributable"] = agreed((row) => row.attributable, current?.attributable);
@@ -308,11 +308,11 @@ export function readQualityEvents(
       }
       if (row.record === "coverage") {
         if (row.workspace === workspace)
-          found.coverage.push({ of: row.of, since: Date.parse(row.since), until: Date.parse(row.until) });
+          found.coverage.push({ of: row.of, since: timestamp(row.since), until: timestamp(row.until) });
         continue;
       }
       const key = taskKey(config, row.task_id);
-      const time = Date.parse(row.at);
+      const time = timestamp(row.at);
       if (key === null || workspaceOf(row.task_id) !== workspace) continue;
       const known = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set() };
       known.contents.add(contentOf(row));

@@ -422,9 +422,20 @@ export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
     (row) => row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time,
   );
   const first = [
-    ...[...changes.values()].map(([submission]) => {
-      const rows = verdicts.get(submission) ?? [];
-      return settled(rows, rows[0], submission?.time);
+    ...[...changes.values()].map((sent) => {
+      // Nothing orders the submissions of one instant, so they settle the change only when they agree.
+      const tied = sent.filter((row) => row.time === sent[0]?.time);
+      const distinct = new Map(
+        tied.toReversed().map((row) => [JSON.stringify([row.attempt, row.revision?.toLowerCase()]), row]),
+      );
+      const results = new Set(
+        [...distinct.values()].map((submission) => {
+          const rows = verdicts.get(submission) ?? [];
+          return settled(rows, rows[0], submission.time);
+        }),
+      );
+      const [result = null] = results;
+      return results.size === 1 ? result : null;
     }),
     // A change nobody submitted can fail the task, and cannot pass it.
     ...[...Map.groupBy(unmatched, (row) => row.change).values()].map((rows) =>
@@ -449,7 +460,7 @@ const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
 export function returnLost({ events, history, outcome }: QualityTask): boolean {
   const failure = Math.min(
     events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity,
-    history?.timeline.find(({ state }) => state === "failed")?.time ?? Infinity,
+    history?.timeline.find(({ stated }) => stated.some(({ state }) => state === "failed"))?.time ?? Infinity,
   );
   return (
     outcome.rework !== true &&

@@ -152,9 +152,14 @@ const identity = (row: Judgment & { attempt?: number }) =>
 
 /** Every head that came to stand on a check, whatever became of its siblings, by when the check was given. */
 function checksOf({ history }: QualityTask): Array<Judgment & { revision: string }> {
-  const rows = (history?.timeline ?? []).flatMap(({ heads, checks, time }) =>
-    [...heads].map(([name, revision]) => ({ change: name || undefined, revision, time: checks.get(name) ?? time })),
-  );
+  const rows = (history?.timeline ?? []).flatMap(({ heads, checks, checked, time }) => [
+    ...checked.map(({ change, revision }) => ({ change, revision, time })),
+    ...[...heads].map(([name, revision]) => ({
+      change: name || undefined,
+      revision,
+      time: checks.get(name) ?? time,
+    })),
+  ]);
   return [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
 }
 
@@ -171,10 +176,15 @@ function failureEvidence(task: QualityTask, failure: Judgment) {
   const before = task.events.submissions.filter(
     (row) => row.time <= failure.time && (failure.change === undefined || row.change === failure.change),
   );
-  const latest = [...Map.groupBy(before, (row) => row.change).values()].flatMap((rows) => rows.at(-1) ?? []);
+  const changes = [...Map.groupBy(before, (row) => row.change).values()];
   return {
-    submitted: latest.length > 0,
-    evaluated: latest.some((row) => evidenceFor(task, row, "failed", failure.time).evaluated),
+    submitted: changes.length > 0,
+    // Nothing orders the submissions of one instant, so each of the latest has to have failed.
+    evaluated: changes.some((rows) =>
+      rows
+        .filter((row) => row.time === rows.at(-1)?.time)
+        .every((row) => evidenceFor(task, row, "failed", failure.time).evaluated),
+    ),
   };
 }
 
