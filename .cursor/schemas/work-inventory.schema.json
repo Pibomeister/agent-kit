@@ -16,7 +16,27 @@
         "record": { "const": "task" },
         "task_id": { "type": "string", "minLength": 1 },
         "kind": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$" },
-        "started_at": { "type": "string", "minLength": 1 }
+        "started_at": { "type": "string", "minLength": 1 },
+        "assigned_at": {
+          "description": "When the assignment was accepted, ISO 8601. Latency in `.cursor/bin/ak learn stats quality` counts from it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "repository": {
+          "description": "The repository the work is in, by alias: 'name' or 'owner/name', never a path or a URL. Reports print a salted key of it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$"
+        },
+        "work_class": {
+          "description": "What sort of work it is, as one short word. It is set when the work is listed, before anyone knows how it ends.",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
+        },
+        "risk": {
+          "description": "The risk class of the frozen baseline definition (src/learn/quality/baseline-v1.json), set when the work is listed. Any other word is reported as unknown.",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
+        }
       }
     },
     {

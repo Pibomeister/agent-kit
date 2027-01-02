@@ -15,8 +15,15 @@ import { flag } from "./core/context.ts";
 import { cohortReport, renderCohort } from "./cohort.ts";
 import { judgeRows } from "./core/judge.ts";
 import { mainRepoRoot } from "./core/paths.ts";
+import { reportKey } from "./core/task.ts";
 import { hasSalt, projectKey, spanRows, type SpanRow } from "./core/trace.ts";
 import { unknownRepo } from "./memory/registry.ts";
+import { compareReports, parseReport } from "./quality/compare.ts";
+import { timestamp } from "./sources/task-outcomes.ts";
+import { dayOf, startOfDay } from "./quality/definition.ts";
+import { renderBaseline, renderComparison, renderQuality } from "./quality/render.ts";
+import { baselineSnapshot, type Installs, qualityReport } from "./quality/report.ts";
+import { type Dimension, DIMENSIONS } from "./quality/tasks.ts";
 import { renderTaskLedger, taskLedger } from "./task-ledger.ts";
 import {
   exportReplayInput,
@@ -345,13 +352,14 @@ function replay(args: LearnArgs, ctx: LearnContext): number {
 /**
  * The other installs `--installs DIR[,DIR]` names, each by its config directory (`CLAUDE_CONFIG_DIR`).
  * They are read in place; one that has never run the learning runtime is an error, not an empty install.
+ * The error gives its position in the list, because a path may say who or what it is about.
  */
 function otherInstalls(args: LearnArgs, ctx: LearnContext): LearnConfig[] | { error: string } {
   const named = (flag(args, "installs") ?? "").split(",").flatMap((dir) => dir.trim() || []);
   const found = new Map<string, LearnConfig>();
-  for (const dir of named) {
+  for (const [index, dir] of named.entries()) {
     const config = loadConfig({ CLAUDE_CONFIG_DIR: resolve(ctx.cwd, dir) });
-    if (!hasSalt(config)) return { error: `--installs: ${dir} holds no learning runtime` };
+    if (!hasSalt(config)) return { error: `--installs: directory ${index + 1} holds no learning runtime` };
     const real = realpathSync(config.runtimeDir);
     if (real !== ownRuntime(ctx.config)) found.set(real, config);
   }
@@ -443,8 +451,121 @@ function exportReplay(args: LearnArgs, ctx: LearnContext): number {
   return 0;
 }
 
+const AS_OF_USAGE =
+  "--as-of ISO reads the records as they stood at an RFC 3339 timestamp with an explicit offset or Z (default now)";
+const QUALITY_USAGE = `stats quality --workspace W [--from DAY] [--to DAY] [--by NAME[,NAME]] [--as-of ISO] [--installs DIR[,DIR]] [--json]   quality cohorts of one workspace reconciled with its work inventory, over whole America/Mexico_City days from DAY up to and not including DAY (default the last 28); --by any of ${DIMENSIONS.join(", ")} (default all); ${AS_OF_USAGE}; ${INSTALLS_USAGE}`;
+const BASELINE_USAGE = `stats baseline --workspace W [--start DAY] [--as-of ISO] [--installs DIR[,DIR]] [--json]   the 28-day baseline snapshot under the frozen definition, started by the first collected task; writes nothing and starts no experiment; ${AS_OF_USAGE}; ${INSTALLS_USAGE}`;
+const COMPARE_USAGE =
+  "stats quality-compare --control FILE --candidate FILE [--json]   whether two saved quality reports can be compared; exits 1 and names every reason when promotion is blocked, and never approves one";
+
+/** The arguments `stats quality` and `stats baseline` share, or what is wrong with them. */
+function qualityScope(args: LearnArgs, ctx: LearnContext, own: readonly string[]) {
+  const valued = ["workspace", "as-of", "installs", ...own];
+  // A space after a comma of `--installs` leaves a directory here, so what it says is not repeated.
+  if (args.positional.length > 0) return { error: "an argument belongs to no flag" };
+  const bad = badFlags(args, [...valued, "json"], valued);
+  if (bad !== null) return { error: bad };
+  const workspace = flag(args, "workspace") ?? "";
+  if (!/^[^\s:]+$/.test(workspace)) return { error: "--workspace wants the first part of the task ids to report on" };
+  const asked = flag(args, "as-of");
+  const asOf = asked === undefined ? Date.now() : timestamp(asked);
+  if (Number.isNaN(asOf) || asOf > Date.now())
+    return { error: "--as-of wants a past RFC 3339 timestamp with an explicit offset or Z" };
+  const day = ["from", "to", "start"].find((name) => {
+    const value = flag(args, name);
+    return value !== undefined && startOfDay(value) === null;
+  });
+  if (day !== undefined) return { error: `--${day} wants a day as YYYY-MM-DD` };
+  const others = otherInstalls(args, ctx);
+  if ("error" in others) return others;
+  if ([ctx.config, ...others].some((config) => !hasSalt(config) || reportKey(config, "reporter") === null))
+    return { error: "an install salt is missing, unreadable or malformed, so report keys cannot be computed" };
+  const installs: Installs = { config: ctx.config, others };
+  return { workspace, asOf, installs };
+}
+
+function isDimension(name: string): name is Dimension {
+  return DIMENSIONS.some((dimension) => dimension === name);
+}
+
+function quality(args: LearnArgs, ctx: LearnContext): number {
+  const scope = qualityScope(args, ctx, ["from", "to", "by"]);
+  const names = flag(args, "by")?.split(",") ?? [...DIMENSIONS];
+  const by = names.filter(isDimension);
+  const error = "error" in scope ? scope.error : by.length < names.length ? "--by names no such dimension" : null;
+  if ("error" in scope || error !== null) {
+    ctx.io.err(`ak learn stats quality: ${error}; usage: ak learn ${QUALITY_USAGE}`);
+    return 2;
+  }
+  const { installs, workspace, asOf } = scope;
+  const report = qualityReport(installs, { workspace, asOf, by, from: flag(args, "from"), to: flag(args, "to") });
+  if (report === null) {
+    ctx.io.err(`ak learn stats quality: no day asked for was over by ${dayOf(asOf)}; usage: ak learn ${QUALITY_USAGE}`);
+    return 2;
+  }
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(report, null, 2));
+  else for (const line of renderQuality(report)) ctx.io.out(line);
+  return 0;
+}
+
+function baseline(args: LearnArgs, ctx: LearnContext): number {
+  const scope = qualityScope(args, ctx, ["start"]);
+  if ("error" in scope) {
+    ctx.io.err(`ak learn stats baseline: ${scope.error}; usage: ak learn ${BASELINE_USAGE}`);
+    return 2;
+  }
+  const { installs, workspace, asOf } = scope;
+  const snapshot = baselineSnapshot(installs, { workspace, asOf, start: flag(args, "start") });
+  if ("error" in snapshot) {
+    ctx.io.err(`ak learn stats baseline: ${snapshot.error}`);
+    return 1;
+  }
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(snapshot, null, 2));
+  else for (const line of renderBaseline(snapshot)) ctx.io.out(line);
+  return 0;
+}
+
+/** A saved report, or why it cannot be read: by arm and error code, because a path may say who or what it is about. */
+function savedReport(ctx: LearnContext, arm: "control" | "candidate", path: string) {
+  let text: string;
+  try {
+    text = readFileSync(resolve(ctx.cwd, path), "utf8");
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? String(error.code) : "unreadable";
+    return { error: `cannot read the ${arm} report (${code})` };
+  }
+  return parseReport(text) ?? { error: `the ${arm} file holds no quality report` };
+}
+
+function compare(args: LearnArgs, ctx: LearnContext): number {
+  const bad =
+    args.positional.length > 0
+      ? "an argument belongs to no flag"
+      : badFlags(args, ["control", "candidate", "json"], ["control", "candidate"]);
+  const [control, candidate] = [flag(args, "control"), flag(args, "candidate")];
+  if (bad !== null || control === undefined || candidate === undefined) {
+    ctx.io.err(
+      `ak learn stats quality-compare: ${bad ?? "--control and --candidate are required"}; usage: ak learn ${COMPARE_USAGE}`,
+    );
+    return 2;
+  }
+  const reports = [savedReport(ctx, "control", control), savedReport(ctx, "candidate", candidate)] as const;
+  for (const report of reports)
+    if ("error" in report) {
+      ctx.io.err(`ak learn stats quality-compare: ${report.error}`);
+      return 2;
+    }
+  const [first, second] = reports;
+  if ("error" in first || "error" in second) return 2;
+  const comparison = compareReports(first, second);
+  if (args.flags.has("json")) ctx.io.out(JSON.stringify(comparison, null, 2));
+  else for (const line of renderComparison(comparison)) ctx.io.out(line);
+  return comparison.promotion === "blocked" ? 1 : 0;
+}
+
 export const statsArea: LearnArea = {
-  summary: "cost, latency, failure and status tables, judge work accounting, policy replay and the per-task ledger",
+  summary:
+    "cost, latency, failure and status tables, judge work accounting, policy replay, the per-task ledger and quality cohorts",
   default: "show",
   verbs: {
     show: {
@@ -456,5 +577,8 @@ export const statsArea: LearnArea = {
     "replay-export": { usage: EXPORT_USAGE, run: exportReplay },
     cohort: { usage: COHORT_USAGE, run: cohort },
     tasks: { usage: TASKS_USAGE, run: tasks },
+    quality: { usage: QUALITY_USAGE, run: quality },
+    baseline: { usage: BASELINE_USAGE, run: baseline },
+    "quality-compare": { usage: COMPARE_USAGE, run: compare },
   },
 };

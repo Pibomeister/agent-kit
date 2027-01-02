@@ -12,7 +12,8 @@
  * it. Lines of one install are ordered by time, then by place in the file. Across installs only time
  * orders them: what several say at one instant is reconciled change by change, and where they disagree
  * nothing counts as verified until a later check. Neither the order the installs are read in nor the
- * order of a line's members changes an outcome. Nothing is inferred from a file that is absent: an
+ * order of a line's members changes an outcome. A read of one workspace instead puts all its records in one
+ * order (`quality/order.ts`), in which every line has its place. Nothing is inferred from a file that is absent: an
  * unreported task is `missing`, and with no inventory completeness is unknown.
  */
 import Ajv2020 from "ajv/dist/2020.js";
@@ -20,8 +21,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import inventorySchema from "../../../schemas/work-inventory.schema.json" with { type: "json" };
 import outcomeSchema from "../../../schemas/task-outcome.schema.json" with { type: "json" };
+import type { JsonObject } from "../core/work.ts";
 import type { LearnConfig } from "../core/config.ts";
 import { taskKey } from "../core/task.ts";
+import { isStableTaskId } from "../../util/task-identity.ts";
 
 export const TASK_OUTCOMES_FILE = "task-outcomes.jsonl";
 export const WORK_INVENTORY_FILE = "work-inventory.jsonl";
@@ -69,7 +72,7 @@ export function settled(outcome: OutcomeView): boolean {
   return ["verified", "attested", "failed", "abandoned"].includes(outcome.state);
 }
 
-type ReadState = "absent" | "unreadable" | "read";
+export type ReadState = "absent" | "unreadable" | "read";
 
 export interface ListedTask {
   kind: string | null;
@@ -81,6 +84,45 @@ export interface ListedTask {
   attempts: number | null;
 }
 
+/** What the inventory says of a task beside its start: who it belongs to, and what it is compared with. */
+export interface TaskProfile {
+  conflicts: string[];
+  beforeStart: boolean;
+  /** The first part of a stable id; null for an id that names no workspace. */
+  workspace: string | null;
+  /** When the assignment was accepted, in epoch milliseconds. */
+  assigned: number | null;
+  repository: string | null;
+  work_class: string | null;
+  risk: string | null;
+  /** The attempt numbers listed since the latest work under the id started. */
+  attempts: number[];
+  attemptStarts?: Array<{ attempt: number; time: number }>;
+}
+
+/** How a task got to where it is. */
+export interface TaskHistory {
+  workspace: string | null;
+  view: OutcomeView;
+  /** Every line in order, with where it left the task. */
+  timeline: Array<{
+    time: number;
+    order: number;
+    state: OutcomeState;
+    changes: string[];
+    /** Work under no name is still live beside `changes`, at a head none of them has: it is not known to be one of them. */
+    apart: boolean;
+    abandoned: boolean;
+    heads: Map<string, string>;
+    /** The line of the timeline that gave the check under each of `heads`, by change. */
+    checks: Map<string, number>;
+    /** What the line says, and the head it says it of. A failure may name only what was tested. */
+    stated: { state: OutcomeState; change?: string; revision?: string };
+    /** What the line itself says of it. */
+    rework?: boolean;
+  }>;
+}
+
 interface Inventory {
   state: ReadState;
   malformed: number;
@@ -88,6 +130,10 @@ interface Inventory {
   /** Excluded task keys, each with its reason. */
   excluded: Map<string, string>;
   coverage: Array<{ since: number; until: number }>;
+  profiles: Map<string, TaskProfile>;
+  orphanAttempts: Map<string, Array<{ attempt: number; at: number }>>;
+  /** Tasks whose id names no workspace, each at its first time; only filled when one workspace is read. */
+  unassignable: Map<string, number>;
 }
 
 export interface TaskSource {
@@ -97,6 +143,7 @@ export interface TaskSource {
     valid: number;
     malformed: number;
     byTask: Map<string, OutcomeView>;
+    history: Map<string, TaskHistory>;
   };
 }
 
@@ -132,7 +179,13 @@ interface FirstOutcomeRow extends Metrics {
 }
 
 type InventoryRow =
-  | { v: 1; record: "task"; task_id: string; kind?: string; started_at: string }
+  | (Partial<Record<"assigned_at" | "repository" | "work_class" | "risk", string>> & {
+      v: 1;
+      record: "task";
+      task_id: string;
+      kind?: string;
+      started_at: string;
+    })
   | { v: 1; record: "attempt"; task_id: string; attempt: number; started_at: string; ended_at?: string }
   | { v: 1; record: "exclusion"; task_id: string; reason: string }
   | { v: 1; record: "coverage"; since: string; until: string };
@@ -154,15 +207,19 @@ const isFirstOutcome = ajv.compile<FirstOutcomeRow>({
   },
 });
 
-interface Lines {
+const isObjectRow = ajv.compile<JsonObject>({ type: "object" });
+const isText = ajv.compile<string>({ type: "string" });
+
+interface SourceLines {
   state: ReadState;
-  rows: unknown[];
+  rows: JsonObject[];
   /** Lines that are not JSON. */
   malformed: number;
 }
 
-function linesOf(path: string): Lines {
-  const lines: Lines = { state: "read", rows: [], malformed: 0 };
+/** The JSON lines of a local file, and whether it could be read at all. */
+export function linesOf(path: string): SourceLines {
+  const lines: SourceLines = { state: "read", rows: [], malformed: 0 };
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -174,7 +231,8 @@ function linesOf(path: string): Lines {
     if (line.trim() === "") continue;
     try {
       const row: unknown = JSON.parse(line);
-      lines.rows.push(row);
+      if (isObjectRow(row)) lines.rows.push(row);
+      else lines.malformed += 1;
     } catch {
       lines.malformed += 1;
     }
@@ -183,57 +241,198 @@ function linesOf(path: string): Lines {
 }
 
 /** One file that cannot be read makes the whole read unreadable; otherwise one that is there makes it read. */
-function joined(states: readonly ReadState[]): ReadState {
+export function joined(states: readonly ReadState[]): ReadState {
   if (states.includes("unreadable")) return "unreadable";
   return states.includes("read") ? "read" : "absent";
 }
 
-function times(...values: ReadonlyArray<string | undefined>): boolean {
-  return values.every((value) => value === undefined || !Number.isNaN(Date.parse(value)));
+/**
+ * Epoch milliseconds, with microseconds as their fraction so that close records keep their order. NaN for
+ * anything that is no such time, and for a finer one, whose order would be lost.
+ */
+export function timestamp(value: string): number {
+  const match =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,3})(\d{0,3})0*)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(
+      value,
+    );
+  if (!match) return NaN;
+  const day = Date.parse(match[1] + "T00:00:00Z");
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== match[1]) return NaN;
+  const finer = Number((match[3] ?? "").padEnd(3, "0")) / 1000;
+  return Date.parse(value) + finer;
 }
 
-function validInventoryRow(row: unknown): row is InventoryRow {
+/** `at` as RFC 3339 in UTC, with its microseconds when it has any, so that `timestamp` reads back the same time. */
+export function utc(at: number): string {
+  const whole = Math.floor(at);
+  const micros = Math.round((at - whole) * 1000);
+  const text = new Date(whole).toISOString();
+  return micros === 0 ? text : text.replace("Z", `${String(micros).padStart(3, "0")}Z`);
+}
+
+function validInventoryRow(row: unknown, quality: boolean): row is InventoryRow {
   if (!isInventoryRow(row)) return false;
   if (row.record === "exclusion") return true;
-  return row.record === "coverage" ? times(row.since, row.until) : times(row.started_at);
+  const parse = quality ? timestamp : Date.parse;
+  if (row.record === "coverage")
+    return quality
+      ? parse(row.since) < parse(row.until)
+      : Number.isFinite(parse(row.since)) && Number.isFinite(parse(row.until));
+  if (!Number.isFinite(parse(row.started_at))) return false;
+  if (row.record === "task")
+    return !quality || row.assigned_at === undefined || Number.isFinite(parse(row.assigned_at));
+  return !quality || row.ended_at === undefined || timestamp(row.ended_at) >= parse(row.started_at);
 }
 
-function readInventory(configs: readonly LearnConfig[]): Inventory {
-  const inventory: Inventory = { state: "absent", malformed: 0, tasks: new Map(), excluded: new Map(), coverage: [] };
+/** The workspace a stable id names; null for any other id. */
+export function workspaceOf(taskId: string): string | null {
+  const id = taskId.trim();
+  return isStableTaskId(id) ? id.slice(0, id.indexOf(":")) : null;
+}
+
+type TaskListing = Extract<InventoryRow, { record: "task" }>;
+
+function profileOf(
+  rows: readonly (TaskListing & { install: number })[],
+  attempts: ReadonlySet<number>,
+  parse: (value: string) => number,
+) {
+  const conflicts: string[] = [];
+  function agree<T>(field: string, values: Map<number, T>): T | null {
+    const unique = new Set(values.values());
+    if (unique.size > 1) {
+      conflicts.push(field);
+      return null;
+    }
+    return unique.values().next().value ?? null;
+  }
+  const member = (field: "repository" | "work_class" | "risk" | "kind") =>
+    agree(
+      field,
+      new Map(rows.flatMap((row) => (row[field] === undefined ? [] : [[row.install, row[field]] as const]))),
+    );
+  const profile: TaskProfile = {
+    conflicts,
+    beforeStart: false,
+    workspace: workspaceOf(rows[0]?.task_id ?? ""),
+    assigned: agree(
+      "assigned_at",
+      new Map(
+        rows.flatMap((row) => (row.assigned_at === undefined ? [] : [[row.install, parse(row.assigned_at)] as const])),
+      ),
+    ),
+    repository: member("repository"),
+    work_class: member("work_class"),
+    risk: member("risk"),
+    attempts: [...attempts].toSorted((a, b) => a - b),
+  };
+  return { profile, kind: member("kind") };
+}
+
+export function outsideScope(
+  row: JsonObject,
+  workspace: string | undefined,
+  asOf: number,
+  source: "inventory" | "outcomes" | "events",
+): boolean {
+  if (workspace === undefined) return false;
+  if (source !== "outcomes" && row.record === "coverage") {
+    if (source === "events" && isText(row.workspace) && row.workspace.trim() !== "" && row.workspace !== workspace)
+      return true;
+    return isText(row.since) && timestamp(row.since) > asOf;
+  }
+  const owner = isText(row.task_id) ? workspaceOf(row.task_id) : null;
+  if (owner !== null && owner !== workspace) return true;
+  const time =
+    source === "inventory" ? row.started_at : source === "outcomes" && row.v === 1 ? row.completed_at : row.at;
+  return isText(time) && timestamp(time) > asOf;
+}
+
+function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?: string): Inventory {
+  const inventory: Inventory = {
+    state: "absent",
+    malformed: 0,
+    tasks: new Map(),
+    excluded: new Map(),
+    coverage: [],
+    profiles: new Map(),
+    orphanAttempts: new Map(),
+    unassignable: new Map(),
+  };
+  const parse = workspace === undefined ? Date.parse : timestamp;
   const states: ReadState[] = [];
-  const starts = new Map<string, Map<number, string | null>>();
-  const attempts = new Map<string, Array<{ attempt: number; at: number }>>();
-  for (const config of configs) {
+  const futureListings = new Set<string>();
+  const exclusions = new Map<string, Map<number, string>>();
+  const attempts = inventory.orphanAttempts;
+  const listings = new Map<string, Array<TaskListing & { install: number }>>();
+  for (const [install, config] of configs.entries()) {
     const lines = linesOf(join(config.runtimeDir, WORK_INVENTORY_FILE));
     states.push(lines.state);
     inventory.malformed += lines.malformed;
     for (const row of lines.rows) {
-      if (!validInventoryRow(row)) {
+      if (!validInventoryRow(row, workspace !== undefined)) {
+        if (outsideScope(row, workspace, asOf, "inventory")) continue;
         inventory.malformed += 1;
         continue;
       }
       if (row.record === "coverage") {
-        inventory.coverage.push({ since: Date.parse(row.since), until: Date.parse(row.until) });
+        inventory.coverage.push({ since: parse(row.since), until: parse(row.until) });
         continue;
       }
       const key = taskKey(config, row.task_id);
+      if (row.record !== "exclusion" && parse(row.started_at) > asOf) {
+        if (workspace !== undefined && row.record === "task" && key !== null) futureListings.add(key);
+        continue;
+      }
+      if (workspace !== undefined && key !== null && workspaceOf(row.task_id) === null) {
+        const at = row.record === "exclusion" ? -Infinity : parse(row.started_at);
+        inventory.unassignable.set(key, Math.min(at, inventory.unassignable.get(key) ?? Infinity));
+      }
       if (key === null) inventory.malformed += 1;
-      else if (row.record === "exclusion") inventory.excluded.set(key, row.reason);
-      else if (row.record === "task")
-        starts.set(key, (starts.get(key) ?? new Map()).set(Date.parse(row.started_at), row.kind ?? null));
-      else attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: Date.parse(row.started_at) }]);
+      else if (row.record === "exclusion") {
+        if (workspace === undefined) inventory.excluded.set(key, row.reason);
+        else exclusions.set(key, (exclusions.get(key) ?? new Map()).set(install, row.reason));
+      } else if (row.record === "task") {
+        if (
+          workspace !== undefined &&
+          workspaceOf(row.task_id) === workspace &&
+          row.assigned_at !== undefined &&
+          timestamp(row.assigned_at) > timestamp(row.started_at)
+        ) {
+          inventory.malformed += 1;
+          delete row.assigned_at;
+        }
+        listings.set(key, [...(listings.get(key) ?? []), { ...row, install }]);
+      } else if (workspace === undefined || workspaceOf(row.task_id) === workspace)
+        attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: parse(row.started_at) }]);
     }
   }
-  for (const [key, kinds] of starts) {
-    const started = Math.max(...kinds.keys());
-    const after = kinds.size > 1 ? started : 0;
-    const numbers = new Set((attempts.get(key) ?? []).filter((row) => row.at >= after).map((row) => row.attempt));
+  for (const [key, rows] of listings) {
+    const starts = new Set(rows.map((row) => parse(row.started_at)));
+    const started = Math.max(...starts);
+    const after = starts.size > 1 ? started : 0;
+    const current = rows.filter((row) => parse(row.started_at) === started);
+    const listedAttempts = attempts.get(key) ?? [];
+    const boundary = workspace === undefined ? after : started;
+    const active = listedAttempts.filter((row) => row.at >= boundary);
+    const numbers = new Set(active.map((row) => row.attempt));
+    attempts.delete(key);
+    const { profile, kind } = profileOf(current, numbers, parse);
+    if (workspace !== undefined) profile.attemptStarts = active.map(({ attempt, at }) => ({ attempt, time: at }));
+    profile.beforeStart = listedAttempts.some((row) => row.at < boundary);
     inventory.tasks.set(key, {
-      kind: kinds.get(started) ?? null,
+      kind: workspace === undefined ? (current.at(-1)?.kind ?? null) : kind,
       started,
       after,
       attempts: numbers.size === 0 ? null : numbers.size,
     });
+    inventory.profiles.set(key, profile);
+  }
+  for (const [key, reasons] of exclusions) {
+    const [first, ...rest] = new Set(reasons.values());
+    if (rest.length > 0 || inventory.tasks.get(key)?.after || futureListings.has(key))
+      inventory.profiles.get(key)?.conflicts.push("reason");
+    else if (first !== undefined) inventory.excluded.set(key, first);
   }
   return { ...inventory, state: joined(states) };
 }
@@ -615,7 +814,57 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
   };
 }
 
-/** One task's lines, oldest first, as the outcome they add up to. */
+type Moment = TaskHistory["timeline"][number];
+
+/** Line `index` as it leaves the task. `given` keeps which line gave each standing check. */
+function momentOf(progress: Progress, given: Map<string, number>, index: number, row: TimedRow): Moment {
+  const heads = new Map<string, string>();
+  const checks = new Map<string, number>();
+  const changes: string[] = [];
+  for (const [name, change] of progress.changes) {
+    const renewed = row.state === "verified" && !aboutTask(row) && (row.change ?? "") === name;
+    if (!change.checked) given.delete(name);
+    else if (renewed || !given.has(name)) given.set(name, index);
+    if (change.state === "abandoned") continue;
+    if (name !== "") changes.push(name);
+    if (change.checked && change.head !== undefined && missingChecks(change).length === 0) {
+      heads.set(name, change.head.toLowerCase());
+      checks.set(name, given.get(name) ?? index);
+    }
+  }
+  const unnamed = progress.changes.get("");
+  const named = changes.some(
+    (name) => unnamed?.head && progress.changes.get(name)?.head?.toLowerCase() === unnamed.head.toLowerCase(),
+  );
+  return {
+    time: row.time,
+    order: index,
+    state: viewOf(progress).state,
+    changes,
+    apart: unnamed !== undefined && unnamed.state !== "abandoned" && changes.length > 0 && !named,
+    heads,
+    checks,
+    stated: {
+      state: row.state,
+      change: row.change,
+      revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase(),
+    },
+    abandoned: row.state === "abandoned",
+    rework: row.rework,
+  };
+}
+
+/** The lines of one workspace's task, each applied in its place. */
+function historyOf(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
+  const progress: Progress = { changes: new Map(), metrics: {} };
+  const given = new Map<string, number>();
+  const timeline = rows.map((row, index) => {
+    advance(progress, row);
+    return momentOf(progress, given, index, row);
+  });
+  return { view: viewOf(progress), timeline };
+}
+
 function folded(rows: readonly TimedRow[]): OutcomeView {
   let progress: Progress = { changes: new Map(), metrics: {} };
   for (const instant of Map.groupBy(rows, (row) => row.time).values()) {
@@ -623,6 +872,11 @@ function folded(rows: readonly TimedRow[]): OutcomeView {
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
   }
+  return viewOf(progress);
+}
+
+/** The outcome the lines so far add up to. */
+function viewOf(progress: Progress): OutcomeView {
   const { changes, whole, metrics } = progress;
   const view = (state: OutcomeState, missing: readonly MissingCheck[] = []): OutcomeView => ({
     state,
@@ -652,9 +906,16 @@ function withoutBlanks<Row extends Pick<OutcomeRow, "head_sha" | "acceptance_ver
   };
 }
 
-/** The outcomes and inventory of one or more installs, as one set of tasks. */
-export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
-  const inventory = readInventory(configs);
+/**
+ * The outcomes and inventory of one or more installs, as one set of tasks. Outcome lines written after
+ * `asOf` are left out, so a report for a past moment reads what was known of the work by then.
+ */
+export function readTaskSource(
+  configs: readonly LearnConfig[],
+  asOf = Number.POSITIVE_INFINITY,
+  workspace?: string,
+): TaskSource {
+  const inventory = readInventory(configs, asOf, workspace);
   const states: ReadState[] = [];
   const byTask = new Map<string, TimedRow[]>();
   let valid = 0;
@@ -664,31 +925,47 @@ export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
     states.push(lines.state);
     malformed += lines.malformed;
     // A version 1 line need not say when it was written: it is no earlier than the line before it.
-    let time = 0;
+    const times = new Map<string | null, number>();
     for (const row of lines.rows) {
       const second = isOutcome(row);
       if (!second && !isFirstOutcome(row)) {
+        if (outsideScope(row, workspace, asOf, "outcomes")) continue;
         malformed += 1;
         continue;
       }
-      const at = Date.parse((second ? row.at : row.completed_at) ?? "");
+      const date = second ? row.at : row.completed_at;
+      const at = (workspace === undefined ? Date.parse : timestamp)(date ?? "");
       const key = taskKey(config, row.task_id);
-      if (key === null || (second && Number.isNaN(at))) {
+      if (key === null || ((second || (workspace !== undefined && date !== undefined)) && Number.isNaN(at))) {
+        if (outsideScope(row, workspace, asOf, "outcomes")) continue;
         malformed += 1;
         continue;
       }
-      if (!Number.isNaN(at)) time = at;
+      const owner = workspace === undefined ? null : workspaceOf(row.task_id);
+      const time = Number.isNaN(at) ? (times.get(owner) ?? 0) : at;
+      times.set(owner, time);
       valid += 1;
       byTask.set(key, [...(byTask.get(key) ?? []), { ...withoutBlanks(second ? row : upgraded(row)), time, install }]);
     }
   }
   const outcomes = new Map<string, OutcomeView>();
+  const history = new Map<string, TaskHistory>();
   for (const [key, rows] of byTask) {
-    const after = inventory.tasks.get(key)?.after ?? 0;
-    const own = rows.filter((row) => row.time >= after).toSorted((a, b) => a.time - b.time);
-    if (own.length > 0) outcomes.set(key, folded(own));
+    const listed = inventory.tasks.get(key);
+    const after = (workspace === undefined ? listed?.after : listed?.started) ?? 0;
+    const profile = inventory.profiles.get(key);
+    if (profile && rows.some((row) => row.time < after)) profile.beforeStart = true;
+    const own = rows.filter((row) => row.time >= after && row.time <= asOf).toSorted((a, b) => a.time - b.time);
+    const [first] = own;
+    if (first === undefined) continue;
+    const owner = workspaceOf(first.task_id);
+    const scoped = workspace !== undefined && owner === workspace ? historyOf(own) : undefined;
+    const view = scoped?.view ?? folded(own);
+    // Of another workspace's task only its presence matters.
+    if (workspace !== undefined) history.set(key, { workspace: owner, ...(scoped ?? { view, timeline: [] }) });
+    outcomes.set(key, view);
   }
-  return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes } };
+  return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes, history } };
 }
 
 /** Whether the inventory can carry a completeness figure, and for work started when; otherwise why it cannot. */
@@ -708,7 +985,7 @@ export function completenessOf(inventory: Inventory, since: number, last: number
   if (last >= through)
     return {
       state: "unknown",
-      reason: `inventory coverage ends ${new Date(through).toISOString()}, before the latest known task started`,
+      reason: `inventory coverage ends ${utc(through)}, before the latest known task started`,
     };
   return { state: "known", since, through };
 }

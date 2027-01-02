@@ -686,6 +686,17 @@ describe("prompt assembly", () => {
 });
 
 describe("args", () => {
+  test("every documented flag with a value consumes it, and leaves no positional argument", () => {
+    const documented =
+      "repo project job since source cwd set pr id to config-dir host interval limit gh-repo days out report " +
+      "max-sessions per-skill no-skill claude-home codex-home grok-home skills-dir reason file title max-prs home " +
+      "cadence chats installs legacy-fleet-ledger workspace from by as-of start control candidate";
+    for (const name of documented.split(" ")) {
+      const args = parseLearnArgs(["stats", `--${name}`, "value", "--json"]);
+      expect([name, args.flags.get(name), args.positional]).toEqual([name, "value", ["stats"]]);
+    }
+  });
+
   test("value flags take the next token; booleans stay booleans", () => {
     const args = parseLearnArgs(["run", "--repo", "/x", "--force", "--job=all"]);
     expect(args.positional).toEqual(["run"]);
