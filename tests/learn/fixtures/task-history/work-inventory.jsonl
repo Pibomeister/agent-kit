@@ -7,3 +7,14 @@
 {"v":1,"record":"task","task_id":"hist-unseen","kind":"ship","started_at":"2026-09-21T14:14:10Z"}
 {"v":1,"record":"task","task_id":"hist-reused","kind":"ship","started_at":"2026-09-21T14:14:20Z"}
 {"v":1,"record":"task","task_id":"hist-reused","kind":"ship","started_at":"2026-09-21T14:46:40Z"}
+{"v":1,"record":"task","task_id":"hist-retried","kind":"ship","started_at":"2026-09-21T14:14:30Z"}
+{"v":1,"record":"attempt","task_id":"hist-proven","attempt":1,"started_at":"2026-09-21T14:13:20Z"}
+{"v":1,"record":"attempt","task_id":"hist-unproven","attempt":1,"started_at":"2026-09-21T14:13:30Z"}
+{"v":1,"record":"attempt","task_id":"hist-claimed","attempt":1,"started_at":"2026-09-21T14:13:40Z"}
+{"v":1,"record":"attempt","task_id":"hist-failed","attempt":1,"started_at":"2026-09-21T14:13:50Z"}
+{"v":1,"record":"attempt","task_id":"hist-silent","attempt":1,"started_at":"2026-09-21T14:14:00Z"}
+{"v":1,"record":"attempt","task_id":"hist-unseen","attempt":1,"started_at":"2026-09-21T14:14:10Z"}
+{"v":1,"record":"attempt","task_id":"hist-reused","attempt":1,"started_at":"2026-09-21T14:14:20Z"}
+{"v":1,"record":"attempt","task_id":"hist-reused","attempt":1,"started_at":"2026-09-21T14:46:40Z"}
+{"v":1,"record":"attempt","task_id":"hist-retried","attempt":1,"started_at":"2026-09-21T14:14:30Z"}
+{"v":1,"record":"attempt","task_id":"hist-retried","attempt":2,"started_at":"2026-09-21T14:30:00Z"}

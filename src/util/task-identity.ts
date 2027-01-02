@@ -4,8 +4,9 @@
  * request of one task. `FM_TASK_ID`, which Firstmate gives its workers, is read only when
  * `AK_LEARN_TASK_ID` is unset, so work already in flight under it keeps its experiment arm.
  *
- * A value of `AK_LEARN_TASK_ID` in any other form names no task and hides `FM_TASK_ID` too: guessing
- * would join unrelated work, since a bare `task-7` is a different task in every workspace.
+ * A value of `AK_LEARN_TASK_ID` in any other form, blank included, names no task and hides
+ * `FM_TASK_ID` too: guessing would join unrelated work, since a bare `task-7` is a different task in
+ * every workspace.
  */
 export interface TaskIdentity {
   id: string;
@@ -21,27 +22,23 @@ export function isStableTaskId(id: string): boolean {
   return id.length <= MAX_CHARS && STABLE.test(id);
 }
 
-function named(env: NodeJS.ProcessEnv, name: string): string {
-  return env[name]?.trim() ?? "";
-}
-
 /** The task this environment names, trimmed; undefined when it names none, which is an unlinked session. */
 export function taskIdentity(env: NodeJS.ProcessEnv): TaskIdentity | undefined {
-  const stable = named(env, "AK_LEARN_TASK_ID");
-  if (stable !== "") return isStableTaskId(stable) ? { id: stable, source: "stable" } : undefined;
-  const legacy = named(env, "FM_TASK_ID");
+  const stable = env.AK_LEARN_TASK_ID?.trim();
+  if (stable !== undefined) return isStableTaskId(stable) ? { id: stable, source: "stable" } : undefined;
+  const legacy = env.FM_TASK_ID?.trim() ?? "";
   return legacy === "" ? undefined : { id: legacy, source: "legacy" };
 }
 
 /** Whether `AK_LEARN_TASK_ID` is set to something that is not a join key. */
 export function malformedTaskId(env: NodeJS.ProcessEnv): boolean {
-  const stable = named(env, "AK_LEARN_TASK_ID");
-  return stable !== "" && !isStableTaskId(stable);
+  const stable = env.AK_LEARN_TASK_ID?.trim();
+  return stable !== undefined && !isStableTaskId(stable);
 }
 
-/** `env` naming exactly `task`, whatever it named before; unchanged when there is no task to hand on. */
+/** `env` naming exactly `task`, whatever it named before; naming none when there is no task to hand on. */
 export function withTask(env: NodeJS.ProcessEnv, task: TaskIdentity | undefined): NodeJS.ProcessEnv {
-  if (task === undefined) return env;
   const { AK_LEARN_TASK_ID: _stable, FM_TASK_ID: _legacy, ...rest } = env;
+  if (task === undefined) return rest;
   return { ...rest, [task.source === "stable" ? "AK_LEARN_TASK_ID" : "FM_TASK_ID"]: task.id };
 }

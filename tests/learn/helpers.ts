@@ -16,12 +16,13 @@ import {
 } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
-import { loadConfig } from "../../src/learn/core/config.ts";
+import { type LearnConfig, loadConfig } from "../../src/learn/core/config.ts";
 import type { LearnContext } from "../../src/learn/core/context.ts";
 import { judgeFnSend, type WorkRuntime, workRuntime } from "../../src/learn/core/executor.ts";
 import type { Ledger } from "../../src/learn/core/ledger.ts";
 import type { JudgeCallContext, JudgeFn } from "../../src/learn/core/judge.ts";
 import { run } from "../../src/learn/core/proc.ts";
+import { reportKey, taskKey } from "../../src/learn/core/task.ts";
 import { ensureMemoryLedger, SECTIONS } from "../../src/learn/memory/ledger.ts";
 import type { ReflectReply } from "../../src/learn/memory/reflect.ts";
 import { processScratch } from "../helpers/process-tmp.ts";
@@ -431,4 +432,9 @@ export class MemFixture {
   close(): void {
     this.db.close();
   }
+}
+
+/** The name `config`'s own reports give the task `id`. */
+export function reportedTask(config: LearnConfig, id: string): string {
+  return reportKey(config, taskKey(config, id) ?? "") ?? "";
 }

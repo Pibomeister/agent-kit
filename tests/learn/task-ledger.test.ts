@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
-import { taskKey } from "../../src/learn/core/task.ts";
+import { reportKey } from "../../src/learn/core/task.ts";
 import { SPAN_FILE, type SpanRow, sessionKey, spanRows } from "../../src/learn/core/trace.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { ledgerId, OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
@@ -12,7 +12,7 @@ import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
 import { readFleetLedger } from "../../src/learn/sources/fleet-ledger.ts";
 import type { TokenSplit } from "../../src/learn/sources/worker-sessions.ts";
 import { taskLedger } from "../../src/learn/task-ledger.ts";
-import { gitRepo, scratch, testContext, type TestContext } from "./helpers.ts";
+import { gitRepo, reportedTask, scratch, testContext, type TestContext } from "./helpers.ts";
 
 const DAY_MS = 86_400_000;
 const SPLIT = { input_uncached: 10, cache_read: 90, cache_write: 5, output: 7 };
@@ -148,7 +148,7 @@ describe("ak learn stats tasks --legacy-fleet-ledger", () => {
     expect(found.outcomes).toMatchObject({ verified: 0, attested: 1 });
     expect(found.rows).toEqual([
       {
-        task: taskKey(at.ctx.config, "fix-login") ?? "",
+        task: reportedTask(at.ctx.config, "fix-login"),
         kind: "ship",
         started_at: found.rows[0]?.started_at ?? "",
         open: false,
@@ -188,12 +188,12 @@ describe("ak learn stats tasks --legacy-fleet-ledger", () => {
     fleet(at, { event: "task.finished", task: "claimed", outcome: "done" });
     fleet(at, { event: "task.finished", task: "failed", outcome: "failed" });
     const rows = new Map(report(at).rows.map((row) => [row.task, row]));
-    expect(rows.get(taskKey(at.ctx.config, "claimed") ?? "")).toMatchObject({
+    expect(rows.get(reportedTask(at.ctx.config, "claimed"))).toMatchObject({
       outcome: { state: "claimed" },
       missing: ["outcome"],
       open: true,
     });
-    expect(rows.get(taskKey(at.ctx.config, "failed") ?? "")).toMatchObject({ missing: [], open: false });
+    expect(rows.get(reportedTask(at.ctx.config, "failed"))).toMatchObject({ missing: [], open: false });
   });
 
   test("a dispatched task no session ever joined counts against completeness", async () => {
@@ -373,12 +373,12 @@ describe("ak learn stats tasks --legacy-fleet-ledger", () => {
     captured(at, "s-2", { input_uncached: 1000, cache_read: 2000, cache_write: null, output: 100 });
     await work(at, "s-3", "unseen");
     const rows = new Map(report(at).rows.map((row) => [row.task, row]));
-    const ieq = (task: string) => rows.get(taskKey(at.ctx.config, task) ?? "")?.tokens_ieq;
+    const ieq = (task: string) => rows.get(reportedTask(at.ctx.config, task))?.tokens_ieq;
     // 1000 + 0.1 x 2000 + 1.25 x 400 + 5 x 100, the eval plan's weights.
     expect(ieq("priced")).toBe(2200);
     expect(ieq("codex")).toBeNull();
     expect(ieq("unseen")).toBeNull();
-    expect(rows.get(taskKey(at.ctx.config, "codex") ?? "")?.missing).not.toContain("tokens");
+    expect(rows.get(reportedTask(at.ctx.config, "codex"))?.missing).not.toContain("tokens");
   });
 
   test("a session whose start span rotated away reads its corrections as missing, not as a low count", async () => {
@@ -409,7 +409,11 @@ describe("ak learn stats tasks --legacy-fleet-ledger", () => {
     writeFileSync(path, starts.map((row) => JSON.stringify(row)).join("\n"));
     const found = report(at);
     expect(found.rows).toHaveLength(1);
-    expect(found.rows[0]).toMatchObject({ task: unit, sessions: 1, arm: "control" });
+    expect(found.rows[0]).toMatchObject({
+      task: reportKey(at.ctx.config, unit ?? ""),
+      sessions: 1,
+      arm: "control",
+    });
     expect(found.excluded.sessions_without_task).toBe(1);
   });
 
@@ -428,7 +432,7 @@ describe("ak learn stats tasks --legacy-fleet-ledger", () => {
     await hook(at, "session-start", "s-1", { FM_TASK_ID: "fleet", AK_LEARN_TASK_ID: " shop:linear:AK-1 " });
     await hook(at, "session-start", "s-2", {});
     const found = report(at);
-    expect(found.rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "shop:linear:AK-1") ?? ""]);
+    expect(found.rows.map((row) => row.task)).toEqual([reportedTask(at.ctx.config, "shop:linear:AK-1")]);
     expect(found.excluded.sessions_without_task).toBe(1);
   });
 
@@ -437,7 +441,7 @@ describe("ak learn stats tasks --legacy-fleet-ledger", () => {
     const now = Date.now();
     const old = Math.floor((now - 8 * DAY_MS) / 1000);
     fleet(at, { ...dispatched("old"), ts: old }, merged("old"), dispatched("new"));
-    expect(report(at, 7, now + 1000).rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "new") ?? ""]);
+    expect(report(at, 7, now + 1000).rows.map((row) => row.task)).toEqual([reportedTask(at.ctx.config, "new")]);
     expect(report(at, 9, now + 1000).tasks).toBe(2);
   });
 
@@ -579,6 +583,6 @@ describe("the fleet ledger reader", () => {
       open: 0,
       source: { outcomes: { state: "read", malformed: 3 } },
     });
-    expect(found.rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "real-task") ?? ""]);
+    expect(found.rows.map((row) => row.task)).toEqual([reportedTask(at.ctx.config, "real-task")]);
   });
 });

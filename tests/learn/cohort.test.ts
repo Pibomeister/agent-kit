@@ -301,7 +301,7 @@ describe("ak learn stats cohort", () => {
     // The session no task names is in neither arm.
     expect(report.arms.control.units + report.arms.treated.units).toBe(3);
     expect(report.arms.control.exposures + report.arms.treated.exposures).toBe(4);
-    expect(report.excluded).toEqual({ unknown: 1, mixed: 0, listed: {} });
+    expect(report.excluded).toEqual({ unknown: 1, mixed: 0, superseded: 0, listed: {} });
     expect(report.completeness).toMatchObject({ state: "unknown", reason: "work inventory absent", pct: null });
     expect(report.task_outcome_rows).toEqual({ state: "read", valid: 4, malformed: 2, unmatched: 1 });
     // The control arm still gets its guardrails; only the lessons are held out.

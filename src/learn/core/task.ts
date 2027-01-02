@@ -1,8 +1,9 @@
 /**
  * The keys and the draw of a task named by its stable id. They use no install salt: every install
  * that sees `AK_LEARN_TASK_ID` gets the same key and the same draw, which is what lets one task's
- * sessions on two hosts share an arm and join one row. The cost is that a key can be confirmed by
- * someone who already has a candidate id. It still does not give the id away.
+ * sessions on two hosts share an arm and join one row. Someone who already has a candidate id can
+ * confirm such a key, so it stays in the files the reports join on. A report names a task by its
+ * `reportKey`, which takes the salt of the install that prints it.
  *
  * Any other id (Firstmate's `FM_TASK_ID`, which is unique on one install only) keeps the salted key
  * and draw it always had, so work in flight under it stays in its arm.
@@ -21,6 +22,11 @@ export function taskKey(config: LearnConfig, taskId: string | undefined): string
   const id = taskId?.trim() ?? "";
   if (id === "") return null;
   return isStableTaskId(id) ? digest("task", id).toString("hex").slice(0, 16) : sessionKey(config, `task:${id}`);
+}
+
+/** The name a report gives the task keyed `key`: salted by the install that reports, so no id can be tried against it. */
+export function reportKey(config: LearnConfig, key: string): string | null {
+  return sessionKey(config, `report:${key}`);
 }
 
 /** A uniform draw in [0, 1) fixed by the experiment and the stable task id alone. */

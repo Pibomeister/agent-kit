@@ -494,7 +494,7 @@ seat launchers from its private state directory, with runner tokens, runtime pre
 separate ordinary crewmates through its normal brief/spawn path; the implementing worker never
 spawns them. Each launcher returns a JSON object containing
 `choice` and `rationale`. The service strips runner tokens from the launched environment, sets
-`AK_LEARN_TASK_ID` to the task named when the run started, records
+`AK_LEARN_TASK_ID` to the task named when the run started or unsets it when none was, records
 distinct actors, dispatch ids and lineages, and refuses a missing or ineligible seat. A launcher that
 exits non-zero, prints unparseable output, or returns an invalid answer or a choice outside the card's
 options refuses the card: the run goes to `needs-input` with a `runner:seat-independence` escalation

@@ -160,7 +160,8 @@ Name a session's task with `AK_LEARN_TASK_ID=<workspace>:<source>:<native task i
 task, on every host. `ak lifecycle open` and `ak runner` record it on the run, and runner and council
 seats receive it. When it is unset, Firstmate's `FM_TASK_ID` is read instead, so work already in flight
 keeps its arm; Firstmate is not needed. Change a task to the new id between tasks, not partway through
-one. A session with neither, or with a value in another form, has the task `unknown`.
+one. A session with neither, or with `AK_LEARN_TASK_ID` set to anything else, blank included, has the
+task `unknown`.
 
 Each session start gets a holdout arm. `AK_LEARN_HOLDOUT_PERCENT` (default 20) is the control share:
 control sessions get the guardrails and the skill roster, with no working memory and no lessons. 0
@@ -184,10 +185,13 @@ the tasks appends to, under `<config dir>/agent-kit/learn/`:
 - `task-outcomes.jsonl` (`schemas/task-outcome.schema.json`) says how work ended. A task is `verified`
   only when each of its pull requests has evidence naming the verifier, the exact revision tested, the
   acceptance version and a receipt, and that revision is the latest head recorded. Otherwise it stays
-  `claimed`, and the report names the missing check. `failed`, `abandoned`, `pending` and `missing`
-  are counted apart.
+  `claimed`, and the report names the missing check. A claim cannot supply that evidence, and a failure
+  or a reopening voids it. Two installs that record different heads at the same instant leave the task
+  unverified until a later check. `failed`, `abandoned`, `pending` and `missing` are counted apart.
 - `work-inventory.jsonl` (`schemas/work-inventory.schema.json`) lists the work, its attempts and its
-  exclusions. Without it, or when it does not cover the whole window, completeness is `unknown`.
+  exclusions. Completeness is `unknown` without it, when its coverage starts after the window does, or
+  when a task is known to have started at or after the coverage ends. Otherwise the report prints when
+  the coverage ends beside the figure.
 
 This package ships no writer for either file, so until something writes them every outcome is missing.
 To attribute history recorded before they existed, `stats tasks --legacy-fleet-ledger [PATH]` reads
@@ -202,8 +206,11 @@ wired. Tokens are also given as ieq, in + 0.1 x cache read + 1.25 x cache write 
 null when the host reports no cache writes, as Codex does not. A Claude Code session has no captured
 token record yet, so its task reports tokens as missing.
 
-The reports carry keys, ids and counts, and no task id, project, prompt or path. The key of an
-`AK_LEARN_TASK_ID` is an unsalted digest, so someone who already has an id can confirm it.
+The reports carry keys, ids and counts, and no task id, project, prompt or path. A report names a task
+by a key salted by the install that prints it, so two installs name one task differently and nobody
+can test a candidate id against a report. The local files the reports join, `raw/outcomes.jsonl` and
+`holdout-assignments.jsonl`, hold an unsalted digest of an `AK_LEARN_TASK_ID`: share those only with
+someone who may know the ids.
 
 `ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
 the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly and

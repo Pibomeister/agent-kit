@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent-kit.local/schemas/work-inventory.schema.json",
   "title": "Work inventory",
-  "description": "One line of '<runtimeDir>/work-inventory.jsonl': what work exists, apart from how any of it ended (task-outcome.schema.json). It is the denominator of the completeness figure in `.cursor/bin/ak learn stats tasks` and `.cursor/bin/ak learn stats cohort`. Without the file, or without a 'coverage' line that reaches back to the start of the reported window, completeness is reported as unknown, because tasks nobody listed cannot be counted. The learning runtime reads the file and never writes it.",
+  "description": "One line of '<runtimeDir>/work-inventory.jsonl': what work exists, apart from how any of it ended (task-outcome.schema.json). It is the denominator of the completeness figure in `.cursor/bin/ak learn stats tasks` and `.cursor/bin/ak learn stats cohort`. Without the file, or without a 'coverage' line that reaches from the start of the reported window past the latest task known to have started in it, completeness is reported as unknown, because tasks nobody listed cannot be counted. The learning runtime reads the file and never writes it.",
   "type": "object",
   "required": ["v", "record"],
   "properties": { "v": { "const": 1 } },

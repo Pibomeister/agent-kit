@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { type Exposure, exposuresOf, jsonLines, registeredRoots } from "./cohort.ts";
 import type { LearnConfig } from "./core/config.ts";
 import { EVENTS_FILE } from "./core/ledger.ts";
-import { taskKey } from "./core/task.ts";
+import { reportKey, taskKey } from "./core/task.ts";
 import { sessionKey, spanRows } from "./core/trace.ts";
 import { CORRECTION_SOURCE, type Episode } from "./memory/episodes.ts";
 import { shownBySession } from "./memory/exposure.ts";
@@ -68,7 +68,7 @@ interface TaskOutcome {
 }
 
 interface TaskRow {
-  /** The key of the task id (`taskKey`), never the id. */
+  /** The task as this install reports it (`reportKey`), never its id or the key the join runs on. */
   task: string;
   kind: string | null;
   started_at: string;
@@ -102,8 +102,9 @@ interface TaskLedger {
   installs: number;
   tasks: number;
   complete: number;
+  /** `through` bounds the figure: no listed or observed task of the window started at or after it. */
   completeness: { state: "known" | "unknown"; reason: string | null; through: string | null };
-  /** Complete rows over the tasks that started while the inventory covers, in percent; null while unknown or with no task. */
+  /** Complete rows over all rows, in percent; null while unknown or with no task. */
   completeness_pct: number | null;
   target_pct: number;
   /** Rows per outcome state. `verified` counts only tasks whose every check is present. */
@@ -275,7 +276,8 @@ interface Work {
   tasks: ReadonlyMap<string, SourceTask>;
   excluded: ReadonlyMap<string, string>;
   outcomes: ReadonlyMap<string, OutcomeView>;
-  completeness: Completeness;
+  /** Completeness of the window, whose latest known task started at `last`. */
+  completenessTo: (last: number) => Completeness;
 }
 
 function currentWork(configs: readonly LearnConfig[], since: number): Work {
@@ -290,7 +292,7 @@ function currentWork(configs: readonly LearnConfig[], since: number): Work {
     tasks: inventory.tasks,
     excluded: inventory.excluded,
     outcomes: byTask,
-    completeness: completenessOf(inventory, since),
+    completenessTo: (last) => completenessOf(inventory, since, last),
   };
 }
 
@@ -303,7 +305,7 @@ function fleetOutcome(task: FleetTask): OutcomeView {
 }
 
 /** History as Firstmate's ledger at `path` recorded it: every dispatch, so it is its own inventory. */
-function fleetWork(config: LearnConfig, path: string): Work {
+function fleetWork(config: LearnConfig, path: string, since: number): Work {
   const fleet = readFleetLedger(path);
   const tasks = new Map<string, SourceTask>();
   const outcomes = new Map<string, OutcomeView>();
@@ -325,9 +327,9 @@ function fleetWork(config: LearnConfig, path: string): Work {
     tasks,
     excluded: new Map(),
     outcomes,
-    completeness:
+    completenessTo: () =>
       state === "read"
-        ? { state: "known", through: Number.POSITIVE_INFINITY }
+        ? { state: "known", since, through: Number.POSITIVE_INFINITY }
         : { state: "unknown", reason: "fleet ledger unreadable" },
   };
 }
@@ -421,7 +423,7 @@ export function taskLedger(
   const work =
     options.legacyFleetLedger === undefined
       ? currentWork(configs, since)
-      : fleetWork(config, options.legacyFleetLedger);
+      : fleetWork(config, options.legacyFleetLedger, since);
   const installs = configs.map((install) => ({ install, starts: startsOf(install) }));
   const byTask = Map.groupBy(
     installs.flatMap(({ starts }) => starts).filter((row) => row.at >= (work.tasks.get(row.task ?? "")?.after ?? 0)),
@@ -446,9 +448,8 @@ export function taskLedger(
   const rows = counted.filter((row) => row.kind !== "secondmate");
   const without = (field: Field) => rows.filter((row) => row.missing.includes(field)).length;
   const ended = (state: OutcomeState) => rows.filter((row) => row.outcome.state === state).length;
-  const { completeness } = work;
-  const through = completeness.state === "known" ? completeness.through : Number.NEGATIVE_INFINITY;
-  const covered = rows.filter((row) => Date.parse(row.started_at) <= through);
+  const completeness = work.completenessTo(Math.max(since, ...rows.map((row) => Date.parse(row.started_at))));
+  const complete = rows.filter((row) => row.missing.length === 0).length;
   return {
     window: { days, since: new Date(since).toISOString(), until: new Date(now).toISOString() },
     source: {
@@ -461,13 +462,13 @@ export function taskLedger(
     },
     installs: configs.length,
     tasks: rows.length,
-    complete: rows.filter((row) => row.missing.length === 0).length,
+    complete,
     completeness: {
       state: completeness.state,
       reason: completeness.state === "unknown" ? completeness.reason : null,
-      through: completeness.state === "known" ? new Date(Math.min(through, now)).toISOString() : null,
+      through: completeness.state === "known" ? new Date(Math.min(completeness.through, now)).toISOString() : null,
     },
-    completeness_pct: percentOf(covered.filter((row) => row.missing.length === 0).length, covered.length),
+    completeness_pct: completeness.state === "known" ? percentOf(complete, rows.length) : null,
     target_pct: TARGET_PCT,
     outcomes: {
       verified: ended("verified"),
@@ -491,7 +492,7 @@ export function taskLedger(
       listed,
       sessions_without_task: new Set(unnamed.filter((row) => inWindow(row.at)).map((row) => row.sid ?? "")).size,
     },
-    rows,
+    rows: rows.map((row) => ({ ...row, task: reportKey(config, row.task) ?? "" })),
   };
 }
 

@@ -123,7 +123,7 @@ function runTask(runner: Runner, runId: string): TaskIdentity | undefined {
   }
 }
 
-/** The service's environment for a child of `runId`, naming that run's task whatever the service was restarted under. */
+/** The service's environment for a child of `runId`, naming that run's task, or none, whatever the service was restarted under. */
 function childEnv(runner: Runner, runId: string) {
   const env = { ...withTask(process.env, runTask(runner, runId)) };
   delete env["AK_RUNNER_ADMIN_TOKEN"];

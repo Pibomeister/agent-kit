@@ -7,7 +7,11 @@
  *
  * An outcome is `verified` only on evidence that names a verifier, the exact revision tested, an
  * acceptance version and a receipt, for the latest known head of every change of the task. A claim
- * without that stays `claimed`, with the missing checks by name. Nothing is inferred from a file that
+ * without that stays `claimed`, with the missing checks by name. A check is the evidence of its own
+ * `verified` line: a later claim cannot supply it for another head, and a failure or a reopening voids
+ * it. Lines of one install are ordered by time, then by place in the file. Across installs only time
+ * orders them, so two heads at one instant leave the head unknown until a later check names it.
+ * Nothing is inferred from a file that
  * is absent: an unreported task is `missing`, and with no inventory completeness is unknown.
  */
 import Ajv2020 from "ajv/dist/2020.js";
@@ -220,18 +224,24 @@ function readInventory(configs: readonly LearnConfig[]): Inventory {
   return { ...inventory, state: joined(states) };
 }
 
-/** A version 1 row as version 2 states it: `completed` came with no evidence, so it is a claim. */
+/**
+ * A version 1 row as version 2 states it: `completed` came with no evidence, so it is a claim. Only
+ * the fields version 1 defined are taken; anything else on the line was never checked and is dropped.
+ */
 function upgraded(row: FirstOutcomeRow): Omit<OutcomeRow, "at"> {
-  const { v: _v, status, completed_at: _at, ...rest } = row;
-  return { v: 2, state: status === "completed" ? "claimed" : status, ...rest };
+  const { task_id, status, review_rounds, rework, human_interventions } = row;
+  const state = status === "completed" ? "claimed" : status;
+  return { v: 2, task_id, state, review_rounds, rework, human_interventions };
 }
 
 interface Change {
   state: "pending" | "claimed" | "failed" | "abandoned";
-  /** A `verified` line stands: no later line reopened, failed or abandoned the change. */
+  /** `evidence` came on a `verified` line, and nothing since reopened, failed, abandoned or contested the change. */
   checked: boolean;
+  /** The latest known head; undefined while unknown or contested. */
   head?: string;
   acceptance?: string;
+  /** What the standing check rests on, or, with none standing, the latest evidence nobody vouches for. */
   evidence?: Evidence;
 }
 
@@ -253,36 +263,148 @@ function missingChecks(change: Change): MissingCheck[] {
   return missing;
 }
 
-type TimedRow = Omit<OutcomeRow, "at"> & { time: number };
+type TimedRow = Omit<OutcomeRow, "at"> & { time: number; install: number };
+
+/** Whether `offered` is about the revision and acceptance version `held` is about, as far as it says. */
+function sameSubject(held: Evidence, offered: Evidence): boolean {
+  return (
+    (offered.tested_sha === undefined || offered.tested_sha.toLowerCase() === held.tested_sha?.toLowerCase()) &&
+    (offered.acceptance_version === undefined || offered.acceptance_version === held.acceptance_version)
+  );
+}
+
+/** The check `row` leaves standing on `change`, and the evidence under it. */
+function judged(change: Change, row: TimedRow): Pick<Change, "checked" | "evidence"> {
+  const offered = row.evidence;
+  // A check rests on the evidence of its own line, or on that of the check already standing.
+  if (row.state === "verified") return { checked: true, evidence: offered ?? (change.checked ? change.evidence : {}) };
+  // A repeated claim leaves a check standing unless it offers evidence about something else.
+  const stands =
+    row.state === "claimed" && change.checked && (offered === undefined || sameSubject(change.evidence ?? {}, offered));
+  return stands
+    ? { checked: true, evidence: change.evidence }
+    : { checked: false, evidence: offered ?? change.evidence };
+}
 
 /** One line applied to its change, in time order. */
-function applied(before: Change | undefined, row: TimedRow): Change {
-  const change: Change = { ...(before ?? { state: "pending", checked: false }) };
-  if (row.head_sha !== undefined) change.head = row.head_sha;
-  if (row.acceptance_version !== undefined) change.acceptance = row.acceptance_version;
-  if (row.evidence !== undefined) change.evidence = row.evidence;
-  if (row.state === "verified") return { ...change, state: "claimed", checked: true };
-  // A repeated claim leaves a check standing; its head, if that moved, is what makes the check stale.
-  return { ...change, state: row.state, checked: row.state === "claimed" && change.checked };
+function applied(before: Change, row: TimedRow): Change {
+  return {
+    state: row.state === "verified" ? "claimed" : row.state,
+    head: row.head_sha ?? before.head,
+    acceptance: row.acceptance_version ?? before.acceptance,
+    ...judged(before, row),
+  };
+}
+
+/** A line about the task as a whole, which names no change, head or evidence. */
+function aboutTask(row: TimedRow): boolean {
+  return row.change === undefined && row.head_sha === undefined && row.evidence === undefined;
+}
+
+/** What the lines so far say of one task. */
+interface Progress {
+  changes: Map<string, Change>;
+  /** The state the latest line about the task as a whole gave, until a line about a change follows it. */
+  whole?: Change["state"];
+  /** The acceptance version the task is held to, for a change not seen yet. */
+  acceptance?: string;
+  metrics: Metrics;
+}
+
+/** One line applied to the task. A line that names no change sets the acceptance version of all of them. */
+function advance(progress: Progress, row: TimedRow): void {
+  const { changes, metrics } = progress;
+  if (row.review_rounds !== undefined) metrics.review_rounds = row.review_rounds;
+  if (row.rework !== undefined) metrics.rework = row.rework;
+  if (row.human_interventions !== undefined) metrics.human_interventions = row.human_interventions;
+  if (row.change === undefined && row.acceptance_version !== undefined) {
+    progress.acceptance = row.acceptance_version;
+    for (const change of changes.values()) change.acceptance = row.acceptance_version;
+  }
+  if (!aboutTask(row)) {
+    progress.whole = undefined;
+    const name = row.change ?? "";
+    const before = changes.get(name) ?? { state: "pending", checked: false, acceptance: progress.acceptance };
+    changes.set(name, applied(before, row));
+    return;
+  }
+  const state = row.state === "verified" ? "claimed" : row.state;
+  progress.whole = state;
+  for (const change of changes.values()) {
+    if (change.state === "abandoned") continue;
+    // Failing or reopening the task voids every check in it: success takes fresh evidence.
+    if (state !== "claimed") change.checked = false;
+    if (state === "claimed" || state === "pending") change.state = state;
+  }
+}
+
+/** From the word that proves most to the one that proves least: of lines no order ties, the least wins. */
+const STRENGTH = ["verified", "claimed", "pending", "abandoned", "failed"];
+
+/** The lines of one instant, one list per install, in an order that does not depend on the order of the installs. */
+function byInstall(rows: readonly TimedRow[]): TimedRow[][] {
+  return [...Map.groupBy(rows, (row) => row.install).values()]
+    .map((lines) => ({
+      lines,
+      rank: STRENGTH.indexOf(lines.at(-1)?.state ?? "failed"),
+      text: JSON.stringify(lines.map(({ install: _install, ...row }) => row)),
+    }))
+    .toSorted((a, b) => a.rank - b.rank || (a.text < b.text ? -1 : Number(a.text > b.text)))
+    .map(({ lines }) => lines);
+}
+
+/** What one install's lines of an instant leave as the last word on one change. */
+interface Stated {
+  state: OutcomeRow["state"];
+  head?: string;
+  acceptance?: string;
+}
+
+function statedIn(lines: readonly TimedRow[]): Map<string, Stated> {
+  const stated = new Map<string, Stated>();
+  for (const row of lines) {
+    if (aboutTask(row)) continue;
+    const before = stated.get(row.change ?? "");
+    stated.set(row.change ?? "", {
+      state: row.state,
+      head: (row.head_sha ?? row.evidence?.tested_sha)?.toLowerCase() ?? before?.head,
+      acceptance: row.acceptance_version ?? before?.acceptance,
+    });
+  }
+  return stated;
+}
+
+/**
+ * Installs that name different heads, or acceptance versions, for one change at one instant: nothing
+ * says which is current, so none is, until a later check names it.
+ */
+function contest(changes: Map<string, Change>, installs: readonly TimedRow[][]): void {
+  const all = installs.flatMap((lines) => [...statedIn(lines)]);
+  for (const [name, words] of Map.groupBy(all, ([change]) => change)) {
+    const change = changes.get(name);
+    const distinct = (pick: (stated: Stated) => string | undefined) =>
+      new Set(words.flatMap(([, stated]) => pick(stated) ?? []));
+    const heads = distinct((stated) => stated.head).size > 1;
+    const acceptances = distinct((stated) => stated.acceptance).size > 1;
+    if (change === undefined || !(heads || acceptances)) continue;
+    change.checked = false;
+    if (heads) change.head = undefined;
+    if (acceptances) change.acceptance = undefined;
+    // An end that only one side reports, of a revision that may not be current, settles nothing.
+    const states = distinct((stated) => stated.state);
+    if (states.size > 1) change.state = states.has("pending") ? "pending" : "claimed";
+  }
 }
 
 /** One task's lines, oldest first, as the outcome they add up to. */
 function folded(rows: readonly TimedRow[]): OutcomeView {
-  const changes = new Map<string, Change>();
-  // What the latest line about the task as a whole said, until a line about a change follows it.
-  let whole: Change["state"] | undefined;
-  const metrics: Metrics = {};
-  for (const row of rows) {
-    if (row.review_rounds !== undefined) metrics.review_rounds = row.review_rounds;
-    if (row.rework !== undefined) metrics.rework = row.rework;
-    if (row.human_interventions !== undefined) metrics.human_interventions = row.human_interventions;
-    if (row.change === undefined && row.head_sha === undefined && row.evidence === undefined) {
-      whole = row.state === "verified" ? "claimed" : row.state;
-      continue;
-    }
-    whole = undefined;
-    changes.set(row.change ?? "", applied(changes.get(row.change ?? ""), row));
+  const progress: Progress = { changes: new Map(), metrics: {} };
+  for (const instant of Map.groupBy(rows, (row) => row.time).values()) {
+    const installs = byInstall(instant);
+    for (const row of installs.flat()) advance(progress, row);
+    if (installs.length > 1) contest(progress.changes, installs);
   }
+  const { changes, whole, metrics } = progress;
   const view = (state: OutcomeState, missing: readonly MissingCheck[] = []): OutcomeView => ({
     state,
     missing_checks: [...new Set(missing)],
@@ -308,7 +430,7 @@ export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
   const byTask = new Map<string, TimedRow[]>();
   let valid = 0;
   let malformed = 0;
-  for (const config of configs) {
+  for (const [install, config] of configs.entries()) {
     const lines = linesOf(join(config.runtimeDir, TASK_OUTCOMES_FILE));
     states.push(lines.state);
     malformed += lines.malformed;
@@ -328,7 +450,7 @@ export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
       }
       if (!Number.isNaN(at)) time = at;
       valid += 1;
-      byTask.set(key, [...(byTask.get(key) ?? []), { ...(second ? row : upgraded(row)), time }]);
+      byTask.set(key, [...(byTask.get(key) ?? []), { ...(second ? row : upgraded(row)), time, install }]);
     }
   }
   const outcomes = new Map<string, OutcomeView>();
@@ -340,17 +462,26 @@ export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
   return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes } };
 }
 
-/** Whether the inventory can carry a completeness figure, and through when; otherwise why it cannot. */
-export type Completeness = { state: "known"; through: number } | { state: "unknown"; reason: string };
+/** Whether the inventory can carry a completeness figure, and for work started when; otherwise why it cannot. */
+export type Completeness = { state: "known"; since: number; through: number } | { state: "unknown"; reason: string };
 
-/** Completeness for work started from `since` on. */
-export function completenessOf(inventory: Inventory, since: number): Completeness {
+/**
+ * Completeness for work started from `since` on, of which the latest known started at `last`. Work
+ * known to have started outside the coverage would drop out of the figure unseen, so there is none.
+ */
+export function completenessOf(inventory: Inventory, since: number, last: number): Completeness {
   if (inventory.state !== "read") return { state: "unknown", reason: `work inventory ${inventory.state}` };
   if (inventory.malformed > 0)
     return { state: "unknown", reason: `${inventory.malformed} malformed work inventory record(s)` };
-  const through = inventory.coverage.filter((span) => span.since <= since && span.until > since);
-  if (through.length === 0) return { state: "unknown", reason: "no inventory coverage of the whole window" };
-  return { state: "known", through: Math.max(...through.map((span) => span.until)) };
+  const spans = inventory.coverage.filter((span) => span.since <= since && span.until > since);
+  if (spans.length === 0) return { state: "unknown", reason: "no inventory coverage of the whole window" };
+  const through = Math.max(...spans.map((span) => span.until));
+  if (last >= through)
+    return {
+      state: "unknown",
+      reason: `inventory coverage ends ${new Date(through).toISOString()}, before the latest known task started`,
+    };
+  return { state: "known", since, through };
 }
 
 /** `part` of `whole` in percent, rounded down to a tenth; null of nothing. */

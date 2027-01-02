@@ -6,3 +6,5 @@
 {"session":"s-silent","task":"hist-silent","arm":"treated","ts":"2026-09-21T14:14:05Z"}
 {"session":"s-reused-old","task":"hist-reused","arm":"treated","ts":"2026-09-21T14:14:25Z"}
 {"session":"s-reused-new","task":"hist-reused","arm":"treated","ts":"2026-09-21T14:46:45Z"}
+{"session":"s-retried-1","task":"hist-retried","arm":"control","ts":"2026-09-21T14:14:35Z"}
+{"session":"s-retried-2","task":"hist-retried","arm":"control","ts":"2026-09-21T14:30:05Z"}

@@ -11,7 +11,7 @@ import { cohortReport } from "../../src/learn/cohort.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { taskKey } from "../../src/learn/core/task.ts";
 import { sessionKey } from "../../src/learn/core/trace.ts";
-import { assignUnit, taskArm } from "../../src/learn/memory/holdout.ts";
+import { ASSIGNMENTS_FILE, assignUnit, taskArm } from "../../src/learn/memory/holdout.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS } from "../../src/learn/memory/ledger.ts";
 import { OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { RawStore } from "../../src/learn/memory/raw-store.ts";
@@ -19,7 +19,7 @@ import { registerRoot } from "../../src/learn/memory/registry.ts";
 import { TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
 import { taskLedger } from "../../src/learn/task-ledger.ts";
 import { taskIdentity, withTask } from "../../src/util/task-identity.ts";
-import { gitRepo, scratch, testContext, type TestContext } from "./helpers.ts";
+import { gitRepo, reportedTask, scratch, testContext, type TestContext } from "./helpers.ts";
 
 const TASK = "agent-os:linear:AK-10";
 const OLD = "a".repeat(40);
@@ -81,7 +81,8 @@ interface OutcomeMembers {
   change?: string;
   head_sha?: string;
   acceptance_version?: string;
-  evidence?: ReturnType<typeof evidence>;
+  evidence?: Partial<ReturnType<typeof evidence>>;
+  at?: string;
 }
 
 /** An outcome line, each a millisecond after the one before it. */
@@ -111,21 +112,44 @@ function tasks(at: Install, options: Parameters<typeof taskLedger>[3] = {}, now 
   return found;
 }
 
+/** The outcome read in both orders of the installs, which must agree. */
+async function eitherOrder(first: object[], second: object[], later: object[] = []) {
+  const [a, b] = [install(), install()];
+  await session(a, "s-1", { AK_LEARN_TASK_ID: TASK });
+  append(a, TASK_OUTCOMES_FILE, ...first, ...later);
+  append(b, TASK_OUTCOMES_FILE, ...second);
+  const [ab, ba] = [
+    [a, b],
+    [b, a],
+  ].map(([one, two]) => {
+    if (one === undefined || two === undefined) throw new Error("two installs");
+    return tasks(one, { others: [two.ctx.config] }).rows[0]?.outcome;
+  });
+  expect(ab).toEqual(ba);
+  return ab;
+}
+
+/** Each arm's units, exposures and verified tasks, control first. */
+function units(report: ReturnType<typeof cohortReport>): number[][] {
+  return [report.arms.control, report.arms.treated].map((arm) => [arm.units, arm.exposures, arm.verified]);
+}
+
 describe("task identity", () => {
   test("AK_LEARN_TASK_ID is primary, FM_TASK_ID is read only without it, and neither is unlinked", () => {
     expect(taskIdentity({ AK_LEARN_TASK_ID: ` ${TASK} `, FM_TASK_ID: "fm-1" })).toEqual({ id: TASK, source: "stable" });
-    expect(taskIdentity({ AK_LEARN_TASK_ID: " ", FM_TASK_ID: " fm-1 " })).toEqual({ id: "fm-1", source: "legacy" });
+    expect(taskIdentity({ FM_TASK_ID: " fm-1 " })).toEqual({ id: "fm-1", source: "legacy" });
+    expect(taskIdentity({ AK_LEARN_TASK_ID: undefined, FM_TASK_ID: "fm-1" })?.source).toBe("legacy");
     expect(taskIdentity({ FM_TASK_ID: "" })).toBeUndefined();
-    for (const id of ["AK-10", "linear:AK-10", "a::b", "a b:c:d", "a:b:c\nd"])
+    for (const id of ["", " ", "AK-10", "linear:AK-10", "a::b", "a b:c:d", "a:b:c\nd"])
       expect(taskIdentity({ AK_LEARN_TASK_ID: id, FM_TASK_ID: "fm-1" })).toBeUndefined();
     expect(taskIdentity({ AK_LEARN_TASK_ID: "agent-os:github:o/r#12:3" })?.source).toBe("stable");
   });
 
-  test("a child is given exactly the run's task", () => {
+  test("a child is given exactly the run's task, and none when the run has none", () => {
     const env = { PATH: "/bin", AK_LEARN_TASK_ID: "a:b:stale", FM_TASK_ID: "seat-scout" };
     expect(withTask(env, { id: TASK, source: "stable" })).toEqual({ PATH: "/bin", AK_LEARN_TASK_ID: TASK });
     expect(withTask(env, { id: "fm-1", source: "legacy" })).toEqual({ PATH: "/bin", FM_TASK_ID: "fm-1" });
-    expect(withTask(env, undefined)).toEqual(env);
+    expect(withTask(env, undefined)).toEqual({ PATH: "/bin" });
   });
 
   test("a stable task draws one arm on every install; a legacy id keeps its install's salted draw", () => {
@@ -190,7 +214,7 @@ describe("T09: one task, three sessions, two pull requests, two installs, no Fir
     const cohort = cohortReport(a.ctx.config, a.ctx.env, others);
     expect(cohort.arms[arm]).toMatchObject({ units: 1, exposures: 3, verified: 1 });
     expect(cohort.arms[arm === "control" ? "treated" : "control"].units).toBe(0);
-    expect(cohort.excluded).toEqual({ unknown: 0, mixed: 0, listed: {} });
+    expect(cohort.excluded).toEqual({ unknown: 0, mixed: 0, superseded: 0, listed: {} });
 
     // The same through the command, naming the other install by its config directory.
     const argv = ["--installs", b.ctx.config.configDir, "--json"];
@@ -217,6 +241,29 @@ describe("T09: one task, three sessions, two pull requests, two installs, no Fir
     for (const verb of ["tasks", "cohort"])
       expect((await learn(at, ["stats", verb, "--installs", empty])).code).toBe(2);
     expect(existsSync(join(empty, "agent-kit"))).toBe(false);
+  });
+});
+
+describe("report identifiers", () => {
+  test("two installs agree on the arm and the join, and name the task differently", async () => {
+    const [a, b] = [install(), install()];
+    await session(a, "s-a", { AK_LEARN_TASK_ID: TASK });
+    await session(b, "s-b", { AK_LEARN_TASK_ID: TASK });
+    append(b, TASK_OUTCOMES_FILE, outcome("verified", { head_sha: NEW, evidence: evidence(NEW) }));
+    const [fromA, fromB] = [tasks(a, { others: [b.ctx.config] }), tasks(b, { others: [a.ctx.config] })];
+    const rest = (report: typeof fromA) => report.rows.map(({ task: _task, shown: _shown, ...row }) => row);
+    expect(rest(fromA)).toEqual(rest(fromB));
+    expect(rest(fromA)).toMatchObject([{ sessions: 2, outcome: { state: "verified" } }]);
+    expect(rest(fromA)[0]?.arm).toBe(taskArm(b.ctx.config, b.ctx.env, TASK).arm);
+    const names = [fromA, fromB].map((report) => report.rows[0]?.task);
+    expect(names).toEqual([reportedTask(a.ctx.config, TASK), reportedTask(b.ctx.config, TASK)]);
+    expect(names[0]).not.toBe(names[1]);
+    // The key the join runs on can be computed from the id, so neither report prints it.
+    const key = taskKey(a.ctx.config, TASK) ?? "";
+    for (const at of [a, b])
+      for (const verb of ["tasks", "cohort"])
+        for (const flags of [[], ["--json"]])
+          expect((await learn(at, ["stats", verb, ...flags])).out).not.toContain(key);
   });
 });
 
@@ -282,6 +329,89 @@ describe("T08: a claim is not a verified task", () => {
       "failed",
       [],
     ],
+    [
+      "a claim that brings its own evidence for a new head",
+      [
+        outcome("verified", { head_sha: OLD, evidence: evidence(OLD) }),
+        outcome("claimed", { head_sha: NEW, evidence: full }),
+      ],
+      "claimed",
+      ["verification"],
+    ],
+    [
+      "a claim that brings evidence for another revision and states no head",
+      [outcome("verified", { head_sha: OLD, evidence: evidence(OLD) }), outcome("claimed", { evidence: full })],
+      "claimed",
+      ["verification", "tested-revision-current"],
+    ],
+    [
+      "a bare verified line over a claim's own evidence",
+      [outcome("claimed", { head_sha: NEW, evidence: full }), outcome("verified", { head_sha: NEW })],
+      "claimed",
+      ALL,
+    ],
+    [
+      "new acceptance criteria for the whole task",
+      [
+        outcome("verified", { head_sha: NEW, acceptance_version: "1", evidence: full }),
+        outcome("claimed", { acceptance_version: "2" }),
+      ],
+      "claimed",
+      ["acceptance-version-current"],
+    ],
+    [
+      "new acceptance criteria before the change is first seen",
+      [
+        outcome("pending", { acceptance_version: "2" }),
+        outcome("verified", { change: "pr-1", head_sha: NEW, evidence: full }),
+      ],
+      "claimed",
+      ["acceptance-version-current"],
+    ],
+    ...[{}, { head_sha: NEW }].flatMap((where): Array<[string, object[], string, string[]]> =>
+      ["failed", "pending", "abandoned"].map((ended) => [
+        `a claim after the checked work was ${ended}${"head_sha" in where ? " at its head" : ""}`,
+        [
+          outcome("verified", { head_sha: NEW, evidence: full }),
+          outcome(ended, where),
+          outcome("claimed", { head_sha: NEW }),
+        ],
+        "claimed",
+        ["verification"],
+      ]),
+    ),
+    [
+      "a claim for the whole task after it failed",
+      [
+        outcome("verified", { change: "pr-1", head_sha: NEW, evidence: full }),
+        outcome("failed", { change: "pr-1", head_sha: NEW }),
+        outcome("claimed"),
+      ],
+      "claimed",
+      ["verification"],
+    ],
+    [
+      "a version 1 line that carries version 2 fields",
+      [
+        {
+          v: 1,
+          task_id: TASK,
+          status: "completed",
+          state: "verified",
+          change: "pr-1",
+          head_sha: NEW,
+          evidence: full,
+        },
+      ],
+      "claimed",
+      ALL,
+    ],
+    [
+      "a version 1 line whose extra evidence is malformed",
+      [{ v: 1, task_id: TASK, status: "completed", head_sha: 7, evidence: { ...full, verifier: 7 } }],
+      "claimed",
+      ALL,
+    ],
   ];
   for (const [name, rows, state, missing] of cases)
     test(`${name} is ${state} and names what is missing`, async () => {
@@ -305,6 +435,74 @@ describe("T08: a claim is not a verified task", () => {
     append(at, TASK_OUTCOMES_FILE, outcome("verified", { head_sha: NEW, evidence: full }));
     append(at, TASK_OUTCOMES_FILE, outcome("claimed", { head_sha: NEW }));
     expect(tasks(at).outcomes).toMatchObject({ verified: 1, claimed: 0 });
+    // So does a claim for the whole task, and one that repeats the evidence of the check.
+    append(at, TASK_OUTCOMES_FILE, outcome("claimed"), outcome("claimed", { head_sha: NEW, evidence: full }));
+    expect(tasks(at).outcomes).toMatchObject({ verified: 1, claimed: 0 });
+  });
+
+  test("after a failure, fresh evidence verifies the task again", async () => {
+    const at = install();
+    await session(at, "s-1", { AK_LEARN_TASK_ID: TASK });
+    const check = (change: string) => outcome("verified", { change, head_sha: NEW, evidence: full });
+    append(at, TASK_OUTCOMES_FILE, check("pr-1"), check("pr-2"), outcome("failed"), check("pr-1"));
+    // The failure was the whole task's, so the other pull request needs its check again too.
+    expect(tasks(at).rows[0]?.outcome).toEqual({ state: "claimed", missing_checks: ["verification"] });
+    append(at, TASK_OUTCOMES_FILE, check("pr-2"));
+    expect(tasks(at).rows[0]?.outcome.state).toBe("verified");
+  });
+
+  test("a version 1 or 2 line with malformed evidence crashes neither report", async () => {
+    const at = install();
+    await session(at, "s-1", { AK_LEARN_TASK_ID: TASK });
+    const malformed = { ...full, verifier: 7 };
+    append(
+      at,
+      TASK_OUTCOMES_FILE,
+      { v: 1, task_id: TASK, status: "completed", evidence: malformed },
+      { ...outcome("verified", { head_sha: NEW }), evidence: malformed },
+    );
+    for (const verb of ["tasks", "cohort"]) expect((await learn(at, ["stats", verb, "--json"])).code).toBe(0);
+    expect(tasks(at).source.outcomes).toMatchObject({ valid: 1, malformed: 1 });
+  });
+
+  describe("two installs at one instant", () => {
+    const at = new Date().toISOString();
+    const verifiedOld = outcome("verified", { head_sha: OLD, evidence: evidence(OLD), at });
+    const claimedNew = outcome("claimed", { head_sha: NEW, at });
+    const unresolved = { state: "claimed", missing_checks: ["verification", "head-revision"] };
+
+    test("with different heads leave the revision unresolved until a later check", async () => {
+      expect(await eitherOrder([verifiedOld], [claimedNew])).toMatchObject(unresolved);
+      // A later claim names a head, but nobody checked it since.
+      const claim = outcome("claimed", { head_sha: OLD });
+      expect(await eitherOrder([verifiedOld], [claimedNew], [claim])).toMatchObject({
+        state: "claimed",
+        missing_checks: ["verification"],
+      });
+      const check = outcome("verified", { head_sha: NEW, evidence: full });
+      expect(await eitherOrder([verifiedOld], [claimedNew], [check])).toMatchObject({ state: "verified" });
+    });
+
+    test("with two checks of different heads, or a failure of one, are unresolved too", async () => {
+      const verifiedNew = outcome("verified", { head_sha: NEW, evidence: full, at });
+      expect((await eitherOrder([verifiedOld], [verifiedNew]))?.state).toBe("claimed");
+      const failedNew = outcome("failed", { head_sha: NEW, at });
+      expect(await eitherOrder([verifiedOld], [failedNew])).toMatchObject(unresolved);
+    });
+
+    test("with one head agree, and the lesser word wins", async () => {
+      const claimedOld = outcome("claimed", { head_sha: OLD, at });
+      expect((await eitherOrder([verifiedOld], [claimedOld]))?.state).toBe("verified");
+      expect((await eitherOrder([verifiedOld], [outcome("failed", { head_sha: OLD, at })]))?.state).toBe("failed");
+      const stricter = outcome("claimed", { head_sha: OLD, acceptance_version: "2", at });
+      const versioned = { ...verifiedOld, acceptance_version: "1" };
+      expect((await eitherOrder([versioned], [stricter]))?.state).toBe("claimed");
+    });
+
+    test("one install's own lines keep their order in the file", async () => {
+      const moved = { ...verifiedOld, head_sha: NEW, evidence: full };
+      expect((await eitherOrder([claimedNew, moved], [claimedNew]))?.state).toBe("verified");
+    });
   });
 
   test("an abandoned pull request needs no check; the one that replaced it does", async () => {
@@ -347,7 +545,7 @@ describe("with no Firstmate ledger or variable", () => {
     const plain = await learn(at, ["stats", "tasks", "--days", "36500", "--json"], env);
     expect(JSON.parse(plain.out)).toMatchObject({ source: { kind: "task-outcomes" }, tasks: 0 });
     const opted = await learn(at, ["stats", "tasks", "--days", "36500", "--json", "--legacy-fleet-ledger"], env);
-    expect(JSON.parse(opted.out)).toMatchObject({ source: { kind: "legacy-fleet-ledger" }, tasks: 7 });
+    expect(JSON.parse(opted.out)).toMatchObject({ source: { kind: "legacy-fleet-ledger" }, tasks: 8 });
     expect((await learn(at, ["stats", "tasks", "--legacy-fleet-ledger"])).code).toBe(2);
   });
 });
@@ -379,6 +577,11 @@ describe("the work inventory", () => {
     expect(reason()).toBe("no inventory coverage of the whole window");
     append(at, WORK_INVENTORY_FILE, { v: 1, record: "coverage", since: day(8), until: day(0) });
     expect(reason()).toBeNull();
+    const lapsed = day(-0.5);
+    append(at, WORK_INVENTORY_FILE, listed("agent-os:linear:later", Date.parse(lapsed)));
+    const past = tasks(at, {}, Date.now() + DAY_MS);
+    expect(past).toMatchObject({ tasks: 2, completeness: { state: "unknown" }, completeness_pct: null });
+    expect(past.completeness.reason).toContain("inventory coverage ends ");
     append(at, WORK_INVENTORY_FILE, { v: 1, record: "task", task_id: "lost" });
     expect(reason()).toBe("1 malformed work inventory record(s)");
   });
@@ -393,6 +596,83 @@ describe("the work inventory", () => {
     expect(report.rows).toMatchObject([{ sessions: 0, outcome: { state: "missing" } }]);
     const { control, treated } = cohortReport(at.ctx.config, at.ctx.env).arms;
     expect([control.verified + treated.verified, control.exposures + treated.exposures]).toEqual([0, 0]);
+  });
+
+  test("new work under a used id is in no arm until a session of it starts, even once verified", async () => {
+    const at = install();
+    await session(at, "s-1", { AK_LEARN_TASK_ID: TASK });
+    await Bun.sleep(5);
+    const reused = Date.now();
+    inventory(at, listed(TASK), listed(TASK, reused));
+    append(at, TASK_OUTCOMES_FILE, outcome("verified", { head_sha: NEW, evidence: evidence(NEW) }));
+    const unseen = cohortReport(at.ctx.config, at.ctx.env);
+    expect(units(unseen)).toEqual([
+      [0, 0, 0],
+      [0, 0, 0],
+    ]);
+    expect(unseen.excluded).toMatchObject({ superseded: 1, mixed: 0 });
+    expect(unseen.completeness).toMatchObject({ state: "unknown", reason: "no assigned unit" });
+
+    // Its first session reads the persistent arm back, writing no second assignment: now it counts.
+    await session(at, "s-2", { AK_LEARN_TASK_ID: TASK });
+    const seen = cohortReport(at.ctx.config, at.ctx.env);
+    const { arm } = taskArm(at.ctx.config, at.ctx.env, TASK);
+    expect(seen.arms[arm]).toMatchObject({ units: 1, exposures: 1, verified: 1 });
+    expect(seen.arms[arm === "control" ? "treated" : "control"].units).toBe(0);
+    expect(seen.excluded.superseded).toBe(0);
+    expect(seen.completeness).toMatchObject({ state: "known", listed: 1, pct: 100 });
+  });
+
+  test("new work started on another install takes that install's arm, not the earlier work's", async () => {
+    const [a, b] = [install({ AK_LEARN_HOLDOUT_PERCENT: "100" }), install({ AK_LEARN_HOLDOUT_PERCENT: "1" })];
+    await session(a, "s-a", { AK_LEARN_TASK_ID: TASK });
+    await Bun.sleep(5);
+    inventory(a, listed(TASK), listed(TASK, Date.now()));
+    await session(b, "s-b", { AK_LEARN_TASK_ID: TASK });
+    const { arms, excluded } = cohortReport(a.ctx.config, a.ctx.env, [b.ctx.config]);
+    expect([arms.control.units, arms.treated.units, excluded.mixed]).toEqual([0, 1, 0]);
+  });
+
+  test("a cohort has no completeness figure once work is known past the inventory's coverage", async () => {
+    const at = install();
+    const [settledTask, open] = ["agent-os:linear:dec-3", "agent-os:linear:dec-5"];
+    const assignment = { v: 1, experiment: "holdout@1", unit_basis: "task", arm: "treated", percent: 50 };
+    append(at, ASSIGNMENTS_FILE, {
+      ...assignment,
+      unit: taskKey(at.ctx.config, settledTask),
+      assigned_at: "2026-12-03T10:00:00Z",
+    });
+    const coverage = { v: 1, record: "coverage", since: "2026-12-01T00:00:00Z", until: "2026-12-04T00:00:00Z" };
+    append(at, WORK_INVENTORY_FILE, coverage, listed(settledTask, Date.parse("2026-12-03T09:00:00Z")));
+    append(
+      at,
+      TASK_OUTCOMES_FILE,
+      outcome("verified", { head_sha: NEW, evidence: evidence(NEW), at: "2026-12-03T12:00:00Z" }, settledTask),
+    );
+    const completeness = () => cohortReport(at.ctx.config, at.ctx.env).completeness;
+    expect(completeness()).toEqual({
+      state: "known",
+      reason: null,
+      since: "2026-12-03T10:00:00.000Z",
+      through: "2026-12-04T00:00:00.000Z",
+      listed: 1,
+      pct: 100,
+    });
+    const text = async () => (await learn(at, ["stats", "cohort"])).out;
+    expect(await text()).toContain(
+      "100% of 1 listed task(s), for work started 2026-12-03T10:00:00.000Z .. 2026-12-04T00:00:00.000Z",
+    );
+
+    append(at, WORK_INVENTORY_FILE, listed(open, Date.parse("2026-12-05T09:00:00Z")));
+    const reason = "inventory coverage ends 2026-12-04T00:00:00.000Z, before the latest known task started";
+    expect(completeness()).toEqual({ state: "unknown", reason, since: null, through: null, listed: null, pct: null });
+    expect(await text()).toContain(`completeness: unknown (${reason})`);
+    append(at, WORK_INVENTORY_FILE, { ...coverage, until: "2026-12-06T00:00:00Z" });
+    expect(completeness()).toMatchObject({ state: "known", listed: 2, pct: 50 });
+
+    // A unit the inventory should have listed, and did not, disproves the coverage.
+    append(at, ASSIGNMENTS_FILE, { ...assignment, unit: "stray", assigned_at: "2026-12-05T10:00:00Z" });
+    expect(completeness().reason).toBe("1 assigned task(s) the work inventory does not list");
   });
 });
 
@@ -427,14 +707,20 @@ describe("parity on a frozen history", () => {
     const legacy = tasks(at, { legacyFleetLedger: join(FIXTURES, "fleet-ledger.jsonl") }, now);
     const current = tasks(at, {}, now);
     const attribution = (report: typeof current) =>
-      report.rows.map(({ task, kind, started_at, sessions, arm }) => ({ task, kind, started_at, sessions, arm }));
-    expect(current.rows).toHaveLength(7);
+      report.rows
+        .map(({ task, kind, sessions, arm }) => ({ task, kind, sessions, arm }))
+        .toSorted((a, b) => a.task.localeCompare(b.task));
+    expect(current.rows).toHaveLength(8);
     expect(attribution(current)).toEqual(attribution(legacy));
+    // Only a retried task starts at different times: Firstmate's ledger keeps its latest dispatch.
+    const started = (report: typeof current) => new Map(report.rows.map((row) => [row.task, row.started_at]));
+    const moved = [...started(current)].filter(([task, at_]) => started(legacy).get(task) !== at_);
+    expect(moved).toEqual([[reportedTask(at.ctx.config, "hist-retried"), "2026-09-21T14:14:30.000Z"]]);
     expect(current.completeness.state).toBe("known");
 
     const states = Object.fromEntries(
-      ["proven", "unproven", "claimed", "failed", "silent", "unseen", "reused"].map((name) => {
-        const key = taskKey(at.ctx.config, `hist-${name}`);
+      ["proven", "unproven", "claimed", "failed", "silent", "unseen", "reused", "retried"].map((name) => {
+        const key = reportedTask(at.ctx.config, `hist-${name}`);
         const state = (report: typeof current) => report.rows.find((row) => row.task === key)?.outcome.state;
         return [name, [state(legacy), state(current)]];
       }),
@@ -448,7 +734,47 @@ describe("parity on a frozen history", () => {
       silent: ["missing", "missing"],
       unseen: ["attested", "verified"],
       reused: ["missing", "missing"],
+      retried: ["attested", "verified"],
     });
-    expect([legacy.outcomes.verified, current.outcomes.verified]).toEqual([0, 2]);
+    expect([legacy.outcomes.verified, current.outcomes.verified]).toEqual([0, 3]);
+  });
+
+  test("attempts reconcile by task; the fleet ledger names no revision to reconcile", () => {
+    const at = history();
+    const now = (1_790_000_000 + 3600) * 1000;
+    const ledger = join(FIXTURES, "fleet-ledger.jsonl");
+    const dispatches = new Map<string, number>();
+    for (const row of readJsonl<{ event: string; task: string }>(ledger)) {
+      if (row.event === "task.cleaned_up") dispatches.delete(row.task);
+      if (row.event === "task.dispatched") dispatches.set(row.task, (dispatches.get(row.task) ?? 0) + 1);
+    }
+    const attempts = new Map(tasks(at, {}, now).rows.map((row) => [row.task, row.attempts]));
+    expect(attempts).toEqual(new Map([...dispatches].map(([id, n]) => [reportedTask(at.ctx.config, id), n])));
+    expect(dispatches.get("hist-retried")).toBe(2);
+    expect(tasks(at, { legacyFleetLedger: ledger }, now).rows.every((row) => row.attempts === null)).toBe(true);
+    for (const revision of ["head_sha", "tested_sha", "acceptance_version", "receipt_ref"])
+      expect(readFileSync(ledger, "utf8")).not.toContain(revision);
+  });
+
+  test("a retried task is held to each revision in turn", () => {
+    const at = history();
+    const now = (1_790_000_000 + 3600) * 1000;
+    const path = join(at.ctx.config.runtimeDir, TASK_OUTCOMES_FILE);
+    const rows = readJsonl<{ task_id: string }>(path).filter((row) => row.task_id === "hist-retried");
+    const stages = rows.map((_, index) => {
+      const sofar = rows.slice(0, index + 1).map((row) => `${JSON.stringify(row)}\n`);
+      writeFileSync(path, sofar.join(""));
+      const key = reportedTask(at.ctx.config, "hist-retried");
+      const found = tasks(at, {}, now).rows.find((row) => row.task === key)?.outcome;
+      return [found?.state, found?.missing_checks.join(" ")];
+    });
+    expect(stages).toEqual([
+      ["claimed", "verifier tested-revision acceptance-version receipt"],
+      ["verified", ""],
+      ["failed", ""],
+      // The second attempt's head: the first one's check was voided, and covers another revision.
+      ["claimed", "verification tested-revision-current"],
+      ["verified", ""],
+    ]);
   });
 });

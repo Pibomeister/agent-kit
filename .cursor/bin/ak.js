@@ -40571,24 +40571,21 @@ var init_schedule = __esm(() => {
 function isStableTaskId(id) {
   return id.length <= MAX_CHARS && STABLE.test(id);
 }
-function named(env, name) {
-  return env[name]?.trim() ?? "";
-}
 function taskIdentity(env) {
-  const stable = named(env, "AK_LEARN_TASK_ID");
-  if (stable !== "")
+  const stable = env.AK_LEARN_TASK_ID?.trim();
+  if (stable !== undefined)
     return isStableTaskId(stable) ? { id: stable, source: "stable" } : undefined;
-  const legacy = named(env, "FM_TASK_ID");
+  const legacy = env.FM_TASK_ID?.trim() ?? "";
   return legacy === "" ? undefined : { id: legacy, source: "legacy" };
 }
 function malformedTaskId(env) {
-  const stable = named(env, "AK_LEARN_TASK_ID");
-  return stable !== "" && !isStableTaskId(stable);
+  const stable = env.AK_LEARN_TASK_ID?.trim();
+  return stable !== undefined && !isStableTaskId(stable);
 }
 function withTask(env, task) {
-  if (task === undefined)
-    return env;
   const { AK_LEARN_TASK_ID: _stable, FM_TASK_ID: _legacy, ...rest } = env;
+  if (task === undefined)
+    return rest;
   return { ...rest, [task.source === "stable" ? "AK_LEARN_TASK_ID" : "FM_TASK_ID"]: task.id };
 }
 var MAX_CHARS = 256, STABLE;
@@ -40606,6 +40603,9 @@ function taskKey(config, taskId) {
   if (id === "")
     return null;
   return isStableTaskId(id) ? digest("task", id).toString("hex").slice(0, 16) : sessionKey(config, `task:${id}`);
+}
+function reportKey(config, key) {
+  return sessionKey(config, `report:${key}`);
 }
 function stableDraw(experiment, taskId) {
   return digest("holdout", `${experiment}:${taskId}`).readUInt32BE(0) / 2 ** 32;
@@ -40788,7 +40788,7 @@ var init_work_inventory_schema = __esm(() => {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "https://agent-kit.local/schemas/work-inventory.schema.json",
     title: "Work inventory",
-    description: "One line of '<runtimeDir>/work-inventory.jsonl': what work exists, apart from how any of it ended (task-outcome.schema.json). It is the denominator of the completeness figure in `ak learn stats tasks` and `ak learn stats cohort`. Without the file, or without a 'coverage' line that reaches back to the start of the reported window, completeness is reported as unknown, because tasks nobody listed cannot be counted. The learning runtime reads the file and never writes it.",
+    description: "One line of '<runtimeDir>/work-inventory.jsonl': what work exists, apart from how any of it ended (task-outcome.schema.json). It is the denominator of the completeness figure in `ak learn stats tasks` and `ak learn stats cohort`. Without the file, or without a 'coverage' line that reaches from the start of the reported window past the latest task known to have started in it, completeness is reported as unknown, because tasks nobody listed cannot be counted. The learning runtime reads the file and never writes it.",
     type: "object",
     required: ["v", "record"],
     properties: { v: { const: 1 } },
@@ -40851,7 +40851,7 @@ var init_task_outcome_schema = __esm(() => {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "https://agent-kit.local/schemas/task-outcome.schema.json",
     title: "Task outcome",
-    description: "One line of '<runtimeDir>/task-outcomes.jsonl', version 2: one state change of one task, or of one change (pull request) of it, appended by whatever runs the task. The learning runtime reads the file and never writes it. `ak learn stats tasks` and `ak learn stats cohort` fold the lines in time order. A task counts as verified only when every change of it that was not abandoned has a 'verified' line whose evidence names a verifier, the exact revision tested, an acceptance version and a receipt, and the tested revision is the change's latest known head. Anything less stays 'claimed', and the report names the missing check. Evidence members are therefore optional here: an incomplete line is read and reported, not dropped. What work exists, what is excluded and when attempts began belong in work-inventory.schema.json, never here. Version 1 lines ('status' in place of 'state') are still read; their 'completed' carried no evidence and reads as 'claimed'.",
+    description: "One line of '<runtimeDir>/task-outcomes.jsonl', version 2: one state change of one task, or of one change (pull request) of it, appended by whatever runs the task. The learning runtime reads the file and never writes it. `ak learn stats tasks` and `ak learn stats cohort` fold the lines in time order. A task counts as verified only when every change of it that was not abandoned has a 'verified' line whose evidence names a verifier, the exact revision tested, an acceptance version and a receipt, and the tested revision is the change's latest known head. Evidence counts only from the 'verified' line that carries it, or while that check stands: a later 'pending', 'failed' or 'abandoned' line voids it, for every change when the line names none. Lines in one file with one time keep their order. Files of several installs have only 'at' between them, so different heads at one time leave the head unknown until a later 'verified' line. Anything less stays 'claimed', and the report names the missing check. Evidence members are therefore optional here: an incomplete line is read and reported, not dropped. What work exists, what is excluded and when attempts began belong in work-inventory.schema.json, never here. Version 1 lines ('status' in place of 'state') are still read, for the fields version 1 had and no others; their 'completed' carried no evidence and reads as 'claimed'.",
     type: "object",
     additionalProperties: false,
     required: ["v", "task_id", "state", "at"],
@@ -40877,7 +40877,7 @@ var init_task_outcome_schema = __esm(() => {
         type: "string"
       },
       acceptance_version: {
-        description: "The version of the acceptance criteria the change is held to. Evidence for another version does not verify it.",
+        description: "The version of the acceptance criteria the change is held to, or every change of the task when the line names none. Evidence for another version does not verify it.",
         type: "string"
       },
       evidence: {
@@ -40992,8 +40992,9 @@ function readInventory(configs) {
   return { ...inventory, state: joined3(states) };
 }
 function upgraded(row) {
-  const { v: _v, status: status3, completed_at: _at, ...rest } = row;
-  return { v: 2, state: status3 === "completed" ? "claimed" : status3, ...rest };
+  const { task_id, status: status3, review_rounds, rework, human_interventions } = row;
+  const state = status3 === "completed" ? "claimed" : status3;
+  return { v: 2, task_id, state, review_rounds, rework, human_interventions };
 }
 function missingChecks(change) {
   const { verifier, tested_sha: tested, acceptance_version: accepted, receipt_ref: receipt } = change.evidence ?? {};
@@ -41016,36 +41017,108 @@ function missingChecks(change) {
     missing2.push("receipt");
   return missing2;
 }
-function applied(before, row) {
-  const change = { ...before ?? { state: "pending", checked: false } };
-  if (row.head_sha !== undefined)
-    change.head = row.head_sha;
-  if (row.acceptance_version !== undefined)
-    change.acceptance = row.acceptance_version;
-  if (row.evidence !== undefined)
-    change.evidence = row.evidence;
+function sameSubject(held, offered) {
+  return (offered.tested_sha === undefined || offered.tested_sha.toLowerCase() === held.tested_sha?.toLowerCase()) && (offered.acceptance_version === undefined || offered.acceptance_version === held.acceptance_version);
+}
+function judged(change, row) {
+  const offered = row.evidence;
   if (row.state === "verified")
-    return { ...change, state: "claimed", checked: true };
-  return { ...change, state: row.state, checked: row.state === "claimed" && change.checked };
+    return { checked: true, evidence: offered ?? (change.checked ? change.evidence : {}) };
+  const stands = row.state === "claimed" && change.checked && (offered === undefined || sameSubject(change.evidence ?? {}, offered));
+  return stands ? { checked: true, evidence: change.evidence } : { checked: false, evidence: offered ?? change.evidence };
+}
+function applied(before, row) {
+  return {
+    state: row.state === "verified" ? "claimed" : row.state,
+    head: row.head_sha ?? before.head,
+    acceptance: row.acceptance_version ?? before.acceptance,
+    ...judged(before, row)
+  };
+}
+function aboutTask(row) {
+  return row.change === undefined && row.head_sha === undefined && row.evidence === undefined;
+}
+function advance(progress, row) {
+  const { changes, metrics } = progress;
+  if (row.review_rounds !== undefined)
+    metrics.review_rounds = row.review_rounds;
+  if (row.rework !== undefined)
+    metrics.rework = row.rework;
+  if (row.human_interventions !== undefined)
+    metrics.human_interventions = row.human_interventions;
+  if (row.change === undefined && row.acceptance_version !== undefined) {
+    progress.acceptance = row.acceptance_version;
+    for (const change of changes.values())
+      change.acceptance = row.acceptance_version;
+  }
+  if (!aboutTask(row)) {
+    progress.whole = undefined;
+    const name = row.change ?? "";
+    const before = changes.get(name) ?? { state: "pending", checked: false, acceptance: progress.acceptance };
+    changes.set(name, applied(before, row));
+    return;
+  }
+  const state = row.state === "verified" ? "claimed" : row.state;
+  progress.whole = state;
+  for (const change of changes.values()) {
+    if (change.state === "abandoned")
+      continue;
+    if (state !== "claimed")
+      change.checked = false;
+    if (state === "claimed" || state === "pending")
+      change.state = state;
+  }
+}
+function byInstall(rows2) {
+  return [...Map.groupBy(rows2, (row) => row.install).values()].map((lines) => ({
+    lines,
+    rank: STRENGTH.indexOf(lines.at(-1)?.state ?? "failed"),
+    text: JSON.stringify(lines.map(({ install: _install, ...row }) => row))
+  })).toSorted((a, b) => a.rank - b.rank || (a.text < b.text ? -1 : Number(a.text > b.text))).map(({ lines }) => lines);
+}
+function statedIn(lines) {
+  const stated = new Map;
+  for (const row of lines) {
+    if (aboutTask(row))
+      continue;
+    const before = stated.get(row.change ?? "");
+    stated.set(row.change ?? "", {
+      state: row.state,
+      head: (row.head_sha ?? row.evidence?.tested_sha)?.toLowerCase() ?? before?.head,
+      acceptance: row.acceptance_version ?? before?.acceptance
+    });
+  }
+  return stated;
+}
+function contest(changes, installs) {
+  const all = installs.flatMap((lines) => [...statedIn(lines)]);
+  for (const [name, words2] of Map.groupBy(all, ([change]) => change)) {
+    const change = changes.get(name);
+    const distinct = (pick) => new Set(words2.flatMap(([, stated]) => pick(stated) ?? []));
+    const heads = distinct((stated) => stated.head).size > 1;
+    const acceptances = distinct((stated) => stated.acceptance).size > 1;
+    if (change === undefined || !(heads || acceptances))
+      continue;
+    change.checked = false;
+    if (heads)
+      change.head = undefined;
+    if (acceptances)
+      change.acceptance = undefined;
+    const states = distinct((stated) => stated.state);
+    if (states.size > 1)
+      change.state = states.has("pending") ? "pending" : "claimed";
+  }
 }
 function folded(rows2) {
-  const changes = new Map;
-  let whole;
-  const metrics = {};
-  for (const row of rows2) {
-    if (row.review_rounds !== undefined)
-      metrics.review_rounds = row.review_rounds;
-    if (row.rework !== undefined)
-      metrics.rework = row.rework;
-    if (row.human_interventions !== undefined)
-      metrics.human_interventions = row.human_interventions;
-    if (row.change === undefined && row.head_sha === undefined && row.evidence === undefined) {
-      whole = row.state === "verified" ? "claimed" : row.state;
-      continue;
-    }
-    whole = undefined;
-    changes.set(row.change ?? "", applied(changes.get(row.change ?? ""), row));
+  const progress = { changes: new Map, metrics: {} };
+  for (const instant of Map.groupBy(rows2, (row) => row.time).values()) {
+    const installs = byInstall(instant);
+    for (const row of installs.flat())
+      advance(progress, row);
+    if (installs.length > 1)
+      contest(progress.changes, installs);
   }
+  const { changes, whole, metrics } = progress;
   const view = (state, missing3 = []) => ({
     state,
     missing_checks: [...new Set(missing3)],
@@ -41074,7 +41147,7 @@ function readTaskSource(configs) {
   const byTask = new Map;
   let valid = 0;
   let malformed = 0;
-  for (const config of configs) {
+  for (const [install, config] of configs.entries()) {
     const lines = linesOf2(join49(config.runtimeDir, TASK_OUTCOMES_FILE));
     states.push(lines.state);
     malformed += lines.malformed;
@@ -41094,7 +41167,7 @@ function readTaskSource(configs) {
       if (!Number.isNaN(at))
         time = at;
       valid += 1;
-      byTask.set(key, [...byTask.get(key) ?? [], { ...second ? row : upgraded(row), time }]);
+      byTask.set(key, [...byTask.get(key) ?? [], { ...second ? row : upgraded(row), time, install }]);
     }
   }
   const outcomes = new Map;
@@ -41106,20 +41179,26 @@ function readTaskSource(configs) {
   }
   return { inventory, outcomes: { state: joined3(states), valid, malformed, byTask: outcomes } };
 }
-function completenessOf(inventory, since) {
+function completenessOf(inventory, since, last) {
   if (inventory.state !== "read")
     return { state: "unknown", reason: `work inventory ${inventory.state}` };
   if (inventory.malformed > 0)
     return { state: "unknown", reason: `${inventory.malformed} malformed work inventory record(s)` };
-  const through = inventory.coverage.filter((span2) => span2.since <= since && span2.until > since);
-  if (through.length === 0)
+  const spans = inventory.coverage.filter((span2) => span2.since <= since && span2.until > since);
+  if (spans.length === 0)
     return { state: "unknown", reason: "no inventory coverage of the whole window" };
-  return { state: "known", through: Math.max(...through.map((span2) => span2.until)) };
+  const through = Math.max(...spans.map((span2) => span2.until));
+  if (last >= through)
+    return {
+      state: "unknown",
+      reason: `inventory coverage ends ${new Date(through).toISOString()}, before the latest known task started`
+    };
+  return { state: "known", since, through };
 }
 function percentOf(part, whole) {
   return whole === 0 ? null : Math.floor(part / whole * 1000) / 10;
 }
-var import__202011, TASK_OUTCOMES_FILE = "task-outcomes.jsonl", WORK_INVENTORY_FILE = "work-inventory.jsonl", NO_OUTCOME, ajv11, isOutcome, isInventoryRow, isFirstOutcome, FULL_SHA, said = (value) => value !== undefined && value.trim() !== "";
+var import__202011, TASK_OUTCOMES_FILE = "task-outcomes.jsonl", WORK_INVENTORY_FILE = "work-inventory.jsonl", NO_OUTCOME, ajv11, isOutcome, isInventoryRow, isFirstOutcome, FULL_SHA, said = (value) => value !== undefined && value.trim() !== "", STRENGTH;
 var init_task_outcomes = __esm(() => {
   init_work_inventory_schema();
   init_task_outcome_schema();
@@ -41143,6 +41222,7 @@ var init_task_outcomes = __esm(() => {
     }
   });
   FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+  STRENGTH = ["verified", "claimed", "pending", "abandoned", "failed"];
 });
 
 // src/learn/cohort.ts
@@ -41199,38 +41279,71 @@ function joinArm(units, exposures, outcomes) {
     human_interventions: mean(known2.flatMap((outcome) => outcome.human_interventions ?? []))
   };
 }
-function assignmentsOf(configs, experiment) {
-  return configs.flatMap((config) => {
-    const first = new Map;
-    for (const row of readAssignments(config))
-      if (row.experiment === experiment && !first.has(row.unit))
-        first.set(row.unit, row);
-    return [...first.values()];
-  });
+function assignmentsOf(config, experiment) {
+  const first = new Map;
+  for (const row of readAssignments(config))
+    if (row.experiment === experiment && !first.has(row.unit))
+      first.set(row.unit, row);
+  return [...first.values()];
+}
+function isCurrent(source, key, ts) {
+  const after = source.inventory.tasks.get(key)?.after ?? 0;
+  return after === 0 || Date.parse(ts ?? "") >= after;
+}
+function attributed(configs, experiment, source) {
+  const found = { exposures: [], assignments: [], superseded: 0 };
+  const earlier = new Set;
+  for (const config of configs) {
+    const exposures = exposuresOf(config);
+    const started = new Set(exposures.flatMap(({ experiment: ran, unit, ts }) => ran === experiment && unit !== null && unit !== undefined && isCurrent(source, unit, ts) ? [unit] : []));
+    found.exposures.push(...exposures);
+    for (const row of assignmentsOf(config, experiment))
+      if (isCurrent(source, row.unit, row.assigned_at) || started.has(row.unit))
+        found.assignments.push(row);
+      else
+        earlier.add(row.unit);
+  }
+  for (const row of found.assignments)
+    earlier.delete(row.unit);
+  return { ...found, superseded: earlier.size };
 }
 function unknownCompleteness(reason) {
-  return { state: "unknown", reason, listed: null, pct: null };
+  return { state: "unknown", reason, since: null, through: null, listed: null, pct: null };
 }
 function listedCompleteness(source, assignments, compared) {
-  const starts = assignments.flatMap((row) => {
-    const at = Date.parse(row.assigned_at);
+  const { tasks, excluded } = source.inventory;
+  const units = assignments.filter((row) => row.unit_basis === "task" && !excluded.has(row.unit));
+  const starts = units.flatMap((row) => {
+    const at = Math.max(Date.parse(row.assigned_at), tasks.get(row.unit)?.after ?? 0);
     return Number.isNaN(at) ? [] : [at];
   });
   if (starts.length === 0)
     return unknownCompleteness("no assigned unit");
   const since = Math.min(...starts);
-  const covered = completenessOf(source.inventory, since);
+  const assigned = new Set(units.map((row) => row.unit));
+  const listed = [...tasks].filter(([key, task]) => !excluded.has(key) && (task.started >= since || assigned.has(key)));
+  const last = Math.max(...starts, ...listed.map(([, task]) => task.started));
+  const covered = completenessOf(source.inventory, since, last);
   if (covered.state === "unknown")
     return unknownCompleteness(covered.reason);
-  const listed = [...source.inventory.tasks].filter(([key, task]) => task.started >= since && task.started <= covered.through && !source.inventory.excluded.has(key));
+  const unlisted = [...assigned].filter((key) => !tasks.has(key)).length;
+  if (unlisted > 0)
+    return unknownCompleteness(`${unlisted} assigned task(s) the work inventory does not list`);
   const complete = listed.filter(([key]) => compared.has(key) && settled(source.outcomes.byTask.get(key) ?? NO_OUTCOME)).length;
-  return { state: "known", reason: null, listed: listed.length, pct: percentOf(complete, listed.length) };
+  return {
+    state: "known",
+    reason: null,
+    since: new Date(covered.since).toISOString(),
+    through: new Date(covered.through).toISOString(),
+    listed: listed.length,
+    pct: percentOf(complete, listed.length)
+  };
 }
 function cohortReport(config, env, others = []) {
   const configs = [config, ...others];
   const experiment = experimentId(env);
   const source = readTaskSource(configs);
-  const assignments = assignmentsOf(configs, experiment);
+  const { exposures, assignments, superseded } = attributed(configs, experiment, source);
   const firstOf = new Map;
   const armsOf = new Map;
   const sawArm = (unit, arm2) => {
@@ -41245,16 +41358,17 @@ function cohortReport(config, env, others = []) {
   const byUnit = new Map;
   const outside = {};
   let unassigned = 0;
-  const earlier = (row, key) => Date.parse(row.ts ?? "") < (source.inventory.tasks.get(key)?.after ?? 0);
-  for (const row of configs.flatMap(exposuresOf)) {
-    if (row.experiment === experiment && row.task !== null && row.task !== undefined && !earlier(row, row.task))
-      sawArm(row.task, row.arm);
+  for (const row of exposures) {
+    if (row.experiment === experiment && row.task !== null && row.task !== undefined) {
+      if (isCurrent(source, row.task, row.ts))
+        sawArm(row.task, row.arm);
+    }
     if (row.unit === null || row.unit === undefined || row.experiment !== experiment) {
       const basis = row.experiment === undefined ? "unversioned" : row.experiment === experiment ? row.sid_basis ?? "unknown" : "other-experiment";
       outside[basis] = (outside[basis] ?? 0) + 1;
       continue;
     }
-    if (earlier(row, row.unit))
+    if (!isCurrent(source, row.unit, row.ts))
       continue;
     if (!firstOf.has(row.unit))
       unassigned += 1;
@@ -41282,7 +41396,7 @@ function cohortReport(config, env, others = []) {
     installs: configs.length,
     percents: [...new Set(assignments.map((row) => row.percent))].toSorted((a, b) => a - b),
     arms: { control: arm("control"), treated: arm("treated") },
-    excluded: { unknown: all.length - tasks.length, mixed, listed },
+    excluded: { unknown: all.length - tasks.length, mixed, superseded, listed },
     outside_cohort: outside,
     unassigned_exposures: unassigned,
     completeness: listedCompleteness(source, assignments, new Set(compared.map((row) => row.unit))),
@@ -41297,6 +41411,11 @@ function cohortReport(config, env, others = []) {
 function meanText(value) {
   return value.mean === null ? "-" : `${value.mean} (n=${value.n})`;
 }
+function completenessText({ state, reason, since, through, listed, pct }) {
+  if (state === "unknown")
+    return `unknown (${reason})`;
+  return `${pct ?? "-"}% of ${listed} listed task(s), for work started ${since} .. ${through}`;
+}
 function countsText(counts) {
   return Object.entries(counts).map(([name, count2]) => `${name} ${count2}`).join(", ") || "none";
 }
@@ -41309,7 +41428,7 @@ function renderCohort(report) {
     const arm = report.arms[name];
     lines.push(`${name}: ${arm.units} task units, ${arm.exposed_units} exposed, ${arm.exposures} starts (${arm.exposures_with_guardrails} with guardrails, ${arm.exposures_with_lessons} with lessons)`, `  outcomes: ${arm.verified} verified, ${arm.claimed} claimed, ${arm.failed} failed, ${arm.abandoned} abandoned, ${arm.censored} censored, ${arm.missing} missing`, `  review rounds ${meanText(arm.review_rounds)}, rework rate ${meanText(arm.rework_rate)}, human interventions ${meanText(arm.human_interventions)}`);
   }
-  lines.push(`not compared: ${excluded.unknown} session unit(s) with no task (attribution unknown), ${excluded.mixed} in both arms; excluded by the inventory: ${countsText(excluded.listed)}`, `outside the cohort: ${countsText(report.outside_cohort)}; exposures with no assignment: ${report.unassigned_exposures}`, `completeness: ${completeness.state === "unknown" ? `unknown (${completeness.reason})` : `${completeness.pct ?? "-"}% of ${completeness.listed} listed task(s)`}`, `task outcomes: ${rows2.state}; ${rows2.valid} valid, ${rows2.malformed} malformed row(s), ${rows2.unmatched} task(s) with no assigned unit`);
+  lines.push(`not compared: ${excluded.unknown} session unit(s) with no task (attribution unknown), ${excluded.mixed} in both arms, ${excluded.superseded} whose id was reused and not started again; excluded by the inventory: ${countsText(excluded.listed)}`, `outside the cohort: ${countsText(report.outside_cohort)}; exposures with no assignment: ${report.unassigned_exposures}`, `completeness: ${completenessText(completeness)}`, `task outcomes: ${rows2.state}; ${rows2.valid} valid, ${rows2.malformed} malformed row(s), ${rows2.unmatched} task(s) with no assigned unit`);
   return lines;
 }
 var import_ajv22, isExposure;
@@ -41539,7 +41658,7 @@ function currentWork(configs, since) {
     tasks: inventory.tasks,
     excluded: inventory.excluded,
     outcomes: byTask,
-    completeness: completenessOf(inventory, since)
+    completenessTo: (last) => completenessOf(inventory, since, last)
   };
 }
 function fleetOutcome(task) {
@@ -41550,7 +41669,7 @@ function fleetOutcome(task) {
     return { state: "failed", missing_checks: [] };
   return task.claimed === "done" ? { state: "claimed", missing_checks: ["verifier", ...unproven] } : NO_OUTCOME;
 }
-function fleetWork(config, path) {
+function fleetWork(config, path, since) {
   const fleet = readFleetLedger(path);
   const tasks = new Map;
   const outcomes = new Map;
@@ -41573,7 +41692,7 @@ function fleetWork(config, path) {
     tasks,
     excluded: new Map,
     outcomes,
-    completeness: state === "read" ? { state: "known", through: Number.POSITIVE_INFINITY } : { state: "unknown", reason: "fleet ledger unreadable" }
+    completenessTo: () => state === "read" ? { state: "known", since, through: Number.POSITIVE_INFINITY } : { state: "unknown", reason: "fleet ledger unreadable" }
   };
 }
 function taskRow(key, listed, outcome, starts, evidence) {
@@ -41634,7 +41753,7 @@ function taskLedger(config, now, days, options = {}) {
     return null;
   const since = now - days * DAY_MS3;
   const inWindow = (at) => at >= since && at <= now;
-  const work = options.legacyFleetLedger === undefined ? currentWork(configs, since) : fleetWork(config, options.legacyFleetLedger);
+  const work = options.legacyFleetLedger === undefined ? currentWork(configs, since) : fleetWork(config, options.legacyFleetLedger, since);
   const installs = configs.map((install) => ({ install, starts: startsOf(install) }));
   const byTask = Map.groupBy(installs.flatMap(({ starts }) => starts).filter((row) => row.at >= (work.tasks.get(row.task ?? "")?.after ?? 0)), (row) => row.task ?? "");
   const evidence = joinedEvidence(installs.map(({ install, starts }) => sessionEvidence(install, starts)));
@@ -41655,9 +41774,8 @@ function taskLedger(config, now, days, options = {}) {
   const rows2 = counted.filter((row) => row.kind !== "secondmate");
   const without = (field3) => rows2.filter((row) => row.missing.includes(field3)).length;
   const ended = (state) => rows2.filter((row) => row.outcome.state === state).length;
-  const { completeness } = work;
-  const through = completeness.state === "known" ? completeness.through : Number.NEGATIVE_INFINITY;
-  const covered = rows2.filter((row) => Date.parse(row.started_at) <= through);
+  const completeness = work.completenessTo(Math.max(since, ...rows2.map((row) => Date.parse(row.started_at))));
+  const complete = rows2.filter((row) => row.missing.length === 0).length;
   return {
     window: { days, since: new Date(since).toISOString(), until: new Date(now).toISOString() },
     source: {
@@ -41669,13 +41787,13 @@ function taskLedger(config, now, days, options = {}) {
     },
     installs: configs.length,
     tasks: rows2.length,
-    complete: rows2.filter((row) => row.missing.length === 0).length,
+    complete,
     completeness: {
       state: completeness.state,
       reason: completeness.state === "unknown" ? completeness.reason : null,
-      through: completeness.state === "known" ? new Date(Math.min(through, now)).toISOString() : null
+      through: completeness.state === "known" ? new Date(Math.min(completeness.through, now)).toISOString() : null
     },
-    completeness_pct: percentOf(covered.filter((row) => row.missing.length === 0).length, covered.length),
+    completeness_pct: completeness.state === "known" ? percentOf(complete, rows2.length) : null,
     target_pct: TARGET_PCT,
     outcomes: {
       verified: ended("verified"),
@@ -41699,7 +41817,7 @@ function taskLedger(config, now, days, options = {}) {
       listed,
       sessions_without_task: new Set(unnamed.filter((row) => inWindow(row.at)).map((row) => row.sid ?? "")).size
     },
-    rows: rows2
+    rows: rows2.map((row) => ({ ...row, task: reportKey(config, row.task) ?? "" }))
   };
 }
 function skipped2(malformed) {
@@ -41710,7 +41828,7 @@ function sourceLine({ kind, outcomes, inventory }) {
     return `legacy fleet ledger, for historical attribution only: ${outcomes.state}${skipped2(outcomes.malformed)}`;
   return `task outcomes: ${outcomes.state}${skipped2(outcomes.malformed)}, ${outcomes.unmatched} for no known task; work inventory: ${inventory.state}${skipped2(inventory.malformed)}`;
 }
-function completenessText(report) {
+function completenessText2(report) {
   const { completeness } = report;
   if (completeness.state === "unknown")
     return `completeness unknown: ${completeness.reason}`;
@@ -41740,7 +41858,7 @@ function renderTaskLedger(report) {
   return [
     `window ${report.window.since} .. ${report.window.until} (${report.window.days} days), tasks by when they started, ${report.installs} install(s)`,
     sourceLine(report.source),
-    `complete rows: ${report.complete} of ${report.tasks} (${completenessText(report)}), ${report.open} still open`,
+    `complete rows: ${report.complete} of ${report.tasks} (${completenessText2(report)}), ${report.open} still open`,
     `outcomes: ${Object.entries(outcomes).map(([state, n]) => `${state} ${n}`).join(", ")}`,
     `missing: ${FIELDS.map((field3) => `${field3} ${report.missing[field3]}`).join(", ")}`,
     `not counted: ${excluded.secondmates} second mate(s), ${excluded.sessions_without_task} session(s) that name no task (attribution unknown)${listed.join("")}`,
@@ -42056,8 +42174,8 @@ function replayUnder(input, policyEnv) {
       let reply = null;
       let missing2 = false;
       let declared = null;
-      let advance = true;
-      for (let index = 0;index < bindings && reply === null && declared === null && advance; index += 1) {
+      let advance2 = true;
+      for (let index = 0;index < bindings && reply === null && declared === null && advance2; index += 1) {
         const command = commands[index] ?? [`replay-binding-${index}`];
         const descriptor = bindingDescriptor(command, index, config.judgeBindings);
         if (options?.eligible !== undefined && !options.eligible(index, descriptor))
@@ -42088,7 +42206,7 @@ function replayUnder(input, policyEnv) {
           }
         }
         const last2 = recorded.at(-1);
-        advance = chain.attempts.some((attempt) => attempt.judge_index > index) || last2?.outcome === "error" && (last2.timed_out || last2.cause === "quota" || last2.cause === "transient");
+        advance2 = chain.attempts.some((attempt) => attempt.judge_index > index) || last2?.outcome === "error" && (last2.timed_out || last2.cause === "quota" || last2.cause === "transient");
       }
       if (declared !== null)
         return { reply: null, failure: null, cause: null, attempts: made, declared };
@@ -42624,9 +42742,9 @@ function replay(args, ctx) {
   return report.self_check ? 0 : 1;
 }
 function otherInstalls(args, ctx) {
-  const named2 = (flag(args, "installs") ?? "").split(",").flatMap((dir) => dir.trim() || []);
+  const named = (flag(args, "installs") ?? "").split(",").flatMap((dir) => dir.trim() || []);
   const found = new Map;
-  for (const dir of named2) {
+  for (const dir of named) {
     const config = loadConfig({ CLAUDE_CONFIG_DIR: resolve20(ctx.cwd, dir) });
     if (!hasSalt(config))
       return { error: `--installs: ${dir} holds no learning runtime` };
@@ -45859,8 +45977,8 @@ ${body}`
   return "published";
 }
 function repoRoot2(args, ctx) {
-  const named2 = flag(args, "repo");
-  return named2 === undefined ? null : mainRepoRoot(resolve24(ctx.cwd, named2));
+  const named = flag(args, "repo");
+  return named === undefined ? null : mainRepoRoot(resolve24(ctx.cwd, named));
 }
 function maxPrs(args) {
   const raw = flag(args, "max-prs");
@@ -46092,9 +46210,9 @@ function collectOptions(args, ctx) {
   const repoText = flag(args, "repo");
   if (all && repoText !== undefined)
     return fail("--all and --repo are exclusive");
-  const named2 = repoText === undefined ? [ctx.cwd] : paths(repoText);
-  const repos = all ? [] : repoText === undefined ? [mainRepoRoot(ctx.cwd)] : named2.map(repoOf);
-  const missing2 = named2.filter((_, index) => repos[index] === null);
+  const named = repoText === undefined ? [ctx.cwd] : paths(repoText);
+  const repos = all ? [] : repoText === undefined ? [mainRepoRoot(ctx.cwd)] : named.map(repoOf);
+  const missing2 = named.filter((_, index) => repos[index] === null);
   if (missing2.length > 0)
     return fail(repoText === undefined ? "not in a repository: pass --repo P or --all" : `--repo names no directory: ${missing2.join(", ")}`);
   const roots = repos.filter((repo) => repo !== null);
@@ -53074,8 +53192,8 @@ function decodeClaudeCode(stdin, options = {}) {
 }
 function actionOf(call, cwd, options) {
   const { tool_name: tool, tool_input: input } = call;
-  const judged = tool === "Bash" || tool === "PowerShell" || tool === "Read" || tool === "Grep" || tool === "NotebookEdit" || FILE_WRITERS.has(tool);
-  if (!judged)
+  const judged2 = tool === "Bash" || tool === "PowerShell" || tool === "Read" || tool === "Grep" || tool === "NotebookEdit" || FILE_WRITERS.has(tool);
+  if (!judged2)
     return { kind: "pass" };
   if (input === undefined)
     return { kind: "bad", why: "has no tool_input object" };
@@ -56190,11 +56308,11 @@ function declarationFailures(value, supervisor) {
   const failures = unknownKeys("declaration", value, ["contract", "supervisor", "obligations"]);
   if (value.contract !== CONTRACT)
     failures.push(`contract must be ${JSON.stringify(CONTRACT)}, not ${shown(value.contract)}`);
-  const named2 = value.supervisor;
-  if (!isText4(named2) || !SUPERVISOR_PATTERN.test(named2))
+  const named = value.supervisor;
+  if (!isText4(named) || !SUPERVISOR_PATTERN.test(named))
     failures.push(`supervisor must match ${SUPERVISOR_PATTERN.source}`);
-  else if (named2 !== supervisor)
-    failures.push(`supervisor ${JSON.stringify(named2)} differs from the supervisor named by ${SUPERVISOR_ENV} (${JSON.stringify(supervisor)})`);
+  else if (named !== supervisor)
+    failures.push(`supervisor ${JSON.stringify(named)} differs from the supervisor named by ${SUPERVISOR_ENV} (${JSON.stringify(supervisor)})`);
   const obligations = value.obligations;
   if (!isObject3(obligations))
     failures.push("obligations must be a JSON object");
@@ -63144,7 +63262,7 @@ function snapshotWithPinnedGit(project, workTree, env, isolate, options) {
   }
 }
 function settleByteIdenticalPaths(project, workTree, raw, revision) {
-  const named2 = raw([
+  const named = raw([
     "diff",
     "--name-only",
     "-z",
@@ -63153,9 +63271,9 @@ function settleByteIdenticalPaths(project, workTree, raw, revision) {
     "--submodule=short",
     revision
   ]);
-  if (named2.code !== 0)
-    return `cannot diff ${project} against ${revision}: ${named2.stderr}`;
-  const paths2 = new Set(nulPaths(named2.stdout));
+  if (named.code !== 0)
+    return `cannot diff ${project} against ${revision}: ${named.stderr}`;
+  const paths2 = new Set(nulPaths(named.stdout));
   if (paths2.size === 0)
     return new Map;
   const tree = raw(["ls-tree", "-r", "-z", revision]);
@@ -63194,10 +63312,10 @@ function shipDirtReason(project) {
   try {
     const listed = untrackedWorktreePaths((args) => git6(workTree, isolate(args), env));
     const firstUntracked = listed.ok ? listed.paths.map(shipDirtPath).find((path) => path !== undefined) : undefined;
-    const named2 = git6(workTree, isolate(["diff", "--name-only", "-z", "--ignore-submodules=none", "--submodule=short", "HEAD"]), env);
+    const named = git6(workTree, isolate(["diff", "--name-only", "-z", "--ignore-submodules=none", "--submodule=short", "HEAD"]), env);
     const tree = git6(workTree, isolate(["ls-tree", "-r", "-z", "HEAD"]), env);
     const staged2 = git6(workTree, isolate(["ls-files", "-s", "-z"]), env);
-    const namedPaths = named2.code === 0 ? nulPaths(named2.stdout) : [];
+    const namedPaths = named.code === 0 ? nulPaths(named.stdout) : [];
     const identical = tree.code === 0 && staged2.code === 0 ? rawIdenticalToHead(workTree, staged2.stdout, lsTreeToStageZ(tree.stdout), new Set(namedPaths)) : new Map;
     const firstDiff = namedPaths.filter((path) => !identical.has(path)).map(shipDirtPath).find((path) => path !== undefined);
     const vsHead = tree.code === 0 ? unfilteredTrackedDirt(workTree, lsTreeToStageZ(tree.stdout), nestedGitWalker()) : undefined;
@@ -63531,10 +63649,10 @@ function classifyFromParent(run3, record, parent, ticket) {
   const rebound = JSON.parse(JSON.stringify(rebindSnapshot(parent, run3.run_id)));
   if (!asJsonObject(rebound))
     return { kind: "incomplete", reason: `run ${run3.run_id} has no complete behavior policy snapshot` };
-  const named2 = asJsonObject(record.ticket) ? record.ticket : undefined;
+  const named = asJsonObject(record.ticket) ? record.ticket : undefined;
   return classifyRun({
     run_id: run3.run_id,
-    ticket: named2 === undefined ? { id: run3.ticket.id, hash: run3.ticket.hash } : named2,
+    ticket: named === undefined ? { id: run3.ticket.id, hash: run3.ticket.hash } : named,
     opened_at: run3.opened_at,
     branch: run3.branch,
     base: run3.base,
@@ -63610,11 +63728,11 @@ function resolveAuthoritativeProject(worktree, ticket, registry, bindingProjectI
   }
   const kb = resolved.resolved;
   const wanted = bindingProjectId ?? kb.binding.project;
-  const named2 = ticketProjectId(ticket);
-  if (named2 !== undefined && named2 !== wanted)
+  const named = ticketProjectId(ticket);
+  if (named !== undefined && named !== wanted)
     return {
       lookup: "unavailable",
-      reason: `ticket project ${named2} does not match the bound project ${wanted}`
+      reason: `ticket project ${named} does not match the bound project ${wanted}`
     };
   const published = lookupPublishedProject(kb, wanted);
   if (published.status === "unavailable")
@@ -64655,9 +64773,9 @@ function supervisorMismatch(a, head, supervisor) {
         counted.push(delta);
     }
     for (const record of counted) {
-      const named2 = record?.policy?.supervisor;
-      if (record !== undefined && named2 !== undefined && named2 !== supervisor)
-        return `gate ${record.gate} was recorded under supervisor ${JSON.stringify(named2)}, not ${JSON.stringify(supervisor)}`;
+      const named = record?.policy?.supervisor;
+      if (record !== undefined && named !== undefined && named !== supervisor)
+        return `gate ${record.gate} was recorded under supervisor ${JSON.stringify(named)}, not ${JSON.stringify(supervisor)}`;
     }
   }
   return;
@@ -64889,7 +65007,7 @@ function checkGates(a) {
   const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined || runnerOwnedEvidence(a.dir);
   if (!strengthened)
     return { ok: refusals.length === 0, head, refusals, notes: refusals.length === 0 ? notes : [] };
-  const judged = evaluateEvidence(a, head, notes);
+  const judged2 = evaluateEvidence(a, head, notes);
   const phaseReasons = refusals.map((detail2) => ({ code: "phase", detail: detail2 }));
   for (const gate of policy === undefined ? PRE_SHIP_GATES : UNATTENDED_PRE_SHIP_GATES) {
     if (!a.gates.includes(gate)) {
@@ -64898,8 +65016,8 @@ function checkGates(a) {
       refusals.push(`refused: ${detail2}`);
     }
   }
-  const outcome = phaseReasons.length > 0 ? "refused" : judged.outcome;
-  const reasons = [...phaseReasons, ...judged.reasons];
+  const outcome = phaseReasons.length > 0 ? "refused" : judged2.outcome;
+  const reasons = [...phaseReasons, ...judged2.reasons];
   const phase = a.gates.flatMap((gate) => readRecords(a.dir, a.run, gate).map((record) => recordPath(a.dir, a.run, record)));
   const decision = {
     run_id: a.run,
@@ -64907,17 +65025,17 @@ function checkGates(a) {
     head,
     outcome,
     reasons,
-    inputs: { phase, evidence: judged.refs },
+    inputs: { phase, evidence: judged2.refs },
     trust: "worker-attested",
     decided_at: (a.now ?? (() => new Date))().toISOString()
   };
-  if (judged.admitted !== undefined)
-    decision.inputs.admitted = judged.admitted;
+  if (judged2.admitted !== undefined)
+    decision.inputs.admitted = judged2.admitted;
   if (policy !== undefined)
     decision.policy = policy;
   const decisionPath = writeDecision(a, decision);
   const directRefusal = new Set(["surface-evidence", "self-verification", "unattested-verifier"]);
-  for (const reason of judged.reasons.filter((r) => r.code !== "coverage-limit"))
+  for (const reason of judged2.reasons.filter((r) => r.code !== "coverage-limit"))
     refusals.push(directRefusal.has(reason.code) ? `refused: ${reason.detail}` : `refused: evidence ${reason.code}: ${reason.detail}`);
   return {
     ok: outcome === "allowed",
@@ -64926,7 +65044,7 @@ function checkGates(a) {
     notes: outcome === "allowed" ? notes : [],
     decision,
     decisionPath,
-    reviewerContext: judged.reviewerContext
+    reviewerContext: judged2.reviewerContext
   };
 }
 function structuredShipEvidenceRefusal(dir, run3, project) {
@@ -64967,10 +65085,10 @@ function structuredShipEvidenceRefusal(dir, run3, project) {
     const checked = checkGates(childArgs);
     return checked.ok ? undefined : checked.refusals.join("; ");
   }
-  const judged = evaluateEvidence({ dir, run: run3, project, gates: PRE_SHIP_GATES }, head, []);
-  if (judged.outcome === "allowed")
+  const judged2 = evaluateEvidence({ dir, run: run3, project, gates: PRE_SHIP_GATES }, head, []);
+  if (judged2.outcome === "allowed")
     return;
-  return judged.reasons.map(({ detail: detail2 }) => detail2).join("; ") || "structured evidence is unavailable";
+  return judged2.reasons.map(({ detail: detail2 }) => detail2).join("; ") || "structured evidence is unavailable";
 }
 var BYPASS_PHASES = [
   "super-align",
@@ -65055,12 +65173,12 @@ var containedIn = (path, dir) => {
   return rel === "" || rel !== ".." && !rel.startsWith(`..${sep14}`) && !isAbsolute21(rel);
 };
 function checkoutPlaces(dir, gitDir) {
-  const named2 = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];
-  const common = placeGit(dir, [...named2, "rev-parse", "--git-common-dir"]);
-  const trees = placeGit(dir, [...named2, "worktree", "list", "--porcelain"]);
+  const named = gitDir === undefined ? [] : [`--git-dir=${gitDir}`];
+  const common = placeGit(dir, [...named, "rev-parse", "--git-common-dir"]);
+  const trees = placeGit(dir, [...named, "worktree", "list", "--porcelain"]);
   if (common === undefined || trees === undefined || common === "")
     return;
-  const top = placeGit(dir, [...named2, "rev-parse", "--show-toplevel"]);
+  const top = placeGit(dir, [...named, "rev-parse", "--show-toplevel"]);
   const worktrees = trees.split(`
 `).flatMap((line) => line.startsWith("worktree ") ? [line.slice(9)] : []);
   const realCommon = realNative(isAbsolute21(common) ? common : join71(dir, common));
@@ -65731,9 +65849,9 @@ function shipUnattended(io, dir, run3, project, policy, cwd, flags) {
   if (logged.text === "") {
     const countArgs = ["rev-list", "--count", range];
     const counted = gitFinal(project, countArgs);
-    const named2 = `git ${countArgs.join(" ")}`;
+    const named = `git ${countArgs.join(" ")}`;
     if (counted.code !== 0 || counted.text !== "0") {
-      const detail2 = counted.code !== 0 ? `${named2} exited ${counted.code}${counted.stderr === "" ? "" : `: ${counted.stderr}`}` : `${named2} printed ${counted.text === "" ? "nothing" : counted.text}`;
+      const detail2 = counted.code !== 0 ? `${named} exited ${counted.code}${counted.stderr === "" ? "" : `: ${counted.stderr}`}` : `${named} printed ${counted.text === "" ? "nothing" : counted.text}`;
       return deny2(`cannot read the commits after ${shippedRevision}: git ${logArgs.join(" ")} printed nothing and ${detail2}`, false);
     }
     commits = [];
@@ -70990,8 +71108,8 @@ function auditRun(a) {
     const expected = ledger?.binding_sha256 ?? sha3;
     if (g.binding_sha256 !== expected)
       refusals.push(`refused: grant ${operation} names binding hash ${g.binding_sha256}, not the registered ${expected}`);
-    const named2 = typeof g.binding === "string" && existsSync60(g.binding) ? realpathSync31(g.binding) : g.binding;
-    if (named2 !== (ledger?.binding_path ?? at))
+    const named = typeof g.binding === "string" && existsSync60(g.binding) ? realpathSync31(g.binding) : g.binding;
+    if (named !== (ledger?.binding_path ?? at))
       refusals.push(`refused: grant ${operation} names binding ${g.binding}, not the registered ${ledger?.binding_path ?? at}`);
     if (g.run_id !== b.run_id)
       refusals.push(`refused: grant ${operation} is for run ${g.run_id}, not ${b.run_id}`);

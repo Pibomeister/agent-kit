@@ -10,7 +10,9 @@
  * Only a unit with a task is compared. A session no task names is `unknown`: it has no outcome to
  * join, so it is counted apart and never in an arm. So is a unit seen in both arms, and a task the
  * inventory excludes. Missingness is reported, never imputed: a unit with no outcome row is `missing`,
- * a `pending` task is `censored`, and a claim is not a verified outcome. This module measures nothing
+ * a `pending` task is `censored`, and a claim is not a verified outcome. An id used again for new work
+ * is one unit for that work alone: an arm recorded for the earlier work counts only once a session of
+ * the new work started under it. This module measures nothing
  * about efficacy by itself; it says which units an efficacy comparison could use.
  */
 import Ajv from "ajv";
@@ -136,6 +138,8 @@ interface CohortReport {
     unknown: number;
     /** Units whose sessions or assignments name both arms. */
     mixed: number;
+    /** Units assigned for earlier work under an id since used again, whose new work no session started. */
+    superseded: number;
     /** Units whose task the inventory excludes, by reason. */
     listed: Record<string, number>;
   };
@@ -147,7 +151,10 @@ interface CohortReport {
     state: "known" | "unknown";
     /** Why it is unknown; null when it is known. */
     reason: string | null;
-    /** Listed, not excluded tasks; null while unknown. */
+    /** The figure is for tasks started from `since` to `through`, and no compared task started later; null while unknown. */
+    since: string | null;
+    through: string | null;
+    /** Listed, not excluded tasks that started then, or that hold an assigned unit; null while unknown. */
     listed: number | null;
     /** The share of those with an assigned unit in one arm and a known end, in percent. */
     pct: number | null;
@@ -194,18 +201,54 @@ function joinArm(
   };
 }
 
-/** Each install's first row per unit: a duplicate from a concurrent first start does not move it. */
-function assignmentsOf(configs: readonly LearnConfig[], experiment: string): AssignmentRow[] {
-  return configs.flatMap((config) => {
-    const first = new Map<string, AssignmentRow>();
-    for (const row of readAssignments(config))
-      if (row.experiment === experiment && !first.has(row.unit)) first.set(row.unit, row);
-    return [...first.values()];
-  });
+/** One install's first row per unit: a duplicate from a concurrent first start does not move it. */
+function assignmentsOf(config: LearnConfig, experiment: string): AssignmentRow[] {
+  const first = new Map<string, AssignmentRow>();
+  for (const row of readAssignments(config))
+    if (row.experiment === experiment && !first.has(row.unit)) first.set(row.unit, row);
+  return [...first.values()];
+}
+
+/** Whether something stamped `ts` belongs to the latest work under the id keyed `key`, not to work before it. */
+function isCurrent(source: TaskSource, key: string, ts: string | undefined): boolean {
+  const after = source.inventory.tasks.get(key)?.after ?? 0;
+  return after === 0 || Date.parse(ts ?? "") >= after;
+}
+
+interface Attributed {
+  exposures: Exposure[];
+  /** The assignments that hold for each unit's current work. */
+  assignments: AssignmentRow[];
+  /** Units whose every assignment is from earlier work under the same id. */
+  superseded: number;
+}
+
+/**
+ * Every session start, and the assignments behind the current work. An arm is persistent, so new work
+ * under a used id takes the recorded one without a new row; only a session started on that install shows
+ * that it did.
+ */
+function attributed(configs: readonly LearnConfig[], experiment: string, source: TaskSource): Attributed {
+  const found: Attributed = { exposures: [], assignments: [], superseded: 0 };
+  const earlier = new Set<string>();
+  for (const config of configs) {
+    const exposures = exposuresOf(config);
+    const started = new Set(
+      exposures.flatMap(({ experiment: ran, unit, ts }) =>
+        ran === experiment && unit !== null && unit !== undefined && isCurrent(source, unit, ts) ? [unit] : [],
+      ),
+    );
+    found.exposures.push(...exposures);
+    for (const row of assignmentsOf(config, experiment))
+      if (isCurrent(source, row.unit, row.assigned_at) || started.has(row.unit)) found.assignments.push(row);
+      else earlier.add(row.unit);
+  }
+  for (const row of found.assignments) earlier.delete(row.unit);
+  return { ...found, superseded: earlier.size };
 }
 
 function unknownCompleteness(reason: string): CohortReport["completeness"] {
-  return { state: "unknown", reason, listed: null, pct: null };
+  return { state: "unknown", reason, since: null, through: null, listed: null, pct: null };
 }
 
 function listedCompleteness(
@@ -213,21 +256,33 @@ function listedCompleteness(
   assignments: readonly AssignmentRow[],
   compared: ReadonlySet<string>,
 ): CohortReport["completeness"] {
-  const starts = assignments.flatMap((row) => {
-    const at = Date.parse(row.assigned_at);
+  const { tasks, excluded } = source.inventory;
+  const units = assignments.filter((row) => row.unit_basis === "task" && !excluded.has(row.unit));
+  const starts = units.flatMap((row) => {
+    const at = Math.max(Date.parse(row.assigned_at), tasks.get(row.unit)?.after ?? 0);
     return Number.isNaN(at) ? [] : [at];
   });
   if (starts.length === 0) return unknownCompleteness("no assigned unit");
   const since = Math.min(...starts);
-  const covered = completenessOf(source.inventory, since);
+  const assigned = new Set(units.map((row) => row.unit));
+  // A task is listed from before its first session, so the first one's own start can precede the window.
+  const listed = [...tasks].filter(([key, task]) => !excluded.has(key) && (task.started >= since || assigned.has(key)));
+  const last = Math.max(...starts, ...listed.map(([, task]) => task.started));
+  const covered = completenessOf(source.inventory, since, last);
   if (covered.state === "unknown") return unknownCompleteness(covered.reason);
-  const listed = [...source.inventory.tasks].filter(
-    ([key, task]) => task.started >= since && task.started <= covered.through && !source.inventory.excluded.has(key),
-  );
+  const unlisted = [...assigned].filter((key) => !tasks.has(key)).length;
+  if (unlisted > 0) return unknownCompleteness(`${unlisted} assigned task(s) the work inventory does not list`);
   const complete = listed.filter(
     ([key]) => compared.has(key) && settled(source.outcomes.byTask.get(key) ?? NO_OUTCOME),
   ).length;
-  return { state: "known", reason: null, listed: listed.length, pct: percentOf(complete, listed.length) };
+  return {
+    state: "known",
+    reason: null,
+    since: new Date(covered.since).toISOString(),
+    through: new Date(covered.through).toISOString(),
+    listed: listed.length,
+    pct: percentOf(complete, listed.length),
+  };
 }
 
 /** The report over this install and `others`, each read in place. */
@@ -239,7 +294,7 @@ export function cohortReport(
   const configs = [config, ...others];
   const experiment = experimentId(env);
   const source = readTaskSource(configs);
-  const assignments = assignmentsOf(configs, experiment);
+  const { exposures, assignments, superseded } = attributed(configs, experiment, source);
   const firstOf = new Map<string, AssignmentRow>();
   const armsOf = new Map<string, Set<string>>();
   const sawArm = (unit: string, arm: string | undefined) => {
@@ -252,12 +307,10 @@ export function cohortReport(
   const byUnit = new Map<string, Exposure[]>();
   const outside: Record<string, number> = {};
   let unassigned = 0;
-  const earlier = (row: Exposure, key: string) =>
-    Date.parse(row.ts ?? "") < (source.inventory.tasks.get(key)?.after ?? 0);
-  for (const row of configs.flatMap(exposuresOf)) {
+  for (const row of exposures) {
     // Whatever unit the start was counted under, it showed its task one arm or the other.
-    if (row.experiment === experiment && row.task !== null && row.task !== undefined && !earlier(row, row.task))
-      sawArm(row.task, row.arm);
+    if (row.experiment === experiment && row.task !== null && row.task !== undefined)
+      if (isCurrent(source, row.task, row.ts)) sawArm(row.task, row.arm);
     if (row.unit === null || row.unit === undefined || row.experiment !== experiment) {
       // A row written before units existed names no experiment; one from another version is not this one's.
       const basis =
@@ -270,7 +323,7 @@ export function cohortReport(
       continue;
     }
     // An id used again for new work: the earlier work's sessions are not this unit's.
-    if (earlier(row, row.unit)) continue;
+    if (!isCurrent(source, row.unit, row.ts)) continue;
     if (!firstOf.has(row.unit)) unassigned += 1;
     sawArm(row.unit, row.arm);
     byUnit.set(row.unit, [...(byUnit.get(row.unit) ?? []), row]);
@@ -298,7 +351,7 @@ export function cohortReport(
     installs: configs.length,
     percents: [...new Set(assignments.map((row) => row.percent))].toSorted((a, b) => a - b),
     arms: { control: arm("control"), treated: arm("treated") },
-    excluded: { unknown: all.length - tasks.length, mixed, listed },
+    excluded: { unknown: all.length - tasks.length, mixed, superseded, listed },
     outside_cohort: outside,
     unassigned_exposures: unassigned,
     completeness: listedCompleteness(source, assignments, new Set(compared.map((row) => row.unit))),
@@ -313,6 +366,11 @@ export function cohortReport(
 
 function meanText(value: Mean): string {
   return value.mean === null ? "-" : `${value.mean} (n=${value.n})`;
+}
+
+function completenessText({ state, reason, since, through, listed, pct }: CohortReport["completeness"]): string {
+  if (state === "unknown") return `unknown (${reason})`;
+  return `${pct ?? "-"}% of ${listed} listed task(s), for work started ${since} .. ${through}`;
 }
 
 function countsText(counts: Record<string, number>): string {
@@ -337,9 +395,9 @@ export function renderCohort(report: CohortReport): string[] {
     );
   }
   lines.push(
-    `not compared: ${excluded.unknown} session unit(s) with no task (attribution unknown), ${excluded.mixed} in both arms; excluded by the inventory: ${countsText(excluded.listed)}`,
+    `not compared: ${excluded.unknown} session unit(s) with no task (attribution unknown), ${excluded.mixed} in both arms, ${excluded.superseded} whose id was reused and not started again; excluded by the inventory: ${countsText(excluded.listed)}`,
     `outside the cohort: ${countsText(report.outside_cohort)}; exposures with no assignment: ${report.unassigned_exposures}`,
-    `completeness: ${completeness.state === "unknown" ? `unknown (${completeness.reason})` : `${completeness.pct ?? "-"}% of ${completeness.listed} listed task(s)`}`,
+    `completeness: ${completenessText(completeness)}`,
     `task outcomes: ${rows.state}; ${rows.valid} valid, ${rows.malformed} malformed row(s), ${rows.unmatched} task(s) with no assigned unit`,
   );
   return lines;
