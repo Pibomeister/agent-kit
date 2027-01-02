@@ -234,14 +234,10 @@ its hash and exclusions, the authorship record, one entry per lane with its stat
 fix-cycle count, the verdict, and — where a baseline was reset — what changed materially, which
 approvals it invalidated and the new comparison base.
 
-The findings (`schemas/finding.schema.json`), each with its evidence quoting the line it is about,
-its fingerprint — rule-or-cause plus location-or-symbol plus evidence, never the line number — and
-its action class. No code-review seat emits `safe_auto`: at review time a code edit has no single
-mechanically correct answer, so classification is a proposal and applying it is the caller's decision
-under its own authorization. A `safe_auto` arriving from a peer lane is remapped to `gated_auto` and
-never dropped (ruling `safe-auto-restricted-per-seat`). A finding's dispatch is single-valued and a
-`smell` is dispatched only to sharpening, diagnosis or escalation, so the review records which of the
-three it took and never a fixer ticket.
+The findings (`schemas/finding.schema.json`), each quoting the line it is about, with the
+fingerprint, action class and dispatch that [the panel reference](./references/panel.md) sections
+"The findings" and "Synthesis" give them; no seat emits `safe_auto` (ruling
+`safe-auto-restricted-per-seat`).
 
 A lesson candidate marked on any finding that teaches a durable rule. This skill marks it and
 publishes nothing: the knowledgebase write is not inside the envelope the review operations declare.
@@ -274,7 +270,14 @@ review run. Returns what it would need, and no partial verdict. A missing typed 
 merge-with-follow-ups or design-decision), the `ak review decide` record and every open finding.
 
 `failed`: a required lane returned `unavailable` and the run cannot proceed, or the snapshot could
-not be frozen. The lane and the reason are named, and the run stays resumable. A knowledgebase coverage limit — `ak kb check` exit 3 (kb.unbound, kb.unregistered), a publish exit 3 (kb.read-only), kb.in-repo-missing, or a missing or unknown `ak kb` command — never stops this phase under any policy: reads are unavailable, each skipped publish is named in the result as not published, and only exit 1 stops. A seat that reads the knowledgebase runs against what it can read and names the limit, so a lane whose only gap is that limit is covered, not unavailable; the learnings lane, which activates only on a readable corpus with hits, is recorded skipped with the limit as its reason.
+not be frozen. The lane and the reason are named, and the run stays resumable. A knowledgebase
+coverage limit — `ak kb check` exit 3 (kb.unbound, kb.unregistered), a publish exit 3
+(kb.read-only), kb.in-repo-missing, or a missing or unknown `ak kb` command — never stops this phase
+under any policy: reads are unavailable, each skipped publish is named in the result as not
+published, and only exit 1 stops. A seat that reads the knowledgebase runs against what it can read
+and names the limit, so a lane whose only gap is that limit is covered, not unavailable; the
+learnings lane, which activates only on a readable corpus with hits, is recorded skipped with the
+limit as its reason.
 
 `cancelled`: the caller withdrew mid-run. Lane results already collected are kept and emitted as what they are.
 

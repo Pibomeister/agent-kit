@@ -35,10 +35,12 @@ and every definition is a seam to argue at and a shape to write around. Raw line
 a writer can check the number without running the validator. That is how every other rule here
 works: the contract binds, and the tool follows.
 
-The target is advisory; the cap is the gate. A body between 151 and 300 lines is not a defect, and
-it is never shortened to clear the number — trimming a sentence out of a reviewed body to move a
-count is the defect, not the fix, and rewrapping to a wider column to reclaim a line is the same
-move with the content left in. The warning asks one question: is there material in this body that
+The target is advisory. `ak validate` accepts a body at the cap, but
+[`tests/cap-headroom.test.ts`](tests/cap-headroom.test.ts) requires the lifecycle skill bodies
+listed in its `moves` table to stay strictly below it.
+
+Exceeding the target alone is no reason to shorten a body. Never trim a reviewed sentence or
+widen the column just to reclaim a line. The warning asks one question: is there material in this body that
 belongs behind a `references/` file? Answer it by looking, and record the answer where the body's
 review is recorded. A body holding only the trigger, boundary, workflow, gates and stop conditions
 is the right length at whatever length that turns out to be.

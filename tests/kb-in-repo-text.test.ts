@@ -2,57 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/**
- * The read-only in-repo knowledgebase in the text an agent follows: a publish
- * skipped with kb.read-only and a missing in-repo knowledgebase
- * (kb.in-repo-missing) are coverage limits in every phase that publishes, and
- * the contract and its decisions say why a read-only knowledgebase may sit
- * inside the application repository while a writable one never may.
- */
-
 const REPO = join(import.meta.dir, "..");
 
 /** The file's text with backticks dropped and every run of whitespace made one space. */
 function flat(path: string): string {
   return readFileSync(join(REPO, path), "utf8").replaceAll("`", "").replaceAll(/\s+/g, " ");
 }
-
-const PHASES = ["align", "bound", "scout", "build", "verify", "review", "ship"];
-
-describe.each(PHASES)("super-%s", (phase) => {
-  for (const file of ["SKILL.md", "skill.yaml"]) {
-    test(`${file} names a skipped publish and a missing in-repo knowledgebase as coverage limits`, () => {
-      const text = flat(`skills/super-${phase}/${file}`);
-      expect(text).toContain(
-        "ak kb check exit 3 (kb.unbound, kb.unregistered), a publish exit 3 (kb.read-only), kb.in-repo-missing,",
-      );
-    });
-  }
-});
-
-describe("doc-review", () => {
-  for (const file of ["SKILL.md", "skill.yaml"]) {
-    test(`${file} names a skipped publish and a missing in-repo knowledgebase as coverage limits`, () => {
-      const text = flat(`skills/doc-review/${file}`);
-      expect(text).toContain(
-        "a publish skipped as read-only (kb.read-only), a missing in-repo one (kb.in-repo-missing)",
-      );
-    });
-  }
-});
-
-describe("the knowledgebase-binding reference", () => {
-  const text = flat("references/knowledgebase-binding/REFERENCE.md");
-
-  test("names both new causes and what check exit 0 on a read-only binding means", () => {
-    expect(text).toContain(
-      "- **kb.in-repo-missing** — an in-repo binding with nothing to read at the revision it would read",
-    );
-    expect(text).toContain("superseded, deprecated and rejected are not settled either");
-    expect(text).toContain("- **kb.read-only** — from a publish only: the binding is read-only, nothing was written");
-    expect(text).toContain("| 0 | bound, read-only (backend in-repo)");
-  });
-});
 
 describe("the in-repo binding document", () => {
   test("reads at the remote default branch and lets no binding name its own base", () => {

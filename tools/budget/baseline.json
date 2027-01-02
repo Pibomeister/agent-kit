@@ -838,18 +838,28 @@
     },
     "bundle/claude-code:skills/super-bound/SKILL.md": {
       "file": "skills/super-bound/SKILL.md",
-      "bytes": 27904,
-      "tokens": 6966
+      "bytes": 27661,
+      "tokens": 6906
+    },
+    "bundle/claude-code:skills/super-bound/references/publication.md": {
+      "file": "skills/super-bound/references/publication.md",
+      "bytes": 676,
+      "tokens": 169
     },
     "bundle/claude-code:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26201,
-      "tokens": 6544
+      "bytes": 25797,
+      "tokens": 6443
+    },
+    "bundle/claude-code:skills/super-build/references/gate-run.md": {
+      "file": "skills/super-build/references/gate-run.md",
+      "bytes": 795,
+      "tokens": 199
     },
     "bundle/claude-code:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 25041,
-      "tokens": 6254
+      "bytes": 24594,
+      "tokens": 6143
     },
     "bundle/claude-code:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -863,8 +873,8 @@
     },
     "bundle/claude-code:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14001,
-      "tokens": 3495
+      "bytes": 14750,
+      "tokens": 3681
     },
     "bundle/claude-code:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -878,8 +888,13 @@
     },
     "bundle/claude-code:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24091,
-      "tokens": 6018
+      "bytes": 23698,
+      "tokens": 5920
+    },
+    "bundle/claude-code:skills/super-ship/references/ship-evidence.md": {
+      "file": "skills/super-ship/references/ship-evidence.md",
+      "bytes": 934,
+      "tokens": 234
     },
     "bundle/claude-code:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -1808,18 +1823,28 @@
     },
     "bundle/codex:skills/super-bound/SKILL.md": {
       "file": "skills/super-bound/SKILL.md",
-      "bytes": 28022,
-      "tokens": 6996
+      "bytes": 27779,
+      "tokens": 6935
+    },
+    "bundle/codex:skills/super-bound/references/publication.md": {
+      "file": "skills/super-bound/references/publication.md",
+      "bytes": 676,
+      "tokens": 169
     },
     "bundle/codex:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26201,
-      "tokens": 6544
+      "bytes": 25797,
+      "tokens": 6443
+    },
+    "bundle/codex:skills/super-build/references/gate-run.md": {
+      "file": "skills/super-build/references/gate-run.md",
+      "bytes": 795,
+      "tokens": 199
     },
     "bundle/codex:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 25088,
-      "tokens": 6266
+      "bytes": 24641,
+      "tokens": 6155
     },
     "bundle/codex:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -1833,8 +1858,8 @@
     },
     "bundle/codex:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14001,
-      "tokens": 3495
+      "bytes": 14750,
+      "tokens": 3681
     },
     "bundle/codex:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -1848,8 +1873,13 @@
     },
     "bundle/codex:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24252,
-      "tokens": 6058
+      "bytes": 23859,
+      "tokens": 5960
+    },
+    "bundle/codex:skills/super-ship/references/ship-evidence.md": {
+      "file": "skills/super-ship/references/ship-evidence.md",
+      "bytes": 934,
+      "tokens": 234
     },
     "bundle/codex:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -2773,18 +2803,28 @@
     },
     "bundle/cursor:.cursor/skills/super-bound/SKILL.md": {
       "file": "skills/super-bound/SKILL.md",
-      "bytes": 28012,
-      "tokens": 6993
+      "bytes": 27769,
+      "tokens": 6933
+    },
+    "bundle/cursor:.cursor/skills/super-bound/references/publication.md": {
+      "file": "skills/super-bound/references/publication.md",
+      "bytes": 676,
+      "tokens": 169
     },
     "bundle/cursor:.cursor/skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26225,
-      "tokens": 6550
+      "bytes": 25821,
+      "tokens": 6449
+    },
+    "bundle/cursor:.cursor/skills/super-build/references/gate-run.md": {
+      "file": "skills/super-build/references/gate-run.md",
+      "bytes": 795,
+      "tokens": 199
     },
     "bundle/cursor:.cursor/skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 25077,
-      "tokens": 6263
+      "bytes": 24630,
+      "tokens": 6152
     },
     "bundle/cursor:.cursor/skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -2798,8 +2838,8 @@
     },
     "bundle/cursor:.cursor/skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14001,
-      "tokens": 3495
+      "bytes": 14750,
+      "tokens": 3681
     },
     "bundle/cursor:.cursor/skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -2813,8 +2853,13 @@
     },
     "bundle/cursor:.cursor/skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24124,
-      "tokens": 6026
+      "bytes": 23731,
+      "tokens": 5928
+    },
+    "bundle/cursor:.cursor/skills/super-ship/references/ship-evidence.md": {
+      "file": "skills/super-ship/references/ship-evidence.md",
+      "bytes": 934,
+      "tokens": 234
     },
     "bundle/cursor:.cursor/skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -3748,18 +3793,28 @@
     },
     "bundle/droid:skills/super-bound/SKILL.md": {
       "file": "skills/super-bound/SKILL.md",
-      "bytes": 28010,
-      "tokens": 6993
+      "bytes": 27767,
+      "tokens": 6932
+    },
+    "bundle/droid:skills/super-bound/references/publication.md": {
+      "file": "skills/super-bound/references/publication.md",
+      "bytes": 676,
+      "tokens": 169
     },
     "bundle/droid:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26197,
-      "tokens": 6543
+      "bytes": 25793,
+      "tokens": 6442
+    },
+    "bundle/droid:skills/super-build/references/gate-run.md": {
+      "file": "skills/super-build/references/gate-run.md",
+      "bytes": 795,
+      "tokens": 199
     },
     "bundle/droid:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 25086,
-      "tokens": 6265
+      "bytes": 24639,
+      "tokens": 6154
     },
     "bundle/droid:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -3773,8 +3828,8 @@
     },
     "bundle/droid:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14001,
-      "tokens": 3495
+      "bytes": 14750,
+      "tokens": 3681
     },
     "bundle/droid:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -3788,8 +3843,13 @@
     },
     "bundle/droid:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24235,
-      "tokens": 6054
+      "bytes": 23842,
+      "tokens": 5956
+    },
+    "bundle/droid:skills/super-ship/references/ship-evidence.md": {
+      "file": "skills/super-ship/references/ship-evidence.md",
+      "bytes": 934,
+      "tokens": 234
     },
     "bundle/droid:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -4718,18 +4778,28 @@
     },
     "bundle/grok:skills/super-bound/SKILL.md": {
       "file": "skills/super-bound/SKILL.md",
-      "bytes": 27892,
-      "tokens": 6963
+      "bytes": 27649,
+      "tokens": 6903
+    },
+    "bundle/grok:skills/super-bound/references/publication.md": {
+      "file": "skills/super-bound/references/publication.md",
+      "bytes": 676,
+      "tokens": 169
     },
     "bundle/grok:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26201,
-      "tokens": 6544
+      "bytes": 25797,
+      "tokens": 6443
+    },
+    "bundle/grok:skills/super-build/references/gate-run.md": {
+      "file": "skills/super-build/references/gate-run.md",
+      "bytes": 795,
+      "tokens": 199
     },
     "bundle/grok:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 25041,
-      "tokens": 6254
+      "bytes": 24594,
+      "tokens": 6143
     },
     "bundle/grok:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -4743,8 +4813,8 @@
     },
     "bundle/grok:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14001,
-      "tokens": 3495
+      "bytes": 14750,
+      "tokens": 3681
     },
     "bundle/grok:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -4758,8 +4828,13 @@
     },
     "bundle/grok:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24076,
-      "tokens": 6014
+      "bytes": 23683,
+      "tokens": 5916
+    },
+    "bundle/grok:skills/super-ship/references/ship-evidence.md": {
+      "file": "skills/super-ship/references/ship-evidence.md",
+      "bytes": 934,
+      "tokens": 234
     },
     "bundle/grok:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",
@@ -5688,18 +5763,28 @@
     },
     "bundle/kimi:skills/super-bound/SKILL.md": {
       "file": "skills/super-bound/SKILL.md",
-      "bytes": 28034,
-      "tokens": 6999
+      "bytes": 27791,
+      "tokens": 6938
+    },
+    "bundle/kimi:skills/super-bound/references/publication.md": {
+      "file": "skills/super-bound/references/publication.md",
+      "bytes": 676,
+      "tokens": 169
     },
     "bundle/kimi:skills/super-build/SKILL.md": {
       "file": "skills/super-build/SKILL.md",
-      "bytes": 26201,
-      "tokens": 6544
+      "bytes": 25797,
+      "tokens": 6443
+    },
+    "bundle/kimi:skills/super-build/references/gate-run.md": {
+      "file": "skills/super-build/references/gate-run.md",
+      "bytes": 795,
+      "tokens": 199
     },
     "bundle/kimi:skills/super-review/SKILL.md": {
       "file": "skills/super-review/SKILL.md",
-      "bytes": 25088,
-      "tokens": 6266
+      "bytes": 24641,
+      "tokens": 6155
     },
     "bundle/kimi:skills/super-review/references/convergence.md": {
       "file": "skills/super-review/references/convergence.md",
@@ -5713,8 +5798,8 @@
     },
     "bundle/kimi:skills/super-review/references/panel.md": {
       "file": "skills/super-review/references/panel.md",
-      "bytes": 14001,
-      "tokens": 3495
+      "bytes": 14750,
+      "tokens": 3681
     },
     "bundle/kimi:skills/super-review/references/readiness.md": {
       "file": "skills/super-review/references/readiness.md",
@@ -5728,8 +5813,13 @@
     },
     "bundle/kimi:skills/super-ship/SKILL.md": {
       "file": "skills/super-ship/SKILL.md",
-      "bytes": 24267,
-      "tokens": 6062
+      "bytes": 23874,
+      "tokens": 5964
+    },
+    "bundle/kimi:skills/super-ship/references/ship-evidence.md": {
+      "file": "skills/super-ship/references/ship-evidence.md",
+      "bytes": 934,
+      "tokens": 234
     },
     "bundle/kimi:skills/super-ship/references/transport-direct.md": {
       "file": "skills/super-ship/references/transport-direct.md",

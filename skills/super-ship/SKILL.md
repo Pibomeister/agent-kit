@@ -227,17 +227,10 @@ with `needs-input` and the decision named, rather than waiting on a prompt nobod
 
 No-mistakes delivery outputs the committed head and `ship-preflight`. It requires no PR payload,
 `ship-evidence` or lesson draft. Direct publication and `dry-run` emit `ship-evidence`
-(`schemas/ship-evidence.schema.json`) with three parts.
-
-The pull-request payload: title, description carrying the [pre-review record](../../references/review-response/REFERENCE.md) written once (after the disclosure where one is required), the linked ticket, the receipts and the review verdict
-it rests on, and the branch it would be opened from. In `dry-run` the record holds this payload and
-the pre-flight record, and no remote effect.
-
-The pre-flight record: the sensitive-data scan, the dependency-audit triage and each project release
-check, with its outcome against this head and a reason wherever it did not run.
-
-The ship record: which remote effects were performed, the idempotency key each carried, and the
-read-back result before and after.
+(`schemas/ship-evidence.schema.json`): the pull-request payload, whose description carries the
+[pre-review record](../../references/review-response/REFERENCE.md), the pre-flight record and the
+ship record, each as [ship evidence](./references/ship-evidence.md) lists it. In `dry-run` the record
+holds the payload and the pre-flight record, and no remote effect.
 
 Direct paths record declined actions (even when empty); publication drafts an unpublished lesson
 candidate through the knowledgebase adapter.
@@ -277,7 +270,10 @@ evidence: the message names trusted evidence as unavailable and says the manual 
 
 `failed`: a candidate secret or an internal marker was found, a required release check failed, or
 the pull-request lookup returned an outcome that is neither success nor an empty list. The reason is
-named and the run stays resumable. A knowledgebase coverage limit — `ak kb check` exit 3 (kb.unbound, kb.unregistered), a publish exit 3 (kb.read-only), kb.in-repo-missing, or a missing or unknown `ak kb` command — never stops this phase under any policy: reads are unavailable, each skipped draft is named in the result as not published, and only exit 1 stops.
+named and the run stays resumable. A knowledgebase coverage limit — `ak kb check` exit 3
+(kb.unbound, kb.unregistered), a publish exit 3 (kb.read-only), kb.in-repo-missing, or a missing or
+unknown `ak kb` command — never stops this phase under any policy: reads are unavailable, each
+skipped draft is named in the result as not published, and only exit 1 stops.
 
 `cancelled`: the caller withdrew mid-run. Effects already performed are reported with their
 idempotency keys so a resumed run recognises them.

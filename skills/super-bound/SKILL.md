@@ -261,11 +261,9 @@ skill enters, not a skill it starts:
 `artifact-write`, `scratch-write`, `kb-draft`, `kb-publish`. No `workspace-write`: this skill plans
 the change and never makes it.
 
-`kb-publish` is a remote side effect. Its idempotency key derives from the run, the operation, the
-knowledgebase record identity and the published artifact's hash; the read-back is the record ref and
-stored hash `publishArtifact` returns, read before the write and confirmed after it
-(`adapters/runner-contract/CONTRACT.md`, "Idempotency"). A publication whose read-back cannot be
-performed is `failed`, never complete.
+`kb-publish` is a remote side effect. Before the first publish of a run, read
+[publication](./references/publication.md) for its idempotency key and read-back. A publication
+whose read-back cannot be performed is `failed`, never complete.
 
 ## Stop conditions
 
@@ -283,9 +281,10 @@ performed is `failed`, never complete.
   budget ran out. Returns the unresolved architectural question or the undecomposed remainder.
 - `cancelled` — the human ended the run before approving the specification.
 - `failed` — a configured knowledgebase is unreachable, or a publication's read-back cannot be
-  performed. A knowledgebase coverage limit — `ak kb check` exit 3 (kb.unbound, kb.unregistered), a publish exit 3 (kb.read-only), kb.in-repo-missing,
-  or a missing or unknown `ak kb` command — never stops this phase under any policy: reads are
-  unavailable, each skipped publish is named in the result as not published, and only exit 1 stops.
+  performed. A knowledgebase coverage limit — `ak kb check` exit 3 (kb.unbound, kb.unregistered),
+  a publish exit 3 (kb.read-only), kb.in-repo-missing, or a missing or unknown `ak kb` command —
+  never stops this phase under any policy: reads are unavailable, each skipped publish is named in
+  the result as not published, and only exit 1 stops.
 
 ## Limits
 

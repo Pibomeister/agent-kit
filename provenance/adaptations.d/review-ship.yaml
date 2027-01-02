@@ -124,6 +124,11 @@ adaptations:
     rationale: >-
       The donor's pre-launch checklist becomes the pre-flight record, each item carrying its outcome
       against the shipped head and a reason wherever it did not run.
+  - path: skills/super-ship/references/ship-evidence.md
+    source: addy@c004a74784a08295d52749b04cda634125b9a581:skills/shipping-and-launch/SKILL.md
+    rationale: >-
+      The pre-flight record adapts the donor's pre-launch checklist to capture each check's
+      outcome against the shipped head and the reason for any skipped check.
   - path: skills/super-ship/SKILL.md
     source: addy@c004a74784a08295d52749b04cda634125b9a581:skills/security-and-hardening/SKILL.md
     rationale: >-
