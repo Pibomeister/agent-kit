@@ -163,6 +163,9 @@ function mergeOf(own: TaskEvents, history: TaskHistory | undefined, events: Qual
   let partly = false;
   let merge: Merge | null = null;
   const unresolved: number[] = [];
+  const strays = integrations.filter((row) => unnamed(history, row));
+  /** When a stray could have been what completed the task, or was the last it waited for. */
+  const possible: number[] = [];
   const steps: Placed[] = [...integrations, ...(history?.timeline.filter((row) => row.abandoned) ?? [])];
   for (const { time: at, order } of steps.toSorted((a, b) => a.order - b.order)) {
     const current = standingAt(history, order);
@@ -200,19 +203,27 @@ function mergeOf(own: TaskEvents, history: TaskHistory | undefined, events: Qual
       }
       continue;
     }
-    if (complete && merge === null) {
+    if (complete) {
       const accepted = current?.state === "verified" && done.every((row) => !row.mismatch);
-      merge = { at, state: accepted ? "established" : "unaccepted", unrecorded };
+      // After an earlier day it may have been completed on, this is one more of them.
+      if (merge === null) merge = { at, state: accepted ? "established" : "unaccepted", unrecorded };
+      else unresolved.push(at);
       break;
     }
+    const before = new Set(strays.flatMap((row) => (row.order <= order ? [row.change] : [])));
+    if (needed.length - done.length <= before.size) possible.push(at);
   }
   // A merge under a name the outcomes never used may be of a change the task still seems to wait for.
-  const [stray, ...others] = merge === null ? integrations.filter((row) => unnamed(history, row)) : [];
-  if (stray) {
-    unresolved.push(stray.time, ...others.map((row) => row.time));
-    merge = { at: stray.time, state: "uncertain", unrecorded: false };
+  const decided = merge !== null && merge.state !== "uncertain";
+  if (!decided && strays.length > 0) {
+    unresolved.push(...strays.map((row) => row.time), ...possible);
+    merge ??= { at: Math.min(...unresolved), state: "uncertain", unrecorded: false };
   }
-  return { merge, partly: merge === null && partly, unresolved };
+  return {
+    merge,
+    partly: merge === null && partly,
+    unresolved: [...new Set(unresolved)].toSorted((a, b) => a - b),
+  };
 }
 
 /** Whether, when it was merged, the outcomes had named the changes of the task, and not this one. */

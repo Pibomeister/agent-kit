@@ -41440,7 +41440,7 @@ function momentOf(progress, given, index, row) {
       revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase()
     },
     abandoned: row.state === "abandoned",
-    rework: progress.metrics.rework
+    rework: row.rework
   };
 }
 function historyOf(rows2) {
@@ -42422,8 +42422,16 @@ function outstandingAt(submissions, at) {
   const before = submissions.filter(({ order }) => order < at);
   return [...new Map(before.map((row) => [row.change, row])).values()];
 }
-function redoneAt({ events, history, outcome }) {
-  const at = outcome.rework === true ? history?.timeline.find(({ rework }) => rework)?.order : undefined;
+function redoneLines({ history, outcome }) {
+  if (outcome.rework !== true)
+    return [];
+  const timeline = history?.timeline ?? [];
+  const since = timeline.findLastIndex(({ rework }) => rework === false);
+  return timeline.slice(since + 1).flatMap(({ rework, order }) => rework ? [order] : []);
+}
+function redoneAt(task) {
+  const { events } = task;
+  const [at] = redoneLines(task);
   if (at === undefined)
     return [];
   const shown = events.returns.some(({ reason, order }) => reason === "corrective" && order <= at) || events.submissions.some((row) => row.order <= at && !outstandingAt(events.submissions, at).includes(row));
@@ -42463,13 +42471,12 @@ function unevaluated(task) {
 function failedBy(submissions, failure, stated) {
   if (failure.of)
     return [failure.of];
-  const said2 = { change: failure.change, attempt: stated };
+  const said2 = { change: failure.change, revision: failure.revision, attempt: stated };
   const before = submissions.filter((row) => row.order <= failure.order && compatible(said2, row));
   return [...Map.groupBy(before, (row) => row.change).values()].flatMap((rows2) => rows2.findLast((row) => sameRevision(row, failure)) ?? rows2.at(-1) ?? []);
 }
-function returnLost({ events, history, outcome, attemptStarts }) {
-  if (outcome.rework === true)
-    return false;
+function returnLost(task) {
+  const { events, history, attemptStarts } = task;
   const { submissions, evaluations, returns } = events;
   const records3 = [...attemptStarts, ...events.runs, ...submissions, ...evaluations, ...events.usage];
   const reached = (at) => Math.max(1, ...records3.flatMap(({ attempt = 1, order }) => order <= at ? [attempt] : []));
@@ -42481,14 +42488,17 @@ function returnLost({ events, history, outcome, attemptStarts }) {
     }),
     ...failuresOf({ history }).map((row) => ({ failure: { ...row, attempt: reached(row.order) } }))
   ];
-  return failures.some(({ failure, stated }) => {
+  const resubmitted = failures.flatMap(({ failure, stated }) => {
     const failed2 = failedBy(submissions, failure, stated);
     const causes = failed2.length > 0 ? failed2 : [failure];
-    return causes.some(({ order, change, attempt = 1 }) => {
+    return causes.flatMap(({ order: since, change, attempt = 1 }) => {
       const next = submissions.find((row) => row.order > failure.order && (compatible({ change: row.change }, { change }) || (row.attempt ?? 1) > attempt));
-      return next !== undefined && !returns.some((row) => row.reason === "corrective" && row.order >= order && row.order <= next.order);
+      return next ? [{ since, at: next.order }] : [];
     });
   });
+  const places = resubmitted.map(({ at }) => at).toSorted((a, b) => a - b);
+  const redone = new Set(redoneLines(task).map((line) => places.findLast((at) => at < line) ?? places[0]));
+  return resubmitted.some(({ since, at }) => !redone.has(at) && !returns.some(({ reason, order }) => reason === "corrective" && order >= since && order <= at));
 }
 var sameRevision = (a, b) => a.revision !== undefined && a.revision.toLowerCase() === b.revision?.toLowerCase() && (a.change ?? "") === (b.change ?? ""), statedBy = (history, at) => history?.timeline.flatMap(({ order, stated }) => order <= at ? [stated] : []) ?? [];
 var init_evidence = __esm(() => {
@@ -42505,11 +42515,12 @@ function directoryOf({ runtimeDir }) {
   }
 }
 function installsInOrder(own, others) {
-  const ranked2 = [own, ...others].map((config) => ({
-    config,
-    directory: directoryOf(config),
-    rank: (config === own || hasSalt(config) ? saltedDraw(config, "install", "order") : null) ?? -1
-  }));
+  const ranked2 = [own, ...others].map((config) => {
+    const rank = hasSalt(config) ? saltedDraw(config, "install", "order") : null;
+    if (rank === null)
+      throw new Error("an install salt is missing, unreadable or malformed");
+    return { config, directory: directoryOf(config), rank };
+  });
   return ranked2.toSorted((a, b) => a.rank - b.rank || (a.directory < b.directory ? -1 : 1)).map(({ config }) => config);
 }
 function arrange(events, history, attemptStarts) {
@@ -42571,6 +42582,8 @@ function mergeOf(own, history, events, started) {
   let partly = false;
   let merge = null;
   const unresolved = [];
+  const strays = integrations.filter((row) => unnamed(history, row));
+  const possible = [];
   const steps = [...integrations, ...history?.timeline.filter((row) => row.abandoned) ?? []];
   for (const { time: at, order } of steps.toSorted((a, b) => a.order - b.order)) {
     const current = standingAt(history, order);
@@ -42601,18 +42614,28 @@ function mergeOf(own, history, events, started) {
       }
       continue;
     }
-    if (complete && merge === null) {
+    if (complete) {
       const accepted = current?.state === "verified" && done.every((row) => !row.mismatch);
-      merge = { at, state: accepted ? "established" : "unaccepted", unrecorded };
+      if (merge === null)
+        merge = { at, state: accepted ? "established" : "unaccepted", unrecorded };
+      else
+        unresolved.push(at);
       break;
     }
+    const before = new Set(strays.flatMap((row) => row.order <= order ? [row.change] : []));
+    if (needed.length - done.length <= before.size)
+      possible.push(at);
   }
-  const [stray, ...others] = merge === null ? integrations.filter((row) => unnamed(history, row)) : [];
-  if (stray) {
-    unresolved.push(stray.time, ...others.map((row) => row.time));
-    merge = { at: stray.time, state: "uncertain", unrecorded: false };
+  const decided = merge !== null && merge.state !== "uncertain";
+  if (!decided && strays.length > 0) {
+    unresolved.push(...strays.map((row) => row.time), ...possible);
+    merge ??= { at: Math.min(...unresolved), state: "uncertain", unrecorded: false };
   }
-  return { merge, partly: merge === null && partly, unresolved };
+  return {
+    merge,
+    partly: merge === null && partly,
+    unresolved: [...new Set(unresolved)].toSorted((a, b) => a - b)
+  };
 }
 function unnamed(history, { change, order }) {
   const names = namedBy(history, order);
@@ -42965,7 +42988,8 @@ function firstSubmission({ events, history, outcome, attempted, attemptStarts })
   const retry = Math.min(...records3.flatMap((row) => (row.attempt ?? 1) > 1 ? [row.order] : []));
   const resubmitted = events.submissions.find((row) => row.order > submittedAt && row.order > orderOf(feedback));
   const boundary = Math.min(orderOf(sentBack), retry, orderOf(resubmitted));
-  const lost = submittedAt === Infinity ? attempted && outcome.state === "missing" : submittedAt >= boundary;
+  const unsubmitted = attempted && (outcome.state === "missing" || retry < Infinity);
+  const lost = submittedAt === Infinity ? unsubmitted : submittedAt >= boundary;
   const known2 = [submitted, feedback, sentBack, end].flatMap((row) => row ?? []);
   return {
     time: Math.min(...known2.map((row) => row.time)),

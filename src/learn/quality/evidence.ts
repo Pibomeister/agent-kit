@@ -133,9 +133,18 @@ function outstandingAt(submissions: readonly Submission[], at: number): Submissi
   return [...new Map(before.map((row) => [row.change, row])).values()];
 }
 
+/** The outcome lines that say the work was redone, but for those a later line took back. */
+function redoneLines({ history, outcome }: Pick<Recorded, "history" | "outcome">): number[] {
+  if (outcome.rework !== true) return [];
+  const timeline = history?.timeline ?? [];
+  const since = timeline.findLastIndex(({ rework }) => rework === false);
+  return timeline.slice(since + 1).flatMap(({ rework, order }) => (rework ? [order] : []));
+}
+
 /** When an outcome line first said the work was redone, unless an earlier return or resubmission shows it was. */
-function redoneAt({ events, history, outcome }: Recorded): number[] {
-  const at = outcome.rework === true ? history?.timeline.find(({ rework }) => rework)?.order : undefined;
+function redoneAt(task: Recorded): number[] {
+  const { events } = task;
+  const [at] = redoneLines(task);
   if (at === undefined) return [];
   const shown =
     events.returns.some(({ reason, order }) => reason === "corrective" && order <= at) ||
@@ -224,10 +233,10 @@ interface Failure extends Judgment {
   of?: Submission;
 }
 
-/** The submissions a failure is of, or else may be of: the latest of each change that fits what it says. */
+/** The submissions a failure is of, or else may be of: the latest of each change that fits all it says. */
 function failedBy(submissions: readonly Submission[], failure: Failure, stated?: number): Submission[] {
   if (failure.of) return [failure.of];
-  const said = { change: failure.change, attempt: stated };
+  const said = { change: failure.change, revision: failure.revision, attempt: stated };
   const before = submissions.filter((row) => row.order <= failure.order && compatible(said, row));
   return [...Map.groupBy(before, (row) => row.change).values()].flatMap(
     (rows) => rows.findLast((row) => sameRevision(row, failure)) ?? rows.at(-1) ?? [],
@@ -237,10 +246,12 @@ function failedBy(submissions: readonly Submission[], failure: Failure, stated?:
 /**
  * Work submitted again after it failed, and nothing says it was sent back: the return is missing, not
  * absent. Work is submitted again by the next submission of the change that failed, or of a later attempt.
- * Only a return made between the submission that failed and that one is of the failure.
+ * Each resubmission needs an explanation of its own. That is a return made between the submission that
+ * failed and the resubmission, or an outcome line that says the work was redone. Such a line speaks of the
+ * latest resubmission before it, or while there was none of the next one, and never of any other.
  */
-export function returnLost({ events, history, outcome, attemptStarts }: Recorded): boolean {
-  if (outcome.rework === true) return false;
+export function returnLost(task: Recorded): boolean {
+  const { events, history, attemptStarts } = task;
   const { submissions, evaluations, returns } = events;
   const records = [...attemptStarts, ...events.runs, ...submissions, ...evaluations, ...events.usage];
   const reached = (at: number) =>
@@ -256,19 +267,22 @@ export function returnLost({ events, history, outcome, attemptStarts }: Recorded
     // An outcome names no attempt, so it is of the one the work had come to.
     ...failuresOf({ history }).map((row) => ({ failure: { ...row, attempt: reached(row.order) } })),
   ];
-  return failures.some(({ failure, stated }) => {
+  const resubmitted = failures.flatMap(({ failure, stated }) => {
     const failed = failedBy(submissions, failure, stated);
     // Where the submission that failed was never recorded, the failure itself stands for it.
     const causes = failed.length > 0 ? failed : [failure];
-    return causes.some(({ order, change, attempt = 1 }) => {
+    return causes.flatMap(({ order: since, change, attempt = 1 }) => {
       const next = submissions.find(
         (row) =>
           row.order > failure.order && (compatible({ change: row.change }, { change }) || (row.attempt ?? 1) > attempt),
       );
-      return (
-        next !== undefined &&
-        !returns.some((row) => row.reason === "corrective" && row.order >= order && row.order <= next.order)
-      );
+      return next ? [{ since, at: next.order }] : [];
     });
   });
+  const places = resubmitted.map(({ at }) => at).toSorted((a, b) => a - b);
+  const redone = new Set(redoneLines(task).map((line) => places.findLast((at) => at < line) ?? places[0]));
+  return resubmitted.some(
+    ({ since, at }) =>
+      !redone.has(at) && !returns.some(({ reason, order }) => reason === "corrective" && order >= since && order <= at),
+  );
 }

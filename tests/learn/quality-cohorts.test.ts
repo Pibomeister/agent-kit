@@ -2797,6 +2797,9 @@ const gap =
     ];
   };
 
+const withoutQ2: Edit = (row) =>
+  row.task_id === Q(2) && row.record !== "task" && row.record !== "attempt" ? [] : [row];
+const runOf = (attempt: number) => ({ v: 1, record: "run", task_id: Q(2), attempt, event_id: `r-${attempt}` });
 const hourOf = (hour: number) => `2026-11-03T${hour}:00:00Z`;
 
 const revisionsNamed = (report: QualityReport) =>
@@ -3947,6 +3950,154 @@ describe("evidence has to be established, and named when it is not", () => {
       const report = quality(ctx);
       expect(kinds(report).includes("return-not-recorded")).toBe(lost);
       expect(kinds(report)).toContain("evaluation-not-submitted");
+    }
+  });
+
+  const q2 = { task_id: Q(2), change: "pr/1" };
+  const sentAt = (hour: number, attempt: number, sha: string) => ({
+    ...submission,
+    ...q2,
+    attempt,
+    revision: sha.repeat(20),
+    event_id: `s-${hour}`,
+    at: hourOf(hour),
+  });
+  const failedAt = (hour: number, attempt: number, sha: string) => ({
+    ...evaluation,
+    ...q2,
+    attempt,
+    revision: sha.repeat(20),
+    event_id: `f-${hour}`,
+    verdict: "failed",
+    at: hourOf(hour),
+  });
+  const returnedAt = (hour: number) => ({ ...sentBack, task_id: Q(2), event_id: `r-${hour}`, at: hourOf(hour) });
+
+  const flag = (hour: number, rework = true) => ({ v: 2, ...q2, state: "claimed", rework, at: hourOf(hour) });
+  const failureOf = (revision?: string) => ({ ...failure, ...q2, head_sha: revision?.repeat(20), at: hourOf(17) });
+
+  test("R152: after a merge of an unknown change, every day that may have completed the task is unknown", () => {
+    const dropped = { v: 2, task_id: Q(2), change: "pr/2", state: "abandoned", at: "2026-11-05T20:00:00Z" };
+    const third = { v: 2, task_id: Q(2), change: "pr/3", state: "pending", at: hourOf(17) };
+    const stray = { "e-12": { change: "pr/unknown" } };
+    for (const [edits, lines, integrated] of [
+      // November 2 to 6. The stray of the 3rd may be of pr/1, so the merge of pr/2 on the 4th may be the last.
+      [stray, [], [1, null, null, 0, 1]],
+      // pr/2 is merged by nobody and abandoned on the 5th instead.
+      [{ ...stray, "e-13": { at: "2026-12-10T20:00:00Z" } }, [dropped], [1, null, 0, null, 1]],
+      // With a third change open, one stray cannot be both that are missing on the 4th.
+      [stray, [third], [1, null, 0, 0, 1]],
+      // A merge of each change settles it, whatever else was merged.
+      [{}, [], [1, 0, 1, 0, 1]],
+    ] as const) {
+      const byId = new Map<JsonValue | undefined, Line>(Object.entries(edits));
+      load(ctx, "control", (row) => [{ ...row, ...byId.get(row.event_id) }]);
+      append(ctx, TASK_OUTCOMES_FILE, ...lines);
+      const report = quality(ctx);
+      expect(report.total.days.slice(0, 5).map((day) => day.integrated)).toEqual([...integrated]);
+      expect(report.total.integrated_volume.unresolved).toBe(integrated[1] === null ? 1 : 0);
+    }
+  });
+
+  test("R152: a day that completes the task after an uncertain one is as uncertain", () => {
+    // Work accepted under no name waits beside pr/new. Merging pr/new leaves it open, and its own merge completes both.
+    const sha = "9".repeat(40);
+    const row = { task_id: Q(1), change: "pr/new" };
+    load(ctx, "control", dropping("e-4"));
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...submission, ...row, attempt: 1, revision: sha, event_id: "s", at: hourOf(10) },
+      { ...evaluation, ...row, attempt: 1, revision: sha, event_id: "v", at: hourOf(11), verdict: "passed" },
+      { ...merge, ...row, head_sha: sha, event_id: "m", at: hourOf(13) },
+      { ...merge, task_id: Q(1), head_sha: "a1".repeat(20), event_id: "n", at: "2026-11-05T13:00:00Z" },
+    );
+    append(ctx, TASK_OUTCOMES_FILE, {
+      v: 2,
+      ...row,
+      state: "verified",
+      head_sha: sha,
+      evidence: check(sha),
+      at: hourOf(12),
+    });
+    const { days } = quality(ctx).total;
+    expect([days[1]?.integrated, days[3]?.integrated]).toEqual([null, null]);
+  });
+
+  test("R153: a failure of a head nobody submitted is not explained by the return of an older one", () => {
+    for (const [back, failing, lost] of [
+      [16, failedAt(17, 1, "b2"), true],
+      [18, failedAt(17, 1, "b2"), false],
+      [16, failedAt(17, 1, "b1"), false],
+      [16, failureOf("b2"), true],
+      [18, failureOf("b2"), false],
+      // One that names no head may be of the submission that was sent back.
+      [16, failureOf(), false],
+    ] as const) {
+      load(ctx, "control", withoutQ2);
+      append(ctx, QUALITY_EVENTS_FILE, sentAt(15, 1, "b1"), returnedAt(back), sentAt(19, 1, "b3"));
+      append(ctx, "verdict" in failing ? QUALITY_EVENTS_FILE : TASK_OUTCOMES_FILE, failing);
+      const report = quality(ctx);
+      expect(kinds(report).includes("return-not-recorded")).toBe(lost);
+      if (lost) expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+    }
+  });
+
+  test("R154: a line that says the work was redone explains one resubmission, and no other", () => {
+    for (const [returns, flags, lost] of [
+      [[], [], true],
+      [[17], [], true],
+      [[17, 20], [], false],
+      // The reported case: the first retry is flagged, and the second has nothing.
+      [[17], [flag(18)], true],
+      [[], [flag(18)], true],
+      [[17], [flag(22)], false],
+      [[], [flag(18), flag(22)], false],
+      [[], [flag(22)], true],
+      // Said before any retry, it is of the next.
+      [[20], [flag(16)], false],
+      [[17], [flag(22), flag(23, false)], true],
+    ] as const) {
+      load(ctx, "control", withoutQ2);
+      append(
+        ctx,
+        QUALITY_EVENTS_FILE,
+        sentAt(15, 1, "b1"),
+        failedAt(16, 1, "b1"),
+        sentAt(18, 2, "b2"),
+        failedAt(19, 2, "b2"),
+        sentAt(21, 3, "b3"),
+        ...returns.map(returnedAt),
+      );
+      append(ctx, TASK_OUTCOMES_FILE, ...flags);
+      const report = quality(ctx);
+      expect(kinds(report).includes("return-not-recorded")).toBe(lost);
+      expect(gaps().includes("return-not-recorded 1")).toBe(lost);
+      // The task is reworked all the same once a return or the flag says so.
+      const known = returns.length > 0 || flags.at(-1)?.rework === true;
+      expect(report.total.rework.numerator).toBe(known ? 2 : 1);
+    }
+  });
+
+  test("R155: work that went on to a retry with no submission lacks its first one, however it stands", () => {
+    for (const [attempt, state, lost] of [
+      [2, "pending", true],
+      [2, "abandoned", true],
+      // A first attempt that is under way or was given up had nothing to submit.
+      [1, "pending", false],
+      [1, "abandoned", false],
+    ] as const) {
+      load(ctx, "control", withoutQ2);
+      append(ctx, QUALITY_EVENTS_FILE, { ...runOf(attempt), at: hourOf(16) });
+      append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(2), state, at: hourOf(17) });
+      const report = quality(ctx);
+      expect(kinds(report).includes("first-submission-unknown")).toBe(lost);
+      expect(firstPass(report)).toEqual([3, 5, lost ? 2 : 1]);
+      expect(report.total.first_pass.submission_unrecorded).toBe(lost ? 1 : 0);
+      if (lost) {
+        expect(report.total.rework).toMatchObject({ value: null, missing: 1 });
+        expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+      }
     }
   });
 

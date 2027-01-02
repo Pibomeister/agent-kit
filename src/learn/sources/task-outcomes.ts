@@ -118,6 +118,7 @@ export interface TaskHistory {
     checks: Map<string, number>;
     /** What the line says, and the head it says it of. A failure may name only what was tested. */
     stated: { state: OutcomeState; change?: string; revision?: string };
+    /** What the line itself says of it. */
     rework?: boolean;
   }>;
 }
@@ -849,7 +850,7 @@ function momentOf(progress: Progress, given: Map<string, number>, index: number,
       revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase(),
     },
     abandoned: row.state === "abandoned",
-    rework: progress.metrics.rework,
+    rework: row.rework,
   };
 }
 

@@ -85,7 +85,7 @@ ended earlier.
 |---|---|
 | Daily volume | Inventory for the entire window and outcomes for the whole day. Integrated volume also needs merges for the whole day. |
 | First acceptance and latency | Continuous outcomes from task start through first acceptance. Latency also needs a valid assignment. Later reopenings leave the first date unchanged. |
-| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Gaps in either history can hide a merge, a required change or an abandonment. Of two merges of one change the first in order decides. A merge under a change name the outcomes never use leaves a task without an established merge unresolved. Mark every possible completion day unknown, even after an earlier uncertain completion. Count each unresolved task once per window. |
+| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Gaps in either history can hide a merge, a required change or an abandonment. Of two merges of one change the first in order decides. A merge under a change name the outcomes never use leaves a task without an established merge unresolved, on its own day and on every later day on which it could have been the merge still missing. Mark every possible completion day unknown, even after an earlier uncertain completion. Count each unresolved task once per window. |
 | Backlog and outstanding age | Outcomes from task start to the cutoff for present status. Backlog also needs a first acceptance before the window closes and merge coverage from task start to the cutoff to establish that work is still waiting. Outstanding work without an assignment ages from its start. |
 | First pass | The first return or first record of a later attempt closes the initial attempt, whichever comes first. A new submission after feedback indicates a retry. Only submissions, outcome names and evaluations before that boundary establish initial changes. A later verdict counts only when it matches an initial submission. Match verdicts by submission time, attempt, change and revision. Every change needs a submission and a passing first evaluation. A named change without a submission leaves the result unknown unless its first verdict failed. A failure settles the result unless an ambiguous verdict that did not fail came before it. Otherwise a missing or ambiguous verdict leaves it unknown. |
 | Rework and scope changes | A recorded return is evidence immediately. Absence needs returns from first submission to the cutoff. Rework also needs outcomes from task start to the cutoff because a later statement can correct the flag. |
@@ -97,7 +97,7 @@ A later pass cannot settle an earlier evaluation whose identifiers could match t
 but do not establish that match. An evaluation of a revision nobody submitted is one of those. A retry cannot
 supply the first attempt’s submission record. Attempts count from 1, so a first record numbered 2 is a retry.
 When the first listed or observed attempt has no submission record, count it as missing for first pass and
-rework unless covered outcomes establish that it never submitted. Keep it out of the recorded
+rework unless covered outcomes establish that it never submitted. Once the work went on to another attempt, no outcome does. Keep it out of the recorded
 denominator without direct evidence of submission. Withhold the rework rate, its lower bound and
 any claim of zero scope changes while submission evidence is missing.
 
@@ -135,7 +135,7 @@ It is `arrange` in `src/learn/quality/order.ts`. Records are ordered by:
    attempts the inventory lists. So an outcome follows the work it judges, a merge the outcome it rests on,
    and a retry what led to it.
 3. **Install**, within one source: by the first four bytes, as a big-endian number, of the HMAC-SHA-256 of
-   `install:order` under the install's `.salt`. An install whose salt cannot be read comes first, and installs that share
+   `install:order` under the install's `.salt`. An install without a readable salt is refused, and installs that share
    one are ordered by the real paths of their runtime directories. Neither which install runs the report nor the order of `--installs` matters.
 4. **Place in the file**, within one install: the line written first is first.
 
@@ -176,8 +176,11 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 - `first-submission-unknown`, `first-verdict-unknown`: the work was verified, failed, sent back for correction
   or retried, and its first submission or verdict is not established. Submitted work still awaiting its first
   verdict is only counted as missing.
-- `return-not-recorded`: a change was resubmitted, or a later attempt submitted, after it failed, and no return was
-  made between the submission that failed and that one. When no record of that submission fits the failure, the failure stands for it. A task with no return at all counts as missing from rework, which then has no certain rate.
+- `return-not-recorded`: a change was resubmitted, or a later attempt submitted, after it failed, and nothing explains
+  that resubmission. Each needs its own explanation: a return made between the submission that failed and the
+  resubmission, or an outcome line with `rework: true`. Such a line speaks of the latest resubmission before it, or
+  while there was none of the next one. A failure is of a submission that fits all it names. When no record does, the
+  failure stands for it. A task with no return at all counts as missing from rework, which then has no certain rate.
 - `attention-not-recorded`, `usage-not-recorded`: a task started in the window lacks attention records
   or usage covering its runs, sessions and attempts. This check applies after verification, failure or
   abandonment of attempted work.

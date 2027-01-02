@@ -387,7 +387,9 @@ export function firstSubmission({ events, history, outcome, attempted, attemptSt
   const retry = Math.min(...records.flatMap((row) => ((row.attempt ?? 1) > 1 ? [row.order] : [])));
   const resubmitted = events.submissions.find((row) => row.order > submittedAt && row.order > orderOf(feedback));
   const boundary = Math.min(orderOf(sentBack), retry, orderOf(resubmitted));
-  const lost = submittedAt === Infinity ? attempted && outcome.state === "missing" : submittedAt >= boundary;
+  // How the task stands now says nothing of the first attempt once the work has gone on to another.
+  const unsubmitted = attempted && (outcome.state === "missing" || retry < Infinity);
+  const lost = submittedAt === Infinity ? unsubmitted : submittedAt >= boundary;
   const known = [submitted, feedback, sentBack, end].flatMap((row) => row ?? []);
   return {
     time: Math.min(...known.map((row) => row.time)),

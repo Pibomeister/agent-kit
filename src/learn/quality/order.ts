@@ -31,15 +31,15 @@ function directoryOf({ runtimeDir }: LearnConfig): string {
 
 /**
  * The installs in an order of their own, whichever of them runs the report or is named first: by a draw
- * from the salt of each. Installs that share a salt are ordered by their directories.
+ * from the salt of each. Installs that share a salt are ordered by their directories. The salt is only read:
+ * without one an install has no place, and a report that made one would order the next report differently.
  */
 export function installsInOrder(own: LearnConfig, others: readonly LearnConfig[]): LearnConfig[] {
-  const ranked = [own, ...others].map((config) => ({
-    config,
-    directory: directoryOf(config),
-    // A report creates the salt of its own install anyway, and never that of another.
-    rank: (config === own || hasSalt(config) ? saltedDraw(config, "install", "order") : null) ?? -1,
-  }));
+  const ranked = [own, ...others].map((config) => {
+    const rank = hasSalt(config) ? saltedDraw(config, "install", "order") : null;
+    if (rank === null) throw new Error("an install salt is missing, unreadable or malformed");
+    return { config, directory: directoryOf(config), rank };
+  });
   return ranked.toSorted((a, b) => a.rank - b.rank || (a.directory < b.directory ? -1 : 1)).map(({ config }) => config);
 }
 

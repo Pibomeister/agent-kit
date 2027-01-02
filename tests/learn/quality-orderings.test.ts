@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportKey, taskKey } from "../../src/learn/core/task.ts";
 import { sessionKey } from "../../src/learn/core/trace.ts";
@@ -34,7 +34,7 @@ type Step = Subject &
     | { is: "evaluation"; attempt: number; verdict: "passed" | "failed" }
     | { is: "return" }
     | { is: "merge" }
-    | { is: "outcome"; state: State }
+    | { is: "outcome"; state: State; rework?: true }
   );
 /** The steps of each instant, in order of time. */
 type Sequence = Step[][];
@@ -58,6 +58,13 @@ const ended = (state: State, revision?: string, change?: string): Step => ({
   state,
   revision,
   change,
+});
+const redone = (state: State, revision?: string, change?: string): Step => ({
+  is: "outcome",
+  state,
+  revision,
+  change,
+  rework: true,
 });
 const sentBack: Step = { is: "return" };
 
@@ -120,6 +127,9 @@ function replay(steps: readonly Step[]) {
   const stated = new Map<string | undefined, string | undefined>();
   let failures: Array<{ change?: string; attempt: number; of: Sent | undefined; returned: boolean }> = [];
 
+  /** The submissions that answered a failure, in order, and whether anything explains each. */
+  const again: Array<{ explained: boolean }> = [];
+  let [foretold, flagged, anyReturn] = [false, false, false];
   let latest = 1;
   /** The work was sent back, or went on to attempt `to`, and neither names a change. */
   const moveOn = (to?: number) => {
@@ -143,7 +153,10 @@ function replay(steps: readonly Step[]) {
     const fits = (one: Sent | undefined) =>
       one && (attempt ?? one.step.attempt) === one.step.attempt ? one : undefined;
     const of =
-      exact ?? submitted.findLast((one) => same(one.step, subject) && fits(one)) ?? fits(waiting.get(subject.change));
+      exact ??
+      submitted.findLast((one) => same(one.step, subject) && fits(one)) ??
+      // Only a failure that names no revision can be of whatever was waiting.
+      (subject.revision === undefined ? fits(waiting.get(subject.change)) : undefined);
     failures.push({ change: subject.change, attempt: of?.step.attempt ?? attempt ?? latest, of, returned: false });
   };
   const needed = () => {
@@ -166,11 +179,18 @@ function replay(steps: readonly Step[]) {
       moveOn(step.attempt);
       const before = waiting.get(step.change);
       if (before) before.over = true;
+      let answers: { explained: boolean } | undefined;
       failures = failures.filter(({ change, attempt, of, returned }) => {
         if (change !== step.change && step.attempt <= attempt) return true;
-        if (!returned && !of?.returned) found.add("return-not-recorded");
+        answers ??= { explained: true };
+        if (!returned && !of?.returned) answers.explained = false;
         return false;
       });
+      if (answers) {
+        // A line that said so before there was any is of this one.
+        if (again.length === 0 && foretold) answers.explained = true;
+        again.push(answers);
+      }
       const one = {
         step,
         verdicts: new Set<string>(),
@@ -199,18 +219,29 @@ function replay(steps: readonly Step[]) {
       if (step.verdict === "failed") fail(step, of, step.attempt);
     } else if (step.is === "return") {
       moveOn();
+      anyReturn = true;
       for (const one of submitted) one.returned = true;
       for (const one of failures) one.returned = true;
     } else if (step.is === "outcome") {
       spoken.set(step.change, step.state);
       if (step.state !== "abandoned") names.add(step.change);
+      if (step.rework) {
+        const redo = again.at(-1);
+        if (redo) redo.explained = true;
+        else foretold = true;
+        // The first such line is a return like any other, unless one or a resubmission was seen before it.
+        if (!flagged && !anyReturn && waiting.size === submitted.length) moveOn();
+        flagged = true;
+      }
       if (step.revision) {
         heads.add(headOf(step));
         stated.set(step.change, step.revision);
       }
       if (step.state !== "verified" && step.state !== "failed") continue;
       const [word, wanted] = step.state === "verified" ? ["accepted", "passed"] : ["failed", "failed"];
-      const own = submitted.filter((one) => same(one.step, step));
+      // A failure that names no revision is held to the latest submission of its change.
+      const last = step.revision === undefined ? waiting.get(step.change) : undefined;
+      const own = last ? [last] : submitted.filter((one) => same(one.step, step));
       if (own.length === 0) found.add(`${word}-revision-not-submitted`);
       if (!own.some(({ verdicts }) => verdicts.has(wanted))) found.add(`${word}-revision-not-evaluated`);
       for (const one of own.length > 0 ? own : submitted.filter((other) => other.step.change === step.change))
@@ -231,6 +262,7 @@ function replay(steps: readonly Step[]) {
           one.over = true;
     }
   }
+  if (again.some(({ explained }) => !explained)) found.add("return-not-recorded");
   if (loose.size > 0) found.add("integration-not-matched");
   if (submitted.some(({ over, verdicts }) => over && verdicts.size === 0)) found.add("submission-not-evaluated");
   return { kinds: [...found].toSorted(), loose };
@@ -531,6 +563,28 @@ const unsent = [
   ),
 ];
 
+/** Work that fails and is sent in again, twice, where a line says once or more that it was redone. */
+const flaggedOnce = [
+  [redone("claimed", "a2")],
+  [redone("claimed", "a2"), sentBack],
+  [redone("claimed", "a2"), redone("claimed", "a3")],
+].flatMap((rest) =>
+  after(
+    [[sent(1, "a1")], [judged(1, "a1", "failed")]],
+    [
+      ...orders([sent(2, "a2"), judged(2, "a2", "failed"), sent(3, "a3"), ...rest]),
+      ...tiedOrders([sent(2, "a2"), judged(2, "a2", "failed"), sent(3, "a3"), ...rest.slice(0, 1)]),
+    ],
+  ),
+);
+
+/** A failure of a head nobody submitted, around the return of an older one. */
+const borrowed = [
+  judged(1, "a2", "failed", "pr/1"),
+  ended("failed", "a2", "pr/1"),
+  ended("failed", undefined, "pr/1"),
+].flatMap((failure) => after([[sent(1, "a1", "pr/1")]], tiedOrders([sentBack, failure, sent(1, "a3", "pr/1")])));
+
 /** A change first submitted about when the first one is judged or sent back. */
 const openings = (["passed", "failed"] as const).flatMap((verdict) => [
   ...tiedOrders([
@@ -560,6 +614,8 @@ const all = [
       ...renamed,
       ...unspoken,
       ...unsent,
+      ...flaggedOnce,
+      ...borrowed,
     ].map((one) => [told(one), one]),
   ).values(),
 ];
@@ -638,7 +694,7 @@ describe("the reconciliation rules, over every order of the records", () => {
         integration: whole && {
           state: whole.state,
           at: instantOf(whole.at),
-          unresolved: whole.unresolved.map(instantOf),
+          unresolved: [...new Set(whole.unresolved.map(instantOf))],
         },
       };
       const is = {
@@ -969,15 +1025,22 @@ describe("the one order of the records of an instant", () => {
     expect(seen(b, [spelled])).toEqual(wanted);
   });
 
-  test("an install that has no salt yet gives the same report the first time as the second", () => {
-    const [tie] = TIES;
-    const [one, two] = tie?.lines ?? [];
-    if (tie === undefined || one === undefined || two === undefined) throw new Error("a pair");
-    for (let round = 0; round < 8; round += 1) {
-      const a = installed([written(tie, [one])], MINUTES, "a");
-      const b = installed([[...(tie.start ?? []).map(() => []), [two]]], MINUTES, "b");
-      rmSync(join(a.config.runtimeDir, ".salt"));
-      expect(seen(a, [b])).toEqual(seen(a, [b]));
+  test("R156: an install without a readable salt is refused, whichever it is, and nothing is written", () => {
+    const [a, b] = ["a", "b"].map((ids) => installed([acceptedOnce], MINUTES, ids));
+    if (a === undefined || b === undefined) throw new Error("two installs");
+    const files = () => readdirSync(a.config.runtimeDir).toSorted();
+    for (const spoil of [
+      () => rmSync(join(a.config.runtimeDir, ".salt")),
+      () => writeFileSync(join(a.config.runtimeDir, ".salt"), "short"),
+    ]) {
+      spoil();
+      const before = files();
+      for (const [own, other] of [
+        [a, b],
+        [b, a],
+      ] as const)
+        expect(() => readWorkspace(own.config, [other.config], "agent-os", AS_OF)).toThrow("salt is missing");
+      expect(files()).toEqual(before);
     }
   });
 
