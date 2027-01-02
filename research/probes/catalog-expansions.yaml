@@ -260,6 +260,12 @@ schemas:
         declared shape; the tasks, attempts and exclusions behind a report are a separate record.
       commits: [a09a263e]
       docs: [docs/decisions/0023-stable-task-identity-and-outcomes.md]
+    - ids: [quality-event]
+      reason: >-
+        The quality cohorts need facts neither an outcome nor a listing states, such as a merge, a
+        defect or a measured cost, so each line of that record needs a declared shape.
+      commits: [38053477]
+      docs: [docs/decisions/0024-quality-cohorts-and-baseline.md]
 
 profiles:
   baseline: 4
