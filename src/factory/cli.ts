@@ -4,14 +4,16 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import common from "../../schemas/common.schema.json" with { type: "json" };
 import schema from "../../schemas/factory-v1.schema.json" with { type: "json" };
-import type { CliOptions } from "../cli.ts";
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
 ajv.addSchema(common);
 const validate = ajv.compile(schema);
 
-export function runFactory(args: readonly string[], options: CliOptions): number {
+export function runFactory(
+  args: readonly string[],
+  options: { cwd: string; io: { out: (line: string) => void; err: (line: string) => void } },
+): number {
   if (args[0] !== "validate" || args.length < 2 || args.slice(1).some((arg) => arg.startsWith("--"))) {
     options.io.err("usage: ak factory validate <file...>");
     return 1;
