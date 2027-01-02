@@ -122,7 +122,9 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
   const listed = reconciliation.completeness.state === "known";
   const read = { inventory: source.inventory.state === "read", outcomes: source.outcomes.state === "read" };
   const scope = { window, asOf, events, listed, read };
-  const repairs = new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
+  const repairs = new Set(
+    tasks.flatMap((task) => (integratedAt(task) === null ? [] : escaped(task).flatMap((defect) => defect.corrective))),
+  );
   const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
   return {
     schema: "agent-kit.quality-cohorts/v1" as const,
@@ -214,9 +216,10 @@ function firstDay({ tasks, source }: Workspace, requested?: string): { day: stri
 }
 
 function versionsIn(tasks: readonly QualityTask[], window: Span): string[] {
-  const runs = tasks.flatMap((task) => task.events.runs).filter((run) => within(run.time, window));
+  const contributing = tasks.filter((task) => concerns(task, window));
+  const runs = contributing.flatMap((task) => task.events.runs);
   const versions = new Set(runs.map((run) => run.agentkit_version ?? UNKNOWN));
-  if (tasks.some((task) => concerns(task, window) && task.labels.agentkit_version === UNKNOWN)) versions.add(UNKNOWN);
+  if (contributing.some((task) => task.labels.agentkit_version === UNKNOWN)) versions.add(UNKNOWN);
   return [...versions].toSorted();
 }
 

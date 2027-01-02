@@ -101,8 +101,13 @@ export interface TaskHistory {
   view: OutcomeView;
   /** When the task first had complete evidence for every change then known, in epoch milliseconds. */
   first_verified: number | null;
-  changes: string[];
-  timeline: Array<{ time: number; state: OutcomeState; heads: Map<string, string> }>;
+  timeline: Array<{
+    time: number;
+    state: OutcomeState;
+    changes: string[];
+    heads: Map<string, { head: string; since: number }>;
+    rework?: boolean;
+  }>;
 }
 
 interface Inventory {
@@ -726,18 +731,24 @@ function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
     const { state } = viewOf(progress);
-    const heads = new Map<string, string>();
+    const heads = new Map<string, { head: string; since: number }>();
+    const changes: string[] = [];
     for (const [name, change] of progress.changes) {
-      if (change.state !== "abandoned" && change.head !== undefined && missingChecks(change).length === 0)
-        heads.set(name, change.head.toLowerCase());
+      if (change.state === "abandoned") continue;
+      if (name !== "") changes.push(name);
+      if (change.head === undefined || missingChecks(change).length !== 0) continue;
+      const head = change.head.toLowerCase();
+      const previous = timeline.at(-1)?.heads.get(name);
+      const fresh = instant.some(
+        (row) => (row.change ?? "") === name && row.state === "verified" && row.evidence !== undefined,
+      );
+      heads.set(name, previous?.head === head && !fresh ? previous : { head, since: time });
     }
-    timeline.push({ time, state, heads });
+    timeline.push({ time, state, changes, heads, rework: progress.metrics.rework });
   }
-  const live = [...progress.changes].filter(([, change]) => change.state !== "abandoned");
   return {
     view: viewOf(progress),
     first_verified: timeline.find((instant) => instant.state === "verified")?.time ?? null,
-    changes: live.map(([name]) => name),
     timeline,
   };
 }

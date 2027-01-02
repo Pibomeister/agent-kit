@@ -1201,3 +1201,124 @@ describe("quality populations and incomplete evidence", () => {
     }
   });
 });
+
+describe("historical integration and incomplete evidence", () => {
+  test("the November 4 completion survives adding or abandoning a change later", () => {
+    for (const [change, state] of [
+      ["pr/3", "pending"],
+      ["pr/2", "abandoned"],
+    ]) {
+      const ctx = loaded();
+      append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(2), at: "2026-11-15T12:00:00Z", change, state });
+      const report = quality(ctx);
+      expect(report.total.days.slice(1, 3).map((day) => day.integrated)).toEqual([0, 1]);
+      expect(report.total.defect_incidence.denominator).toBe(4);
+      expect(kinds(report)).not.toContain("partly-integrated");
+    }
+  });
+
+  test("a gap after an October check leaves a November merge unresolved", () => {
+    const ctx = loaded((row, file) => {
+      if (row.of === "outcomes") return [{ ...row, since: "2026-11-02T06:00:00Z" }];
+      if (row.task_id !== Q(1)) return [row];
+      if (file === WORK_INVENTORY_FILE) return [{ ...row, started_at: "2026-10-31T10:00:00Z", assigned_at: undefined }];
+      if (file === TASK_OUTCOMES_FILE) return [{ ...row, at: "2026-10-31T19:00:00Z" }];
+      return [row];
+    });
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toMatchObject({
+      missing: 1,
+      value: null,
+      unresolved: 1,
+      lower_bound: 0.1071,
+    });
+    expect(report.total.days[0]?.integrated).toBeNull();
+    expect(report.total.defect_incidence).toMatchObject({ value: null, lower_bound: null, unresolved_integrations: 1 });
+    expect(report.strata.reduce((sum, row) => sum + row.integrated, 0)).toBe(3);
+    expect(kinds(report)).toContain("integrated-acceptance-unknown");
+    expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("control:integrations-not-vouched-for");
+  });
+
+  test("a return proves rework or a scope change even without a recorded retry in the window", () => {
+    const ctx = loaded((row) =>
+      row.event_id === "e-18" || row.event_id === "e-21" || row.event_id === "e-35" ? [] : [row],
+    );
+    expect(quality(ctx).total.rework).toMatchObject({
+      numerator: 1,
+      scope_changes: 1,
+      missing: 2,
+      value: null,
+      lower_bound: null,
+    });
+    const retry = loaded((row) => (row.event_id === "e-18" ? [] : [row]));
+    expect(quality(retry, { to: "2026-11-06" }).total.rework).toMatchObject({ numerator: 1, missing: 1, value: null });
+    const explicit = loaded((row, file) => {
+      if (row.task_id !== Q(3)) return [row];
+      if (row.record === "submission" || row.record === "return") return [];
+      return file === TASK_OUTCOMES_FILE ? [{ ...row, rework: true }] : [row];
+    });
+    expect(quality(explicit).total.rework).toMatchObject({ numerator: 1, missing: 1, value: null });
+  });
+
+  test("a November session identifies unlisted work with an October outcome", () => {
+    const ctx = loaded();
+    append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(9), state: "failed", at: "2026-10-31T12:00:00Z" });
+    const root = gitRepo(join(scratch(), "app"));
+    registerRoot(ctx.config, root);
+    const ledger = ensureMemoryLedger(memoryDir(ctx.config, root));
+    mkdirSync(join(ledger.dir, "raw"), { recursive: true });
+    writeFileSync(
+      join(memoryDir(ctx.config, root), OUTCOMES_FILE),
+      JSON.stringify({ sid: "s-9", task: taskKey(ctx.config, Q(9)), ts: "2026-11-10T12:00:00Z" }) + "\n",
+    );
+    const report = quality(ctx);
+    expect(report.reconciliation.differences).toContainEqual({
+      dimension: "task",
+      kind: "task-not-listed",
+      task: reported(ctx, 9),
+    });
+    expect(report.reconciliation.completeness.state).toBe("unknown");
+    expect(report.not_counted.unplaced_tasks).toBe(0);
+  });
+
+  test("missing submissions and evaluations each identify the accepted revision", () => {
+    for (const omit of [true, false]) {
+      const ctx = loaded((row) =>
+        row.event_id === "e-2" || row.event_id === "e-3" ? (omit ? [] : [{ ...row, revision: undefined }]) : [row],
+      );
+      const revision = reportKey(ctx.config, "revision:" + "a1".repeat(20));
+      expect(quality(ctx).reconciliation.differences).toEqual(
+        ["accepted-revision-not-submitted", "accepted-revision-not-evaluated"].map((kind) => ({
+          dimension: "revision",
+          kind,
+          task: reported(ctx, 1),
+          revision,
+        })),
+      );
+    }
+  });
+
+  test("one usage row cannot cover two runs even on the same attempt", () => {
+    for (const attempt of [1, undefined]) {
+      const ctx = loaded((row) => (row.event_id === "e-1" ? [row, { ...row, event_id: "extra-run", attempt }] : [row]));
+      for (const figure of Object.values(quality(ctx).total.efficiency))
+        expect(figure).toMatchObject({ value: null, missing: 1 });
+    }
+  });
+
+  test("an older run behind a backlog merge changes the baseline policy", () => {
+    const ctx = loaded((row) => {
+      if (row.task_id !== Q(2)) return [row];
+      if (row.record === "task" || row.record === "attempt")
+        return [{ ...row, started_at: "2026-10-31T10:00:00Z", assigned_at: undefined }];
+      if (row.record === "run") return [{ ...row, at: "2026-10-31T11:00:00Z", agentkit_version: "0.1.214" }];
+      return [row];
+    });
+    const baseline = snapshot(ctx, new Date(AS_OF).toISOString(), DAYS.from);
+    expect(baseline.agentkit_versions).toEqual(["0.1.214", "0.1.215"]);
+    expect(baseline.gaps).toContain("the policy changed: AgentKit versions 0.1.214, 0.1.215");
+    const saved = parseReport(JSON.stringify(baseline));
+    if (saved === null) throw new Error("expected a saved baseline");
+    expect(reasons(compareReports(saved, saved))).toContain("control:baseline-ineligible");
+  });
+});

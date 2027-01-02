@@ -22,9 +22,9 @@ function measureLines(measures: Measures): string[] {
   return [
     `tasks started: ${shown(measures.tasks)}; outcomes: ${counts(measures.outcomes)}`,
     `verified volume: ${figureText(verified_volume)}; ${verified_volume.corrective} of them corrective`,
-    `integrated volume: ${figureText(integrated_volume)}; ${shown(integrated_volume.unaccepted)} merged without acceptance`,
+    `integrated volume: ${figureText(integrated_volume)}; ${shown(integrated_volume.unaccepted)} merged without acceptance; ${integrated_volume.unresolved} unresolved`,
     `verified, not merged: ${shown(backlog.tasks)}, age median ${shown(backlog.median_hours)} h, p95 ${shown(backlog.p95_hours)} h; ${backlog.unknown} more unknown`,
-    `defect incidence: ${figureText(defects)}`,
+    `defect incidence: ${figureText(defects)}; ${defects.unresolved_integrations} unresolved mature integrations`,
     `  incidents ${shown(defects.incidents.total)} (${counts(defects.incidents.by_severity)}; production ${shown(defects.incidents.production)}); tasks by worst defect: ${counts(defects.affected_by_severity)}`,
     `  immature: ${defects.immature.tasks} task(s), ${defects.immature.affected} already affected; left out: ${counts(defects.left_out)}`,
     `first-pass acceptance: ${figureText(first_pass)}`,

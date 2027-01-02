@@ -46,7 +46,8 @@ interface Merge {
   /** When the last change the task needs was first merged. */
   at: number;
   /** The merged heads are not the ones the evidence is for. */
-  mismatch: boolean | null;
+  mismatch: boolean;
+  uncertain: boolean;
   /** Some merge did not say which head it merged. */
   unrecorded: boolean;
 }
@@ -128,32 +129,39 @@ function mergeOf(
   events: QualityEvents,
   started: number,
 ): Merged {
-  const named = history?.changes.filter((name) => name !== "") ?? [];
-  const needed = named.length > 0 ? named : [""];
-  const merges = needed.map((name) => {
-    const first = integrations.find((row) => name === "" || row.change === undefined || row.change === name);
-    if (first === undefined) return null;
-    const merged = first.head_sha?.toLowerCase();
-    const standing = history?.timeline.findLast(({ time }) => time <= first.time);
-    return {
-      at: first.time,
-      mismatch: merged !== undefined && standing?.heads.get(first.change ?? name) !== merged,
-      unrecorded: merged === undefined,
-    };
-  });
-  const done = merges.flatMap((merge) => merge ?? []);
-  if (done.length < merges.length) return { merge: null, partly: done.length > 0 };
-  const at = Math.max(...done.map((merge) => merge.at));
-  const accepted = history?.timeline.findLast((instant) => instant.time <= at)?.state === "verified";
-  const mismatch = done.some((merge) => merge.mismatch) || !accepted;
-  return {
-    merge: {
-      at,
-      mismatch: mismatch && !covers(events, "outcomes", started, at + 1) ? null : mismatch,
-      unrecorded: done.some((merge) => merge.unrecorded),
-    },
-    partly: false,
-  };
+  const timeline = history?.timeline ?? [];
+  const standing = (at: number) => timeline.findLast(({ time }) => time <= at);
+  let partly = false;
+  for (const { time: at } of integrations) {
+    const current = standing(at);
+    const needed = current?.changes.length ? current.changes : [""];
+    const done = needed.flatMap((name) => {
+      const first = integrations.find(
+        (row) => row.time <= at && (name === "" || row.change === undefined || row.change === name),
+      );
+      if (!first) return [];
+      const check = standing(first.time)?.heads.get(first.change ?? name);
+      return [
+        {
+          mismatch: first.head_sha !== undefined && check?.head !== first.head_sha.toLowerCase(),
+          unrecorded: first.head_sha === undefined,
+          uncertain: !covers(events, "outcomes", check?.since ?? started, first.time + 1),
+        },
+      ];
+    });
+    if (done.length === needed.length)
+      return {
+        merge: {
+          at,
+          mismatch: current?.state !== "verified" || done.some((row) => row.mismatch),
+          uncertain: done.some((row) => row.uncertain),
+          unrecorded: done.some((row) => row.unrecorded),
+        },
+        partly: false,
+      };
+    partly = done.length > 0;
+  }
+  return { merge: null, partly };
 }
 
 /** What is left of the events of an id used again: only those of the latest work under it. */
@@ -311,6 +319,7 @@ export function readWorkspace(
     if (inventory.profiles.has(key)) continue;
     const history = outcomes.history.get(key);
     const times = activity(events.byTask.get(key), history, references.get(key));
+    times.push(...(sessions.get(key)?.values() ?? []));
     const verified = history?.timeline.filter((instant) => instant.state === "verified").map(({ time }) => time) ?? [];
     found.unlisted.push({ key, times, verified });
   }
@@ -326,9 +335,13 @@ export function observed(task: QualityTask): boolean {
   return task.sessions > 0 || activity(task.events, task.history).length > 0;
 }
 
+export function recordedIntegration({ merge }: QualityTask): number | null {
+  return merge && !merge.mismatch && !merge.unrecorded ? merge.at : null;
+}
+
 /** An accepted task whose merge is of the heads that were accepted. */
-export function integratedAt({ merge }: QualityTask): number | null {
-  return merge === null || merge.mismatch !== false || merge.unrecorded ? null : merge.at;
+export function integratedAt(task: QualityTask): number | null {
+  return task.merge?.uncertain ? null : recordedIntegration(task);
 }
 
 /** Still owed: started, and neither verified nor ended. */

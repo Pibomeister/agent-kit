@@ -27,6 +27,7 @@ type Kind =
   | "accepted-revision-not-submitted"
   /** Evaluations name revisions, and none of them passed the accepted head. */
   | "accepted-revision-not-evaluated"
+  | "integrated-acceptance-unknown"
   | "integrated-revision-not-accepted"
   | "integrated-revision-not-recorded"
   /** Some of the task's changes are merged and some are not. */
@@ -54,7 +55,7 @@ function acceptedHeads({ history }: QualityTask) {
   if (history === undefined) return [];
   const accepted = history.timeline
     .filter((instant) => instant.state === "verified")
-    .flatMap(({ heads }) => [...heads].map(([name, head]) => ({ name, head })));
+    .flatMap(({ heads }) => [...heads].map(([name, { head }]) => ({ name, head })));
   return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
 }
 
@@ -93,10 +94,8 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
     const matches = (row: { change?: string; revision?: string }) =>
       (row.change ?? "") === name && row.revision?.toLowerCase() === head;
     const submitted = submissions.filter(matches);
-    if (submissions.some((row) => row.revision !== undefined) && submitted.length === 0)
-      add("accepted-revision-not-submitted", head);
+    if (submitted.length === 0) add("accepted-revision-not-submitted", head);
     if (
-      evaluations.some((row) => row.revision !== undefined) &&
       !evaluations.some(
         (row) =>
           matches(row) &&
@@ -106,7 +105,8 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
     )
       add("accepted-revision-not-evaluated", head);
   }
-  if (task.merge?.mismatch === true) add("integrated-revision-not-accepted");
+  if (task.merge?.uncertain) add("integrated-acceptance-unknown");
+  else if (task.merge?.mismatch === true) add("integrated-revision-not-accepted");
   if (task.merge?.unrecorded === true) add("integrated-revision-not-recorded");
   if (task.partly) add("partly-integrated");
   return found;
