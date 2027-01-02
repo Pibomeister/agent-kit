@@ -25,7 +25,7 @@ schema_version: 1
 package:
   id: ak
   name: agent-kit
-  version: 0.1.214
+  version: 0.1.215
   # Canonical explicit-start namespace. Host adapters render this plus a skill
   # id into the host's native form when packaging (ADR-0011).
   namespace: "/ak:"
@@ -1196,6 +1196,18 @@ schemas:
     summary: >-
       The memory ledger's watermarks and schedule marks, so a job resumes from the last evidence it
       consumed instead of replaying or skipping any.
+  - id: task-outcome
+    batch: 9
+    status: authored
+    summary: >-
+      One line of task-outcomes.jsonl: how a task or one of its pull requests ended, with the evidence
+      a verified outcome needs.
+  - id: work-inventory
+    batch: 9
+    status: authored
+    summary: >-
+      One line of work-inventory.jsonl: the tasks, attempts, exclusions and coverage behind a
+      completeness figure.
   - id: learn-span
     batch: 9
     status: authored
