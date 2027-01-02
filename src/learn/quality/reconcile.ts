@@ -6,7 +6,7 @@
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
 import { completenessOf } from "../sources/task-outcomes.ts";
-import { matchesSubmission } from "./events.ts";
+import { evaluatedSubmission } from "./events.ts";
 import { concerns, lacking } from "./measures.ts";
 import { attemptsSeen, observed, verifiedAt, type QualityTask, type Span, within, type Workspace } from "./tasks.ts";
 
@@ -21,6 +21,7 @@ type Kind =
   | "exclusion-not-admitted"
   /** The id was used before for other work, which no figure covers. */
   | "task-id-reused"
+  | "evidence-before-start"
   | "inventory-conflict"
   | "first-acceptance-unknown"
   | "attempt-not-observed"
@@ -71,6 +72,7 @@ function taskDifferences(task: QualityTask, refused: ReadonlySet<string>): Found
   if (!observed(task)) add("task-not-observed");
   else if (task.history === undefined) add("outcome-not-recorded");
   if (refused.has(task.key)) add("exclusion-not-admitted");
+  if (task.beforeStart) add("evidence-before-start");
   if (task.reused) add("task-id-reused");
   if (task.acceptance.state === "uncertain") add("first-acceptance-unknown");
   return found;
@@ -105,7 +107,7 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
         (row) =>
           matches(row) &&
           row.verdict === "passed" &&
-          (submitted.length === 0 || submitted.some((submission) => matchesSubmission(submission, row))),
+          (submitted.length === 0 || evaluatedSubmission(submissions, row) !== undefined),
       )
     )
       add("accepted-revision-not-evaluated", head);

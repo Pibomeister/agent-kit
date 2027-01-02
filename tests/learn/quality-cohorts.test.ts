@@ -6,6 +6,9 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cohortReport } from "../../src/learn/cohort.ts";
+import { assignUnit } from "../../src/learn/memory/holdout.ts";
+import { taskLedger } from "../../src/learn/task-ledger.ts";
 import { runLearn } from "../../src/learn/cli.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { reportKey, taskKey } from "../../src/learn/core/task.ts";
@@ -16,7 +19,7 @@ import { OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
 import { compareReports, parseReport } from "../../src/learn/quality/compare.ts";
 import { addDays, dayOf, DEFINITION, DEFINITION_REF, startOfDay } from "../../src/learn/quality/definition.ts";
-import { QUALITY_EVENTS_FILE } from "../../src/learn/quality/events.ts";
+import { covers, QUALITY_EVENTS_FILE } from "../../src/learn/quality/events.ts";
 import type { Figure } from "../../src/learn/quality/measures.ts";
 import { baselineSnapshot, qualityReport, type QualityReport } from "../../src/learn/quality/report.ts";
 import type { Dimension } from "../../src/learn/quality/tasks.ts";
@@ -94,6 +97,17 @@ const without =
   (...ids: string[]): Edit =>
   (row, file) =>
     file !== WORK_INVENTORY_FILE && ids.some((id) => id === row.task_id) ? [] : [row];
+const strata = (first: number) =>
+  [first, 9999 - first].map((listed, i) => ({
+    repository: "app",
+    work_class: "feature",
+    risk: String(i),
+    listed,
+    verified: listed,
+    integrated: listed,
+    no_outcome: 0,
+  }));
+
 const kinds = (report: QualityReport) => report.reconciliation.differences.map(({ kind }) => kind);
 const parsed = (report: QualityReport) => {
   const found = parseReport(JSON.stringify(report));
@@ -913,16 +927,6 @@ describe("quality evidence boundaries", () => {
     const control = parsed(quality(loaded()));
     const candidate = structuredClone(control);
     candidate.total.evidence_coverage = { numerator: 489, denominator: 499, value: 0.98 };
-    const strata = (first: number) =>
-      [first, 9999 - first].map((listed, i) => ({
-        repository: "app",
-        work_class: "feature",
-        risk: String(i),
-        listed,
-        verified: listed,
-        integrated: listed,
-        no_outcome: 0,
-      }));
     control.strata = strata(5000);
     candidate.strata = strata(4000);
     expect(reasons(compareReports(control, candidate))).toEqual([
@@ -1304,14 +1308,11 @@ describe("historical integration and incomplete evidence", () => {
         row.event_id === "e-2" || row.event_id === "e-3" ? (omit ? [] : [{ ...row, revision: undefined }]) : [row],
       );
       const revision = reportKey(ctx.config, "revision:" + "a1".repeat(20));
-      expect(quality(ctx).reconciliation.differences).toEqual(
-        ["accepted-revision-not-submitted", "accepted-revision-not-evaluated"].map((kind) => ({
-          dimension: "revision",
-          kind,
-          task: reported(ctx, 1),
-          revision,
-        })),
-      );
+      if (revision === null) throw new Error("the install has a salt");
+      expect(quality(ctx).reconciliation.differences).toEqual([
+        { dimension: "revision", kind: "accepted-revision-not-submitted", task: reported(ctx, 1), revision },
+        { dimension: "revision", kind: "accepted-revision-not-evaluated", task: reported(ctx, 1), revision },
+      ]);
     }
   });
 
@@ -1472,7 +1473,7 @@ describe("established quality evidence", () => {
         report.reconciliation.differences
           .filter((row) => row.kind === "inventory-conflict")
           .map((row) => row.field)
-          .sort(),
+          .toSorted((left, right) => (left ?? "").localeCompare(right ?? "")),
       ).toEqual(["assigned_at", "kind", "reason", "repository", "risk", "work_class"]);
       expect(report.strata.find((row) => row.risk === "unknown")).toMatchObject({
         repository: "unknown",
@@ -1632,5 +1633,145 @@ describe("quality evidence at the reporting cutoff", () => {
     expect(report.reconciliation.tasks.with_every_field).toBe(6);
     expect(report.total.evidence_coverage.missing_fields.assigned_at).toBe(1);
     expect(report.total.latency.outstanding).toMatchObject({ aged_from_start: 1, median_hours: 719 });
+  });
+});
+
+describe("quality source completeness and task lifetimes", () => {
+  test("AK-10 ledger, tasks and cohort keep the last exclusion and latest listing kind across installs", async () => {
+    const a = install(),
+      b = install();
+    const started_at = new Date(Date.now() - 3600000).toISOString();
+    const task = { v: 1, record: "task", started_at };
+    for (const ctx of [a, b]) {
+      append(
+        ctx,
+        WORK_INVENTORY_FILE,
+        { ...task, task_id: Q(1), kind: ctx === a ? "ship" : "secondmate" },
+        { ...task, task_id: Q(2) },
+        { v: 1, record: "exclusion", task_id: Q(2), reason: ctx === a ? "duplicate" : "fixture" },
+      );
+    }
+    const env = { ...a.env, AK_LEARN_HOLDOUT_PERCENT: "20" };
+    assignUnit(a.config, env, "session", "fallback", Q(2));
+    const others = [b.config];
+    const expected = { tasks: 0, excluded: { secondmates: 1, listed: { fixture: 1 } } };
+    expect(taskLedger(a.config, Date.now(), 7, { others })).toMatchObject(expected);
+    expect(cohortReport(a.config, env, others).excluded.listed).toEqual({ fixture: 1 });
+    const result = await learn(a, ["stats", "tasks", "--installs", b.config.configDir, "--json"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toMatchObject(expected);
+  });
+
+  test("return coverage alone cannot rule out December rework in the outcome log", () => {
+    const ctx = loaded((row) => (row.of === "outcomes" ? [{ ...row, until: "2026-11-30T06:00:00Z" }] : [row]));
+    expect(quality(ctx).total.rework).toMatchObject({
+      numerator: 1,
+      denominator: 7,
+      missing: 6,
+      value: null,
+      lower_bound: 0.1428,
+    });
+  });
+
+  test("an empty inventory with seven observed tasks establishes no zero counts or ages", () => {
+    const report = quality(loaded((row, file) => (file === WORK_INVENTORY_FILE ? [] : [row])));
+    expect(report.reconciliation.tasks.not_listed).toBe(7);
+    expect(report.total.tasks).toBeNull();
+    expect(report.total.backlog.tasks).toBeNull();
+    expect(report.total.latency.outstanding.tasks).toBeNull();
+  });
+
+  test("a secondmate dispute cannot guarantee Q-1's verification or integration", () => {
+    const other = install();
+    append(other, WORK_INVENTORY_FILE, {
+      v: 1,
+      record: "task",
+      task_id: Q(1),
+      started_at: "2026-11-02T15:10:00Z",
+      kind: "secondmate",
+    });
+    const report = quality(loaded(), { others: [other] });
+    expect(kinds(report)).toContain("inventory-conflict");
+    for (const measures of [report.total, ...report.cohorts.map((group) => group.measures)]) {
+      expect(measures.verified_volume.lower_bound).toBeNull();
+      expect(measures.integrated_volume.lower_bound).toBeNull();
+    }
+  });
+
+  test("Q-1's November 2 records cannot deliver work first started November 3", () => {
+    const ctx = loaded((row) =>
+      row.record === "task" && row.task_id === Q(1)
+        ? [{ ...row, started_at: "2026-11-03T15:10:00Z", assigned_at: "2026-11-03T15:00:00Z" }]
+        : [row],
+    );
+    const report = quality(ctx);
+    expect(kinds(report)).toContain("evidence-before-start");
+    expect(
+      covers(
+        { state: "read", malformed: 0, conflicting: 0, byTask: new Map(), coverage: [] },
+        "outcomes",
+        AS_OF,
+        AS_OF - 1,
+      ),
+    ).toBe(false);
+    expect(report.total.days[0]).toEqual({ day: "2026-11-02", verified: 0, integrated: 0 });
+    expect(report.total.verified_volume.numerator).toBe(4);
+    expect(report.total.integrated_volume.numerator).toBe(3);
+    expect(report.reconciliation.attempts.listed).toBe(7);
+    expect(report.total.attention.numerator).toBe(60);
+    expect(report.total.efficiency.tokens.numerator).toBe(12300);
+    expect(report.total.first_pass.numerator).toBe(3);
+  });
+
+  test("unlisted repairs remain visible when their origin is excluded or itself unlisted", () => {
+    for (const excluded of [true, false]) {
+      const ctx = loaded((row, file) => {
+        if (row.event_id === "e-25") return [{ ...row, corrective_task_ids: [Q(9)] }];
+        if (!excluded && file === WORK_INVENTORY_FILE && row.task_id === Q(3)) return [];
+        return [row];
+      });
+      if (excluded) append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "exclusion", task_id: Q(3), reason: "fixture" });
+      const report = quality(ctx);
+      expect(report.reconciliation.tasks.not_listed).toBe(excluded ? 1 : 2);
+      expect(report.reconciliation.differences).toContainEqual({
+        dimension: "task",
+        kind: "task-not-listed",
+        task: reported(ctx, 9),
+      });
+    }
+  });
+
+  test("one confirmed defect settles Q-3 incidence but cannot settle missing or undecided incidents", () => {
+    for (const gap of [true, false]) {
+      const ctx = loaded((row) => (gap && row.of === "defects" ? [] : [row]));
+      if (!gap)
+        append(ctx, QUALITY_EVENTS_FILE, {
+          v: 1,
+          record: "defect",
+          event_id: "extra",
+          task_id: Q(3),
+          defect_id: "D-extra",
+          at: "2026-11-12T12:00:00Z",
+          found_at: "2026-11-12T12:00:00Z",
+          status: "reported",
+        });
+      const defects = quality(ctx, { from: "2026-11-06", to: "2026-11-07" }).total.defect_incidence;
+      expect(defects).toMatchObject({ numerator: 1, denominator: 1, value: 1, missing: 0 });
+      expect(defects.incidents).toEqual({ total: null, by_severity: null, production: null });
+    }
+  });
+
+  test("a retry pass with indistinguishable submissions cannot establish a first verdict", () => {
+    for (const revision of [undefined, "c2".repeat(20)]) {
+      const ctx = loaded((row) => {
+        if (row.event_id === "e-19") return [];
+        if (row.task_id === Q(3) && (row.record === "submission" || row.record === "evaluation"))
+          return [{ ...row, attempt: undefined, revision }];
+        return [row];
+      });
+      const report = quality(ctx);
+      expect(report.total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2 });
+      expect(kinds(report)).toContain("accepted-revision-not-evaluated");
+    }
   });
 });

@@ -11,7 +11,7 @@ import {
   type Covered,
   covers,
   type Defect,
-  matchesSubmission,
+  evaluatedSubmission,
   type QualityEvents,
   SEVERITIES,
   type Severity,
@@ -54,8 +54,6 @@ interface Scope {
   events: QualityEvents;
   /** The work inventory is known to list every task of the window. */
   listed: boolean;
-  /** The inventory and the outcome file were there to be read. */
-  read: { inventory: boolean; outcomes: boolean };
 }
 
 /** A count of what was recorded; nothing recorded is zero only when it is certain that nothing was lost. */
@@ -80,7 +78,7 @@ interface Parts {
   incompleteDenominator?: boolean;
 }
 
-function figure({ window }: Scope, parts: Parts): Figure {
+function figure({ window, listed }: Scope, parts: Parts): Figure {
   const { numerator, denominator, unit, source, sample, missing, apart = false } = parts;
   const rate = parts.incompleteDenominator ? null : ratio(numerator, denominator);
   return {
@@ -88,7 +86,7 @@ function figure({ window }: Scope, parts: Parts): Figure {
     denominator,
     value: missing === 0 || apart ? rate : null,
     lower_bound:
-      missing === 0 || apart || rate === null || numerator === null || !denominator
+      !listed || missing === 0 || apart || rate === null || numerator === null || !denominator
         ? null
         : Math.floor((numerator / denominator) * 10000) / 10000,
     unit,
@@ -211,7 +209,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
     backlog: {
       ...ages(
         known.map((task) => asOf - (verifiedAt(task) ?? asOf)),
-        scope.read.inventory && scope.read.outcomes && waiting.length === known.length,
+        scope.listed && waiting.length === known.length,
       ),
       /** Verified, no merge recorded, and nobody says every merge was. */
       unknown: waiting.length - known.length,
@@ -261,13 +259,13 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
     ({ merge }) => merge?.state === "uncertain" && within(merge.at, scope.window) && matureAt(merge.at, scope.asOf),
   ).length;
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
-  const silent = mature.filter(
-    ({ task, at }) =>
-      escaped(task).length === 0 && (undecided(task, at) || !covers(scope.events, "defects", at, at + MATURITY_MS)),
+  const incomplete = mature.filter(
+    ({ task, at }) => undecided(task, at) || !covers(scope.events, "defects", at, at + MATURITY_MS),
   );
+  const silent = incomplete.filter(({ task }) => escaped(task).length === 0);
   const incidents = mature.flatMap(({ task }) => escaped(task));
   // With no inventory there is no task to have a defect, which is not the same as no defect.
-  const certain = complete && silent.length === 0;
+  const certain = complete && incomplete.length === 0;
   const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
   const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
   return {
@@ -283,12 +281,14 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
     unresolved_integrations: unresolved,
     /** Tasks by the worst defect of each. */
     affected_by_severity: bySeverity(affected.map(({ task }) => worst(escaped(task)))),
+    incidents_complete: certain,
     incidents: {
-      total: counted(incidents.length, certain),
-      by_severity: bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
-      production: incidents.some((defect) => defect.production === null)
-        ? null
-        : counted(incidents.filter((defect) => defect.production).length, certain),
+      total: incomplete.length ? null : counted(incidents.length, certain),
+      by_severity: incomplete.length ? null : bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
+      production:
+        incomplete.length || incidents.some((defect) => defect.production === null)
+          ? null
+          : counted(incidents.filter((defect) => defect.production).length, certain),
     },
     /** Merged less than the horizon ago: reported, and in no rate yet. */
     immature: {
@@ -317,16 +317,16 @@ function firstSubmission({ events, history }: QualityTask) {
     events.returns[0]?.time ?? Infinity,
     end?.time ?? Infinity,
   );
-  const recorded = events.submissions[0]?.time ?? Infinity;
-  return { time: Math.min(recorded, evidence), missing: evidence < recorded };
+  const submittedAt = events.submissions[0]?.time ?? Infinity;
+  return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
 }
 
 /** The verdict of the earliest completed evaluation; of several at that instant, a failure wins. */
 function firstVerdict({ events }: QualityTask): "passed" | "failed" | null {
   const firstAt = events.submissions[0]?.time;
-  const submissions = events.submissions.filter((row) => row.time === firstAt);
-  const evaluations = events.evaluations.filter((row) =>
-    submissions.some((submission) => matchesSubmission(submission, row)),
+  if (firstAt === undefined) return null;
+  const evaluations = events.evaluations.filter(
+    (row) => evaluatedSubmission(events.submissions, row)?.time === firstAt,
   );
   const [first] = evaluations;
   if (first === undefined) return null;
@@ -345,21 +345,26 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
   });
   const unrecorded = missing.length;
   const verdicts = submitted.flatMap((task) => firstVerdict(task) ?? []);
-  const since = (task: QualityTask) => firstSubmission(task).time;
   const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
-    task.events.returns.some((row) => row.reason === reason && row.time >= since(task));
+    task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
   const evidenced = missing.filter(
     (task) =>
       within(task.started, window) &&
-      within(since(task), window) &&
+      within(firstSubmission(task).time, window) &&
       (within(task.events.submissions[0]?.time, window) ||
         task.events.returns.length > 0 ||
         task.history?.view.rework === true),
   );
   const recorded = [...submitted, ...evidenced];
   const reworked = recorded.filter((task) => returned(task, "corrective") || task.history?.view.rework === true);
-  const unstated = submitted.filter((task) => !covers(events, "returns", since(task), scope.asOf));
-  const silent = unstated.filter((task) => !reworked.includes(task)).length;
+  const unstated = new Set(
+    submitted.filter((task) => !covers(events, "returns", firstSubmission(task).time, scope.asOf)),
+  );
+  const silent = submitted.filter(
+    (task) =>
+      !reworked.includes(task) &&
+      (unstated.has(task) || !covers(events, "outcomes", firstSubmission(task).time, scope.asOf)),
+  ).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
   return {
     first_pass: {
@@ -386,7 +391,7 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
       }),
       scope_changes: counted(
         recorded.filter((task) => returned(task, "scope-change")).length,
-        scope.listed && unrecorded === 0 && unstated.length === 0,
+        scope.listed && unrecorded === 0 && unstated.size === 0,
       ),
     },
   };
@@ -466,7 +471,7 @@ function usage(task: QualityTask, field: "tokens" | "judge_calls" | "cost_usd") 
 }
 
 /** A sum of what was recorded; null when nothing was. */
-function recorded(values: readonly number[]): number | null {
+function recordedSum(values: readonly number[]): number | null {
   return values.length === 0 ? null : rounded(sum(values));
 }
 
@@ -478,8 +483,8 @@ function resources(started: readonly QualityTask[], scope: Scope) {
       ...perVerified(started, scope, "active human minutes per verified task", events, (task) =>
         total(task.events.attention, (row) => row.minutes),
       ),
-      decisions: recorded(people.flatMap((row) => row.decisions ?? [])),
-      wait_minutes: recorded(people.flatMap((row) => row.wait_minutes ?? [])),
+      decisions: recordedSum(people.flatMap((row) => row.decisions ?? [])),
+      wait_minutes: recordedSum(people.flatMap((row) => row.wait_minutes ?? [])),
     },
     efficiency: {
       tokens: perVerified(started, scope, "tokens per verified task", events, (task) => usage(task, "tokens")),
@@ -520,7 +525,7 @@ function latency(tasks: readonly QualityTask[], scope: Scope) {
     outstanding: {
       ...ages(
         open.map((task) => scope.asOf - (task.assigned ?? task.started)),
-        scope.read.inventory && open.length === pending.length,
+        scope.listed && open.length === pending.length,
       ),
       aged_from_start: open.filter((task) => task.assigned === null).length,
     },
@@ -547,7 +552,7 @@ export function measure(tasks: readonly QualityTask[], repairs: ReadonlySet<stri
   const { days, verified, integrated, backlog } = volume(tasks, repairs, scope);
   return {
     /** Tasks that started in the window: the denominator every rate about the work itself is held to. */
-    tasks: counted(started.length, scope.read.inventory),
+    tasks: counted(started.length, scope.listed),
     outcomes: outcomes(started),
     verified_volume: verified,
     integrated_volume: integrated,

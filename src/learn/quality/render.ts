@@ -10,7 +10,8 @@ function figureText(figure: Figure): string {
   return `${shown(figure.value)}${bound} ${figure.unit} (${shown(figure.numerator)} / ${shown(figure.denominator)}; n ${figure.sample_size}, missing ${figure.missing}; ${figure.source.join(" + ")})`;
 }
 
-function counts(values: Readonly<Record<string, number>>): string {
+function counts(values: Readonly<Record<string, number>> | null): string {
+  if (values === null) return "unknown";
   const some = Object.entries(values).filter(([, count]) => count > 0);
   return some.map(([name, count]) => `${name} ${count}`).join(", ") || "none";
 }
@@ -25,7 +26,7 @@ function measureLines(measures: Measures): string[] {
     `integrated volume: ${figureText(integrated_volume)}; ${shown(integrated_volume.unaccepted)} merged without acceptance; ${integrated_volume.unresolved} unresolved`,
     `verified, not merged: ${shown(backlog.tasks)}, age median ${shown(backlog.median_hours)} h, p95 ${shown(backlog.p95_hours)} h; ${backlog.unknown} more unknown`,
     `defect incidence: ${figureText(defects)}; ${defects.unresolved_integrations} unresolved mature integrations`,
-    `  incidents ${shown(defects.incidents.total)} (${counts(defects.incidents.by_severity)}; production ${shown(defects.incidents.production)}); tasks by worst defect: ${counts(defects.affected_by_severity)}`,
+    `  incidents ${shown(defects.incidents.total)}${defects.incidents_complete ? "" : " (incomplete)"} (${counts(defects.incidents.by_severity)}; production ${shown(defects.incidents.production)}); tasks by worst defect: ${counts(defects.affected_by_severity)}`,
     `  immature: ${defects.immature.tasks} task(s), ${defects.immature.affected} already affected; left out: ${counts(defects.left_out)}`,
     `first-pass acceptance: ${figureText(first_pass)}`,
     `rework: ${figureText(rework)}; scope changes on ${shown(rework.scope_changes)} task(s)`,

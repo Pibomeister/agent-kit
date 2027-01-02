@@ -40966,7 +40966,10 @@ function linesOf2(path) {
       continue;
     try {
       const row = JSON.parse(line);
-      lines.rows.push(row);
+      if (isObjectRow(row))
+        lines.rows.push(row);
+      else
+        lines.malformed += 1;
     } catch {
       lines.malformed += 1;
     }
@@ -40978,53 +40981,93 @@ function joined3(states) {
     return "unreadable";
   return states.includes("read") ? "read" : "absent";
 }
-function times(...values) {
-  return values.every((value) => value === undefined || !Number.isNaN(Date.parse(value)));
+function timestamp(value) {
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(value);
+  if (!match)
+    return NaN;
+  const day = Date.parse(match[1] + "T00:00:00Z");
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== match[1])
+    return NaN;
+  return Date.parse(value);
 }
-function validInventoryRow(row) {
+function validInventoryRow(row, quality) {
   if (!isInventoryRow(row))
     return false;
   if (row.record === "exclusion")
     return true;
+  const parse = quality ? timestamp : Date.parse;
+  if (row.record === "coverage")
+    return quality ? parse(row.since) < parse(row.until) : Number.isFinite(parse(row.since)) && Number.isFinite(parse(row.until));
+  if (!Number.isFinite(parse(row.started_at)))
+    return false;
   if (row.record === "task")
-    return times(row.started_at, row.assigned_at);
-  return row.record === "coverage" ? times(row.since, row.until) : times(row.started_at);
+    return !quality || row.assigned_at === undefined || Number.isFinite(parse(row.assigned_at));
+  return !quality || row.ended_at === undefined || timestamp(row.ended_at) >= parse(row.started_at);
 }
 function workspaceOf(taskId) {
   const id = taskId.trim();
   return isStableTaskId(id) ? id.slice(0, id.indexOf(":")) : null;
 }
 function profileOf(rows2, attempts) {
-  const last = (pick) => rows2.flatMap((row) => pick(row) ?? []).at(-1) ?? null;
-  const assigned = last((row) => row.assigned_at);
-  return {
+  const conflicts = [];
+  function agree(field3, values) {
+    const unique = new Set(values.values());
+    if (unique.size > 1) {
+      conflicts.push(field3);
+      return null;
+    }
+    return unique.values().next().value ?? null;
+  }
+  const member = (field3) => agree(field3, new Map(rows2.flatMap((row) => row[field3] === undefined ? [] : [[row.install, row[field3]]])));
+  const profile = {
+    conflicts,
+    beforeStart: false,
     workspace: workspaceOf(rows2[0]?.task_id ?? ""),
-    assigned: assigned === null ? null : Date.parse(assigned),
-    repository: last((row) => row.repository),
-    work_class: last((row) => row.work_class),
-    risk: last((row) => row.risk),
+    assigned: agree("assigned_at", new Map(rows2.flatMap((row) => row.assigned_at === undefined ? [] : [[row.install, Date.parse(row.assigned_at)]]))),
+    repository: member("repository"),
+    work_class: member("work_class"),
+    risk: member("risk"),
     attempts: [...attempts].toSorted((a, b) => a - b)
   };
+  return { profile, kind: member("kind") };
 }
-function readInventory(configs) {
+function outsideScope(row, workspace, asOf, source) {
+  if (workspace === undefined)
+    return false;
+  if (source !== "outcomes" && row.record === "coverage") {
+    if (source === "events" && isText4(row.workspace) && row.workspace.trim() !== "" && row.workspace !== workspace)
+      return true;
+    return isText4(row.since) && timestamp(row.since) > asOf;
+  }
+  const owner = isText4(row.task_id) ? workspaceOf(row.task_id) : null;
+  if (owner !== null && owner !== workspace)
+    return true;
+  const time = source === "inventory" ? row.started_at : source === "outcomes" && row.v === 1 ? row.completed_at : row.at;
+  return isText4(time) && timestamp(time) > asOf;
+}
+function readInventory(configs, asOf, workspace) {
   const inventory = {
+    invalidAssignments: 0,
     state: "absent",
     malformed: 0,
     tasks: new Map,
     excluded: new Map,
     coverage: [],
-    profiles: new Map
+    profiles: new Map,
+    orphanAttempts: new Map
   };
   const states = [];
-  const starts = new Map;
-  const attempts = new Map;
+  const exclusions = new Map;
+  const attempts = inventory.orphanAttempts;
   const listings = new Map;
-  for (const config of configs) {
+  for (const [install, config] of configs.entries()) {
     const lines = linesOf2(join49(config.runtimeDir, WORK_INVENTORY_FILE));
     states.push(lines.state);
     inventory.malformed += lines.malformed;
     for (const row of lines.rows) {
-      if (!validInventoryRow(row)) {
+      if (!validInventoryRow(row, workspace !== undefined)) {
+        if (outsideScope(row, workspace, asOf, "inventory"))
+          continue;
         inventory.malformed += 1;
         continue;
       }
@@ -41032,30 +41075,51 @@ function readInventory(configs) {
         inventory.coverage.push({ since: Date.parse(row.since), until: Date.parse(row.until) });
         continue;
       }
+      if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf)
+        continue;
       const key = taskKey(config, row.task_id);
       if (key === null)
         inventory.malformed += 1;
-      else if (row.record === "exclusion")
-        inventory.excluded.set(key, row.reason);
-      else if (row.record === "task") {
-        starts.set(key, (starts.get(key) ?? new Map).set(Date.parse(row.started_at), row.kind ?? null));
-        listings.set(key, [...listings.get(key) ?? [], row]);
-      } else
+      else if (row.record === "exclusion") {
+        if (workspace === undefined)
+          inventory.excluded.set(key, row.reason);
+        else
+          exclusions.set(key, (exclusions.get(key) ?? new Map).set(install, row.reason));
+      } else if (row.record === "task") {
+        if (workspace !== undefined && workspaceOf(row.task_id) === workspace && row.assigned_at !== undefined && timestamp(row.assigned_at) > timestamp(row.started_at)) {
+          inventory.invalidAssignments += 1;
+          delete row.assigned_at;
+        }
+        listings.set(key, [...listings.get(key) ?? [], { ...row, install }]);
+      } else if (workspace === undefined || workspaceOf(row.task_id) === workspace)
         attempts.set(key, [...attempts.get(key) ?? [], { attempt: row.attempt, at: Date.parse(row.started_at) }]);
     }
   }
-  for (const [key, kinds] of starts) {
-    const started = Math.max(...kinds.keys());
-    const after = kinds.size > 1 ? started : 0;
-    const numbers = new Set((attempts.get(key) ?? []).filter((row) => row.at >= after).map((row) => row.attempt));
+  for (const [key, rows2] of listings) {
+    const starts = new Set(rows2.map((row) => Date.parse(row.started_at)));
+    const started = Math.max(...starts);
+    const after = starts.size > 1 ? started : 0;
+    const current = rows2.filter((row) => Date.parse(row.started_at) === started);
+    const listedAttempts = attempts.get(key) ?? [];
+    const boundary = workspace === undefined ? after : started;
+    const numbers = new Set(listedAttempts.filter((row) => row.at >= boundary).map((row) => row.attempt));
+    attempts.delete(key);
+    const { profile, kind } = profileOf(current, numbers);
+    profile.beforeStart = listedAttempts.some((row) => row.at < boundary);
     inventory.tasks.set(key, {
-      kind: kinds.get(started) ?? null,
+      kind: workspace === undefined ? current.at(-1)?.kind ?? null : kind,
       started,
       after,
       attempts: numbers.size === 0 ? null : numbers.size
     });
-    const current = (listings.get(key) ?? []).filter((row) => Date.parse(row.started_at) === started);
-    inventory.profiles.set(key, profileOf(current, numbers));
+    inventory.profiles.set(key, profile);
+  }
+  for (const [key, reasons] of exclusions) {
+    const [first, ...rest] = new Set(reasons.values());
+    if (rest.length > 0)
+      inventory.profiles.get(key)?.conflicts.push("reason");
+    else if (first !== undefined)
+      inventory.excluded.set(key, first);
   }
   return { ...inventory, state: joined3(states) };
 }
@@ -41325,7 +41389,8 @@ function together(before, installs) {
 }
 function folded(rows2) {
   let progress = { changes: new Map, metrics: {} };
-  let verified = null;
+  const timeline = [];
+  const checkedAt = new Map;
   for (const [time, instant] of Map.groupBy(rows2, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1)
@@ -41333,14 +41398,28 @@ function folded(rows2) {
     else
       for (const row of instant)
         advance(progress, row);
-    if (verified === null && viewOf(progress).state === "verified")
-      verified = time;
+    const { state } = viewOf(progress);
+    const heads = new Map;
+    const changes = [];
+    for (const row of instant)
+      if (row.state === "verified" && row.evidence !== undefined)
+        checkedAt.set(row.change ?? "", time);
+    for (const [name, change] of progress.changes) {
+      if (!change.checked)
+        checkedAt.delete(name);
+      if (change.state === "abandoned")
+        continue;
+      if (name !== "")
+        changes.push(name);
+      const since = checkedAt.get(name);
+      if (since !== undefined && change.head !== undefined && missingChecks(change).length === 0)
+        heads.set(name, { head: change.head.toLowerCase(), since });
+    }
+    timeline.push({ time, state, changes, heads, rework: progress.metrics.rework });
   }
-  const live = [...progress.changes].filter(([, change]) => change.state !== "abandoned");
   return {
     view: viewOf(progress),
-    first_verified: verified,
-    changes: live.map(([name, change]) => ({ name, head: change.head?.toLowerCase() ?? null }))
+    timeline
   };
 }
 function viewOf(progress) {
@@ -41375,8 +41454,8 @@ function withoutBlanks(row) {
     acceptance_version: said(acceptance) ? acceptance : undefined
   };
 }
-function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY) {
-  const inventory = readInventory(configs);
+function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY, workspace) {
+  const inventory = readInventory(configs, asOf, workspace);
   const states = [];
   const byTask = new Map;
   let valid = 0;
@@ -41389,12 +41468,17 @@ function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY) {
     for (const row of lines.rows) {
       const second = isOutcome(row);
       if (!second && !isFirstOutcome(row)) {
+        if (outsideScope(row, workspace, asOf, "outcomes"))
+          continue;
         malformed += 1;
         continue;
       }
-      const at = Date.parse((second ? row.at : row.completed_at) ?? "");
+      const date = second ? row.at : row.completed_at;
+      const at = (workspace === undefined ? Date.parse : timestamp)(date ?? "");
       const key = taskKey(config, row.task_id);
-      if (key === null || second && Number.isNaN(at)) {
+      if (key === null || (second || workspace !== undefined && date !== undefined) && Number.isNaN(at)) {
+        if (outsideScope(row, workspace, asOf, "outcomes"))
+          continue;
         malformed += 1;
         continue;
       }
@@ -41407,13 +41491,16 @@ function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY) {
   const outcomes = new Map;
   const history = new Map;
   for (const [key, rows2] of byTask) {
-    const after = inventory.tasks.get(key)?.after ?? 0;
+    const listed = inventory.tasks.get(key);
+    const after = (workspace === undefined ? listed?.after : listed?.started) ?? 0;
+    const profile = inventory.profiles.get(key);
+    if (profile && rows2.some((row) => row.time < after))
+      profile.beforeStart = true;
     const own = rows2.filter((row) => row.time >= after && row.time <= asOf).toSorted((a, b) => a.time - b.time);
     const [first] = own;
     if (first === undefined)
       continue;
-    const span2 = { since: first.time, until: own.at(-1)?.time ?? first.time };
-    const found = { workspace: workspaceOf(first.task_id), span: span2, ...folded(own) };
+    const found = { workspace: workspaceOf(first.task_id), ...folded(own) };
     history.set(key, found);
     outcomes.set(key, found.view);
   }
@@ -41438,7 +41525,7 @@ function completenessOf(inventory, since, last) {
 function percentOf(part, whole) {
   return whole === 0 ? null : Math.floor(part / whole * 1000) / 10;
 }
-var import__202011, TASK_OUTCOMES_FILE = "task-outcomes.jsonl", WORK_INVENTORY_FILE = "work-inventory.jsonl", CHECK_ORDER, NO_OUTCOME, ajv11, isOutcome, isInventoryRow, isFirstOutcome, FULL_SHA, said = (value) => value !== undefined && value.trim() !== "";
+var import__202011, TASK_OUTCOMES_FILE = "task-outcomes.jsonl", WORK_INVENTORY_FILE = "work-inventory.jsonl", CHECK_ORDER, NO_OUTCOME, ajv11, isOutcome, isInventoryRow, isFirstOutcome, isObjectRow, isText4, FULL_SHA, said = (value) => value !== undefined && value.trim() !== "";
 var init_task_outcomes = __esm(() => {
   init_work_inventory_schema();
   init_task_outcome_schema();
@@ -41473,6 +41560,8 @@ var init_task_outcomes = __esm(() => {
       human_interventions: { type: "integer", minimum: 0 }
     }
   });
+  isObjectRow = ajv11.compile({ type: "object" });
+  isText4 = ajv11.compile({ type: "string" });
   FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 });
 
@@ -41818,263 +41907,6 @@ var init_definition = __esm(() => {
   });
 });
 
-// src/learn/quality/compare.ts
-function parseReport(text3) {
-  let value;
-  try {
-    value = JSON.parse(text3);
-  } catch {
-    return null;
-  }
-  if (isReport(value))
-    return value;
-  const inner = value instanceof Object && "report" in value ? value.report : null;
-  return isReport(inner) ? inner : null;
-}
-function mixDistance(control, candidate, of) {
-  const shares = (strata) => {
-    const all = strata.reduce((sum, stratum) => sum + stratum[of], 0);
-    return { all, by: new Map(strata.map((one) => [stratumName(one), all === 0 ? 0 : one[of] / all])) };
-  };
-  const [a, b] = [shares(control), shares(candidate)];
-  if (a.all === 0 || b.all === 0)
-    return null;
-  const names = new Set([...a.by.keys(), ...b.by.keys()]);
-  const moved = [...names].reduce((sum, name) => sum + Math.abs((a.by.get(name) ?? 0) - (b.by.get(name) ?? 0)), 0);
-  return Math.round(moved / 2 * 1e4) / 1e4;
-}
-function armBlocks(arm, report) {
-  const { reconciliation, total, strata } = report;
-  const blocks = [];
-  const add = (reason, detail) => blocks.push({ reason, arm, detail });
-  const { completeness, tasks, differences } = reconciliation;
-  const coverage = total.evidence_coverage.value;
-  const needed = DEFINITION.comparison.min_evidence_coverage;
-  const silent = strata.reduce((sum, stratum) => sum + stratum.no_outcome, 0);
-  const refused2 = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
-  const unclassified = strata.filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown")).reduce((sum, stratum) => sum + stratum.listed, 0);
-  const { missing: missing2, immature, denominator } = total.defect_incidence;
-  if (total.tasks === null || total.tasks === 0)
-    add("no-tasks", "no eligible task started in the window");
-  if (completeness.state !== "known" || tasks.not_listed > 0)
-    add("incomplete-inventory", completeness.reason ?? `${tasks.not_listed} task(s) not listed`);
-  if (coverage === null || coverage < needed)
-    add("incomplete-evidence", `evidence coverage ${coverage ?? "unknown"}, and ${needed} is required`);
-  if (silent > 0)
-    add("outcomes-missing", `${silent} listed task(s) with no outcome: a lost failure looks the same`);
-  if (total.verified_volume.missing > 0)
-    add("outcomes-not-vouched-for", `${total.verified_volume.missing} day(s) whose outcomes may not all be recorded`);
-  if (refused2 > 0)
-    add("exclusion-not-admitted", `${refused2} task(s) excluded for a reason the definition does not admit`);
-  if (unclassified > 0)
-    add("unclassified-tasks", `${unclassified} task(s) with no repository, work class or risk`);
-  if (missing2 > 0)
-    add("defects-not-observed", `${missing2} mature task(s) whose defects may not all be recorded`);
-  if (immature.tasks > 0 || denominator === null || denominator === 0)
-    add("defects-immature", `${immature.tasks} merged task(s) not yet mature, ${denominator ?? 0} mature`);
-  return blocks;
-}
-function compareReports(control, candidate) {
-  const max = DEFINITION.comparison.max_mix_distance;
-  const listed = mixDistance(control.strata, candidate.strata, "listed");
-  const verified = mixDistance(control.strata, candidate.strata, "verified");
-  const blocks = [];
-  const both = (reason, detail) => blocks.push({ reason, arm: "both", detail });
-  if (control.definition.sha256 !== candidate.definition.sha256)
-    both("different-definition", "the reports were made under different baseline definitions");
-  if (control.reporter !== candidate.reporter || control.workspace !== candidate.workspace)
-    both("different-scope", "the reports are of different workspaces, or were salted by different installs");
-  if (listed !== null && listed > max)
-    both("task-mix-differs", `${listed} of the listed work differs in repository, work class or risk; at most ${max}`);
-  if (verified === null || verified > max)
-    both("delivered-mix-differs", verified === null ? "an arm verified nothing" : `${verified} of the verified work differs in repository, work class or risk; at most ${max}`);
-  blocks.push(...armBlocks("control", control), ...armBlocks("candidate", candidate));
-  const names = new Map([...control.strata, ...candidate.strata].map((one) => [stratumName(one), one]));
-  const side = (report, name) => {
-    const found = report.strata.find((one) => stratumName(one) === name);
-    return {
-      listed: found?.listed ?? 0,
-      verified: found?.verified ?? 0,
-      no_outcome: found?.no_outcome ?? 0
-    };
-  };
-  return {
-    schema: "agent-kit.quality-comparison/v1",
-    promotion: blocks.length > 0 ? "blocked" : "evaluable",
-    blocks,
-    mix_distance: { listed, verified, max },
-    strata: [...names].toSorted(([a], [b]) => a < b ? -1 : 1).map(([name, { work_class, risk, repository }]) => ({
-      work_class,
-      risk,
-      repository,
-      control: side(control, name),
-      candidate: side(candidate, name)
-    }))
-  };
-}
-var import_ajv23, count2, isReport, stratumName = ({ repository, work_class, risk }) => JSON.stringify([repository, work_class, risk]);
-var init_compare = __esm(() => {
-  init_definition();
-  import_ajv23 = __toESM(require_ajv(), 1);
-  count2 = { type: "integer", minimum: 0 };
-  isReport = new import_ajv23.default({ strict: false }).compile({
-    type: "object",
-    required: ["schema", "definition", "reporter", "workspace", "reconciliation", "total", "strata"],
-    properties: {
-      schema: { const: "agent-kit.quality-cohorts/v1" },
-      definition: { type: "object", required: ["sha256"], properties: { sha256: { type: "string" } } },
-      reporter: { type: "string", minLength: 1 },
-      workspace: { type: "string", minLength: 1 },
-      reconciliation: {
-        type: "object",
-        required: ["completeness", "tasks", "differences"],
-        properties: {
-          completeness: {
-            type: "object",
-            required: ["state", "reason"],
-            properties: { state: { enum: ["known", "unknown"] }, reason: { type: ["string", "null"] } }
-          },
-          tasks: { type: "object", required: ["not_listed"], properties: { not_listed: count2 } },
-          differences: {
-            type: "array",
-            items: { type: "object", required: ["kind"], properties: { kind: { type: "string" } } }
-          }
-        }
-      },
-      total: {
-        type: "object",
-        required: ["tasks", "evidence_coverage", "verified_volume", "defect_incidence"],
-        properties: {
-          tasks: { type: ["integer", "null"], minimum: 0 },
-          evidence_coverage: {
-            type: "object",
-            required: ["value"],
-            properties: { value: { type: ["number", "null"], minimum: 0, maximum: 1 } }
-          },
-          verified_volume: { type: "object", required: ["missing"], properties: { missing: count2 } },
-          defect_incidence: {
-            type: "object",
-            required: ["missing", "denominator", "immature"],
-            properties: {
-              missing: count2,
-              denominator: { type: ["integer", "null"], minimum: 0 },
-              immature: { type: "object", required: ["tasks"], properties: { tasks: count2 } }
-            }
-          }
-        }
-      },
-      strata: {
-        type: "array",
-        items: {
-          type: "object",
-          required: ["repository", "work_class", "risk", "listed", "verified", "no_outcome"],
-          properties: {
-            repository: { type: "string" },
-            work_class: { type: "string" },
-            risk: { type: "string" },
-            listed: count2,
-            verified: count2,
-            no_outcome: count2
-          }
-        }
-      }
-    }
-  });
-});
-
-// src/learn/quality/render.ts
-function figureText(figure) {
-  const bound = figure.lower_bound === null ? "" : `, at least ${figure.lower_bound}`;
-  return `${shown(figure.value)}${bound} ${figure.unit} (${shown(figure.numerator)} / ${shown(figure.denominator)}; n ${figure.sample_size}, missing ${figure.missing}; ${figure.source.join(" + ")})`;
-}
-function counts(values) {
-  const some = Object.entries(values).filter(([, count3]) => count3 > 0);
-  return some.map(([name, count3]) => `${name} ${count3}`).join(", ") || "none";
-}
-function measureLines(measures) {
-  const { verified_volume, integrated_volume, backlog, defect_incidence: defects, latency } = measures;
-  const { first_pass, rework, evidence_coverage, attention, efficiency } = measures;
-  const { outstanding } = latency;
-  return [
-    `tasks started: ${shown(measures.tasks)}; outcomes: ${counts(measures.outcomes)}`,
-    `verified volume: ${figureText(verified_volume)}; ${verified_volume.corrective} of them corrective`,
-    `integrated volume: ${figureText(integrated_volume)}; ${shown(integrated_volume.unaccepted)} merged without acceptance`,
-    `verified, not merged: ${shown(backlog.tasks)}, age median ${shown(backlog.median_hours)} h, p95 ${shown(backlog.p95_hours)} h; ${backlog.unknown} more unknown`,
-    `defect incidence: ${figureText(defects)}`,
-    `  incidents ${shown(defects.incidents.total)} (${counts(defects.incidents.by_severity)}; production ${shown(defects.incidents.production)}); tasks by worst defect: ${counts(defects.affected_by_severity)}`,
-    `  immature: ${defects.immature.tasks} task(s), ${defects.immature.affected} already affected; left out: ${counts(defects.left_out)}`,
-    `first-pass acceptance: ${figureText(first_pass)}`,
-    `rework: ${figureText(rework)}; scope changes on ${shown(rework.scope_changes)} task(s)`,
-    `evidence coverage: ${figureText(evidence_coverage)}; lacking ${counts(evidence_coverage.missing_fields)}`,
-    `attention: ${figureText(attention)}; decisions ${shown(attention.decisions)}, waited ${shown(attention.wait_minutes)} min`,
-    `efficiency: ${figureText(efficiency.tokens)}`,
-    `  ${figureText(efficiency.judge_calls)}`,
-    `  ${figureText(efficiency.cost_usd)}`,
-    `latency: median ${figureText(latency)}; p95 ${shown(latency.p95)} h`,
-    `outstanding: ${shown(outstanding.tasks)} task(s), age median ${shown(outstanding.median_hours)} h, p95 ${shown(outstanding.p95_hours)} h, oldest ${shown(outstanding.max_hours)} h`
-  ];
-}
-function reconciliationLines({ reconciliation, not_counted: apart }) {
-  const { completeness, tasks, attempts, revisions, differences } = reconciliation;
-  return [
-    `completeness: ${completeness.state}${completeness.reason === null ? ` through ${completeness.through}` : ` (${completeness.reason})`}`,
-    `tasks: ${tasks.listed} listed, ${tasks.observed} observed, ${tasks.with_outcome} with an outcome, ${tasks.with_every_field} with every field; ${tasks.not_listed} reported on and not listed (${tasks.not_listed_verified} verified)`,
-    `attempts: ${attempts.listed} listed, ${attempts.observed} observed, ${attempts.matched} in both; ${attempts.tasks_without_listed} task(s) list none`,
-    `revisions: ${revisions.accepted} accepted, ${revisions.submitted} submitted, ${revisions.evaluated} evaluated; ${revisions.tasks_without_submitted} verified task(s) name no submitted revision`,
-    `not counted: excluded ${counts(apart.excluded)}; ${apart.unlinked_sessions} session(s) with no task and ${apart.unplaced_tasks} task(s) only sessions name, over every workspace`,
-    `differences: ${differences.length}`,
-    ...differences.map(({ dimension, kind, task, attempt, revision }) => `  ${dimension} ${kind} ${task}${attempt === undefined ? "" : ` attempt ${attempt}`}${revision === undefined ? "" : ` revision ${revision}`}`)
-  ];
-}
-function source(name, { state, malformed }) {
-  return `${name} ${state}${malformed > 0 ? `, ${malformed} malformed` : ""}`;
-}
-function renderQuality(report) {
-  const { window, definition, sources } = report;
-  const conflicts = sources.quality_events.conflicting;
-  return [
-    `quality cohorts, ${window.first_day} up to ${window.end_day} (${window.timezone} days), as of ${report.as_of}, ${report.installs} install(s)`,
-    `definition ${definition.id} v${definition.version} ${definition.sha256.slice(0, 12)}`,
-    `sources: ${source("task outcomes", sources.task_outcomes)}; ${source("work inventory", sources.work_inventory)}; ${source("quality events", sources.quality_events)}${conflicts > 0 ? `, ${conflicts} conflicting id(s)` : ""}`,
-    "",
-    "Reconciliation with the work inventory",
-    ...reconciliationLines(report),
-    "",
-    "All tasks",
-    ...measureLines(report.total),
-    "",
-    "Per day (verified / integrated)",
-    ...report.total.days.map(({ day, verified, integrated }) => `${day}  ${shown(verified)} / ${shown(integrated)}`),
-    ...report.cohorts.flatMap(({ labels, measures }) => [
-      "",
-      `Cohort ${Object.entries(labels).map(([name, label]) => `${name}=${label}`).join(" ")}`,
-      ...measureLines(measures)
-    ]),
-    ...report.defects.length === 0 ? [] : ["", "Defects in the rate"],
-    ...report.defects.map((link) => `${link.defect}  ${link.severity ?? "unrated"}  caused by ${link.task}, day ${link.days_after_merge} after its merge; repaired by ${link.corrective_tasks.join(", ") || "no linked task"}`)
-  ];
-}
-function renderBaseline(snapshot) {
-  const { definition, report } = snapshot;
-  return [
-    `baseline ${definition.id} v${definition.version} ${definition.sha256.slice(0, 12)}, as of ${snapshot.as_of}: ${snapshot.period}`,
-    snapshot.started_at === null ? "started: not yet" : `started: ${snapshot.started_at}; counts ${snapshot.first_day} up to ${snapshot.end_day}, mature ${snapshot.matures_at}`,
-    `days counted: ${snapshot.days_counted} of ${snapshot.days_wanted}; AgentKit versions: ${snapshot.agentkit_versions.join(", ") || "none recorded"}`,
-    ...snapshot.gaps.map((gap) => `gap: ${gap}`),
-    ...report === null ? [] : ["", ...renderQuality(report)]
-  ];
-}
-function renderComparison(comparison) {
-  const { mix_distance: mix } = comparison;
-  return [
-    `promotion: ${comparison.promotion}${comparison.promotion === "evaluable" ? " (not an approval)" : ""}`,
-    ...comparison.blocks.map(({ reason, arm, detail }) => `  ${reason} (${arm}): ${detail}`),
-    `task mix distance: listed ${shown(mix.listed)}, verified ${shown(mix.verified)}, at most ${mix.max}`,
-    ...comparison.strata.map(({ work_class, risk, repository, control, candidate }) => `  ${work_class}/${risk}/${repository}: control ${control.verified} of ${control.listed} verified, ${control.no_outcome} silent; candidate ${candidate.verified} of ${candidate.listed} verified, ${candidate.no_outcome} silent`)
-  ];
-}
-var shown = (value) => value === null ? "unknown" : String(value);
-
 // schemas/quality-event.schema.json
 var quality_event_schema_default;
 var init_quality_event_schema = __esm(() => {
@@ -42276,9 +42108,15 @@ var init_quality_event_schema = __esm(() => {
 
 // src/learn/quality/events.ts
 import { join as join51 } from "path";
+function evaluatedSubmission(submissions, evaluation) {
+  const matches = submissions.filter((submission) => evaluation.time >= submission.time && evaluation.attempt === submission.attempt && evaluation.change === submission.change && evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase());
+  return matches[0]?.time === matches.at(-1)?.time ? matches[0] : undefined;
+}
 function dated(row) {
-  const times2 = row.record === "coverage" ? [row.since, row.until] : row.record === "defect" ? [row.at, row.found_at] : [row.at];
-  return times2.every((time) => !Number.isNaN(Date.parse(time)));
+  if (row.record === "coverage")
+    return timestamp(row.since) < timestamp(row.until);
+  const at = timestamp(row.at);
+  return Number.isFinite(at) && (row.record !== "defect" || timestamp(row.found_at) <= at);
 }
 function printable(row) {
   if (row.record !== "run")
@@ -42296,7 +42134,8 @@ function defectOf(id, rows2, config) {
   if (last === undefined)
     return [];
   const stated = (pick) => rows2.flatMap((row) => pick(row) ?? []).at(-1);
-  const repairs = rows2.flatMap((row) => row.corrective_task_ids ?? []).flatMap((task) => taskKey(config, task) ?? []);
+  const correction = rows2.findLast((row) => row.corrective_task_ids !== undefined);
+  const repairs = (correction?.corrective_task_ids ?? []).filter((task) => workspaceOf(task) === workspaceOf(last.task_id)).flatMap((task) => taskKey(config, task) ?? []);
   return [
     {
       id,
@@ -42305,8 +42144,10 @@ function defectOf(id, rows2, config) {
       status: last.status,
       attributable: stated((row) => row.attributable) ?? null,
       severity: stated((row) => row.severity) ?? null,
-      production: stated((row) => row.production) ?? false,
-      corrective: [...new Set(repairs)].toSorted()
+      production: stated((row) => row.production) ?? null,
+      corrective: [...new Set(repairs)].toSorted(),
+      correctedAt: correction?.time ?? last.time,
+      times: rows2.map((row) => row.time)
     }
   ];
 }
@@ -42347,6 +42188,8 @@ function readQualityEvents(configs, workspace, asOf) {
     states.push(lines.state);
     found.malformed += lines.malformed;
     for (const row of lines.rows) {
+      if (outsideScope(row, workspace, asOf, "events"))
+        continue;
       if (!isEvent(row) || !dated(row) || !printable(row)) {
         found.malformed += 1;
         continue;
@@ -42358,7 +42201,7 @@ function readQualityEvents(configs, workspace, asOf) {
       }
       const key = taskKey(config, row.task_id);
       const time = Date.parse(row.at);
-      if (key === null || workspaceOf(row.task_id) !== workspace || time > asOf)
+      if (key === null || workspaceOf(row.task_id) !== workspace)
         continue;
       const known2 = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set };
       known2.contents.add(contentOf(row));
@@ -42390,6 +42233,8 @@ function readQualityEvents(configs, workspace, asOf) {
   return { ...found, state, coverage: whole ? found.coverage : [] };
 }
 function covers(events, of, since, until) {
+  if (until < since)
+    return false;
   let reached = since;
   for (const span2 of events.coverage.filter((one) => one.of === of).toSorted((a, b) => a.since - b.since))
     if (span2.since <= reached)
@@ -42406,6 +42251,1237 @@ var init_events2 = __esm(() => {
   RUN_LABELS = ["agentkit_version", "runtime", "harness", MODEL_LABEL];
   SEVERITIES = ["P0", "P1", "P2", "P3"];
   isEvent = new import__202012.default({ strict: false }).compile(quality_event_schema_default);
+});
+
+// src/learn/quality/tasks.ts
+function oneOf(values) {
+  if (values.some((value) => value === undefined || value === UNKNOWN2))
+    return UNKNOWN2;
+  const [first, ...rest] = new Set(values);
+  if (first === undefined)
+    return UNKNOWN2;
+  return rest.length > 0 ? "mixed" : first;
+}
+function safe(value) {
+  return value !== null && scrubSecrets(value).text === value ? value : UNKNOWN2;
+}
+function labelsOf(config, profile, events, sessions) {
+  const runs = coversSessions({ attempts: profile.attempts, events, sessions }, events.runs) ? events.runs : [];
+  const risk = profile.risk ?? "";
+  return {
+    repository: profile.repository === null ? UNKNOWN2 : reportKey(config, `repository:${profile.repository}`) ?? UNKNOWN2,
+    work_class: safe(profile.work_class),
+    risk: Object.hasOwn(DEFINITION.risk_classes, risk) ? risk : UNKNOWN2,
+    agentkit_version: oneOf(runs.map((run3) => run3.agentkit_version)),
+    runtime: oneOf(runs.map((run3) => run3.runtime)),
+    harness: oneOf(runs.map((run3) => run3.harness)),
+    [MODEL_LABEL]: oneOf(runs.map((run3) => run3[MODEL_LABEL]))
+  };
+}
+function firstAcceptance(history, events, started, asOf) {
+  const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
+  if (!covers(events, "outcomes", started, at === null ? asOf : at + 1))
+    return { state: "uncertain", at };
+  return at === null ? { state: "none", at } : { state: "established", at };
+}
+function atCutoff(history, merge, events, started, asOf) {
+  return {
+    outcome: history && covers(events, "outcomes", started, asOf) ? history.view : NO_OUTCOME,
+    mergeKnown: merge === null ? covers(events, "integrations", started, asOf) : merge.state !== "uncertain"
+  };
+}
+function verifiedAt({ acceptance }) {
+  return acceptance.state === "established" ? acceptance.at : null;
+}
+function mergeOf({ integrations }, history, events, started) {
+  const timeline = history?.timeline ?? [];
+  const standing = (at) => timeline.findLast(({ time }) => time <= at);
+  let partly = false;
+  if (integrations.length === 0)
+    return { merge: null, partly: false };
+  const instants = new Set([...integrations, ...timeline].map((row) => row.time));
+  for (const at of [...instants].toSorted((a, b) => a - b)) {
+    const current = standing(at);
+    const needed = current?.changes.length ? current.changes : [""];
+    const done = needed.flatMap((name) => {
+      const first = integrations.find((row) => row.time <= at && (name === "" || row.change === undefined || row.change === name));
+      if (!first)
+        return [];
+      const key = first.change ?? name;
+      const check2 = standing(first.time)?.heads.get(key);
+      const head = first.head_sha?.toLowerCase();
+      return [
+        {
+          mismatch: head !== undefined && (check2?.head !== head || current?.heads.get(key)?.head !== head),
+          unrecorded: first.head_sha === undefined,
+          uncertain: !covers(events, "outcomes", check2?.since ?? started, at + 1)
+        }
+      ];
+    });
+    if (done.length === needed.length)
+      return {
+        merge: {
+          at,
+          state: done.some((row) => row.uncertain || row.unrecorded) ? "uncertain" : current?.state !== "verified" || done.some((row) => row.mismatch) ? "unaccepted" : "established",
+          unrecorded: done.some((row) => row.unrecorded)
+        },
+        partly: false
+      };
+    partly = done.length > 0;
+  }
+  return { merge: null, partly };
+}
+function sinceStart(events, started) {
+  const own = (rows2) => rows2.filter((row) => row.time >= started);
+  return {
+    runs: own(events.runs),
+    submissions: own(events.submissions),
+    evaluations: own(events.evaluations),
+    returns: own(events.returns),
+    integrations: own(events.integrations),
+    attention: own(events.attention),
+    usage: own(events.usage),
+    defects: events.defects.filter((defect) => defect.found >= started)
+  };
+}
+function activity(events, history, references2 = []) {
+  const { defects, ...rows2 } = events ?? noEvents();
+  return [
+    ...references2,
+    ...Object.values(rows2).flatMap((list3) => list3.map((row) => row.time)),
+    ...defects.flatMap((defect) => [defect.found, ...defect.times]),
+    ...history?.timeline.map(({ time }) => time) ?? []
+  ];
+}
+function attemptsSeen({ events }) {
+  const rows2 = [...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
+  return [...new Set(rows2.flatMap((row) => row.attempt ?? []))].toSorted((a, b) => a - b);
+}
+function coversSessions(task, rows2) {
+  if (rows2.length < task.sessions)
+    return false;
+  const required = new Map;
+  for (const run3 of task.events.runs)
+    required.set(run3.attempt, (required.get(run3.attempt) ?? 0) + 1);
+  for (const attempt of [...task.attempts, ...attemptsSeen(task)])
+    if (!required.has(attempt))
+      required.set(attempt, 1);
+  const recorded = Map.groupBy(rows2, (row) => row.attempt);
+  return [...required].every(([attempt, count2]) => (recorded.get(attempt)?.length ?? 0) >= count2);
+}
+function sessionsOf2(configs, asOf) {
+  const byTask = new Map;
+  for (const [install, config] of configs.entries())
+    for (const { task, sid, ts } of exposuresOf(config)) {
+      const at = timestamp(ts ?? "");
+      if (Number.isNaN(at) || at > asOf)
+        continue;
+      const key = task ?? "";
+      const sessions = byTask.get(key) ?? new Map;
+      const session2 = `${install}:${sid ?? ts}`;
+      sessions.set(session2, Math.min(at, sessions.get(session2) ?? at));
+      byTask.set(key, sessions);
+    }
+  return byTask;
+}
+function readWorkspace(config, others, workspace, asOf) {
+  const configs = [config, ...others];
+  const source = readTaskSource(configs, asOf, workspace);
+  const coverage = [];
+  for (const span2 of source.inventory.coverage.toSorted((a, b) => a.since - b.since)) {
+    const previous = coverage.at(-1);
+    if (previous && span2.since <= previous.until)
+      previous.until = Math.max(previous.until, span2.until);
+    else
+      coverage.push(span2);
+  }
+  source.inventory.coverage = coverage;
+  const read2 = readQualityEvents(configs, workspace, asOf);
+  const events = source.outcomes.state === "read" && source.outcomes.malformed === 0 ? read2 : { ...read2, coverage: read2.coverage.filter((span2) => span2.of !== "outcomes") };
+  const sessions = sessionsOf2(configs, asOf);
+  const { inventory, outcomes } = source;
+  const found = {
+    name: workspace,
+    asOf,
+    source,
+    events,
+    tasks: [],
+    excluded: {},
+    refused: [],
+    unlisted: [],
+    unlinked: [...sessions.get("")?.values() ?? []],
+    unplaced: []
+  };
+  const references2 = new Map([...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]));
+  for (const [origin, rows2] of events.byTask) {
+    const listed = inventory.tasks.get(origin);
+    const own = listed ? sinceStart(rows2, listed.started) : rows2;
+    const profile = inventory.profiles.get(origin);
+    if (profile && listed && activity(rows2, undefined).some((at) => at < listed.started))
+      profile.beforeStart = true;
+    events.byTask.set(origin, own);
+    for (const defect of own.defects)
+      defect.corrective = defect.corrective.filter((key) => {
+        const target = inventory.tasks.get(key);
+        if (target)
+          return defect.correctedAt >= target.after;
+        references2.set(key, [...references2.get(key) ?? [], defect.correctedAt]);
+        return false;
+      });
+  }
+  for (const [key, profile] of inventory.profiles) {
+    const listed = inventory.tasks.get(key);
+    if (profile.workspace !== workspace || listed === undefined)
+      continue;
+    const reason = inventory.excluded.get(key);
+    const disputed = profile.conflicts.some((field3) => field3 === "kind" || field3 === "reason");
+    if (!disputed && DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
+      found.excluded.kind = (found.excluded.kind ?? 0) + 1;
+      continue;
+    }
+    const history = outcomes.history.get(key);
+    const own = events.byTask.get(key) ?? noEvents();
+    const starts = [...sessions.get(key)?.values() ?? []];
+    const sessionCount = starts.filter((at) => at >= listed.started).length;
+    if (starts.length !== sessionCount)
+      profile.beforeStart = true;
+    const attempted = profile.attempts.length > 0 || sessionCount > 0 || [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some((rows2) => rows2.length > 0) || history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending");
+    if (!disputed && reason !== undefined && Object.hasOwn(DEFINITION.exclusion_reasons, reason) && !(reason === "withdrawn" && attempted)) {
+      found.excluded[reason] = (found.excluded[reason] ?? 0) + 1;
+      continue;
+    }
+    if (reason !== undefined)
+      found.refused.push(key);
+    const merged = mergeOf(own, history, events, listed.started);
+    found.tasks.push({
+      key,
+      started: listed.started,
+      assigned: profile.assigned,
+      attempts: profile.attempts,
+      reused: listed.after > 0,
+      beforeStart: profile.beforeStart,
+      labels: labelsOf(config, profile, own, sessionCount),
+      ...atCutoff(history, merged.merge, events, listed.started, asOf),
+      history,
+      acceptance: firstAcceptance(history, events, listed.started, asOf),
+      ...merged,
+      events: own,
+      sessions: sessionCount
+    });
+  }
+  const reported = new Set([
+    ...references2.keys(),
+    ...[...outcomes.history].flatMap(([key, history]) => history.workspace === workspace ? [key] : []),
+    ...events.byTask.keys()
+  ]);
+  for (const key of reported) {
+    if (inventory.profiles.has(key))
+      continue;
+    const history = outcomes.history.get(key);
+    const times = activity(events.byTask.get(key), history, references2.get(key));
+    times.push(...sessions.get(key)?.values() ?? []);
+    const verified = history?.timeline.filter((instant) => instant.state === "verified").map(({ time }) => time) ?? [];
+    found.unlisted.push({ key, times, verified });
+  }
+  for (const [key, starts] of sessions)
+    if (key !== "" && !inventory.profiles.has(key) && !outcomes.history.has(key) && !reported.has(key))
+      found.unplaced.push({ at: Math.min(...starts.values()) });
+  found.tasks = found.tasks.toSorted((a, b) => a.started - b.started || (a.key < b.key ? -1 : 1));
+  return found;
+}
+function observed(task) {
+  return task.sessions > 0 || activity(task.events, task.history).length > 0;
+}
+function integratedAt({ merge }) {
+  return merge?.state === "established" ? merge.at : null;
+}
+function outstanding(task) {
+  return !settled(task.outcome);
+}
+var DIMENSIONS, UNKNOWN2 = "unknown", within = (at, { from, to }) => at !== null && at !== undefined && at >= from && at < to;
+var init_tasks = __esm(() => {
+  init_cohort();
+  init_secrets();
+  init_task();
+  init_task_outcomes();
+  init_definition();
+  init_events2();
+  DIMENSIONS = ["repository", "work_class", "risk", ...RUN_LABELS];
+});
+
+// src/learn/quality/measures.ts
+function figure({ window, listed }, parts) {
+  const { numerator, denominator, unit, source, sample, missing: missing2, apart = false } = parts;
+  const rate = parts.incompleteDenominator ? null : ratio(numerator, denominator);
+  return {
+    numerator: numerator === null ? null : rounded(numerator),
+    denominator,
+    value: missing2 === 0 || apart ? rate : null,
+    lower_bound: !listed || missing2 === 0 || apart || rate === null || numerator === null || !denominator ? null : Math.floor(numerator / denominator * 1e4) / 1e4,
+    unit,
+    window: { from: iso2(window.from), to: iso2(window.to) },
+    source,
+    sample_size: sample,
+    missing: missing2
+  };
+}
+function perDay(scope2, of, times, unresolved = new Set) {
+  const counts = new Map;
+  for (const at of times)
+    counts.set(dayOf(at), (counts.get(dayOf(at)) ?? 0) + 1);
+  const days = daysBetween(dayOf(scope2.window.from), dayOf(scope2.window.to));
+  const starts = [...days.map((day) => startOfDay(day) ?? scope2.window.to), scope2.window.to];
+  const sources = of === "integrations" ? ["integrations", "outcomes"] : [of];
+  const whole = days.map((day, index) => !unresolved.has(day) && scope2.listed && sources.every((source) => covers(scope2.events, source, starts[index] ?? scope2.window.from, starts[index + 1] ?? scope2.window.to)));
+  const missing2 = whole.filter((covered) => !covered).length;
+  return {
+    days: days.map((day, index) => ({ day, count: counts.get(day) ?? (whole[index] === true ? 0 : null) })),
+    figure: figure(scope2, {
+      numerator: times.length === 0 && missing2 === days.length ? null : times.length,
+      denominator: days.length,
+      unit: "tasks per day",
+      source: of === "outcomes" ? ["task-outcomes", "quality-events"] : ["quality-events", "task-outcomes"],
+      sample: days.length - missing2,
+      missing: missing2
+    })
+  };
+}
+function ages(values, certain) {
+  if (!certain)
+    return { tasks: null, median_hours: null, p95_hours: null, max_hours: null };
+  return {
+    tasks: values.length,
+    median_hours: hours(percentileOf(values, 50)),
+    p95_hours: hours(percentileOf(values, 95)),
+    max_hours: hours(percentileOf(values, 100))
+  };
+}
+function inBacklog(task, window) {
+  return (task.outcome.state === "verified" || task.outcome.state === "missing") && (task.merge === null || task.merge.state === "uncertain") && (task.acceptance.at ?? window.to) < window.to;
+}
+function volume(tasks, repairs, scope2) {
+  const { window, asOf } = scope2;
+  const verified = tasks.filter((task) => within(verifiedAt(task), window));
+  const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
+  const unresolved = tasks.filter(({ merge }) => merge?.state === "uncertain" && within(merge.at, window));
+  const accepted = perDay(scope2, "outcomes", verified.flatMap((task) => verifiedAt(task) ?? []), new Set(uncertain.flatMap(({ acceptance }) => acceptance.at === null ? [] : [dayOf(acceptance.at)])));
+  const integrated = perDay(scope2, "integrations", tasks.flatMap((task) => {
+    const at = integratedAt(task);
+    return at !== null && within(at, window) ? [at] : [];
+  }), new Set(unresolved.flatMap(({ merge }) => merge ? [dayOf(merge.at)] : [])));
+  const waiting = tasks.filter((task) => inBacklog(task, window));
+  const known2 = waiting.filter((task) => task.outcome.state === "verified" && task.mergeKnown && verifiedAt(task) !== null);
+  return {
+    days: accepted.days.map(({ day, count: count2 }, index) => ({
+      day,
+      verified: count2,
+      integrated: integrated.days[index]?.count ?? null
+    })),
+    verified: {
+      ...accepted.figure,
+      corrective: verified.filter((task) => repairs.has(task.key)).length
+    },
+    integrated: {
+      ...integrated.figure,
+      unresolved: unresolved.length,
+      unaccepted: counted(tasks.filter((task) => within(task.merge?.at, window) && task.merge?.state === "unaccepted").length, integrated.figure.missing === 0)
+    },
+    backlog: {
+      ...ages(known2.map((task) => asOf - (verifiedAt(task) ?? asOf)), scope2.listed && waiting.length === known2.length),
+      unknown: waiting.length - known2.length
+    }
+  };
+}
+function bySeverity(values) {
+  const count2 = (severity) => values.filter((value) => value === severity).length;
+  return { P0: count2("P0"), P1: count2("P1"), P2: count2("P2"), P3: count2("P3"), unrated: count2("unrated") };
+}
+function escaped(task) {
+  const merged = integratedAt(task);
+  if (merged === null)
+    return [];
+  return task.events.defects.filter(({ status: status3, attributable, found }) => status3 === "confirmed" && attributable === true && within(found, { from: merged, to: merged + MATURITY_MS }));
+}
+function undecided(task, merged) {
+  return task.events.defects.some(({ status: status3, attributable, found }) => (status3 === "reported" ? attributable !== false : status3 === "confirmed" && attributable === null) && within(found, { from: merged, to: merged + MATURITY_MS }));
+}
+function matureAt(at, asOf) {
+  return at + MATURITY_MS <= asOf;
+}
+function defects(tasks, scope2, complete) {
+  const merged = tasks.flatMap((task) => {
+    const at = integratedAt(task);
+    return at !== null && within(at, scope2.window) ? [{ task, at }] : [];
+  });
+  const mature = merged.filter(({ at }) => matureAt(at, scope2.asOf));
+  const unresolved = tasks.filter(({ merge }) => merge?.state === "uncertain" && within(merge.at, scope2.window) && matureAt(merge.at, scope2.asOf)).length;
+  const affected = mature.filter(({ task }) => escaped(task).length > 0);
+  const incomplete = mature.filter(({ task, at }) => undecided(task, at) || !covers(scope2.events, "defects", at, at + MATURITY_MS));
+  const silent = incomplete.filter(({ task }) => escaped(task).length === 0);
+  const incidents = mature.flatMap(({ task }) => escaped(task));
+  const certain = complete && incomplete.length === 0;
+  const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
+  const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
+  return {
+    ...figure(scope2, {
+      numerator: mature.length === silent.length && (!complete || silent.length > 0) ? null : affected.length,
+      denominator: mature.length,
+      incompleteDenominator: !complete,
+      unit: "share of mature integrated tasks",
+      source: ["quality-events", "task-outcomes"],
+      sample: mature.length - silent.length,
+      missing: silent.length + unresolved
+    }),
+    unresolved_integrations: unresolved,
+    affected_by_severity: bySeverity(affected.map(({ task }) => worst(escaped(task)))),
+    incidents_complete: certain,
+    incidents: {
+      total: incomplete.length ? null : counted(incidents.length, certain),
+      by_severity: incomplete.length ? null : bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
+      production: incomplete.length || incidents.some((defect) => defect.production === null) ? null : counted(incidents.filter((defect) => defect.production).length, certain)
+    },
+    immature: {
+      tasks: merged.length - mature.length,
+      affected: merged.filter(({ task, at }) => !matureAt(at, scope2.asOf) && escaped(task).length > 0).length
+    },
+    left_out: {
+      unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
+      dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
+      unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
+      before_merge: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found < at).length,
+      after_horizon: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found >= at + MATURITY_MS).length
+    }
+  };
+}
+function firstSubmission({ events, history }) {
+  const end = history?.timeline.find(({ state, rework }) => rework || ["claimed", "verified", "failed"].includes(state));
+  const evidence = Math.min(events.evaluations[0]?.time ?? Infinity, events.returns[0]?.time ?? Infinity, end?.time ?? Infinity);
+  const submittedAt = events.submissions[0]?.time ?? Infinity;
+  return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
+}
+function firstVerdict({ events }) {
+  const firstAt = events.submissions[0]?.time;
+  if (firstAt === undefined)
+    return null;
+  const evaluations = events.evaluations.filter((row) => evaluatedSubmission(events.submissions, row)?.time === firstAt);
+  const [first] = evaluations;
+  if (first === undefined)
+    return null;
+  return evaluations.some((row) => row.time === first.time && row.verdict === "failed") ? "failed" : "passed";
+}
+function submissions(tasks, scope2) {
+  const { window, events } = scope2;
+  const submitted = tasks.filter((task) => {
+    const first = firstSubmission(task);
+    return !first.missing && within(first.time, window);
+  });
+  const missing2 = tasks.filter((task) => {
+    const first = firstSubmission(task);
+    return first.missing && (within(task.started, window) || within(first.time, window));
+  });
+  const unrecorded = missing2.length;
+  const verdicts = submitted.flatMap((task) => firstVerdict(task) ?? []);
+  const returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
+  const evidenced = missing2.filter((task) => within(task.started, window) && within(firstSubmission(task).time, window) && (within(task.events.submissions[0]?.time, window) || task.events.returns.length > 0 || task.history?.view.rework === true));
+  const recorded = [...submitted, ...evidenced];
+  const reworked = recorded.filter((task) => returned(task, "corrective") || task.history?.view.rework === true);
+  const unstated = new Set(submitted.filter((task) => !covers(events, "returns", firstSubmission(task).time, scope2.asOf)));
+  const silent = submitted.filter((task) => !reworked.includes(task) && (unstated.has(task) || !covers(events, "outcomes", firstSubmission(task).time, scope2.asOf))).length;
+  const nothing = recorded.length === 0 && unrecorded > 0;
+  return {
+    first_pass: {
+      ...figure(scope2, {
+        numerator: verdicts.length === 0 ? null : verdicts.filter((verdict) => verdict === "passed").length,
+        denominator: verdicts.length,
+        unit: "share of tasks with a completed first evaluation",
+        source: ["quality-events", "task-outcomes"],
+        sample: verdicts.length,
+        missing: submitted.length - verdicts.length + unrecorded,
+        apart: true
+      }),
+      submission_unrecorded: unrecorded
+    },
+    rework: {
+      ...figure(scope2, {
+        numerator: nothing || recorded.length > 0 && silent === recorded.length ? null : reworked.length,
+        denominator: recorded.length,
+        unit: "share of submitted tasks",
+        source: ["quality-events", "task-outcomes"],
+        sample: submitted.length - silent,
+        missing: silent + unrecorded,
+        incompleteDenominator: !scope2.listed || unrecorded > 0
+      }),
+      scope_changes: counted(recorded.filter((task) => returned(task, "scope-change")).length, scope2.listed && unrecorded === 0 && unstated.size === 0)
+    }
+  };
+}
+function lacking({ labels, assigned, outcome }) {
+  const fields = new Map([
+    ...Object.entries(labels).map(([name, label]) => [name, label !== UNKNOWN2]),
+    ["assigned_at", assigned !== null],
+    ["outcome", outcome.state !== "missing"]
+  ]);
+  return DEFINITION.required_fields.filter((name) => fields.get(name) !== true);
+}
+function coverageRatio({ numerator, denominator, value }) {
+  return value === null || numerator === null || !denominator ? null : numerator / denominator;
+}
+function coverage(started, scope2) {
+  const gaps = started.map(lacking);
+  const whole = gaps.filter((names) => names.length === 0).length;
+  const shown = figure(scope2, {
+    numerator: whole,
+    denominator: started.length,
+    unit: "share of eligible listed tasks",
+    source: ["work-inventory", "task-outcomes", "quality-events"],
+    sample: started.length,
+    missing: started.length - whole,
+    apart: true
+  });
+  return {
+    ...shown,
+    value: scope2.listed ? shown.value : null,
+    missing_fields: Object.fromEntries(DEFINITION.required_fields.map((name) => [name, gaps.filter((names) => names.includes(name)).length]))
+  };
+}
+function perVerified(started, scope2, unit, source, used) {
+  const amounts = started.map(used);
+  const unknown = started.map((task) => task.history === undefined || task.acceptance.state === "uncertain");
+  const measured = amounts.flatMap((one) => one ?? []);
+  return figure(scope2, {
+    numerator: measured.length === 0 ? null : sum(measured.map((one) => one.amount)),
+    denominator: started.filter((task) => verifiedAt(task) !== null).length,
+    unit,
+    source,
+    sample: measured.length,
+    missing: amounts.filter((one, index) => one === null || !one.whole || unknown[index]).length,
+    incompleteDenominator: !scope2.listed || unknown.includes(true)
+  });
+}
+function total(rows2, member) {
+  const stated = rows2.flatMap((row) => member(row) ?? []);
+  return stated.length === 0 ? null : { amount: sum(stated), whole: stated.length === rows2.length };
+}
+function usage4(task, field3) {
+  const rows2 = task.events.usage;
+  const amount = total(rows2, (row) => row[field3]);
+  if (amount === null)
+    return null;
+  const whole = amount.whole && coversSessions(task, rows2);
+  return { amount: amount.amount, whole };
+}
+function recordedSum(values) {
+  return values.length === 0 ? null : rounded(sum(values));
+}
+function resources(started, scope2) {
+  const events = ["quality-events", "task-outcomes"];
+  const people = started.flatMap((task) => task.events.attention);
+  return {
+    attention: {
+      ...perVerified(started, scope2, "active human minutes per verified task", events, (task) => total(task.events.attention, (row) => row.minutes)),
+      decisions: recordedSum(people.flatMap((row) => row.decisions ?? [])),
+      wait_minutes: recordedSum(people.flatMap((row) => row.wait_minutes ?? []))
+    },
+    efficiency: {
+      tokens: perVerified(started, scope2, "tokens per verified task", events, (task) => usage4(task, "tokens")),
+      judge_calls: perVerified(started, scope2, "judge calls per verified task", events, (task) => usage4(task, "judge_calls")),
+      cost_usd: perVerified(started, scope2, "measured USD per verified task", events, (task) => usage4(task, "cost_usd"))
+    }
+  };
+}
+function latency(tasks, scope2) {
+  const verified = tasks.filter((task) => within(verifiedAt(task), scope2.window));
+  const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, scope2.window)).length;
+  const waits = verified.flatMap((task) => {
+    const at = verifiedAt(task);
+    return task.assigned === null || at === null || at < task.assigned ? [] : [at - task.assigned];
+  });
+  const pending = tasks.filter((task) => task.started < scope2.window.to && outstanding(task));
+  const open = pending.filter((task) => task.outcome.state !== "missing");
+  return {
+    ...figure(scope2, {
+      numerator: waits.length,
+      denominator: verified.length,
+      unit: "hours from accepted assignment to verification",
+      source: ["work-inventory", "task-outcomes"],
+      sample: waits.length,
+      missing: verified.length - waits.length + uncertain,
+      apart: true
+    }),
+    value: uncertain ? null : hours(percentileOf(waits, 50)),
+    p95: uncertain ? null : hours(percentileOf(waits, 95)),
+    outstanding: {
+      ...ages(open.map((task) => scope2.asOf - (task.assigned ?? task.started)), scope2.listed && open.length === pending.length),
+      aged_from_start: open.filter((task) => task.assigned === null).length
+    }
+  };
+}
+function outcomes(started) {
+  const count2 = (state) => started.filter((task) => task.outcome.state === state).length;
+  return {
+    verified: count2("verified"),
+    claimed: count2("claimed"),
+    failed: count2("failed"),
+    abandoned: count2("abandoned"),
+    pending: count2("pending"),
+    missing: count2("missing")
+  };
+}
+function measure(tasks, repairs, scope2) {
+  const started = tasks.filter((task) => within(task.started, scope2.window));
+  const { days, verified, integrated, backlog } = volume(tasks, repairs, scope2);
+  return {
+    tasks: counted(started.length, scope2.listed),
+    outcomes: outcomes(started),
+    verified_volume: verified,
+    integrated_volume: integrated,
+    backlog,
+    days,
+    defect_incidence: defects(tasks, scope2, integrated.missing === 0),
+    ...submissions(tasks, scope2),
+    evidence_coverage: coverage(started, scope2),
+    ...resources(started, scope2),
+    latency: latency(tasks, scope2)
+  };
+}
+function concerns(task, window) {
+  return within(task.started, window) || within(task.acceptance.at, window) || within(task.merge?.at, window) || within(firstSubmission(task).time, window) || task.started < window.to && outstanding(task) || inBacklog(task, window);
+}
+var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated";
+var init_measures = __esm(() => {
+  init_definition();
+  init_events2();
+  init_tasks();
+  HOUR_MS3 = 60 * MINUTE_MS;
+});
+
+// src/learn/quality/compare.ts
+function parseReport(text3) {
+  let value;
+  try {
+    value = JSON.parse(text3);
+  } catch {
+    return null;
+  }
+  if (isReport(value))
+    return value;
+  if (!isBaseline(value) || !isReport(value.report))
+    return null;
+  return { ...value.report, baseline: { period: value.period, gaps: value.gaps } };
+}
+function mixDistance(control, candidate, of) {
+  const counts = (strata) => {
+    const all = strata.reduce((sum2, stratum) => sum2 + stratum[of], 0);
+    return { all, by: new Map(strata.map((one) => [stratumName(one), one[of]])) };
+  };
+  const [a, b] = [counts(control), counts(candidate)];
+  if (a.all === 0 || b.all === 0)
+    return null;
+  const names = new Set([...a.by.keys(), ...b.by.keys()]);
+  const moved = [...names].reduce((sum2, name) => sum2 + Math.abs((a.by.get(name) ?? 0) * b.all - (b.by.get(name) ?? 0) * a.all), 0);
+  return moved / (2 * a.all * b.all);
+}
+function armBlocks(arm, report) {
+  const { reconciliation, total: total2, strata } = report;
+  const blocks = [];
+  const add = (reason, detail) => blocks.push({ reason, arm, detail });
+  const { completeness, tasks, differences } = reconciliation;
+  const coverage2 = coverageRatio(total2.evidence_coverage);
+  const { baseline } = report;
+  if (baseline && (baseline.period !== "ended" || baseline.gaps.length > 0))
+    add("baseline-ineligible", [baseline.period, ...baseline.gaps].join(", "));
+  const needed = DEFINITION.comparison.min_evidence_coverage;
+  const silent = strata.reduce((sum2, stratum) => sum2 + stratum.no_outcome, 0);
+  const refused2 = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
+  const unclassified = strata.filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown")).reduce((sum2, stratum) => sum2 + Math.max(stratum.listed, stratum.verified, stratum.integrated), 0);
+  const { missing: missing2, immature, denominator } = total2.defect_incidence;
+  if (total2.tasks === null || total2.tasks === 0)
+    add("no-tasks", "no eligible task started in the window");
+  if (completeness.state !== "known" || tasks.not_listed > 0)
+    add("incomplete-inventory", completeness.reason ?? `${tasks.not_listed} task(s) not listed`);
+  if (coverage2 === null || coverage2 < needed)
+    add("incomplete-evidence", `evidence coverage ${coverage2 ?? "unknown"}, and ${needed} is required`);
+  if (silent > 0)
+    add("outcomes-missing", `${silent} listed task(s) with no outcome: a lost failure looks the same`);
+  if (total2.verified_volume.missing > 0)
+    add("outcomes-not-vouched-for", `${total2.verified_volume.missing} day(s) whose outcomes may not all be recorded`);
+  if (total2.integrated_volume.missing > 0)
+    add("integrations-not-vouched-for", `${total2.integrated_volume.missing} day(s) without complete integration coverage`);
+  if (refused2 > 0)
+    add("exclusion-not-admitted", `${refused2} task(s) excluded for a reason the definition does not admit`);
+  if (unclassified > 0)
+    add("unclassified-tasks", `${unclassified} task(s) with no repository, work class or risk`);
+  if (missing2 > 0)
+    add("defects-not-observed", `${missing2} mature task(s) whose defects may not all be recorded`);
+  if (immature.tasks > 0 || denominator === null || denominator === 0)
+    add("defects-immature", `${immature.tasks} merged task(s) not yet mature, ${denominator ?? 0} mature`);
+  return blocks;
+}
+function compareReports(control, candidate) {
+  const max = DEFINITION.comparison.max_mix_distance;
+  const listed = mixDistance(control.strata, candidate.strata, "listed");
+  const verified = mixDistance(control.strata, candidate.strata, "verified");
+  const integrated = mixDistance(control.strata, candidate.strata, "integrated");
+  const blocks = [];
+  const both = (reason, detail) => blocks.push({ reason, arm: "both", detail });
+  if (control.definition.sha256 !== candidate.definition.sha256)
+    both("different-definition", "the reports were made under different baseline definitions");
+  if (control.reporter !== candidate.reporter || control.workspace !== candidate.workspace)
+    both("different-scope", "the reports are of different workspaces, or were salted by different installs");
+  if (listed !== null && listed > max)
+    both("task-mix-differs", `${listed} of the listed work differs in repository, work class or risk; at most ${max}`);
+  if (verified === null || verified > max)
+    both("delivered-mix-differs", verified === null ? "an arm verified nothing" : `${verified} of the verified work differs in repository, work class or risk; at most ${max}`);
+  if (integrated === null || integrated > max)
+    both("integrated-mix-differs", integrated === null ? "an arm integrated nothing" : `${integrated} of the integrated work differs in repository, work class or risk; at most ${max}`);
+  blocks.push(...armBlocks("control", control), ...armBlocks("candidate", candidate));
+  const names = new Map([...control.strata, ...candidate.strata].map((one) => [stratumName(one), one]));
+  const side = (report, name) => {
+    const found = report.strata.find((one) => stratumName(one) === name);
+    return {
+      listed: found?.listed ?? 0,
+      verified: found?.verified ?? 0,
+      integrated: found?.integrated ?? 0,
+      no_outcome: found?.no_outcome ?? 0
+    };
+  };
+  return {
+    schema: "agent-kit.quality-comparison/v1",
+    promotion: blocks.length > 0 ? "blocked" : "evaluable",
+    blocks,
+    mix_distance: { listed: display(listed), verified: display(verified), integrated: display(integrated), max },
+    strata: [...names].toSorted(([a], [b]) => a < b ? -1 : 1).map(([name, { work_class, risk, repository }]) => ({
+      work_class,
+      risk,
+      repository,
+      control: side(control, name),
+      candidate: side(candidate, name)
+    }))
+  };
+}
+var import_ajv23, count2, isReport, isBaseline, stratumName = ({ repository, work_class, risk }) => JSON.stringify([repository, work_class, risk]), display = (value) => value === null ? null : Math.round(value * 1e4) / 1e4;
+var init_compare = __esm(() => {
+  init_measures();
+  init_definition();
+  import_ajv23 = __toESM(require_ajv(), 1);
+  count2 = { type: "integer", minimum: 0 };
+  isReport = new import_ajv23.default({ strict: false }).compile({
+    type: "object",
+    required: ["schema", "definition", "reporter", "workspace", "reconciliation", "total", "strata"],
+    properties: {
+      schema: { const: "agent-kit.quality-cohorts/v1" },
+      baseline: false,
+      definition: { type: "object", required: ["sha256"], properties: { sha256: { type: "string" } } },
+      reporter: { type: "string", minLength: 1 },
+      workspace: { type: "string", minLength: 1 },
+      reconciliation: {
+        type: "object",
+        required: ["completeness", "tasks", "differences"],
+        properties: {
+          completeness: {
+            type: "object",
+            required: ["state", "reason"],
+            properties: { state: { enum: ["known", "unknown"] }, reason: { type: ["string", "null"] } }
+          },
+          tasks: { type: "object", required: ["not_listed"], properties: { not_listed: count2 } },
+          differences: {
+            type: "array",
+            items: { type: "object", required: ["kind"], properties: { kind: { type: "string" } } }
+          }
+        }
+      },
+      total: {
+        type: "object",
+        required: ["tasks", "evidence_coverage", "verified_volume", "integrated_volume", "defect_incidence"],
+        properties: {
+          tasks: { type: ["integer", "null"], minimum: 0 },
+          evidence_coverage: {
+            type: "object",
+            required: ["value", "numerator", "denominator"],
+            properties: {
+              numerator: count2,
+              denominator: count2,
+              value: { type: ["number", "null"], minimum: 0, maximum: 1 }
+            }
+          },
+          integrated_volume: { type: "object", required: ["missing"], properties: { missing: count2 } },
+          verified_volume: { type: "object", required: ["missing"], properties: { missing: count2 } },
+          defect_incidence: {
+            type: "object",
+            required: ["missing", "denominator", "immature"],
+            properties: {
+              missing: count2,
+              denominator: { type: ["integer", "null"], minimum: 0 },
+              immature: { type: "object", required: ["tasks"], properties: { tasks: count2 } }
+            }
+          }
+        }
+      },
+      strata: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["repository", "work_class", "risk", "listed", "verified", "integrated", "no_outcome"],
+          properties: {
+            repository: { type: "string" },
+            work_class: { type: "string" },
+            risk: { type: "string" },
+            listed: count2,
+            verified: count2,
+            integrated: count2,
+            no_outcome: count2
+          }
+        }
+      }
+    }
+  });
+  isBaseline = new import_ajv23.default().compile({
+    type: "object",
+    required: ["schema", "period", "gaps", "report"],
+    properties: {
+      schema: { const: "agent-kit.quality-baseline/v1" },
+      period: { enum: ["not-started", "collecting", "maturing", "ended"] },
+      gaps: { type: "array", items: { type: "string" } },
+      report: {}
+    }
+  });
+});
+
+// src/learn/quality/render.ts
+function figureText(figure2) {
+  const bound = figure2.lower_bound === null ? "" : `, at least ${figure2.lower_bound}`;
+  return `${shown(figure2.value)}${bound} ${figure2.unit} (${shown(figure2.numerator)} / ${shown(figure2.denominator)}; n ${figure2.sample_size}, missing ${figure2.missing}; ${figure2.source.join(" + ")})`;
+}
+function counts(values) {
+  if (values === null)
+    return "unknown";
+  const some = Object.entries(values).filter(([, count3]) => count3 > 0);
+  return some.map(([name, count3]) => `${name} ${count3}`).join(", ") || "none";
+}
+function measureLines(measures) {
+  const { verified_volume, integrated_volume, backlog, defect_incidence: defects2, latency: latency2 } = measures;
+  const { first_pass, rework, evidence_coverage, attention, efficiency } = measures;
+  const { outstanding: outstanding2 } = latency2;
+  return [
+    `tasks started: ${shown(measures.tasks)}; outcomes: ${counts(measures.outcomes)}`,
+    `verified volume: ${figureText(verified_volume)}; ${verified_volume.corrective} of them corrective`,
+    `integrated volume: ${figureText(integrated_volume)}; ${shown(integrated_volume.unaccepted)} merged without acceptance; ${integrated_volume.unresolved} unresolved`,
+    `verified, not merged: ${shown(backlog.tasks)}, age median ${shown(backlog.median_hours)} h, p95 ${shown(backlog.p95_hours)} h; ${backlog.unknown} more unknown`,
+    `defect incidence: ${figureText(defects2)}; ${defects2.unresolved_integrations} unresolved mature integrations`,
+    `  incidents ${shown(defects2.incidents.total)}${defects2.incidents_complete ? "" : " (incomplete)"} (${counts(defects2.incidents.by_severity)}; production ${shown(defects2.incidents.production)}); tasks by worst defect: ${counts(defects2.affected_by_severity)}`,
+    `  immature: ${defects2.immature.tasks} task(s), ${defects2.immature.affected} already affected; left out: ${counts(defects2.left_out)}`,
+    `first-pass acceptance: ${figureText(first_pass)}`,
+    `rework: ${figureText(rework)}; scope changes on ${shown(rework.scope_changes)} task(s)`,
+    `evidence coverage: ${figureText(evidence_coverage)}; lacking ${counts(evidence_coverage.missing_fields)}`,
+    `attention: ${figureText(attention)}; decisions ${shown(attention.decisions)}, waited ${shown(attention.wait_minutes)} min`,
+    `efficiency: ${figureText(efficiency.tokens)}`,
+    `  ${figureText(efficiency.judge_calls)}`,
+    `  ${figureText(efficiency.cost_usd)}`,
+    `latency: median ${figureText(latency2)}; p95 ${shown(latency2.p95)} h`,
+    `outstanding: ${shown(outstanding2.tasks)} task(s), age median ${shown(outstanding2.median_hours)} h, p95 ${shown(outstanding2.p95_hours)} h, oldest ${shown(outstanding2.max_hours)} h`
+  ];
+}
+function reconciliationLines({ reconciliation, not_counted: apart }) {
+  const { completeness, tasks, attempts, revisions, differences } = reconciliation;
+  return [
+    `completeness: ${completeness.state}${completeness.reason === null ? ` through ${completeness.through}` : ` (${completeness.reason})`}`,
+    `tasks: ${tasks.listed} listed, ${tasks.observed} observed, ${tasks.with_outcome} with an outcome, ${tasks.with_every_field} with every field; ${tasks.not_listed} reported on and not listed (${tasks.not_listed_verified} verified)`,
+    `attempts: ${attempts.listed} listed, ${attempts.observed} observed, ${attempts.matched} in both; ${attempts.tasks_without_listed} task(s) list none`,
+    `revisions: ${revisions.accepted} accepted, ${revisions.submitted} submitted, ${revisions.evaluated} evaluated; ${revisions.tasks_without_submitted} verified task(s) name no submitted revision`,
+    `not counted: excluded ${counts(apart.excluded)}; ${apart.unlinked_sessions} session(s) with no task and ${apart.unplaced_tasks} task(s) only sessions name, over every workspace`,
+    `differences: ${differences.length}`,
+    ...differences.map(({ dimension, kind, task, attempt, revision, field: field3 }) => `  ${dimension} ${kind} ${task}${field3 === undefined ? "" : " " + field3}${attempt === undefined ? "" : ` attempt ${attempt}`}${revision === undefined ? "" : ` revision ${revision}`}`)
+  ];
+}
+function source(name, { state, malformed }) {
+  return `${name} ${state}${malformed > 0 ? `, ${malformed} malformed` : ""}`;
+}
+function renderQuality(report) {
+  const { window, definition, sources } = report;
+  const conflicts = sources.quality_events.conflicting;
+  return [
+    `quality cohorts, ${window.first_day} up to ${window.end_day} (${window.timezone} days), as of ${report.as_of}, ${report.installs} install(s)`,
+    `definition ${definition.id} v${definition.version} ${definition.sha256.slice(0, 12)}`,
+    `sources: ${source("task outcomes", sources.task_outcomes)}; ${source("work inventory", sources.work_inventory)}; ${source("quality events", sources.quality_events)}${conflicts > 0 ? `, ${conflicts} conflicting id(s)` : ""}`,
+    "",
+    "Reconciliation with the work inventory",
+    ...reconciliationLines(report),
+    "",
+    "All tasks",
+    ...measureLines(report.total),
+    "",
+    "Per day (verified / integrated)",
+    ...report.total.days.map(({ day, verified, integrated }) => `${day}  ${shown(verified)} / ${shown(integrated)}`),
+    ...report.cohorts.flatMap(({ labels, measures }) => [
+      "",
+      `Cohort ${Object.entries(labels).map(([name, label]) => `${name}=${label}`).join(" ")}`,
+      ...measureLines(measures)
+    ]),
+    ...report.defects.length === 0 ? [] : ["", "Defects in the rate"],
+    ...report.defects.map((link) => `${link.defect}  ${link.severity ?? "unrated"}  caused by ${link.task}, day ${link.days_after_merge} after its merge; repaired by ${link.corrective_tasks.join(", ") || "no linked task"}`)
+  ];
+}
+function renderBaseline(snapshot) {
+  const { definition, report } = snapshot;
+  return [
+    `baseline ${definition.id} v${definition.version} ${definition.sha256.slice(0, 12)}, as of ${snapshot.as_of}: ${snapshot.period}`,
+    snapshot.started_at === null ? "started: not yet" : `started: ${snapshot.started_at}; counts ${snapshot.first_day} up to ${snapshot.end_day}, mature ${snapshot.matures_at}`,
+    `days counted: ${snapshot.days_counted} of ${snapshot.days_wanted}; AgentKit versions: ${snapshot.agentkit_versions.join(", ") || "none recorded"}`,
+    ...snapshot.gaps.map((gap) => `gap: ${gap}`),
+    ...report === null ? [] : ["", ...renderQuality(report)]
+  ];
+}
+function renderComparison(comparison) {
+  const { mix_distance: mix } = comparison;
+  return [
+    `promotion: ${comparison.promotion}${comparison.promotion === "evaluable" ? " (not an approval)" : ""}`,
+    ...comparison.blocks.map(({ reason, arm, detail }) => `  ${reason} (${arm}): ${detail}`),
+    `task mix distance: listed ${shown(mix.listed)}, verified ${shown(mix.verified)}, integrated ${shown(mix.integrated)}, at most ${mix.max}`,
+    ...comparison.strata.map(({ work_class, risk, repository, control, candidate }) => `  ${work_class}/${risk}/${repository}: control ${control.listed} listed, ${control.verified} verified, ${control.integrated} integrated, ${control.no_outcome} silent; candidate ${candidate.listed} listed, ${candidate.verified} verified, ${candidate.integrated} integrated, ${candidate.no_outcome} silent`)
+  ];
+}
+var shown = (value) => value === null ? "unknown" : String(value);
+
+// src/learn/quality/reconcile.ts
+function revisionsOf(rows2) {
+  return new Set(rows2.flatMap((row) => row.revision === undefined ? [] : [JSON.stringify([row.change ?? "", row.revision.toLowerCase()])]));
+}
+function acceptedHeads(task) {
+  const { history } = task;
+  if (history === undefined || verifiedAt(task) === null)
+    return [];
+  const accepted = history.timeline.filter((instant) => instant.state === "verified").flatMap(({ heads }) => [...heads].map(([name, { head }]) => ({ name, head })));
+  return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
+}
+function taskDifferences(task, refused2) {
+  const found = [];
+  const add = (kind) => found.push({ dimension: "task", kind });
+  if (!observed(task))
+    add("task-not-observed");
+  else if (task.history === undefined)
+    add("outcome-not-recorded");
+  if (refused2.has(task.key))
+    add("exclusion-not-admitted");
+  if (task.beforeStart)
+    add("evidence-before-start");
+  if (task.reused)
+    add("task-id-reused");
+  if (task.acceptance.state === "uncertain")
+    add("first-acceptance-unknown");
+  return found;
+}
+function attemptDifferences(task) {
+  const seen = attemptsSeen(task);
+  const missing2 = task.attempts.filter((attempt) => !seen.includes(attempt));
+  const extra = seen.filter((attempt) => !task.attempts.includes(attempt));
+  return [
+    ...missing2.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-observed", attempt })),
+    ...extra.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-listed", attempt }))
+  ];
+}
+function revisionDifferences(task, named) {
+  const found = [];
+  const add = (kind, revision) => found.push(revision === undefined ? { dimension: "revision", kind } : { dimension: "revision", kind, revision: named(revision) });
+  const { submissions: submissions2, evaluations } = task.events;
+  for (const { name, head } of acceptedHeads(task)) {
+    const matches = (row) => (row.change ?? "") === name && row.revision?.toLowerCase() === head;
+    const submitted = submissions2.filter(matches);
+    if (submitted.length === 0)
+      add("accepted-revision-not-submitted", head);
+    if (!evaluations.some((row) => matches(row) && row.verdict === "passed" && (submitted.length === 0 || evaluatedSubmission(submissions2, row) !== undefined)))
+      add("accepted-revision-not-evaluated", head);
+  }
+  if (task.merge?.unrecorded)
+    add("integrated-revision-not-recorded");
+  else if (task.merge?.state === "uncertain")
+    add("integrated-acceptance-unknown");
+  else if (task.merge?.state === "unaccepted")
+    add("integrated-revision-not-accepted");
+  if (task.partly && task.mergeKnown)
+    add("partly-integrated");
+  return found;
+}
+function completeness({ source: source2 }, window, unlisted, disputed) {
+  const covered = completenessOf(source2.inventory, window.from, window.from);
+  if (covered.state === "unknown")
+    return unknown(covered.reason);
+  const through = new Date(covered.through).toISOString();
+  if (covered.through < window.to)
+    return unknown(`inventory coverage ends ${through}, before the window does`);
+  if (disputed)
+    return unknown("conflicting work inventory records");
+  if (unlisted > 0)
+    return unknown(`${unlisted} task(s) reported on that the work inventory does not list`);
+  return { state: "known", reason: null, through };
+}
+function reconcile(config, workspace, window) {
+  const started = workspace.tasks.filter((task) => within(task.started, window));
+  const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
+  const refused2 = new Set(workspace.refused);
+  const named = (key) => reportKey(config, key) ?? "";
+  const relevant = workspace.tasks.filter((task) => concerns(task, window));
+  const keys = new Set(relevant.map((task) => task.key));
+  const { inventory } = workspace.source;
+  const conflicts = [...inventory.profiles].flatMap(([key, profile]) => profile.workspace === workspace.name && (keys.has(key) || within(inventory.tasks.get(key)?.started, window)) ? profile.conflicts.map((field3) => ({
+    dimension: "task",
+    kind: "inventory-conflict",
+    field: field3,
+    task: named(key)
+  })) : []);
+  const differences = [
+    ...conflicts,
+    ...relevant.flatMap((task) => [
+      ...taskDifferences(task, refused2),
+      ...attemptDifferences(task),
+      ...revisionDifferences(task, (revision) => named(`revision:${revision}`))
+    ].map((found) => ({ ...found, task: named(task.key) }))),
+    ...unlisted.map(({ key }) => ({ dimension: "task", kind: "task-not-listed", task: named(key) }))
+  ];
+  const attempts = started.map((task) => ({ listed: task.attempts, seen: attemptsSeen(task) }));
+  const accepted = started.flatMap(acceptedHeads);
+  return {
+    completeness: completeness(workspace, window, unlisted.length, conflicts.length > 0),
+    tasks: {
+      listed: started.length,
+      observed: started.filter(observed).length,
+      with_outcome: started.filter((task) => task.outcome.state !== "missing").length,
+      with_every_field: started.filter((task) => lacking(task).length === 0).length,
+      not_listed: unlisted.length,
+      not_listed_verified: unlisted.filter((task) => task.verified.some((at) => within(at, window))).length
+    },
+    attempts: {
+      listed: attempts.reduce((count3, { listed }) => count3 + listed.length, 0),
+      observed: attempts.reduce((count3, { seen }) => count3 + seen.length, 0),
+      matched: attempts.reduce((count3, { listed, seen }) => count3 + seen.filter((n) => listed.includes(n)).length, 0),
+      tasks_without_listed: attempts.filter(({ listed }) => listed.length === 0).length
+    },
+    revisions: {
+      accepted: accepted.length,
+      submitted: started.reduce((count3, task) => count3 + revisionsOf(task.events.submissions).size, 0),
+      evaluated: started.reduce((count3, task) => count3 + revisionsOf(task.events.evaluations).size, 0),
+      tasks_without_submitted: started.filter((task) => verifiedAt(task) !== null && revisionsOf(task.events.submissions).size === 0).length
+    },
+    differences
+  };
+}
+var unknown = (reason) => ({ state: "unknown", reason, through: null });
+var init_reconcile = __esm(() => {
+  init_task();
+  init_task_outcomes();
+  init_events2();
+  init_measures();
+  init_tasks();
+});
+
+// src/learn/quality/report.ts
+function grouped(tasks, by) {
+  const groups = Map.groupBy(tasks, (task) => JSON.stringify(by.map((name) => task.labels[name])));
+  return [...groups].toSorted(([a], [b]) => a < b ? -1 : 1).map(([, members]) => members);
+}
+function strataOf(tasks, window) {
+  const population = tasks.filter((task) => within(task.started, window) || within(verifiedAt(task), window) || within(integratedAt(task), window));
+  return grouped(population, ["repository", "work_class", "risk"]).flatMap((members) => {
+    const [first] = members;
+    if (first === undefined)
+      return [];
+    const started = members.filter((task) => within(task.started, window));
+    const ended = (state) => started.filter((task) => task.outcome.state === state).length;
+    const { repository, work_class, risk } = first.labels;
+    return [
+      {
+        repository,
+        work_class,
+        risk,
+        listed: started.length,
+        integrated: members.filter((task) => within(integratedAt(task), window)).length,
+        verified: members.filter((task) => within(verifiedAt(task), window)).length,
+        failed: ended("failed"),
+        no_outcome: ended("missing")
+      }
+    ];
+  });
+}
+function defectLinks(config, tasks, window, asOf) {
+  const named = (key) => reportKey(config, key) ?? "";
+  return tasks.filter((task) => {
+    const at = integratedAt(task);
+    return at !== null && within(at, window) && matureAt(at, asOf);
+  }).flatMap((task) => escaped(task).map((defect) => ({
+    defect: named(`defect:${defect.id}`),
+    task: named(task.key),
+    severity: defect.severity,
+    days_after_merge: Math.floor((defect.found - (integratedAt(task) ?? defect.found)) / 86400000),
+    corrective_tasks: defect.corrective.map(named)
+  })));
+}
+function agentOsCohorts(started, window, unlinkedSessions, known2) {
+  return {
+    from: iso3(window.from),
+    to: iso3(window.to),
+    completeness: known2 && !started.some((task) => !task.mergeKnown || task.outcome.state === "missing") ? "complete" : "unknown",
+    unlinkedSessions,
+    cohorts: grouped(started, ["work_class"]).map((members) => ({
+      workClass: members[0]?.labels.work_class ?? "",
+      tasks: members.length,
+      verified: members.filter((task) => task.outcome.state === "verified").length,
+      merged: members.filter((task) => integratedAt(task) !== null).length
+    }))
+  };
+}
+function report({ config, others }, workspace, window, by) {
+  const { tasks, asOf, source: source2, events } = workspace;
+  const started = tasks.filter((task) => within(task.started, window));
+  const reconciliation = reconcile(config, workspace, window);
+  const listed = reconciliation.completeness.state === "known";
+  const scope2 = { window, asOf, events, listed };
+  const repairs = new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
+  const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
+  return {
+    schema: "agent-kit.quality-cohorts/v1",
+    definition: DEFINITION_REF,
+    reporter: reportKey(config, "reporter") ?? "",
+    workspace: reportKey(config, `workspace:${workspace.name}`) ?? "",
+    installs: 1 + others.length,
+    as_of: iso3(asOf),
+    window: {
+      from: iso3(window.from),
+      to: iso3(window.to),
+      first_day: dayOf(window.from),
+      end_day: dayOf(window.to),
+      timezone: DEFINITION.timezone
+    },
+    sources: {
+      task_outcomes: { state: source2.outcomes.state, malformed: source2.outcomes.malformed },
+      work_inventory: {
+        state: source2.inventory.state,
+        malformed: source2.inventory.malformed + source2.inventory.invalidAssignments
+      },
+      quality_events: { state: events.state, malformed: events.malformed, conflicting: events.conflicting }
+    },
+    reconciliation,
+    not_counted: {
+      excluded: workspace.excluded,
+      unlinked_sessions: unlinked,
+      unplaced_tasks: workspace.unplaced.filter(({ at }) => within(at, window)).length
+    },
+    total: measure(tasks, repairs, scope2),
+    grouped_by: [...by],
+    cohorts: grouped(tasks.filter((task) => concerns(task, window)), by).map((members) => ({
+      labels: Object.fromEntries(by.map((name) => [name, members[0]?.labels[name] ?? ""])),
+      measures: measure(members, repairs, scope2)
+    })),
+    strata: strataOf(tasks, window),
+    defects: defectLinks(config, tasks, window, asOf),
+    agent_os: agentOsCohorts(started, window, unlinked, listed)
+  };
+}
+function wholeDays(from, to, asOf) {
+  const today = dayOf(asOf);
+  const [start, end] = [startOfDay(from), startOfDay(to < today ? to : today)];
+  return start === null || end === null || start >= end ? null : { from: start, to: end };
+}
+function qualityReport(installs, options) {
+  const { asOf, by = DIMENSIONS } = options;
+  const to = options.to ?? dayOf(asOf);
+  const window = wholeDays(options.from ?? addDays(to, -DEFINITION.window_days), to, asOf);
+  if (window === null)
+    return null;
+  return report(installs, readWorkspace(installs.config, installs.others, options.workspace, asOf), window, by);
+}
+function firstDay({ tasks, source: source2 }, requested) {
+  for (const task of tasks) {
+    const day = dayOf(task.started);
+    if (requested !== undefined && day !== requested)
+      continue;
+    const start = startOfDay(day);
+    const vouched = start !== null && source2.inventory.coverage.some((span2) => span2.since <= start && span2.until > task.started);
+    if (vouched && observed(task))
+      return { day, task: task.started };
+  }
+  return null;
+}
+function versionsIn(tasks, window) {
+  const contributing = tasks.filter((task) => concerns(task, window));
+  const runs = contributing.flatMap((task) => task.events.runs);
+  const versions = new Set(runs.map((run3) => run3.agentkit_version ?? UNKNOWN2));
+  if (contributing.some((task) => task.labels.agentkit_version === UNKNOWN2))
+    versions.add(UNKNOWN2);
+  return [...versions].toSorted();
+}
+function gapsIn(found, versions) {
+  const { total: total2, reconciliation } = found;
+  const value = coverageRatio(total2.evidence_coverage);
+  const needed = DEFINITION.comparison.min_evidence_coverage;
+  const gaps = [];
+  if (reconciliation.completeness.reason !== null)
+    gaps.push(`completeness unknown: ${reconciliation.completeness.reason}`);
+  else if (value === null || value < needed)
+    gaps.push(`evidence coverage ${value ?? "unknown"}, below ${needed}`);
+  if (total2.verified_volume.missing > 0)
+    gaps.push(`${total2.verified_volume.missing} day(s) nobody says every outcome was recorded for`);
+  if (total2.integrated_volume.missing > 0)
+    gaps.push(`${total2.integrated_volume.missing} day(s) without complete integration coverage`);
+  if (total2.defect_incidence.missing > 0)
+    gaps.push(`${total2.defect_incidence.missing} mature task(s) whose defects nobody says were all recorded`);
+  if (versions.includes(UNKNOWN2))
+    gaps.push("AgentKit version missing from a run");
+  const known2 = versions.filter((version2) => version2 !== UNKNOWN2);
+  if (known2.length > 1)
+    gaps.push(`the policy changed: AgentKit versions ${known2.join(", ")}`);
+  return gaps;
+}
+function baselineSnapshot(installs, options) {
+  const { asOf, start } = options;
+  const workspace = readWorkspace(installs.config, installs.others, options.workspace, asOf);
+  const first = firstDay(workspace, start);
+  const empty = {
+    schema: "agent-kit.quality-baseline/v1",
+    definition: DEFINITION_REF,
+    as_of: iso3(asOf),
+    days_wanted: DEFINITION.window_days
+  };
+  if (start !== undefined && first === null)
+    return { error: `nothing was collected on ${start}; the records start ${firstDay(workspace)?.day ?? "nowhere"}` };
+  const day = first?.day;
+  const from = day === undefined ? null : startOfDay(day);
+  if (day === undefined || from === null || first === null)
+    return {
+      ...empty,
+      started_at: null,
+      first_day: null,
+      end_day: null,
+      matures_at: null,
+      period: "not-started",
+      days_counted: 0,
+      agentkit_versions: [],
+      gaps: ["no eligible task with any record, on a day the work inventory covers from its beginning"],
+      report: null
+    };
+  const end = addDays(day, DEFINITION.window_days);
+  const closes = startOfDay(end) ?? from;
+  const window = wholeDays(day, end, asOf);
+  const found = window === null ? null : report(installs, workspace, window, DIMENSIONS);
+  const versions = versionsIn(workspace.tasks, { from, to: closes });
+  return {
+    ...empty,
+    started_at: iso3(first.task),
+    first_day: day,
+    end_day: end,
+    matures_at: iso3(closes + MATURITY_MS),
+    period: asOf < closes ? "collecting" : asOf < closes + MATURITY_MS ? "maturing" : "ended",
+    days_counted: found === null ? 0 : found.total.days.length,
+    agentkit_versions: versions,
+    gaps: found === null ? ["no day of the baseline is over yet"] : gapsIn(found, versions),
+    report: found
+  };
+}
+var iso3 = (at) => new Date(at).toISOString();
+var init_report = __esm(() => {
+  init_task();
+  init_definition();
+  init_measures();
+  init_reconcile();
+  init_tasks();
 });
 
 // src/learn/sources/fleet-ledger.ts
@@ -42597,8 +43673,8 @@ function armOf(starts) {
   return arm === "control" || arm === "treated" ? arm : null;
 }
 function currentWork(configs, since) {
-  const { inventory, outcomes } = readTaskSource(configs);
-  const { state, valid, malformed, byTask } = outcomes;
+  const { inventory, outcomes: outcomes2 } = readTaskSource(configs);
+  const { state, valid, malformed, byTask } = outcomes2;
   return {
     source: {
       kind: "task-outcomes",
@@ -42622,14 +43698,14 @@ function fleetOutcome(task) {
 function fleetWork(config, path, since) {
   const fleet = readFleetLedger(path);
   const tasks = new Map;
-  const outcomes = new Map;
+  const outcomes2 = new Map;
   for (const task of fleet.state === "read" ? fleet.tasks : []) {
     const key = taskKey(config, task.id);
     if (key === null)
       continue;
     const { kind, started, after, cleanedUp } = task;
     tasks.set(key, { kind, started, after, attempts: null, running: cleanedUp === null });
-    outcomes.set(key, fleetOutcome(task));
+    outcomes2.set(key, fleetOutcome(task));
   }
   const state = fleet.state === "read" ? "read" : "unreadable";
   const malformed = fleet.state === "read" ? fleet.malformed : 0;
@@ -42641,7 +43717,7 @@ function fleetWork(config, path, since) {
     },
     tasks,
     excluded: new Map,
-    outcomes,
+    outcomes: outcomes2,
     completenessTo: () => state === "read" ? { state: "known", since, through: Number.POSITIVE_INFINITY } : { state: "unknown", reason: "fleet ledger unreadable" }
   };
 }
@@ -42652,7 +43728,7 @@ function taskRow(key, listed, outcome, starts, evidence) {
   const shown2 = everySession(sessions, (sid) => sessionShown(sid, bySession.get(sid) ?? [], evidence));
   const corrections = everySession(sessions, (sid) => evidence.watched.has(sid) ? evidence.corrections.get(sid) : null);
   const splits = everySession(sessions, (sid) => evidence.tokens.get(sid));
-  const tokens2 = splits === null ? null : splits.reduce((sum, split) => sum === null ? split : addSplits(sum, split), null);
+  const tokens2 = splits === null ? null : splits.reduce((sum2, split) => sum2 === null ? split : addSplits(sum2, split), null);
   const classes = new Map;
   for (const session2 of corrections ?? [])
     for (const [kind, n] of session2)
@@ -42715,16 +43791,16 @@ function taskLedger(config, now, days, options = {}) {
     return inWindow(Date.parse(row.started_at)) ? [row] : [];
   }).toSorted((a, b) => a.started_at.localeCompare(b.started_at) || a.task.localeCompare(b.task));
   const listed = {};
-  const counted = all.filter((row) => {
+  const counted2 = all.filter((row) => {
     const reason = work.excluded.get(row.task);
     if (reason !== undefined)
       listed[reason] = (listed[reason] ?? 0) + 1;
     return reason === undefined;
   });
-  const rows2 = counted.filter((row) => row.kind !== "secondmate");
+  const rows2 = counted2.filter((row) => row.kind !== "secondmate");
   const without = (field3) => rows2.filter((row) => row.missing.includes(field3)).length;
   const ended = (state) => rows2.filter((row) => row.outcome.state === state).length;
-  const completeness = work.completenessTo(Math.max(since, ...rows2.map((row) => Date.parse(row.started_at))));
+  const completeness2 = work.completenessTo(Math.max(since, ...rows2.map((row) => Date.parse(row.started_at))));
   const complete = rows2.filter((row) => row.missing.length === 0).length;
   return {
     window: { days, since: new Date(since).toISOString(), until: new Date(now).toISOString() },
@@ -42739,11 +43815,11 @@ function taskLedger(config, now, days, options = {}) {
     tasks: rows2.length,
     complete,
     completeness: {
-      state: completeness.state,
-      reason: completeness.state === "unknown" ? completeness.reason : null,
-      through: completeness.state === "known" ? new Date(Math.min(completeness.through, now)).toISOString() : null
+      state: completeness2.state,
+      reason: completeness2.state === "unknown" ? completeness2.reason : null,
+      through: completeness2.state === "known" ? new Date(Math.min(completeness2.through, now)).toISOString() : null
     },
-    completeness_pct: completeness.state === "known" ? percentOf(complete, rows2.length) : null,
+    completeness_pct: completeness2.state === "known" ? percentOf(complete, rows2.length) : null,
     target_pct: TARGET_PCT,
     outcomes: {
       verified: ended("verified"),
@@ -42763,7 +43839,7 @@ function taskLedger(config, now, days, options = {}) {
       outcome: without("outcome")
     },
     excluded: {
-      secondmates: counted.length - rows2.length,
+      secondmates: counted2.length - rows2.length,
       listed,
       sessions_without_task: new Set(unnamed.filter((row) => inWindow(row.at)).map((row) => row.sid ?? "")).size
     },
@@ -42773,17 +43849,17 @@ function taskLedger(config, now, days, options = {}) {
 function skipped2(malformed) {
   return malformed > 0 ? `, ${malformed} malformed record(s) skipped` : "";
 }
-function sourceLine({ kind, outcomes, inventory }) {
+function sourceLine({ kind, outcomes: outcomes2, inventory }) {
   if (kind === "legacy-fleet-ledger")
-    return `legacy fleet ledger, for historical attribution only: ${outcomes.state}${skipped2(outcomes.malformed)}`;
-  return `task outcomes: ${outcomes.state}${skipped2(outcomes.malformed)}, ${outcomes.unmatched} for no known task; work inventory: ${inventory.state}${skipped2(inventory.malformed)}`;
+    return `legacy fleet ledger, for historical attribution only: ${outcomes2.state}${skipped2(outcomes2.malformed)}`;
+  return `task outcomes: ${outcomes2.state}${skipped2(outcomes2.malformed)}, ${outcomes2.unmatched} for no known task; work inventory: ${inventory.state}${skipped2(inventory.malformed)}`;
 }
-function completenessText2(report) {
-  const { completeness } = report;
-  if (completeness.state === "unknown")
-    return `completeness unknown: ${completeness.reason}`;
-  const pct = report.completeness_pct === null ? "no task in the window" : `${report.completeness_pct}%`;
-  return `${pct} through ${completeness.through}; target ${report.target_pct}%`;
+function completenessText2(report2) {
+  const { completeness: completeness2 } = report2;
+  if (completeness2.state === "unknown")
+    return `completeness unknown: ${completeness2.reason}`;
+  const pct = report2.completeness_pct === null ? "no task in the window" : `${report2.completeness_pct}%`;
+  return `${pct} through ${completeness2.through}; target ${report2.target_pct}%`;
 }
 function outcomeText({ state, missing_checks: checks }) {
   return checks.length === 0 || state === "missing" ? state : `${state} (lacks ${checks.join(", ")})`;
@@ -42802,18 +43878,18 @@ function renderRow(row) {
   ];
   return `${row.task}  ${row.kind ?? "-"}  ${cells.join("; ")}`;
 }
-function renderTaskLedger(report) {
-  const { excluded, outcomes } = report;
+function renderTaskLedger(report2) {
+  const { excluded, outcomes: outcomes2 } = report2;
   const listed = Object.entries(excluded.listed).map(([reason, n]) => `, ${n} excluded as ${reason}`);
   return [
-    `window ${report.window.since} .. ${report.window.until} (${report.window.days} days), tasks by when they started, ${report.installs} install(s)`,
-    sourceLine(report.source),
-    `complete rows: ${report.complete} of ${report.tasks} (${completenessText2(report)}), ${report.open} still open`,
-    `outcomes: ${Object.entries(outcomes).map(([state, n]) => `${state} ${n}`).join(", ")}`,
-    `missing: ${FIELDS.map((field3) => `${field3} ${report.missing[field3]}`).join(", ")}`,
+    `window ${report2.window.since} .. ${report2.window.until} (${report2.window.days} days), tasks by when they started, ${report2.installs} install(s)`,
+    sourceLine(report2.source),
+    `complete rows: ${report2.complete} of ${report2.tasks} (${completenessText2(report2)}), ${report2.open} still open`,
+    `outcomes: ${Object.entries(outcomes2).map(([state, n]) => `${state} ${n}`).join(", ")}`,
+    `missing: ${FIELDS.map((field3) => `${field3} ${report2.missing[field3]}`).join(", ")}`,
     `not counted: ${excluded.secondmates} second mate(s), ${excluded.sessions_without_task} session(s) that name no task (attribution unknown)${listed.join("")}`,
     "",
-    ...report.rows.map(renderRow)
+    ...report2.rows.map(renderRow)
   ];
 }
 var import_ajv25, DAY_MS4 = 86400000, TARGET_PCT = 80, FIELDS, CORRECTION_CLASSES, isCorrection;
@@ -42844,800 +43920,6 @@ var init_task_ledger = __esm(() => {
       session: { type: "string" }
     }
   });
-});
-
-// src/learn/quality/tasks.ts
-function oneOf(values) {
-  const [first, ...rest] = new Set(values.flatMap((value) => value === undefined || value === UNKNOWN2 ? [] : [value]));
-  if (first === undefined)
-    return UNKNOWN2;
-  return rest.length > 0 ? "mixed" : first;
-}
-function safe(value) {
-  return value !== null && scrubSecrets(value).text === value ? value : UNKNOWN2;
-}
-function labelsOf(config, profile, { runs }) {
-  const risk = profile.risk ?? "";
-  return {
-    repository: profile.repository === null ? UNKNOWN2 : reportKey(config, `repository:${profile.repository}`) ?? UNKNOWN2,
-    work_class: safe(profile.work_class),
-    risk: Object.hasOwn(DEFINITION.risk_classes, risk) ? risk : UNKNOWN2,
-    agentkit_version: oneOf(runs.map((run3) => run3.agentkit_version)),
-    runtime: oneOf(runs.map((run3) => run3.runtime)),
-    harness: oneOf(runs.map((run3) => run3.harness)),
-    [MODEL_LABEL]: oneOf(runs.map((run3) => run3[MODEL_LABEL]))
-  };
-}
-function mergeOf({ integrations }, history) {
-  const changes = history?.changes ?? [];
-  const named = changes.filter(({ name }) => name !== "");
-  const needed = named.length > 0 ? named : [{ name: null, head: null }];
-  const heads = changes.flatMap(({ head }) => head ?? []);
-  const merges = needed.map(({ name, head }) => {
-    const first = integrations.find((row) => name === null || row.change === undefined || row.change === name);
-    if (first === undefined)
-      return null;
-    const merged = first.head_sha?.toLowerCase();
-    const expected = head === null ? heads : [head];
-    return {
-      at: first.time,
-      mismatch: merged !== undefined && expected.length > 0 && !expected.includes(merged),
-      unrecorded: merged === undefined
-    };
-  });
-  const done = merges.flatMap((merge) => merge ?? []);
-  if (done.length < merges.length)
-    return { merge: null, partly: done.length > 0 };
-  return {
-    merge: {
-      at: Math.max(...done.map((merge) => merge.at)),
-      mismatch: done.some((merge) => merge.mismatch),
-      unrecorded: done.some((merge) => merge.unrecorded)
-    },
-    partly: false
-  };
-}
-function current(events, after) {
-  if (after === 0)
-    return events;
-  const own = (rows2) => rows2.filter((row) => row.time >= after);
-  return {
-    runs: own(events.runs),
-    submissions: own(events.submissions),
-    evaluations: own(events.evaluations),
-    returns: own(events.returns),
-    integrations: own(events.integrations),
-    attention: own(events.attention),
-    usage: own(events.usage),
-    defects: events.defects.filter((defect) => defect.found >= after)
-  };
-}
-function sessionTokens(config, others, asOf) {
-  const ledger = taskLedger(config, asOf, Math.floor(asOf / DAY_MS3), { others });
-  return new Map((ledger?.rows ?? []).flatMap(({ task, tokens: tokens2 }) => {
-    if (tokens2 === null)
-      return [];
-    const total = tokens2.input_uncached + tokens2.cache_read + (tokens2.cache_write ?? 0) + tokens2.output;
-    return [[task, { total, whole: tokens2.cache_write !== null }]];
-  }));
-}
-function activity(events, history) {
-  const { defects, ...rows2 } = events ?? noEvents();
-  const times2 = [
-    ...Object.values(rows2).flatMap((list3) => list3.map((row) => row.time)),
-    ...defects.map((defect) => defect.found),
-    ...history === undefined ? [] : [history.span.since, history.span.until]
-  ];
-  return times2.length === 0 ? null : { since: Math.min(...times2), until: Math.max(...times2) };
-}
-function sessionsOf2(configs, asOf) {
-  const byTask = new Map;
-  for (const [install, config] of configs.entries())
-    for (const { task, sid, ts } of exposuresOf(config)) {
-      const at = Date.parse(ts ?? "");
-      if (Number.isNaN(at) || at > asOf)
-        continue;
-      const key = task ?? "";
-      const sessions = byTask.get(key) ?? new Map;
-      const session2 = `${install}:${sid ?? ts}`;
-      sessions.set(session2, Math.min(at, sessions.get(session2) ?? at));
-      byTask.set(key, sessions);
-    }
-  return byTask;
-}
-function readWorkspace(config, others, workspace, asOf) {
-  const configs = [config, ...others];
-  const source2 = readTaskSource(configs, asOf);
-  const read2 = readQualityEvents(configs, workspace, asOf);
-  const events = source2.outcomes.state === "read" && source2.outcomes.malformed === 0 ? read2 : { ...read2, coverage: read2.coverage.filter((span2) => span2.of !== "outcomes") };
-  const sessions = sessionsOf2(configs, asOf);
-  const tokens2 = sessionTokens(config, others, asOf);
-  const { inventory, outcomes } = source2;
-  const found = {
-    name: workspace,
-    asOf,
-    source: source2,
-    events,
-    tasks: [],
-    excluded: {},
-    refused: [],
-    unlisted: [],
-    unlinked: [...sessions.get("")?.values() ?? []],
-    unplaced: []
-  };
-  for (const [key, profile] of inventory.profiles) {
-    const listed = inventory.tasks.get(key);
-    if (profile.workspace !== workspace || listed === undefined || listed.started > asOf)
-      continue;
-    const reason = inventory.excluded.get(key);
-    if (DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
-      found.excluded.kind = (found.excluded.kind ?? 0) + 1;
-      continue;
-    }
-    if (reason !== undefined && Object.hasOwn(DEFINITION.exclusion_reasons, reason)) {
-      found.excluded[reason] = (found.excluded[reason] ?? 0) + 1;
-      continue;
-    }
-    if (reason !== undefined)
-      found.refused.push(key);
-    const history = outcomes.history.get(key);
-    const own = current(events.byTask.get(key) ?? noEvents(), listed.after);
-    found.tasks.push({
-      key,
-      started: listed.started,
-      assigned: profile.assigned,
-      attempts: profile.attempts,
-      reused: listed.after > 0,
-      labels: labelsOf(config, profile, own),
-      outcome: history?.view ?? NO_OUTCOME,
-      history,
-      verified: history?.first_verified ?? null,
-      ...mergeOf(own, history),
-      events: own,
-      sessions: [...sessions.get(key)?.values() ?? []].filter((at) => at >= listed.after).length,
-      session_tokens: tokens2.get(reportKey(config, key) ?? "") ?? null
-    });
-  }
-  const reported = new Set([
-    ...[...outcomes.history].flatMap(([key, history]) => history.workspace === workspace ? [key] : []),
-    ...events.byTask.keys()
-  ]);
-  for (const key of reported) {
-    if (inventory.profiles.has(key))
-      continue;
-    const history = outcomes.history.get(key);
-    const span2 = activity(events.byTask.get(key), history);
-    if (span2 !== null)
-      found.unlisted.push({ key, ...span2, verified: (history?.first_verified ?? null) !== null });
-  }
-  for (const [key, starts] of sessions)
-    if (key !== "" && !inventory.profiles.has(key) && !outcomes.history.has(key) && !events.byTask.has(key))
-      found.unplaced.push({ at: Math.min(...starts.values()) });
-  found.tasks.sort((a, b) => a.started - b.started || (a.key < b.key ? -1 : 1));
-  return found;
-}
-function observed(task) {
-  return task.sessions > 0 || activity(task.events, task.history) !== null;
-}
-function integratedAt({ merge, verified }) {
-  return merge === null || merge.mismatch || verified === null ? null : merge.at;
-}
-function outstanding(task) {
-  return !settled(task.outcome);
-}
-var DIMENSIONS, UNKNOWN2 = "unknown", within = (at, { from, to }) => at !== null && at !== undefined && at >= from && at < to;
-var init_tasks = __esm(() => {
-  init_cohort();
-  init_secrets();
-  init_task();
-  init_task_outcomes();
-  init_task_ledger();
-  init_definition();
-  init_events2();
-  DIMENSIONS = ["repository", "work_class", "risk", ...RUN_LABELS];
-});
-
-// src/learn/quality/measures.ts
-function figure({ window }, parts) {
-  const { numerator, denominator, unit, source: source2, sample, missing: missing2, apart = false } = parts;
-  const rate = ratio(numerator, denominator);
-  return {
-    numerator,
-    denominator,
-    value: missing2 === 0 || apart ? rate : null,
-    lower_bound: missing2 === 0 || apart ? null : rate,
-    unit,
-    window: { from: iso2(window.from), to: iso2(window.to) },
-    source: source2,
-    sample_size: sample,
-    missing: missing2
-  };
-}
-function perDay(scope2, of, times2) {
-  const counts2 = new Map;
-  for (const at of times2)
-    counts2.set(dayOf(at), (counts2.get(dayOf(at)) ?? 0) + 1);
-  const days = daysBetween(dayOf(scope2.window.from), dayOf(scope2.window.to));
-  const starts = [...days.map((day) => startOfDay(day) ?? scope2.window.to), scope2.window.to];
-  const whole = days.map((_, index) => scope2.listed && covers(scope2.events, of, starts[index] ?? scope2.window.from, starts[index + 1] ?? scope2.window.to));
-  const missing2 = whole.filter((covered) => !covered).length;
-  return {
-    days: days.map((day, index) => ({ day, count: counts2.get(day) ?? (whole[index] === true ? 0 : null) })),
-    figure: figure(scope2, {
-      numerator: times2.length === 0 && missing2 === days.length ? null : times2.length,
-      denominator: days.length,
-      unit: "tasks per day",
-      source: of === "outcomes" ? ["task-outcomes", "quality-events"] : ["quality-events", "task-outcomes"],
-      sample: days.length - missing2,
-      missing: missing2
-    })
-  };
-}
-function ages(values, certain) {
-  return {
-    tasks: counted(values.length, certain),
-    median_hours: hours(percentileOf(values, 50)),
-    p95_hours: hours(percentileOf(values, 95)),
-    max_hours: hours(percentileOf(values, 100))
-  };
-}
-function volume(tasks, repairs, scope2) {
-  const { window, asOf, events } = scope2;
-  const verified = tasks.filter((task) => within(task.verified, window));
-  const merged = tasks.filter((task) => within(integratedAt(task), window));
-  const accepted = perDay(scope2, "outcomes", verified.flatMap((task) => task.verified ?? []));
-  const integrated = perDay(scope2, "integrations", merged.flatMap((task) => integratedAt(task) ?? []));
-  const waiting = tasks.filter((task) => task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to);
-  const known2 = waiting.filter((task) => covers(events, "integrations", task.verified ?? 0, window.to));
-  return {
-    days: accepted.days.map(({ day, count: count4 }, index) => ({
-      day,
-      verified: count4,
-      integrated: integrated.days[index]?.count ?? null
-    })),
-    verified: {
-      ...accepted.figure,
-      corrective: verified.filter((task) => repairs.has(task.key)).length
-    },
-    integrated: {
-      ...integrated.figure,
-      unaccepted: counted(tasks.filter((task) => within(task.merge?.at, window) && integratedAt(task) === null).length, integrated.figure.missing === 0)
-    },
-    backlog: {
-      ...ages(known2.map((task) => asOf - (task.verified ?? asOf)), scope2.read.inventory && scope2.read.outcomes && waiting.length === known2.length),
-      unknown: waiting.length - known2.length
-    }
-  };
-}
-function bySeverity(values) {
-  const count4 = (severity) => values.filter((value) => value === severity).length;
-  return { P0: count4("P0"), P1: count4("P1"), P2: count4("P2"), P3: count4("P3"), unrated: count4("unrated") };
-}
-function escaped(task) {
-  const merged = integratedAt(task);
-  if (merged === null)
-    return [];
-  return task.events.defects.filter(({ status: status3, attributable, found }) => status3 === "confirmed" && attributable === true && within(found, { from: merged, to: merged + MATURITY_MS }));
-}
-function undecided(task, merged) {
-  return task.events.defects.some(({ status: status3, attributable, found }) => (status3 === "reported" ? attributable !== false : status3 === "confirmed" && attributable === null) && within(found, { from: merged, to: merged + MATURITY_MS }));
-}
-function defects(tasks, scope2) {
-  const merged = tasks.flatMap((task) => {
-    const at = integratedAt(task);
-    return at !== null && within(at, scope2.window) ? [{ task, at }] : [];
-  });
-  const mature = merged.filter(({ at }) => at + MATURITY_MS <= scope2.asOf);
-  const affected = mature.filter(({ task }) => escaped(task).length > 0);
-  const silent = mature.filter(({ task, at }) => escaped(task).length === 0 && (undecided(task, at) || !covers(scope2.events, "defects", at, at + MATURITY_MS)));
-  const incidents = mature.flatMap(({ task }) => escaped(task));
-  const certain = scope2.read.inventory && silent.length === 0;
-  const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
-  const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
-  return {
-    ...figure(scope2, {
-      numerator: mature.length > 0 && silent.length === mature.length ? null : affected.length,
-      denominator: mature.length,
-      unit: "share of mature integrated tasks",
-      source: ["quality-events", "task-outcomes"],
-      sample: mature.length - silent.length,
-      missing: silent.length
-    }),
-    affected_by_severity: bySeverity(affected.map(({ task }) => worst(escaped(task)))),
-    incidents: {
-      total: counted(incidents.length, certain),
-      by_severity: bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
-      production: counted(incidents.filter((defect) => defect.production).length, certain)
-    },
-    immature: {
-      tasks: merged.length - mature.length,
-      affected: merged.filter(({ task, at }) => at + MATURITY_MS > scope2.asOf && escaped(task).length > 0).length
-    },
-    left_out: {
-      unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
-      dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
-      unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
-      before_merge: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found < at).length,
-      after_horizon: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found >= at + MATURITY_MS).length
-    }
-  };
-}
-function impliesSubmission({ events, outcome }) {
-  return events.evaluations.length > 0 || ["claimed", "verified", "failed"].includes(outcome.state);
-}
-function firstVerdict({ events: { evaluations } }) {
-  const [first] = evaluations;
-  if (first === undefined)
-    return null;
-  return evaluations.some((row) => row.time === first.time && row.verdict === "failed") ? "failed" : "passed";
-}
-function submissions(tasks, scope2) {
-  const { window, events } = scope2;
-  const submitted = tasks.filter(({ events: { submissions: rows2 } }) => within(rows2[0]?.time, window));
-  const unrecorded = tasks.filter((task) => task.events.submissions.length === 0 && within(task.started, window) && impliesSubmission(task)).length;
-  const verdicts = submitted.flatMap((task) => firstVerdict(task) ?? []);
-  const since = (task) => task.events.submissions[0]?.time ?? window.to;
-  const returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= since(task));
-  const reworked = submitted.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
-  const silent = submitted.filter((task) => !reworked.includes(task) && task.outcome.rework !== false && !covers(events, "returns", since(task), task.verified ?? window.to)).length;
-  const unstated = submitted.filter((task) => !covers(events, "returns", since(task), task.verified ?? window.to)).length;
-  const nothing = submitted.length === 0 && unrecorded > 0;
-  return {
-    first_pass: {
-      ...figure(scope2, {
-        numerator: verdicts.length === 0 ? null : verdicts.filter((verdict) => verdict === "passed").length,
-        denominator: verdicts.length,
-        unit: "share of tasks with a completed first evaluation",
-        source: ["quality-events", "task-outcomes"],
-        sample: verdicts.length,
-        missing: submitted.length - verdicts.length + unrecorded,
-        apart: true
-      }),
-      submission_unrecorded: unrecorded
-    },
-    rework: {
-      ...figure(scope2, {
-        numerator: nothing || submitted.length > 0 && silent === submitted.length ? null : reworked.length,
-        denominator: submitted.length,
-        unit: "share of submitted tasks",
-        source: ["quality-events", "task-outcomes"],
-        sample: submitted.length - silent,
-        missing: silent + unrecorded
-      }),
-      scope_changes: counted(submitted.filter((task) => returned(task, "scope-change")).length, scope2.read.inventory && unrecorded === 0 && unstated === 0)
-    }
-  };
-}
-function lacking({ labels, assigned, outcome }) {
-  const fields = new Map([
-    ...Object.entries(labels).map(([name, label]) => [name, label !== UNKNOWN2]),
-    ["assigned_at", assigned !== null],
-    ["outcome", outcome.state !== "missing"]
-  ]);
-  return DEFINITION.required_fields.filter((name) => fields.get(name) !== true);
-}
-function coverage(started, scope2) {
-  const gaps = started.map(lacking);
-  const whole = gaps.filter((names) => names.length === 0).length;
-  const shown2 = figure(scope2, {
-    numerator: whole,
-    denominator: started.length,
-    unit: "share of eligible listed tasks",
-    source: ["work-inventory", "task-outcomes", "quality-events"],
-    sample: started.length,
-    missing: started.length - whole,
-    apart: true
-  });
-  return {
-    ...shown2,
-    value: scope2.listed ? shown2.value : null,
-    missing_fields: Object.fromEntries(DEFINITION.required_fields.map((name) => [name, gaps.filter((names) => names.includes(name)).length]))
-  };
-}
-function perVerified(started, scope2, unit, source2, used) {
-  const amounts = started.map(used);
-  const measured = amounts.flatMap((one) => one ?? []);
-  return figure(scope2, {
-    numerator: measured.length === 0 ? null : sum(measured.map((one) => one.amount)),
-    denominator: started.filter((task) => task.verified !== null).length,
-    unit,
-    source: source2,
-    sample: measured.length,
-    missing: amounts.filter((one) => one === null || !one.whole).length
-  });
-}
-function total(rows2, member) {
-  const stated = rows2.flatMap((row) => member(row) ?? []);
-  return stated.length === 0 ? null : { amount: sum(stated), whole: stated.length === rows2.length };
-}
-function tokensOf({ events, session_tokens: own }) {
-  const stated = total(events.usage, (row) => row.tokens);
-  return stated ?? (own === null ? null : { amount: own.total, whole: own.whole });
-}
-function recorded(values) {
-  return values.length === 0 ? null : sum(values);
-}
-function resources(started, scope2) {
-  const events = ["quality-events", "task-outcomes"];
-  const people = started.flatMap((task) => task.events.attention);
-  return {
-    attention: {
-      ...perVerified(started, scope2, "active human minutes per verified task", events, (task) => total(task.events.attention, (row) => row.minutes)),
-      decisions: recorded(people.flatMap((row) => row.decisions ?? [])),
-      wait_minutes: recorded(people.flatMap((row) => row.wait_minutes ?? []))
-    },
-    efficiency: {
-      tokens: perVerified(started, scope2, "tokens per verified task", [...events, "session-records"], tokensOf),
-      judge_calls: perVerified(started, scope2, "judge calls per verified task", events, (task) => total(task.events.usage, (row) => row.judge_calls)),
-      cost_usd: perVerified(started, scope2, "measured USD per verified task", events, (task) => total(task.events.usage, (row) => row.cost_usd))
-    }
-  };
-}
-function latency(tasks, scope2) {
-  const verified = tasks.filter((task) => within(task.verified, scope2.window));
-  const waits = verified.flatMap(({ assigned, verified: at }) => assigned === null || at === null || at < assigned ? [] : [at - assigned]);
-  const open = tasks.filter((task) => task.started < scope2.window.to && outstanding(task));
-  return {
-    ...figure(scope2, {
-      numerator: waits.length,
-      denominator: verified.length,
-      unit: "hours from accepted assignment to verification",
-      source: ["work-inventory", "task-outcomes"],
-      sample: waits.length,
-      missing: verified.length - waits.length,
-      apart: true
-    }),
-    value: hours(percentileOf(waits, 50)),
-    p95: hours(percentileOf(waits, 95)),
-    outstanding: {
-      ...ages(open.map((task) => scope2.asOf - (task.assigned ?? task.started)), scope2.read.inventory),
-      aged_from_start: open.filter((task) => task.assigned === null).length
-    }
-  };
-}
-function outcomes(started) {
-  const count4 = (state) => started.filter((task) => task.outcome.state === state).length;
-  return {
-    verified: count4("verified"),
-    claimed: count4("claimed"),
-    failed: count4("failed"),
-    abandoned: count4("abandoned"),
-    pending: count4("pending"),
-    missing: count4("missing")
-  };
-}
-function measure(tasks, repairs, scope2) {
-  const started = tasks.filter((task) => within(task.started, scope2.window));
-  const { days, verified, integrated, backlog } = volume(tasks, repairs, scope2);
-  return {
-    tasks: counted(started.length, scope2.read.inventory),
-    outcomes: outcomes(started),
-    verified_volume: verified,
-    integrated_volume: integrated,
-    backlog,
-    days,
-    defect_incidence: defects(tasks, scope2),
-    ...submissions(tasks, scope2),
-    evidence_coverage: coverage(started, scope2),
-    ...resources(started, scope2),
-    latency: latency(tasks, scope2)
-  };
-}
-function concerns(task, window) {
-  return within(task.started, window) || within(task.verified, window) || within(task.merge?.at, window) || within(task.events.submissions[0]?.time, window) || task.started < window.to && !settled(task.outcome) || task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to;
-}
-var MINUTE_MS = 60000, HOUR_MS3, counted = (count4, certain) => count4 === 0 && !certain ? null : count4, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => rounded(values.reduce((all, value) => all + value, 0)), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated";
-var init_measures = __esm(() => {
-  init_task_outcomes();
-  init_definition();
-  init_events2();
-  init_tasks();
-  HOUR_MS3 = 60 * MINUTE_MS;
-});
-
-// src/learn/quality/reconcile.ts
-function attemptsSeen({ events }) {
-  const rows2 = [...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
-  return [...new Set(rows2.flatMap((row) => row.attempt ?? []))].toSorted((a, b) => a - b);
-}
-function revisionsOf(rows2) {
-  return new Set(rows2.flatMap((row) => row.revision?.toLowerCase() ?? []));
-}
-function acceptedHeads({ outcome, history }) {
-  return outcome.state === "verified" ? (history?.changes ?? []).flatMap(({ head }) => head ?? []) : [];
-}
-function taskDifferences(task, refused2) {
-  const found = [];
-  const add = (kind) => found.push({ dimension: "task", kind });
-  if (!observed(task))
-    add("task-not-observed");
-  else if (task.outcome.state === "missing")
-    add("outcome-not-recorded");
-  if (refused2.has(task.key))
-    add("exclusion-not-admitted");
-  if (task.reused)
-    add("task-id-reused");
-  return found;
-}
-function attemptDifferences(task) {
-  const seen = attemptsSeen(task);
-  const missing2 = task.attempts.filter((attempt) => !seen.includes(attempt));
-  const extra = seen.filter((attempt) => !task.attempts.includes(attempt));
-  return [
-    ...missing2.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-observed", attempt })),
-    ...extra.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-listed", attempt }))
-  ];
-}
-function revisionDifferences(task, name) {
-  const found = [];
-  const add = (kind, revision) => found.push(revision === undefined ? { dimension: "revision", kind } : { dimension: "revision", kind, revision: name(revision) });
-  const submitted = revisionsOf(task.events.submissions);
-  const evaluated = revisionsOf(task.events.evaluations);
-  const passed = revisionsOf(task.events.evaluations.filter((row) => row.verdict === "passed"));
-  for (const head of acceptedHeads(task)) {
-    if (submitted.size > 0 && !submitted.has(head))
-      add("accepted-revision-not-submitted", head);
-    if (evaluated.size > 0 && !passed.has(head))
-      add("accepted-revision-not-evaluated", head);
-  }
-  if (task.merge?.mismatch === true || task.merge !== null && task.verified === null)
-    add("integrated-revision-not-accepted");
-  if (task.merge?.unrecorded === true)
-    add("integrated-revision-not-recorded");
-  if (task.partly)
-    add("partly-integrated");
-  return found;
-}
-function completeness({ source: source2 }, window, unlisted) {
-  const covered = completenessOf(source2.inventory, window.from, window.from);
-  if (covered.state === "unknown")
-    return unknown(covered.reason);
-  const through = new Date(covered.through).toISOString();
-  if (covered.through < window.to)
-    return unknown(`inventory coverage ends ${through}, before the window does`);
-  if (unlisted > 0)
-    return unknown(`${unlisted} task(s) reported on that the work inventory does not list`);
-  return { state: "known", reason: null, through };
-}
-function reconcile(config, workspace, window) {
-  const started = workspace.tasks.filter((task) => within(task.started, window));
-  const unlisted = workspace.unlisted.filter((task) => task.since < window.to && task.until >= window.from);
-  const refused2 = new Set(workspace.refused);
-  const named = (key) => reportKey(config, key) ?? "";
-  const differences = [
-    ...workspace.tasks.filter((task) => concerns(task, window)).flatMap((task) => [
-      ...taskDifferences(task, refused2),
-      ...attemptDifferences(task),
-      ...revisionDifferences(task, (revision) => named(`revision:${revision}`))
-    ].map((found) => ({ ...found, task: named(task.key) }))),
-    ...unlisted.map(({ key }) => ({ dimension: "task", kind: "task-not-listed", task: named(key) }))
-  ];
-  const attempts = started.map((task) => ({ listed: task.attempts, seen: attemptsSeen(task) }));
-  const accepted = started.flatMap(acceptedHeads);
-  return {
-    completeness: completeness(workspace, window, unlisted.length),
-    tasks: {
-      listed: started.length,
-      observed: started.filter(observed).length,
-      with_outcome: started.filter((task) => task.outcome.state !== "missing").length,
-      with_every_field: started.filter((task) => lacking(task).length === 0).length,
-      not_listed: unlisted.length,
-      not_listed_verified: unlisted.filter((task) => task.verified).length
-    },
-    attempts: {
-      listed: attempts.reduce((count4, { listed }) => count4 + listed.length, 0),
-      observed: attempts.reduce((count4, { seen }) => count4 + seen.length, 0),
-      matched: attempts.reduce((count4, { listed, seen }) => count4 + seen.filter((n) => listed.includes(n)).length, 0),
-      tasks_without_listed: attempts.filter(({ listed }) => listed.length === 0).length
-    },
-    revisions: {
-      accepted: accepted.length,
-      submitted: started.reduce((count4, task) => count4 + revisionsOf(task.events.submissions).size, 0),
-      evaluated: started.reduce((count4, task) => count4 + revisionsOf(task.events.evaluations).size, 0),
-      tasks_without_submitted: started.filter((task) => task.outcome.state === "verified" && revisionsOf(task.events.submissions).size === 0).length
-    },
-    differences
-  };
-}
-var unknown = (reason) => ({ state: "unknown", reason, through: null });
-var init_reconcile = __esm(() => {
-  init_task();
-  init_task_outcomes();
-  init_measures();
-  init_tasks();
-});
-
-// src/learn/quality/report.ts
-function grouped(tasks, by) {
-  const groups = Map.groupBy(tasks, (task) => JSON.stringify(by.map((name) => task.labels[name])));
-  return [...groups].toSorted(([a], [b]) => a < b ? -1 : 1).map(([, members]) => members);
-}
-function strataOf(started) {
-  return grouped(started, ["repository", "work_class", "risk"]).flatMap((members) => {
-    const [first] = members;
-    if (first === undefined)
-      return [];
-    const ended = (state) => members.filter((task) => task.outcome.state === state).length;
-    const { repository, work_class, risk } = first.labels;
-    return [
-      {
-        repository,
-        work_class,
-        risk,
-        listed: members.length,
-        verified: members.filter((task) => task.verified !== null).length,
-        failed: ended("failed"),
-        no_outcome: ended("missing")
-      }
-    ];
-  });
-}
-function defectLinks(config, tasks, window) {
-  const named = (key) => reportKey(config, key) ?? "";
-  return tasks.filter((task) => within(integratedAt(task), window)).flatMap((task) => escaped(task).map((defect) => ({
-    defect: named(`defect:${defect.id}`),
-    task: named(task.key),
-    severity: defect.severity,
-    days_after_merge: Math.floor((defect.found - (integratedAt(task) ?? defect.found)) / 86400000),
-    corrective_tasks: defect.corrective.map(named)
-  })));
-}
-function agentOsCohorts(started, window, unlinkedSessions, known2) {
-  return {
-    from: iso3(window.from),
-    to: iso3(window.to),
-    completeness: known2 ? "complete" : "unknown",
-    unlinkedSessions,
-    cohorts: grouped(started, ["work_class"]).map((members) => ({
-      workClass: members[0]?.labels.work_class ?? "",
-      tasks: members.length,
-      verified: members.filter((task) => task.outcome.state === "verified").length,
-      merged: members.filter((task) => task.merge !== null).length
-    }))
-  };
-}
-function report({ config, others }, workspace, window, by) {
-  const { tasks, asOf, source: source2, events } = workspace;
-  const started = tasks.filter((task) => within(task.started, window));
-  const reconciliation = reconcile(config, workspace, window);
-  const listed = reconciliation.completeness.state === "known";
-  const read2 = { inventory: source2.inventory.state === "read", outcomes: source2.outcomes.state === "read" };
-  const scope2 = { window, asOf, events, listed, read: read2 };
-  const repairs = new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
-  const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
-  return {
-    schema: "agent-kit.quality-cohorts/v1",
-    definition: DEFINITION_REF,
-    reporter: reportKey(config, "reporter") ?? "",
-    workspace: reportKey(config, `workspace:${workspace.name}`) ?? "",
-    installs: 1 + others.length,
-    as_of: iso3(asOf),
-    window: {
-      from: iso3(window.from),
-      to: iso3(window.to),
-      first_day: dayOf(window.from),
-      end_day: dayOf(window.to),
-      timezone: DEFINITION.timezone
-    },
-    sources: {
-      task_outcomes: { state: source2.outcomes.state, malformed: source2.outcomes.malformed },
-      work_inventory: { state: source2.inventory.state, malformed: source2.inventory.malformed },
-      quality_events: { state: events.state, malformed: events.malformed, conflicting: events.conflicting }
-    },
-    reconciliation,
-    not_counted: {
-      excluded: workspace.excluded,
-      unlinked_sessions: unlinked,
-      unplaced_tasks: workspace.unplaced.filter(({ at }) => within(at, window)).length
-    },
-    total: measure(tasks, repairs, scope2),
-    grouped_by: [...by],
-    cohorts: grouped(tasks.filter((task) => concerns(task, window)), by).map((members) => ({
-      labels: Object.fromEntries(by.map((name) => [name, members[0]?.labels[name] ?? ""])),
-      measures: measure(members, repairs, scope2)
-    })),
-    strata: strataOf(started),
-    defects: defectLinks(config, tasks, window),
-    agent_os: agentOsCohorts(started, window, unlinked, listed)
-  };
-}
-function wholeDays(from, to, asOf) {
-  const today = dayOf(asOf);
-  const [start, end] = [startOfDay(from), startOfDay(to < today ? to : today)];
-  return start === null || end === null || start >= end ? null : { from: start, to: end };
-}
-function qualityReport(installs, options) {
-  const { asOf, by = DIMENSIONS } = options;
-  const to = options.to ?? dayOf(asOf);
-  const window = wholeDays(options.from ?? addDays(to, -DEFINITION.window_days), to, asOf);
-  if (window === null)
-    return null;
-  return report(installs, readWorkspace(installs.config, installs.others, options.workspace, asOf), window, by);
-}
-function firstDay({ tasks, source: source2 }) {
-  for (const task of tasks) {
-    const day = dayOf(task.started);
-    const start = startOfDay(day);
-    const vouched = start !== null && source2.inventory.coverage.some((span2) => span2.since <= start && span2.until > task.started);
-    if (vouched && (task.sessions > 0 || task.history !== undefined || task.events.runs.length > 0))
-      return { day, task: task.started };
-  }
-  return null;
-}
-function versionsIn(tasks, window) {
-  const runs = tasks.flatMap((task) => task.events.runs).filter((run3) => within(run3.time, window));
-  return [...new Set(runs.flatMap((run3) => run3.agentkit_version ?? []))].toSorted();
-}
-function gapsIn(found, versions) {
-  const { total: total2, reconciliation } = found;
-  const { value } = total2.evidence_coverage;
-  const needed = DEFINITION.comparison.min_evidence_coverage;
-  const gaps = [];
-  if (reconciliation.completeness.reason !== null)
-    gaps.push(`completeness unknown: ${reconciliation.completeness.reason}`);
-  else if (value === null || value < needed)
-    gaps.push(`evidence coverage ${value ?? "unknown"}, below ${needed}`);
-  if (total2.verified_volume.missing > 0)
-    gaps.push(`${total2.verified_volume.missing} day(s) nobody says every outcome was recorded for`);
-  if (total2.defect_incidence.missing > 0)
-    gaps.push(`${total2.defect_incidence.missing} mature task(s) whose defects nobody says were all recorded`);
-  if (versions.length > 1)
-    gaps.push(`the policy changed: AgentKit versions ${versions.join(", ")}`);
-  return gaps;
-}
-function baselineSnapshot(installs, options) {
-  const { asOf, start } = options;
-  const workspace = readWorkspace(installs.config, installs.others, options.workspace, asOf);
-  const first = firstDay(workspace);
-  const empty = {
-    schema: "agent-kit.quality-baseline/v1",
-    definition: DEFINITION_REF,
-    as_of: iso3(asOf),
-    days_wanted: DEFINITION.window_days
-  };
-  if (start !== undefined && (first === null || start < first.day))
-    return { error: `nothing was collected on ${start}; the records start ${first?.day ?? "nowhere"}` };
-  const day = start ?? first?.day;
-  const from = day === undefined ? null : startOfDay(day);
-  const task = workspace.tasks.find(({ started }) => from !== null && started >= from);
-  if (day === undefined || from === null || first === null || task === undefined)
-    return {
-      ...empty,
-      started_at: null,
-      first_day: null,
-      end_day: null,
-      matures_at: null,
-      period: "not-started",
-      days_counted: 0,
-      agentkit_versions: [],
-      gaps: ["no eligible task with any record, on a day the work inventory covers from its beginning"],
-      report: null
-    };
-  const end = addDays(day, DEFINITION.window_days);
-  const closes = startOfDay(end) ?? from;
-  const window = wholeDays(day, end, asOf);
-  const found = window === null ? null : report(installs, workspace, window, DIMENSIONS);
-  const versions = versionsIn(workspace.tasks, { from, to: closes });
-  return {
-    ...empty,
-    started_at: iso3(task.started),
-    first_day: day,
-    end_day: end,
-    matures_at: iso3(closes + MATURITY_MS),
-    period: asOf < closes ? "collecting" : asOf < closes + MATURITY_MS ? "maturing" : "ended",
-    days_counted: found === null ? 0 : found.total.days.length,
-    agentkit_versions: versions,
-    gaps: found === null ? ["no day of the baseline is over yet"] : gapsIn(found, versions),
-    report: found
-  };
-}
-var iso3 = (at) => new Date(at).toISOString();
-var init_report = __esm(() => {
-  init_task();
-  init_definition();
-  init_measures();
-  init_reconcile();
-  init_tasks();
 });
 
 // src/learn/work-report.ts
@@ -43744,7 +44026,7 @@ function workAccounting(config, now, days) {
   }).toSorted((a, b) => a - b);
   const fulfilled = [...eligible].filter((id) => fulfilledAt.has(id)).length;
   const usages = windowCalls.map(attemptUsage);
-  const providerKnown = usages.filter((usage4) => usage4.provider_requests !== null);
+  const providerKnown = usages.filter((usage5) => usage5.provider_requests !== null);
   const linked = windowCalls.filter((row) => row.logical_request_id !== undefined && row.logical_request_id !== null);
   const linkedEligible = linked.filter((row) => eligible.has(row.logical_request_id ?? ""));
   const pending = pendingWork(config);
@@ -43782,7 +44064,7 @@ function workAccounting(config, now, days) {
       per_eligible_request: ratio2(linkedEligible.length, eligible.size),
       per_fulfilled_request: ratio2(linkedEligible.length, fulfilled),
       provider_requests: {
-        known: providerKnown.reduce((sum2, usage4) => sum2 + (usage4.provider_requests ?? 0), 0),
+        known: providerKnown.reduce((sum2, usage5) => sum2 + (usage5.provider_requests ?? 0), 0),
         known_attempts: providerKnown.length,
         unknown_attempts: usages.length - providerKnown.length
       },
@@ -43904,13 +44186,13 @@ function replayUnder(input, policyEnv) {
     });
     const commands = [config.judgeCommand, ...config.judgeFallbackCommands];
     let now = 0;
-    let current2 = null;
+    let current = null;
     const executed = [];
     let unobserved = 0;
     let forgone = 0;
     let sent = false;
     const send = (_prompt, _context, options) => {
-      const chain = current2;
+      const chain = current;
       if (chain === null)
         throw new Error("replay send outside a chain");
       sent = true;
@@ -43924,12 +44206,12 @@ function replayUnder(input, policyEnv) {
         const descriptor = bindingDescriptor(command, index, config.judgeBindings);
         if (options?.eligible !== undefined && !options.eligible(index, descriptor))
           continue;
-        const recorded2 = chain.attempts.filter((attempt) => attempt.judge_index === index);
-        if (recorded2.length === 0) {
+        const recorded = chain.attempts.filter((attempt) => attempt.judge_index === index);
+        if (recorded.length === 0) {
           missing2 = true;
           break;
         }
-        for (const attempt of recorded2) {
+        for (const attempt of recorded) {
           executed.push(attempt);
           made.push({
             call_id: `${chain.id}:${made.length}`,
@@ -43949,7 +44231,7 @@ function replayUnder(input, policyEnv) {
             break;
           }
         }
-        const last2 = recorded2.at(-1);
+        const last2 = recorded.at(-1);
         advance2 = chain.attempts.some((attempt) => attempt.judge_index > index) || last2?.outcome === "error" && (last2.timed_out || last2.cause === "quota" || last2.cause === "transient");
       }
       if (declared !== null)
@@ -43970,7 +44252,7 @@ function replayUnder(input, policyEnv) {
     let held = 0;
     let replies = 0;
     for (const chain of chains) {
-      current2 = chain;
+      current = chain;
       now = chain.at;
       sent = false;
       const judgment = runtime.begin(`replay\x00${chain.first.prompt_sha256}`, { loop: chain.first.loop, role: chain.first.role, project: chain.first.project, runId: null }, { ledgerScope: chain.first.project, gateVersion: "replay@1" });
@@ -43983,7 +44265,7 @@ function replayUnder(input, policyEnv) {
       else if (chain.attempts.some((attempt) => attempt.outcome === "ok"))
         forgone += 1;
     }
-    current2 = null;
+    current = null;
     return {
       triggers: chains.length,
       logical_requests: new Set(chains.map((chain) => `${chain.first.role}\x00${chain.first.prompt_sha256}`)).size,
@@ -44024,7 +44306,7 @@ function replayReport(input, inputText) {
       known_usage: knownUsage
     };
   }
-  const times2 = input.attempts.map((attempt) => attempt.at).toSorted();
+  const times = input.attempts.map((attempt) => attempt.at).toSorted();
   return {
     replay_version: REPLAY_VERSION,
     input: {
@@ -44032,8 +44314,8 @@ function replayReport(input, inputText) {
       kind: input.kind,
       note: input.note,
       attempts: input.attempts.length,
-      first: times2[0] ?? null,
-      last: times2.at(-1) ?? null
+      first: times[0] ?? null,
+      last: times.at(-1) ?? null
     },
     assumptions: [
       "Triggers replay at their recorded times with an injected clock; retry jitter is fixed at its midpoint.",
@@ -44076,7 +44358,7 @@ function renderReplay(report2) {
   ];
 }
 function renderAccounting(report2) {
-  const usage4 = Object.entries(report2.usage).map(([bucket, total2]) => `${bucket}: ${total2.known} known over ${total2.known_attempts}, ${total2.unknown_attempts} unknown`);
+  const usage5 = Object.entries(report2.usage).map(([bucket, total2]) => `${bucket}: ${total2.known} known over ${total2.known_attempts}, ${total2.unknown_attempts} unknown`);
   return [
     `work accounting ${report2.window.since} .. ${report2.window.until}`,
     `coverage: ${report2.coverage.events.rows} events (${report2.coverage.events.malformed} malformed${report2.coverage.events.reaches_past ? ", window reaches past retention" : ""}); ` + `${report2.coverage.calls.rows} attempts (${report2.coverage.calls.malformed} malformed, ${report2.coverage.calls.unlinked} unlinked${report2.coverage.calls.reaches_past ? ", window reaches past retention" : ""})`,
@@ -44085,7 +44367,7 @@ function renderAccounting(report2) {
     `attempts: ${report2.attempts.processes} processes; per eligible request ${report2.attempts.per_eligible_request ?? "n/a"}, per fulfilled ${report2.attempts.per_fulfilled_request ?? "n/a"}; ` + `provider requests ${report2.attempts.provider_requests.known} over ${report2.attempts.provider_requests.known_attempts} attempts, ${report2.attempts.provider_requests.unknown_attempts} unknown`,
     `outcomes: ${Object.entries(report2.outcomes).map(([name, count4]) => `${name} ${count4}`).join(", ") || "-"}`,
     `routes (declared): ${Object.entries(report2.attempts.by_declared_route).map(([name, count4]) => `${name} ${count4}`).join(", ") || "-"}; observed route known on ${report2.attempts.observed_route_known}`,
-    `usage: ${usage4.join("; ")}`,
+    `usage: ${usage5.join("; ")}`,
     `fulfilment: ${report2.fulfilment_ms.count} requests, p50 ${report2.fulfilment_ms.p50 ?? "n/a"} ms, p95 ${report2.fulfilment_ms.p95 ?? "n/a"} ms`,
     report2.pending === null ? "pending: no work store" : `pending: ${report2.pending.open} open, oldest since ${report2.pending.oldest_first_enqueued_at ?? "-"}, ${report2.pending.holds} holds`
   ];
@@ -44294,15 +44576,15 @@ function latency2(durations) {
 function retention(oldest, since) {
   return { oldest, reaches_past: oldest !== null && Date.parse(oldest) > since };
 }
-function oldestOf(times2) {
-  return times2.toSorted()[0] ?? null;
+function oldestOf(times) {
+  return times.toSorted()[0] ?? null;
 }
 function keyOf2(row, byId) {
-  let current2 = row;
-  for (let depth = 0;current2 !== undefined && depth < 16; depth += 1) {
-    if (current2.project_key !== null)
-      return current2.project_key;
-    current2 = current2.parent_span_id === null ? undefined : byId.get(current2.parent_span_id);
+  let current = row;
+  for (let depth = 0;current !== undefined && depth < 16; depth += 1) {
+    if (current.project_key !== null)
+      return current.project_key;
+    current = current.parent_span_id === null ? undefined : byId.get(current.parent_span_id);
   }
   return null;
 }
@@ -44580,9 +44862,9 @@ function qualityScope(args, ctx, own) {
   if (!/^[^\s:]+$/.test(workspace))
     return { error: "--workspace wants the first part of the task ids to report on" };
   const asked = flag(args, "as-of");
-  const asOf = asked === undefined ? Date.now() : Date.parse(asked);
+  const asOf = asked === undefined ? Date.now() : timestamp(asked);
   if (Number.isNaN(asOf) || asOf > Date.now())
-    return { error: "--as-of wants a past time in ISO 8601" };
+    return { error: "--as-of wants a past RFC 3339 timestamp with an explicit offset or Z" };
   const day = ["from", "to", "start"].find((name) => {
     const value = flag(args, name);
     return value !== undefined && startOfDay(value) === null;
@@ -44592,10 +44874,8 @@ function qualityScope(args, ctx, own) {
   const others = otherInstalls(args, ctx);
   if ("error" in others)
     return others;
-  if ([ctx.config, ...others].some((config) => !hasSalt(config)))
-    return {
-      error: "this install has never run the learning runtime, so it has no records and no salt to name tasks by"
-    };
+  if ([ctx.config, ...others].some((config) => !hasSalt(config) || reportKey(config, "reporter") === null))
+    return { error: "an install salt is missing, unreadable or malformed, so report keys cannot be computed" };
   const installs = { config: ctx.config, others };
   return { workspace, asOf, installs };
 }
@@ -44676,16 +44956,18 @@ function compare(args, ctx) {
       ctx.io.out(line);
   return comparison.promotion === "blocked" ? 1 : 0;
 }
-var DAY_MS6 = 86400000, DEFAULT_DAYS2 = 30, MAX_DAYS = 36500, STATS_FLAGS, USAGE4 = "stats [--repo PATH] [--days N] [--json]   the default verb; no judge call, nothing leaves the machine", WORK_USAGE = "stats work [--days N] [--json]   logical requests, attempts, decisions, usage and pending judge work", REPLAY_USAGE = "stats replay --file PATH [--json]   replay a sanitized attempt history under each judge policy", EXPORT_USAGE = "stats replay-export --out PATH [--days N]   write the retained judge trace as sanitized replay input", INSTALLS_USAGE = "--installs DIR[,DIR] reads other config directories beside this one", COHORT_USAGE, TASKS_USAGE, AS_OF_USAGE = "--as-of ISO reads the records as they stood then (default now)", QUALITY_USAGE, BASELINE_USAGE, COMPARE_USAGE = "stats quality-compare --control FILE --candidate FILE [--json]   whether two saved quality reports can be compared; exits 1 and names every reason when promotion is blocked, and never approves one", statsArea;
+var DAY_MS6 = 86400000, DEFAULT_DAYS2 = 30, MAX_DAYS = 36500, STATS_FLAGS, USAGE4 = "stats [--repo PATH] [--days N] [--json]   the default verb; no judge call, nothing leaves the machine", WORK_USAGE = "stats work [--days N] [--json]   logical requests, attempts, decisions, usage and pending judge work", REPLAY_USAGE = "stats replay --file PATH [--json]   replay a sanitized attempt history under each judge policy", EXPORT_USAGE = "stats replay-export --out PATH [--days N]   write the retained judge trace as sanitized replay input", INSTALLS_USAGE = "--installs DIR[,DIR] reads other config directories beside this one", COHORT_USAGE, TASKS_USAGE, AS_OF_USAGE = "--as-of ISO reads the records as they stood at an RFC 3339 timestamp with an explicit offset or Z (default now)", QUALITY_USAGE, BASELINE_USAGE, COMPARE_USAGE = "stats quality-compare --control FILE --candidate FILE [--json]   whether two saved quality reports can be compared; exits 1 and names every reason when promotion is blocked, and never approves one", statsArea;
 var init_stats = __esm(() => {
   init_config();
   init_context();
   init_cohort();
   init_judge();
   init_paths();
+  init_task();
   init_trace();
   init_registry();
   init_compare();
+  init_task_outcomes();
   init_definition();
   init_report();
   init_tasks();
@@ -45207,9 +45489,9 @@ function knownFlags(verb) {
 function isHelpToken(token) {
   return token === "-h" || token === "--help";
 }
-function decideSetupArgs(verb, usage4, argv) {
+function decideSetupArgs(verb, usage5, argv) {
   if (argv.some(isHelpToken))
-    return { code: 0, stream: "out", lines: [`ak learn ${usage4}`] };
+    return { code: 0, stream: "out", lines: [`ak learn ${usage5}`] };
   const known2 = knownFlags(verb);
   const unexpected = [];
   for (let i = 0;i < argv.length; i += 1) {
@@ -45244,7 +45526,7 @@ function decideSetupArgs(verb, usage4, argv) {
   return {
     code: 2,
     stream: "err",
-    lines: [`ak learn setup ${verb}: unexpected ${unexpected.join(" ")}; usage: ak learn ${usage4}`]
+    lines: [`ak learn setup ${verb}: unexpected ${unexpected.join(" ")}; usage: ak learn ${usage5}`]
   };
 }
 function createSetupArea(depsFor = defaultDeps) {
@@ -46265,9 +46547,9 @@ function parseCodexSession2(path) {
   };
 }
 function grokCwd2(dir, summary) {
-  const recorded2 = text3(object3(summary?.info)?.cwd);
-  if (recorded2 !== null)
-    return recorded2;
+  const recorded = text3(object3(summary?.info)?.cwd);
+  if (recorded !== null)
+    return recorded;
   try {
     const decoded = decodeURIComponent(basename25(dirname24(dir)));
     return decoded.startsWith("/") ? decoded : null;
@@ -47199,13 +47481,13 @@ function gateSuggestion(raw, id, input) {
   const info = input.skills.get(skill);
   if (info === undefined)
     return drop("an edit must name an installed skill");
-  const current2 = input.readSkill(info.path);
-  if (current2 === null)
+  const current = input.readSkill(info.path);
+  if (current === null)
     return drop("the skill file could not be read");
   const replacements = objects(raw.replace);
   if (replacements.length === 0)
     return drop("an edit needs at least one replacement");
-  let proposed = current2;
+  let proposed = current;
   for (const pair of replacements) {
     const old = text3(pair.old) ?? "";
     const next = text3(pair.new);
@@ -47213,9 +47495,9 @@ function gateSuggestion(raw, id, input) {
       return drop("a replacement's old text is not in the file exactly once");
     proposed = proposed.replace(old, () => next);
   }
-  if (proposed === current2)
+  if (proposed === current)
     return drop("the edit changes nothing");
-  if (frontmatter2(proposed).name !== frontmatter2(current2).name)
+  if (frontmatter2(proposed).name !== frontmatter2(current).name)
     return drop("an edit may not rename the skill");
   if (proposed.split(`
 `).length > MAX_SKILL_LINES)
@@ -47228,7 +47510,7 @@ function gateSuggestion(raw, id, input) {
       change,
       rule,
       evidence,
-      diff: unifiedDiff(current2, proposed, `${skill}/SKILL.md`),
+      diff: unifiedDiff(current, proposed, `${skill}/SKILL.md`),
       path: info.path,
       proposed
     }
@@ -47505,8 +47787,8 @@ function rewritePrompt(request) {
 function nonBlank(lines) {
   return lines.filter((line) => line.trim() !== "").length;
 }
-function addendumRefusal(current2, proposed) {
-  const ops = diffOps(current2, proposed);
+function addendumRefusal(current, proposed) {
+  const ops = diffOps(current, proposed);
   const removed = nonBlank(ops.filter((op) => op.op === "-").map((op) => op.line));
   if (removed === 0)
     return "the reply only adds lines: it is an addendum, not a rewrite";
@@ -47527,8 +47809,8 @@ function addendumRefusal(current2, proposed) {
   }
   return largestNet >= ADDENDUM_LINES && largestNet > removed ? `a block of ${largestNet} new lines outweighs the ${removed} removed: it is an addendum, not a rewrite` : null;
 }
-function addedText(current2, proposed) {
-  return diffOps(current2, proposed).filter((op) => op.op === "+").map((op) => op.line).join(`
+function addedText(current, proposed) {
+  return diffOps(current, proposed).filter((op) => op.op === "+").map((op) => op.line).join(`
 `);
 }
 function words2(source2) {
@@ -47541,9 +47823,9 @@ function shingles(source2) {
     out.add(list3.slice(i, i + SHARED_WORDS).join(" "));
   return out;
 }
-function sessionCorpus(sessions, current2, home) {
+function sessionCorpus(sessions, current, home) {
   const known2 = new Set(sessions.flatMap((session2) => [...shingles(session2)]));
-  const own = shingles(current2);
+  const own = shingles(current);
   return { has: (run3) => known2.has(run3) && !own.has(run3), home };
 }
 function leakRefusal(outgoing, corpus) {
@@ -48236,13 +48518,13 @@ function runCommand(args, ctx) {
   }
   let decideRepo = null;
   if (record && ledgerRoot !== undefined) {
-    const recorded2 = skillsLedger(ctx, ledgerRoot);
-    const sha2 = recordRun(recorded2, runId, scores, summary, advice, workOf(ctx));
+    const recorded = skillsLedger(ctx, ledgerRoot);
+    const sha2 = recordRun(recorded, runId, scores, summary, advice, workOf(ctx));
     if (sha2 === null)
-      ctx.io.err(`ak learn doctor run: run ${runId} was not recorded: ${recorded2.dir} is locked or its commit failed`);
+      ctx.io.err(`ak learn doctor run: run ${runId} was not recorded: ${recorded.dir} is locked or its commit failed`);
     else {
       decideRepo = repoArgument(ledgerRoot, resolve25(userHome(ctx.env)));
-      ctx.io.out(`recorded: run ${runId} in ${recorded2.dir} at ${sha2.slice(0, 12)}`);
+      ctx.io.out(`recorded: run ${runId} in ${recorded.dir} at ${sha2.slice(0, 12)}`);
     }
   }
   const runRecord = {
@@ -48334,15 +48616,15 @@ function impactCommand(args, ctx) {
     ctx.io.out(`${entry.id}  ${entry.status.padEnd(8)}  ${entry.skill}  ${entry.rule}`);
   return 0;
 }
-function checkedVerb(usage4, command) {
-  const known2 = new Set([...usage4.matchAll(/--([a-z-]+)/g)].map((match) => match[1]));
+function checkedVerb(usage5, command) {
+  const known2 = new Set([...usage5.matchAll(/--([a-z-]+)/g)].map((match) => match[1]));
   return {
-    usage: usage4,
+    usage: usage5,
     run: (args, ctx) => {
       const unknown2 = [...args.flags.keys()].filter((name) => !known2.has(name));
       if (unknown2.length > 0) {
-        ctx.io.err(`${usage4.split(" ").slice(0, 4).join(" ")}: unknown flag ${unknown2.map((n) => `--${n}`).join(", ")}`);
-        ctx.io.err(`usage: ${usage4}`);
+        ctx.io.err(`${usage5.split(" ").slice(0, 4).join(" ")}: unknown flag ${unknown2.map((n) => `--${n}`).join(", ")}`);
+        ctx.io.err(`usage: ${usage5}`);
         return 2;
       }
       try {
@@ -58112,7 +58394,7 @@ function unattendedDisclosure(supervisor) {
   return `Unattended lifecycle policy (supervisor: ${supervisor}, in place of a human): no human approved the align or bound artifacts, phase evidence is worker-attested and kept in the runner's evidence store, the supervisor attests its validation gate and independent review at the head, which agent-kit checks but cannot authenticate, and agent-kit does not merge: whoever the human authorized merges.`;
 }
 var kind = (v) => Object.prototype.toString.call(v);
-var isText4 = (v) => kind(v) === "[object String]";
+var isText5 = (v) => kind(v) === "[object String]";
 var isObject3 = (v) => kind(v) === "[object Object]";
 var JSON_KINDS2 = new Set(["Null", "Boolean", "Number", "String", "Array", "Object"].map((k) => `[object ${k}]`));
 var isJson = (value) => JSON_KINDS2.has(Object.prototype.toString.call(value));
@@ -58154,7 +58436,7 @@ function resolvePolicy(project, env = process.env, gitOptions = [], gitEnv4) {
 var SINGLE_LINE = /^[^\r\n\u2028\u2029]*\S[^\r\n\u2028\u2029]*$/;
 var IDENTITY = new RegExp("^[^\\s/\\p{Lu}\\p{Lt}]+/[^\\s\\p{Lu}\\p{Lt}]+$", "u");
 var HEAD2 = /^[0-9a-f]{40}$/;
-var singleLine = (v) => isText4(v) && SINGLE_LINE.test(v);
+var singleLine = (v) => isText5(v) && SINGLE_LINE.test(v);
 var shown2 = (v) => JSON.stringify(v) ?? "undefined";
 function isCanonicalIdentity(id) {
   return IDENTITY.test(id);
@@ -58167,7 +58449,7 @@ function declarationFailures(value, supervisor) {
   if (value.contract !== CONTRACT)
     failures.push(`contract must be ${JSON.stringify(CONTRACT)}, not ${shown2(value.contract)}`);
   const named = value.supervisor;
-  if (!isText4(named) || !SUPERVISOR_PATTERN.test(named))
+  if (!isText5(named) || !SUPERVISOR_PATTERN.test(named))
     failures.push(`supervisor must match ${SUPERVISOR_PATTERN.source}`);
   else if (named !== supervisor)
     failures.push(`supervisor ${JSON.stringify(named)} differs from the supervisor named by ${SUPERVISOR_ENV} (${JSON.stringify(supervisor)})`);
@@ -58185,7 +58467,7 @@ function declarationFailures(value, supervisor) {
   }
   return failures;
 }
-var identityFailure = (where, id) => isText4(id) && isCanonicalIdentity(id) ? [] : [`${where} ${shown2(id)} is not a canonical provider/model identity (lower-case, no whitespace, provider/model)`];
+var identityFailure = (where, id) => isText5(id) && isCanonicalIdentity(id) ? [] : [`${where} ${shown2(id)} is not a canonical provider/model identity (lower-case, no whitespace, provider/model)`];
 function readAttestation(value, supervisor) {
   if (!isObject3(value))
     return { ok: false, failures: ["attestation must be a JSON object"] };
@@ -58202,7 +58484,7 @@ function readAttestation(value, supervisor) {
   if (value.supervisor !== supervisor)
     failures.push(`supervisor ${shown2(value.supervisor)} differs from the run's supervisor ${JSON.stringify(supervisor)}`);
   let head = "";
-  if (isText4(value.head) && HEAD2.test(value.head))
+  if (isText5(value.head) && HEAD2.test(value.head))
     head = value.head;
   else
     failures.push("head must be 40 lower-case hex characters");
@@ -58237,14 +58519,14 @@ function readAttestation(value, supervisor) {
     if (review.result !== "approve")
       failures.push(`review.result must be "approve", not ${shown2(review.result)}`);
     failures.push(...identityFailure("review.reviewer", review.reviewer));
-    if (isText4(review.reviewer))
+    if (isText5(review.reviewer))
       reviewer = review.reviewer;
     if (!Array.isArray(review.authors) || review.authors.length === 0)
       failures.push("review.authors must be a non-empty list of identities");
     else
       review.authors.forEach((author, i) => {
         failures.push(...identityFailure(`review.authors[${i}]`, author));
-        if (isText4(author))
+        if (isText5(author))
           authors.push(author);
       });
     if (singleLine(review.ref))
@@ -58609,8 +58891,8 @@ function acquireLane(dir, identity3, options = {}) {
                 if (released)
                   return;
                 released = true;
-                const current2 = readHolder(holderPath);
-                if (current2 !== null && current2.value.pid === pid && current2.value.acquired_at === record.acquired_at)
+                const current = readHolder(holderPath);
+                if (current !== null && current.value.pid === pid && current.value.acquired_at === record.acquired_at)
                   rmSync23(holderPath, { force: true });
               }
             };
@@ -58640,15 +58922,15 @@ function acquireLane(dir, identity3, options = {}) {
 }
 function releaseLane(dir, identity3, options = {}) {
   const path = join70(holdersDir(dir), `${laneKey(identity3)}.json`);
-  const current2 = readHolder(path);
-  if (current2 === null)
+  const current = readHolder(path);
+  if (current === null)
     return { ok: false, reason: `lane ${identity3.lane} (${identity3.branch}) holds no gate lock` };
   const pid = options.pid ?? process.pid;
   const host = options.host ?? hostname2();
-  if (current2.value.pid !== pid && current2.value.host === host && alive2(current2.value.pid))
+  if (current.value.pid !== pid && current.value.host === host && alive2(current.value.pid))
     return {
       ok: false,
-      reason: `lane is held by live pid ${current2.value.pid} on ${current2.value.host}; not released`
+      reason: `lane is held by live pid ${current.value.pid} on ${current.value.host}; not released`
     };
   rmSync23(path, { force: true });
   return { ok: true, reason: `released lane ${identity3.lane} (${identity3.branch})` };
@@ -64530,9 +64812,9 @@ function checkEscalation(input) {
     return [];
   if (input.escalated && recordedChannelSatisfies(input.overnight, input.channel))
     return [];
-  const recorded2 = input.escalated ? input.channel ?? "none" : "none";
+  const recorded = input.escalated ? input.channel ?? "none" : "none";
   return [
-    `human-only step '${input.kind}' has waited ${result2.elapsedMs}ms, at or over the ${HUMAN_STEP_STALL_THRESHOLD_MS}ms threshold, without a satisfying escalation: recorded channel '${recorded2}', required action is '${result2.action}' through '${result2.channel}'`
+    `human-only step '${input.kind}' has waited ${result2.elapsedMs}ms, at or over the ${HUMAN_STEP_STALL_THRESHOLD_MS}ms threshold, without a satisfying escalation: recorded channel '${recorded}', required action is '${result2.action}' through '${result2.channel}'`
   ];
 }
 function checkBlockedOnHumanStep(input) {
@@ -64690,11 +64972,11 @@ init_behavior_policy();
 init_behavior_policy();
 import { realpathSync as realpathSync21 } from "fs";
 var STANDING_CAPABILITIES = ["runner-grants", "trusted-evidence", "independent-context"];
-function isText5(value) {
+function isText6(value) {
   return Object.prototype.toString.call(value) === "[object String]";
 }
 function text4(value) {
-  return isText5(value) && value !== "" ? value : undefined;
+  return isText6(value) && value !== "" ? value : undefined;
 }
 function locationMatches(charter, charterPath) {
   const immutability = asJsonObject(charter.immutability) ? charter.immutability : undefined;
@@ -65987,12 +66269,12 @@ function recordGate(a) {
   if (continued.authority !== undefined)
     record.authority = continued.authority;
   if (record.schema_version === 2 && previous?.schema_version === 2 && Array.isArray(previous.evidence)) {
-    const recorded2 = new Set(refs.map((ref) => ref.id));
+    const recorded = new Set(refs.map((ref) => ref.id));
     const earlier = previous.evidence.filter((ref) => {
       const stored2 = storedReceipt(a.dir, a.run, ref);
       if (stored2 !== undefined && !boundTo(stored2, snapshot))
         return false;
-      return !recorded2.has(ref.id) || storedFailure(a.dir, a.run, ref, snapshot);
+      return !recorded.has(ref.id) || storedFailure(a.dir, a.run, ref, snapshot);
     });
     record.evidence = [...earlier, ...refs].filter((ref, index, all) => all.findIndex((candidate) => candidate.hash === ref.hash && candidate.id === ref.id) === index);
   }
@@ -66048,7 +66330,7 @@ function forkPoint(project, head) {
   const branchRef = gitMustPrint(project, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (gitFailed(branchRef))
     return { error: branchRef.stderr };
-  const current2 = branchRef.text;
+  const current = branchRef.text;
   for (const key of ["refs/remotes/origin/HEAD", "main", "master"]) {
     const ref = gitMustPrint(project, ["rev-parse", "--verify", "--quiet", `${key}^{commit}`]);
     if (gitFailed(ref))
@@ -66062,7 +66344,7 @@ function forkPoint(project, head) {
         return { error: symbolic.stderr };
       name = symbolic.text.replace(/^origin\//, "");
     }
-    if (current2 !== "" && current2 === name)
+    if (current !== "" && current === name)
       return;
     const base2 = gitMustPrint(project, ["merge-base", head, ref.text]);
     if (gitFailed(base2))
@@ -66118,15 +66400,15 @@ function recordPath(dir, run3, record) {
 }
 function overlayFrozenChecks(live, frozen) {
   for (const check2 of frozen) {
-    const current2 = live.get(check2.id) ?? {};
+    const current = live.get(check2.id) ?? {};
     live.set(check2.id, {
-      ...current2,
+      ...current,
       id: check2.id,
       check: check2.check,
-      kind: check2.kind ?? current2.kind,
+      kind: check2.kind ?? current.kind,
       supports: check2.supports,
-      evidence_required: check2.evidence_required ?? current2.evidence_required,
-      recipe: check2.recipe ?? current2.recipe,
+      evidence_required: check2.evidence_required ?? current.evidence_required,
+      recipe: check2.recipe ?? current.recipe,
       behavior: {
         evidence_layer: check2.evidence_layer,
         property_ids: check2.property_ids,
@@ -66273,8 +66555,8 @@ function evaluateEvidence(a, head, notes) {
       refs: []
     };
   }
-  const current2 = readRecords(a.dir, a.run, "verify").filter((record) => record.schema_version === 2 && same(record.snapshot, head));
-  const refs = current2.flatMap((record) => record.evidence ?? []).filter((ref, index, all) => all.findIndex((candidate) => candidate.id === ref.id && candidate.hash === ref.hash) === index);
+  const current = readRecords(a.dir, a.run, "verify").filter((record) => record.schema_version === 2 && same(record.snapshot, head));
+  const refs = current.flatMap((record) => record.evidence ?? []).filter((ref, index, all) => all.findIndex((candidate) => candidate.id === ref.id && candidate.hash === ref.hash) === index);
   const reasons = [];
   const observations = [];
   const observedChecks = new Set(classified.kind === "bound" && classified.binding.mode === "shadow" ? classified.binding.required_checks.map((check2) => check2.id) : []);
@@ -66550,7 +66832,7 @@ function evaluateEvidence(a, head, notes) {
   const observationRefs = [];
   if (classified.kind === "bound" && classified.binding.mode === "shadow") {
     const shadowBinding = classified.binding;
-    for (const ref of current2.flatMap((record) => Array.isArray(record.retained) ? record.retained : [])) {
+    for (const ref of current.flatMap((record) => Array.isArray(record.retained) ? record.retained : [])) {
       const receipt = storedReceipt(a.dir, a.run, ref);
       const check2 = shadowBinding.required_checks.find(({ id }) => id === receipt?.check);
       if (receipt === undefined || check2 === undefined)
@@ -66835,10 +67117,10 @@ function checkGates(a) {
       const counted2 = onLine[onLine.length - 1];
       if (a.forkBound === true && fork !== undefined) {
         const forkTime = gitMustPrint(a.project, ["show", "-s", "--format=%ct", fork.base]);
-        const recorded2 = Date.parse(counted2.recorded_at);
+        const recorded = Date.parse(counted2.recorded_at);
         if (forkTime.code !== 0)
           notes.push(`note: cannot tell whether ${gate} for run ${a.run} predates ${fork.branch} (${forkTime.stderr})`);
-        else if (Number.isFinite(recorded2) && Math.floor(recorded2 / 1000) <= Number(forkTime.text)) {
+        else if (Number.isFinite(recorded) && Math.floor(recorded / 1000) <= Number(forkTime.text)) {
           notes.push(`note: ${gate} for run ${a.run} was recorded before this branch last took ${fork.branch} (${fork.base.slice(0, 12)}); if this branch was reused for a new task, open a new run`);
         }
       }
@@ -67162,9 +67444,9 @@ function foreignRun(dir, project, run3) {
   const pointer = pointerRun(dir, branch.text);
   if (pointer.error !== undefined)
     return pointer.error;
-  const current2 = pointer.run ?? safeRunId2(branch.text);
-  if (run3 !== current2)
-    return `run ${run3} is not the current run of branch ${branch.text}, ${current2}, and a bypass grant starts phases only there; a new run comes from \`open --ticket\``;
+  const current = pointer.run ?? safeRunId2(branch.text);
+  if (run3 !== current)
+    return `run ${run3} is not the current run of branch ${branch.text}, ${current}, and a bypass grant starts phases only there; a new run comes from \`open --ticket\``;
   if (pointer.run !== undefined)
     return;
   const opened = readObject3(runRecordPath(dir, run3));
@@ -70448,10 +70730,10 @@ class Runner {
         this.save(run3);
       return { cap, spent: 0, exhausted: true };
     }
-    const current2 = run3.budget_consumption["delegate_replacements"] ?? 0;
-    if (!Number.isSafeInteger(current2) || current2 < 0)
+    const current = run3.budget_consumption["delegate_replacements"] ?? 0;
+    if (!Number.isSafeInteger(current) || current < 0)
       throw new Error("delegate replacement count is corrupt");
-    const spent = current2 + 1;
+    const spent = current + 1;
     run3.budget_consumption["delegate_replacements"] = spent;
     this.save(run3);
     return { cap, spent, exhausted: spent >= cap };
@@ -71175,33 +71457,33 @@ async function runLifecycleVerify(a) {
 `;
   const receiptPath = join75(work2, `${receiptId}.json`);
   writeFileSync27(receiptPath, receiptBytes, { mode: 384 });
-  const current2 = readRunRecord(dir, a.runId);
-  if (current2 === undefined)
+  const current = readRunRecord(dir, a.runId);
+  if (current === undefined)
     throw new Error(`run ${a.runId} has no task-bound run record in ${dir}`);
-  refuseUnrecordable(current2, a.runId, structured);
-  if (structured && (current2.policy?.name !== run3.policy?.name || current2.ticket.hash !== run3.ticket.hash || openedBehaviorBinding(current2, dir, a.workerRoot)?.binding_hash !== binding?.binding_hash))
+  refuseUnrecordable(current, a.runId, structured);
+  if (structured && (current.policy?.name !== run3.policy?.name || current.ticket.hash !== run3.ticket.hash || openedBehaviorBinding(current, dir, a.workerRoot)?.binding_hash !== binding?.binding_hash))
     throw new Error("the structured verification run changed before receipt recording");
   const previous = readRecords(dir, a.runId, "verify").find((record) => record.snapshot.revision === before.revision && record.snapshot.diff_hash === before.diff_hash);
-  const recorded2 = recordGate({
+  const recorded = recordGate({
     dir,
     run: a.runId,
     gate: "verify",
     project: a.workerRoot,
     receipts: [receiptPath],
-    policy: current2.policy,
+    policy: current.policy,
     observationOnly: binding?.mode === "shadow" && structured,
     implementer: previous?.implementer
   });
-  if (!recorded2.ok)
-    throw new Error(`lifecycle verify gate refused the runner receipt: ${recorded2.reason}`);
-  if (recorded2.skipped.length > 0)
-    throw new Error(`lifecycle verify gate did not record the runner receipt: ${recorded2.skipped.join("; ")}`);
+  if (!recorded.ok)
+    throw new Error(`lifecycle verify gate refused the runner receipt: ${recorded.reason}`);
+  if (recorded.skipped.length > 0)
+    throw new Error(`lifecycle verify gate did not record the runner receipt: ${recorded.skipped.join("; ")}`);
   return {
     receipt: { id: receiptId, hash: sha2564(receiptBytes), status: status3 },
     attestation: { id: attestationId, hash: attestationHash, path: attestationPath },
     exit_status: result2.exitCode,
     output_digest: outputDigest,
-    gate_record: recorded2.path,
+    gate_record: recorded.path,
     source_revision: before
   };
 }
@@ -74047,10 +74329,10 @@ function stockBundle(a, host, fallback) {
   const { akRoot, bundled: bundled2 } = kitRoot(import.meta.dir);
   if (!bundled2)
     return { dir: fallback };
-  const recorded2 = recordedHost(akRoot);
-  if (recorded2 === host)
+  const recorded = recordedHost(akRoot);
+  if (recorded === host)
     return { dir: akRoot };
-  const built = recorded2 === undefined ? "has no build record naming its host" : `was built for ${recorded2}, not ${host}`;
+  const built = recorded === undefined ? "has no build record naming its host" : `was built for ${recorded}, not ${host}`;
   return { refusal: `the running bundle ${akRoot} ${built}; pass --bundle-dir with a ${host} bundle` };
 }
 function hostOf(a) {
@@ -74885,8 +75167,8 @@ function blobPairLines(context, repo, extraEnv, empty, types, row) {
   }
   if (srcBlob || dstBlob) {
     if (srcBlob && dstBlob && row.srcMode !== row.dstMode) {
-      const recorded2 = recordedBlob(row);
-      return diffBlobPair(context, repo, extraEnv, empty, recorded2.sha);
+      const recorded = recordedBlob(row);
+      return diffBlobPair(context, repo, extraEnv, empty, recorded.sha);
     }
     const from = srcBlob ? row.srcSha : empty;
     const to = dstBlob ? row.dstSha : empty;
@@ -74961,11 +75243,11 @@ function inspectMerges(repo, base2, previous, head) {
             const recordedRun = gitProcess(context, repo, ["rev-parse", "--verify", "--end-of-options", `${merge}^{tree}`], 1e4, undefined, extraEnv);
             if (recordedRun.code !== 0)
               throw new Error(`git rev-parse failed: ${recordedRun.stderr}`);
-            const recorded2 = recordedRun.text;
-            if (resultTree === "" || resultTree !== recorded2) {
+            const recorded = recordedRun.text;
+            if (resultTree === "" || resultTree !== recorded) {
               novel = true;
-              if (resultTree !== "" && recorded2 !== "")
-                extra = throwawayDiff(context, repo, extraEnv, recorded2, resultTree);
+              if (resultTree !== "" && recorded !== "")
+                extra = throwawayDiff(context, repo, extraEnv, recorded, resultTree);
             }
           }
           return { code: result2.code, out, novel, extra };
@@ -75813,12 +76095,12 @@ async function askBatch(input, options2) {
         const raw = await response.json();
         if (isReply(raw)) {
           receipt.resolved_model = raw.model ?? null;
-          const usage4 = raw.usage;
-          if (usage4 !== undefined) {
-            receipt.usage = { input_tokens: usage4.input_tokens, output_tokens: usage4.output_tokens };
+          const usage5 = raw.usage;
+          if (usage5 !== undefined) {
+            receipt.usage = { input_tokens: usage5.input_tokens, output_tokens: usage5.output_tokens };
             if (receipt.resolved_model === semantic_lint_default.model)
               receipt.cost = {
-                estimated_usd: (usage4.input_tokens * semantic_lint_default.input_usd_per_million + usage4.output_tokens * semantic_lint_default.output_usd_per_million) / 1e6,
+                estimated_usd: (usage5.input_tokens * semantic_lint_default.input_usd_per_million + usage5.output_tokens * semantic_lint_default.output_usd_per_million) / 1e6,
                 basis: "pinned-input-and-output-rates",
                 known: true
               };
@@ -75889,7 +76171,7 @@ function line(record) {
 function taken(cause) {
   return cause instanceof Error && "code" in cause && cause.code === "EEXIST";
 }
-function current2(path) {
+function current(path) {
   const text5 = readFileSync73(path, "utf8");
   try {
     const raw = JSON.parse(text5);
@@ -75910,7 +76192,7 @@ function acquireClaim(receipts, key, trace2, now = Date.now) {
     try {
       const highest2 = Math.max(0, ...readdirSync26(dir).filter((name) => GENERATION.test(name)).map(Number));
       if (highest2 > 0) {
-        const record = current2(join92(dir, String(highest2)));
+        const record = current(join92(dir, String(highest2)));
         if (record.state === "complete")
           return { kind: "duplicate", trace: parseTraceparent(record.trace) === null ? null : record.trace };
         if (record.state === "in-progress" && now() - record.started_at < STALE_MS2)
@@ -75936,7 +76218,7 @@ function acquireClaim(receipts, key, trace2, now = Date.now) {
 }
 function settleClaim(claim4, state, trace2, now = Date.now) {
   try {
-    const { started_at } = current2(claim4.path);
+    const { started_at } = current(claim4.path);
     const temp = `${claim4.path}.${randomBytes10(8).toString("hex")}.tmp`;
     writeFileSync35(temp, line({ state, trace: trace2, started_at, ended_at: now() }), { flag: "wx", mode: 384 });
     renameSync16(temp, claim4.path);
@@ -76373,8 +76655,8 @@ function probeExactHeadReceipts() {
     const dir = join97(root, "evidence");
     const run5 = "lesson-probe";
     const gates = ["verify", "review-readiness"];
-    const recorded2 = { repo: root, revision: SHA_BEFORE, diff_hash: "0".repeat(64) };
-    const moved = { ...recorded2, revision: SHA_AFTER };
+    const recorded = { repo: root, revision: SHA_BEFORE, diff_hash: "0".repeat(64) };
+    const moved = { ...recorded, revision: SHA_AFTER };
     for (const gate of gates) {
       mkdirSync47(join97(dir, run5, gate), { recursive: true });
       writeFileSync36(join97(dir, run5, gate, "2026-01-01T00-00-00Z.json"), JSON.stringify({
@@ -76383,12 +76665,12 @@ function probeExactHeadReceipts() {
         run_id: run5,
         gate,
         recorded_at: "2026-01-01T00:00:00.000Z",
-        snapshot: recorded2
+        snapshot: recorded
       }));
     }
     const judge2 = (head) => checkGates({ dir, run: run5, gates, project: root, head });
     const stale = judge2(moved);
-    return { blocksFailure: !stale.ok && stale.refusals.length === gates.length, passesNormal: judge2(recorded2).ok };
+    return { blocksFailure: !stale.ok && stale.refusals.length === gates.length, passesNormal: judge2(recorded).ok };
   } finally {
     rmSync31(root, { recursive: true, force: true });
   }
@@ -76807,8 +77089,8 @@ async function doctor2(json = false, lessonsDir) {
   }
   return print(items2, json);
 }
-function checkMaintenanceCommand(current3, published) {
-  if (current3 === published)
+function checkMaintenanceCommand(current2, published) {
+  if (current2 === published)
     return finding("PASS", "maintenance command", "installed bin/ak matches the published bundle", "No action needed.");
   return finding("WARN", "maintenance command", "installed bin/ak differs from the published bundle", `Download ${ROOT}/dist/claude-code/bin/ak again and make it executable.`);
 }
@@ -76817,7 +77099,7 @@ async function maintenanceCommandNotice() {
   if (!path || basename36(path) !== "ak")
     return null;
   try {
-    const current3 = readFileSync76(path, "utf8");
+    const current2 = readFileSync76(path, "utf8");
     const published = isAbsolute28(ROOT) ? readFileSync76(join98(ROOT, "dist/claude-code/bin/ak"), "utf8") : await (async () => {
       const response = await fetch(`${ROOT}/dist/claude-code/bin/ak`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
@@ -76826,7 +77108,7 @@ async function maintenanceCommandNotice() {
         throw new Error(`HTTP ${response.status}`);
       return response.text();
     })();
-    return checkMaintenanceCommand(current3, published);
+    return checkMaintenanceCommand(current2, published);
   } catch {
     return finding("WARN", "maintenance command", "could not compare installed bin/ak with the published bundle", `Check ${ROOT}/dist/claude-code/bin/ak and retry.`);
   }
@@ -76851,9 +77133,9 @@ async function update() {
         const updateRoot = scope2 === "user" ? root : installation?.projectPath ?? root;
         const result2 = command("claude", ["plugin", "update", ID4, "--scope", scope2, "--json"], updateRoot, process.env, MUTATION_TIMEOUT_MS);
         const after = claudeRecords(root).find((row) => row.id === ID4 && (row.scope ?? "user") === scope2);
-        const current3 = after?.version ?? "unknown";
-        const okay = result2.ok && current3 === claudeSource.value?.version;
-        console.log(`${okay ? "PASS" : "FAIL"} Claude Code ${scope2}: ${oldVersion} -> ${current3}${okay ? "" : `; ${result2.output || "published version not installed"}`}`);
+        const current2 = after?.version ?? "unknown";
+        const okay = result2.ok && current2 === claudeSource.value?.version;
+        console.log(`${okay ? "PASS" : "FAIL"} Claude Code ${scope2}: ${oldVersion} -> ${current2}${okay ? "" : `; ${result2.output || "published version not installed"}`}`);
         if (!okay)
           failures += 1;
       }
@@ -76864,9 +77146,9 @@ async function update() {
     const refresh = source2.level === "PASS" ? command("codex", ["plugin", "marketplace", "upgrade", "agent-kit", "--json"], process.cwd(), process.env, MUTATION_TIMEOUT_MS) : { ok: false, output: `${source2.detail}. Remedy: ${source2.remedy}` };
     const result2 = refresh.ok ? command("codex", ["plugin", "add", ID4, "--json"], process.cwd(), process.env, MUTATION_TIMEOUT_MS) : refresh;
     const after = codexRecords().find((row) => row.pluginId === ID4);
-    const current3 = after?.version ?? "unknown";
-    const okay = result2.ok && current3 === codexSource.value?.version;
-    console.log(`${okay ? "PASS" : "FAIL"} Codex: ${codexBefore.version ?? "unknown"} -> ${current3}${okay ? "" : `; ${result2.output || "published version not installed"}`}`);
+    const current2 = after?.version ?? "unknown";
+    const okay = result2.ok && current2 === codexSource.value?.version;
+    console.log(`${okay ? "PASS" : "FAIL"} Codex: ${codexBefore.version ?? "unknown"} -> ${current2}${okay ? "" : `; ${result2.output || "published version not installed"}`}`);
     if (!okay)
       failures += 1;
   }

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import definition from "./baseline-v1.json" with { type: "json" };
 
 export const DEFINITION = definition;
-export const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000;
 export const MATURITY_MS = definition.maturity_days * DAY_MS;
 
 export const DEFINITION_REF = {

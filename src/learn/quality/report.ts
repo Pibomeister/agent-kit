@@ -122,8 +122,7 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
   const started = tasks.filter((task) => within(task.started, window));
   const reconciliation: Reconciliation = reconcile(config, workspace, window);
   const listed = reconciliation.completeness.state === "known";
-  const read = { inventory: source.inventory.state === "read", outcomes: source.outcomes.state === "read" };
-  const scope = { window, asOf, events, listed, read };
+  const scope = { window, asOf, events, listed };
   const repairs = new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
   const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
   return {
@@ -144,7 +143,10 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
     },
     sources: {
       task_outcomes: { state: source.outcomes.state, malformed: source.outcomes.malformed },
-      work_inventory: { state: source.inventory.state, malformed: source.inventory.malformed },
+      work_inventory: {
+        state: source.inventory.state,
+        malformed: source.inventory.malformed + source.inventory.invalidAssignments,
+      },
       quality_events: { state: events.state, malformed: events.malformed, conflicting: events.conflicting },
     },
     reconciliation,

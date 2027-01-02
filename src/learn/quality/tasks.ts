@@ -64,6 +64,7 @@ export interface QualityTask extends Merged {
   attempts: number[];
   /** The id was used before for other work, of which nothing here is counted. */
   reused: boolean;
+  beforeStart: boolean;
   labels: Labels;
   outcome: OutcomeView;
   history: TaskHistory | undefined;
@@ -157,7 +158,7 @@ function mergeOf(
   let partly = false;
   if (integrations.length === 0) return { merge: null, partly: false };
   const instants = new Set([...integrations, ...timeline].map((row) => row.time));
-  for (const at of [...instants].sort((a, b) => a - b)) {
+  for (const at of [...instants].toSorted((a, b) => a - b)) {
     const current = standing(at);
     const needed = current?.changes.length ? current.changes : [""];
     const done = needed.flatMap((name) => {
@@ -194,10 +195,8 @@ function mergeOf(
   return { merge: null, partly };
 }
 
-/** What is left of the events of an id used again: only those of the latest work under it. */
-function current(events: TaskEvents, after: number): TaskEvents {
-  if (after === 0) return events;
-  const own = <Row extends { time: number }>(rows: Row[]) => rows.filter((row) => row.time >= after);
+function sinceStart(events: TaskEvents, started: number): TaskEvents {
+  const own = <Row extends { time: number }>(rows: Row[]) => rows.filter((row) => row.time >= started);
   return {
     runs: own(events.runs),
     submissions: own(events.submissions),
@@ -206,7 +205,7 @@ function current(events: TaskEvents, after: number): TaskEvents {
     integrations: own(events.integrations),
     attention: own(events.attention),
     usage: own(events.usage),
-    defects: events.defects.filter((defect) => defect.found >= after),
+    defects: events.defects.filter((defect) => defect.found >= started),
   };
 }
 
@@ -292,6 +291,23 @@ export function readWorkspace(
     unlinked: [...(sessions.get("")?.values() ?? [])],
     unplaced: [],
   };
+  const references = new Map(
+    [...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]),
+  );
+  for (const [origin, rows] of events.byTask) {
+    const listed = inventory.tasks.get(origin);
+    const own = listed ? sinceStart(rows, listed.started) : rows;
+    const profile = inventory.profiles.get(origin);
+    if (profile && listed && activity(rows, undefined).some((at) => at < listed.started)) profile.beforeStart = true;
+    events.byTask.set(origin, own);
+    for (const defect of own.defects)
+      defect.corrective = defect.corrective.filter((key) => {
+        const target = inventory.tasks.get(key);
+        if (target) return defect.correctedAt >= target.after;
+        references.set(key, [...(references.get(key) ?? []), defect.correctedAt]);
+        return false;
+      });
+  }
   for (const [key, profile] of inventory.profiles) {
     const listed = inventory.tasks.get(key);
     if (profile.workspace !== workspace || listed === undefined) continue;
@@ -302,8 +318,10 @@ export function readWorkspace(
       continue;
     }
     const history = outcomes.history.get(key);
-    const own = current(events.byTask.get(key) ?? noEvents(), listed.after);
-    const sessionCount = [...(sessions.get(key)?.values() ?? [])].filter((at) => at >= listed.after).length;
+    const own = events.byTask.get(key) ?? noEvents();
+    const starts = [...(sessions.get(key)?.values() ?? [])];
+    const sessionCount = starts.filter((at) => at >= listed.started).length;
+    if (starts.length !== sessionCount) profile.beforeStart = true;
     const attempted =
       profile.attempts.length > 0 ||
       sessionCount > 0 ||
@@ -328,6 +346,7 @@ export function readWorkspace(
       assigned: profile.assigned,
       attempts: profile.attempts,
       reused: listed.after > 0,
+      beforeStart: profile.beforeStart,
       labels: labelsOf(config, profile, own, sessionCount),
       ...atCutoff(history, merged.merge, events, listed.started, asOf),
       history,
@@ -337,17 +356,6 @@ export function readWorkspace(
       sessions: sessionCount,
     });
   }
-  const references = new Map(
-    [...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]),
-  );
-  for (const task of found.tasks)
-    for (const defect of task.events.defects)
-      defect.corrective = defect.corrective.filter((key) => {
-        const target = inventory.tasks.get(key);
-        if (target) return defect.correctedAt >= target.after;
-        references.set(key, [...(references.get(key) ?? []), defect.correctedAt]);
-        return false;
-      });
   const reported = new Set([
     ...references.keys(),
     ...[...outcomes.history].flatMap(([key, history]) => (history.workspace === workspace ? [key] : [])),
@@ -364,7 +372,7 @@ export function readWorkspace(
   for (const [key, starts] of sessions)
     if (key !== "" && !inventory.profiles.has(key) && !outcomes.history.has(key) && !reported.has(key))
       found.unplaced.push({ at: Math.min(...starts.values()) });
-  found.tasks.sort((a, b) => a.started - b.started || (a.key < b.key ? -1 : 1));
+  found.tasks = found.tasks.toSorted((a, b) => a.started - b.started || (a.key < b.key ? -1 : 1));
   return found;
 }
 

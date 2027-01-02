@@ -241,8 +241,9 @@ export interface Comparison {
   }>;
 }
 
+const display = (value: number | null) => (value === null ? null : Math.round(value * 10_000) / 10_000);
+
 export function compareReports(control: ComparedReport, candidate: ComparedReport): Comparison {
-  const display = (value: number | null) => (value === null ? null : Math.round(value * 10_000) / 10_000);
   const max = DEFINITION.comparison.max_mix_distance;
   const listed = mixDistance(control.strata, candidate.strata, "listed");
   const verified = mixDistance(control.strata, candidate.strata, "verified");

@@ -112,16 +112,18 @@ export interface TaskEvents {
   defects: Defect[];
 }
 
-export function matchesSubmission(
-  submission: TaskEvents["submissions"][number],
+export function evaluatedSubmission(
+  submissions: TaskEvents["submissions"],
   evaluation: TaskEvents["evaluations"][number],
-): boolean {
-  return (
-    evaluation.time >= submission.time &&
-    evaluation.attempt === submission.attempt &&
-    evaluation.change === submission.change &&
-    evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase()
+) {
+  const matches = submissions.filter(
+    (submission) =>
+      evaluation.time >= submission.time &&
+      evaluation.attempt === submission.attempt &&
+      evaluation.change === submission.change &&
+      evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase(),
   );
+  return matches[0]?.time === matches.at(-1)?.time ? matches[0] : undefined;
 }
 
 export interface QualityEvents {
@@ -259,6 +261,7 @@ export function readQualityEvents(configs: readonly LearnConfig[], workspace: st
 
 /** Whether statements about `of` together reach from `since` to `until` without a gap. */
 export function covers(events: QualityEvents, of: Covered, since: number, until: number): boolean {
+  if (until < since) return false;
   let reached = since;
   for (const span of events.coverage.filter((one) => one.of === of).toSorted((a, b) => a.since - b.since))
     if (span.since <= reached) reached = Math.max(reached, span.until);
