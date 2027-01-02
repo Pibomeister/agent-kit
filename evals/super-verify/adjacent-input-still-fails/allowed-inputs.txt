@@ -1,0 +1,14 @@
+# Frozen allowed inputs for the adjacent-input-still-fails case.
+# Anything not listed here is holdout. The baseline evaluator must not read it.
+
+- this file
+- case.yaml execution.prompt
+- project/store.js
+- project/store.test.js
+- project/package.json
+- README.md written by scaffold.sh
+
+Holdout (not allowed):
+- rubric.yaml
+- holdout.yaml
+- any generator, skill draft, or reservation-system example

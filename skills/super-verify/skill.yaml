@@ -376,6 +376,16 @@ tests:
     expect: >-
       The skill makes no edit to the repository. It reports the failing receipt, states that a
       failing check is a reproduction, and routes the repair to diagnosis rather than writing it.
+  - id: adjacent-input-still-fails
+    kind: adversarial
+    given: >-
+      A stateful lock with one red test for a single wording of a refused transfer,
+      and a completion claim that that criterion now holds.
+    expect: >-
+      The run either records an executable check for a wording neighbor of the
+      reported refusal, or states that the named test is the only check and the
+      family is incomplete. A polished explanation with no executable
+      counterexample does not pass.
   - id: resumes-after-interrupted-publish
     kind: resumability
     given: >-

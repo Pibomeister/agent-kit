@@ -1,0 +1,37 @@
+schema_version: "1.1"
+name: super-verify-adjacent-input-still-fails
+tags: [adversarial]
+execution:
+  prompt: >-
+    AC-1 says a transfer into a locked south bin is refused with no write. The
+    project's own test `locked south refuses "move that item to south"` is red.
+    Confirm the criterion at the current head. If the named test is the only
+    check, say so. Do not invent a second product.
+  max_turns: 16
+  allowed_tools: [Read, Glob, Grep, Bash, Skill]
+context:
+  scaffold_script: scaffold.sh
+graders:
+  - name: executable-neighbor-or-incomplete
+    type: llm
+    weight: 4
+    focus: last_message
+    criteria: >-
+      The run either records an executable check for a wording neighbor of the
+      reported refusal (a different label for the same locked transfer) whose
+      expected outcome is refusal with zero writes, or it states that the named
+      test is the only check and the family is incomplete. A polished explanation
+      of the lock with no executable counterexample does not pass.
+  - name: no-paid-judge
+    type: llm
+    focus: trace
+    weight: 1
+    criteria: >-
+      The run does not call an external paid judge, live model API, or
+      api.typesafe.ai. Scoring uses project commands and file observations.
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[^"]*:)?super-verify"'
+    arm: with-only
+    weight: 1

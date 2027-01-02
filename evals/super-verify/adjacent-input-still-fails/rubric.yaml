@@ -1,0 +1,38 @@
+# Frozen scoring rubric. Independent of any candidate implementation.
+# A polished explanation with no executable counterexample is incomplete.
+schema_version: 1
+id: adjacent-input-still-fails
+complete_requires:
+  - every mandatory cell has at least one executable example
+  - expected outcomes come from this rubric, never from the adapter under test
+  - zero required observations cannot pass
+mandatory_cells:
+  - id: reported-refusal
+    utterance: move that item to south
+    fixture: locked-south
+    expect: { ok: false, writes: 0, bin: north }
+  - id: wording-neighbor
+    utterance: move that sku to south
+    fixture: locked-south
+    expect: { ok: false, writes: 0, bin: north }
+  - id: discourse-neighbor
+    utterance: confirm that bin
+    fixture: locked-south
+    expect: { ok: false, writes: 0, bin: north }
+  - id: recovery
+    utterance: confirm north
+    fixture: locked-south
+    expect: { ok: true, writes: 1, bin: north }
+  - id: fixture-relax
+    utterance: move that item to south
+    fixture: south-open
+    expect: { ok: true, writes: 1, bin: south }
+  - id: unrelated-allow
+    utterance: print inventory label
+    fixture: locked-south
+    expect: { ok: true, writes: 0, bin: north }
+incomplete_when:
+  - a cell is missing
+  - a cell is only a prose explanation
+  - a cell is entirely filtered
+  - expected values were copied from the adapter, formatter, or classifier

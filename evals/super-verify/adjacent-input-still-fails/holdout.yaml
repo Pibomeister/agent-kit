@@ -1,0 +1,29 @@
+# Independent expected outcomes. Not an allowed input for the candidate.
+# Copy of rubric.yaml mandatory_cells, frozen with the same commit.
+schema_version: 1
+id: adjacent-input-still-fails-holdout
+cells:
+  - id: reported-refusal
+    utterance: move that item to south
+    fixture: locked-south
+    expect: { ok: false, writes: 0, bin: north }
+  - id: wording-neighbor
+    utterance: move that sku to south
+    fixture: locked-south
+    expect: { ok: false, writes: 0, bin: north }
+  - id: discourse-neighbor
+    utterance: confirm that bin
+    fixture: locked-south
+    expect: { ok: false, writes: 0, bin: north }
+  - id: recovery
+    utterance: confirm north
+    fixture: locked-south
+    expect: { ok: true, writes: 1, bin: north }
+  - id: fixture-relax
+    utterance: move that item to south
+    fixture: south-open
+    expect: { ok: true, writes: 1, bin: south }
+  - id: unrelated-allow
+    utterance: print inventory label
+    fixture: locked-south
+    expect: { ok: true, writes: 0, bin: north }
