@@ -19,7 +19,8 @@ interface ComparedStratum {
   listed: number;
   verified: number;
   integrated: number;
-  no_outcome: number;
+  /** Null while the inventory is not whole. */
+  no_outcome: number | null;
 }
 
 /** What of a report the comparison reads. */
@@ -119,7 +120,7 @@ const isReport = new Ajv({ strict: false }).compile<ComparedReport>({
           listed: count,
           verified: count,
           integrated: count,
-          no_outcome: count,
+          no_outcome: { type: ["integer", "null"], minimum: 0 },
         },
       },
     },
@@ -209,7 +210,7 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
   if (baseline && (baseline.period !== "ended" || baseline.gaps.length > 0))
     add("baseline-ineligible", [baseline.period, ...baseline.gaps].join(", "));
   const needed = DEFINITION.comparison.min_evidence_coverage;
-  const silent = strata.reduce((sum, stratum) => sum + stratum.no_outcome, 0);
+  const silent = strata.reduce((sum, stratum) => sum + (stratum.no_outcome ?? 0), 0);
   const refused = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
   const unclassified = strata
     .filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown"))
@@ -250,8 +251,8 @@ export interface Comparison {
     work_class: string;
     risk: string;
     repository: string;
-    control: { listed: number; verified: number; integrated: number; no_outcome: number };
-    candidate: { listed: number; verified: number; integrated: number; no_outcome: number };
+    control: { listed: number; verified: number; integrated: number; no_outcome: number | null };
+    candidate: { listed: number; verified: number; integrated: number; no_outcome: number | null };
   }>;
 }
 
@@ -292,7 +293,7 @@ export function compareReports(control: ComparedReport, candidate: ComparedRepor
       listed: found?.listed ?? 0,
       verified: found?.verified ?? 0,
       integrated: found?.integrated ?? 0,
-      no_outcome: found?.no_outcome ?? 0,
+      no_outcome: report.reconciliation.completeness.state === "known" ? (found?.no_outcome ?? 0) : null,
     };
   };
   return {

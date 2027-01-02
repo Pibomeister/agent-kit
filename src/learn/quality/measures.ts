@@ -12,7 +12,7 @@ import {
   type Covered,
   covers,
   type Defect,
-  evaluatedSubmission,
+  establishedSubmission,
   type QualityEvents,
   SEVERITIES,
   type Severity,
@@ -392,7 +392,7 @@ export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
   const { boundary: end } = firstSubmission(task);
   const initial = events.submissions.filter((row) => row.time < end);
   const changes = Map.groupBy(initial, (row) => row.change);
-  const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
+  const verdicts = Map.groupBy(events.evaluations, (row) => establishedSubmission(events.submissions, row));
   const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
   /** Whether a submission of the first attempt, made by then, already accounts for `row`. */
   const accounted = (row: TaskEvents["evaluations"][number]) =>

@@ -126,10 +126,7 @@ export interface TaskEvents {
   defects: Defect[];
 }
 
-export function evaluatedSubmission(
-  submissions: TaskEvents["submissions"],
-  evaluation: TaskEvents["evaluations"][number],
-) {
+function evaluatedSubmission(submissions: TaskEvents["submissions"], evaluation: TaskEvents["evaluations"][number]) {
   const matches = submissions.filter(
     (submission) =>
       evaluation.time >= submission.time &&

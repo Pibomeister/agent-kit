@@ -117,7 +117,7 @@ export function renderComparison(comparison: Comparison): string[] {
     `task mix distance: listed ${shown(mix.listed)}, verified ${shown(mix.verified)}, integrated ${shown(mix.integrated)}, at most ${mix.max}`,
     ...comparison.strata.map(
       ({ work_class, risk, repository, control, candidate }) =>
-        `  ${work_class}/${risk}/${repository}: control ${control.listed} listed, ${control.verified} verified, ${control.integrated} integrated, ${control.no_outcome} silent; candidate ${candidate.listed} listed, ${candidate.verified} verified, ${candidate.integrated} integrated, ${candidate.no_outcome} silent`,
+        `  ${work_class}/${risk}/${repository}: control ${control.listed} listed, ${control.verified} verified, ${control.integrated} integrated, ${shown(control.no_outcome)} silent; candidate ${candidate.listed} listed, ${candidate.verified} verified, ${candidate.integrated} integrated, ${shown(candidate.no_outcome)} silent`,
     ),
   ];
 }

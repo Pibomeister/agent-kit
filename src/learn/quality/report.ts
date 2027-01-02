@@ -50,8 +50,9 @@ interface Stratum {
   listed: number;
   verified: number;
   integrated: number;
-  failed: number;
-  no_outcome: number;
+  /** Null, as the next, while the inventory is not whole. */
+  failed: number | null;
+  no_outcome: number | null;
 }
 
 const iso = (at: number) => new Date(at).toISOString();
@@ -61,7 +62,7 @@ function grouped(tasks: readonly QualityTask[], by: readonly Dimension[]) {
   return [...groups].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([, members]) => members);
 }
 
-function strataOf(tasks: readonly QualityTask[], window: Span): Stratum[] {
+function strataOf(tasks: readonly QualityTask[], window: Span, whole: boolean): Stratum[] {
   const population = tasks.filter(
     (task) => within(task.started, window) || within(verifiedAt(task), window) || within(integratedAt(task), window),
   );
@@ -70,7 +71,7 @@ function strataOf(tasks: readonly QualityTask[], window: Span): Stratum[] {
     if (first === undefined) return [];
     const started = members.filter((task) => within(task.started, window));
     const ended = (state: QualityTask["outcome"]["state"]) =>
-      started.filter((task) => task.outcome.state === state).length;
+      whole ? started.filter((task) => task.outcome.state === state).length : null;
     const { repository, work_class, risk } = first.labels;
     return [
       {
@@ -182,7 +183,7 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
       labels: Object.fromEntries(by.map((name) => [name, members[0]?.labels[name] ?? ""])),
       measures: measure(members, repairs, scope),
     })),
-    strata: strataOf(tasks, window),
+    strata: strataOf(tasks, window, listed),
     defects: defectLinks(config, covered, window, asOf),
     agent_os: agentOsCohorts(started, window, unlinked, listed),
   };

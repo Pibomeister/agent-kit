@@ -21,6 +21,7 @@ import { compareReports, parseReport } from "../../src/learn/quality/compare.ts"
 import { addDays, dayOf, DEFINITION, DEFINITION_REF, startOfDay } from "../../src/learn/quality/definition.ts";
 import { covers, QUALITY_EVENTS_FILE, readQualityEvents } from "../../src/learn/quality/events.ts";
 import type { Figure } from "../../src/learn/quality/measures.ts";
+import { renderComparison } from "../../src/learn/quality/render.ts";
 import { baselineSnapshot, qualityReport, type QualityReport } from "../../src/learn/quality/report.ts";
 import type { Dimension } from "../../src/learn/quality/tasks.ts";
 import { readTaskSource, TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
@@ -1369,9 +1370,11 @@ describe("historical integration and incomplete evidence", () => {
       const revision = reportKey(ctx.config, "revision:" + "a1".repeat(20));
       if (revision === null) throw new Error("the install has a salt");
       expect(quality(ctx).reconciliation.differences).toEqual([
-        ...(omit
-          ? [{ dimension: "task" as const, kind: "first-submission-unknown" as const, task: reported(ctx, 1) }]
-          : []),
+        {
+          dimension: "task",
+          kind: omit ? "first-submission-unknown" : "first-verdict-unknown",
+          task: reported(ctx, 1),
+        },
         { dimension: "revision", kind: "accepted-revision-not-submitted", task: reported(ctx, 1), revision },
         { dimension: "revision", kind: "accepted-revision-not-evaluated", task: reported(ctx, 1), revision },
         // Two records that both leave the revision out do not vouch for each other.
@@ -1644,7 +1647,7 @@ describe("quality evidence at the reporting cutoff", () => {
     expect(report.total.backlog).toMatchObject({ tasks: null, unknown: 1, median_hours: null });
     expect(report.total.latency.outstanding).toMatchObject({ tasks: null, median_hours: null });
     expect(report.total.outcomes).toMatchObject({ verified: 0, failed: 0, missing: 7 });
-    expect(report.strata.reduce((sum, row) => sum + row.failed, 0)).toBe(0);
+    expect(report.strata.reduce((sum, row) => sum + (row.failed ?? 0), 0)).toBe(0);
     expect(report.agent_os.completeness).toBe("unknown");
     expect(report.agent_os.cohorts.every((group) => group.verified === 0)).toBe(true);
   });
@@ -3004,5 +3007,77 @@ describe("evidence has to be established, and named when it is not", () => {
     expect(quality(ctx).reconciliation.completeness.state).toBe("known");
     append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "exclusion", task_id: "agent-os:Q-5", reason: "duplicate" });
     expect(quality(ctx).reconciliation.completeness.state).toBe("unknown");
+  });
+
+  test("R97: two records without a revision pass no first evaluation", () => {
+    const report = edited({ "e-2": { revision: undefined }, "e-3": { revision: undefined } });
+    expect(firstPass(report)).toEqual([3, 5, 2]);
+    expect(kinds(report)).toContain("first-verdict-unknown");
+    expect(reasons(compared(report))).toEqual(blocked);
+  });
+
+  test("R98: the acceptance of a sibling change does not extend the time evidence had", () => {
+    const report = edited({ "e-10": { at: "2026-11-03T17:00:00Z" } });
+    expect(kinds(report)).toEqual(["accepted-revision-not-evaluated"]);
+    expect(reasons(compared(report))).toEqual(blocked);
+    // Checked again after its evaluation, and before the task was accepted, the change is supported.
+    const sha = "b1".repeat(20);
+    const again = { v: 2, task_id: Q(2), change: "pr/1", state: "verified", head_sha: sha, evidence: check(sha) };
+    append(ctx, TASK_OUTCOMES_FILE, { ...again, at: "2026-11-03T17:30:00Z" });
+    expect(kinds(quality(ctx))).toEqual([]);
+  });
+
+  test("R99: work carried into the window has its failures reconciled too", () => {
+    load(ctx, "control", dropping("e-19"));
+    const found = kinds(quality(ctx, { from: "2026-11-06" }));
+    expect(found).toEqual(["submission-not-evaluated", "failed-revision-not-evaluated"]);
+    expect(snapshot(ctx, new Date(AS_OF).toISOString(), "2026-11-09").gaps.join()).not.toContain("failed-revision");
+    expect(kinds(quality(load(ctx, "control"), { from: "2026-11-06" }))).toEqual([]);
+  });
+
+  test("R100, R101: a merge is held to its change where no other record names one, and on its own day", () => {
+    for (const [task, change, sha, from, to] of [
+      [1, "pr/unrelated", "a1", DAYS.from, DAYS.to],
+      [2, "pr/1", "b2", "2026-11-09", "2026-11-12"],
+    ] as const) {
+      load(ctx, "control");
+      const before = quality(ctx, { from, to });
+      const head_sha = sha.repeat(20);
+      const at = "2026-11-10T20:00:00Z";
+      append(ctx, QUALITY_EVENTS_FILE, {
+        v: 1,
+        record: "integration",
+        event_id: "l",
+        task_id: Q(task),
+        at,
+        change,
+        head_sha,
+      });
+      const report = quality(ctx, { from, to });
+      expect(report.reconciliation.differences).toEqual([
+        {
+          dimension: "revision",
+          kind: "integration-not-matched",
+          task: reported(ctx, task),
+          revision: revisionKey(head_sha),
+        },
+      ]);
+      expect([report.total, report.cohorts, report.strata]).toEqual([before.total, before.cohorts, before.strata]);
+      expect(reasons(compareReports(parsed(before), parsed(report)))).toEqual(expect.arrayContaining(blocked));
+    }
+  });
+
+  test("R102: no stratum claims zero failures or silent tasks while the inventory is not whole", () => {
+    const report = quality(
+      load(ctx, "control", (row, file) => (file === WORK_INVENTORY_FILE && row.task_id === Q(4) ? [] : [row])),
+    );
+    expect(report.strata.length).toBeGreaterThan(0);
+    for (const row of report.strata) expect(row).toMatchObject({ failed: null, no_outcome: null });
+    const comparison = compared(report);
+    expect(reasons(comparison)).toContain("candidate:incomplete-inventory");
+    expect(reasons(comparison)).not.toContain("candidate:outcomes-missing");
+    for (const row of comparison.strata)
+      expect(row).toMatchObject({ control: { no_outcome: 0 }, candidate: { no_outcome: null } });
+    expect(renderComparison(comparison).join("\n")).toContain("unknown silent");
   });
 });

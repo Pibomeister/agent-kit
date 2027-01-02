@@ -144,6 +144,17 @@ function evidenceFor({ events }: QualityTask, head: Identified, verdict: "passed
   return { submitted: latest !== undefined, evaluated };
 }
 
+/** When the check of `head` that stands at `time` was given: a sibling change may complete the task much later. */
+function checkedAt({ history }: QualityTask, name: string, head: string, time: number): number {
+  const before = history?.timeline.filter((instant) => instant.time <= time) ?? [];
+  const check = before.findLast(({ stated }) =>
+    stated.some((row) => row.state === "verified" && (row.change ?? "") === name && row.revision === head),
+  );
+  // A check that names its head only as the revision tested is dated by when that head came to stand.
+  const since = before.findLastIndex(({ heads }) => heads.get(name) !== head) + 1;
+  return check?.time ?? before[since]?.time ?? time;
+}
+
 const judged = ({ history }: QualityTask, from = 0) =>
   history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true;
 
@@ -166,7 +177,7 @@ function lostEvidence(task: QualityTask, window: Span): Found[] {
 }
 
 /** Every observed record held against those it should belong with, whatever became of the task. */
-function recordDifferences(task: QualityTask, window: Span, named: (revision: string) => string): Found[] {
+function recordDifferences(task: QualityTask, named: (revision: string) => string): Found[] {
   const found: Found[] = [];
   const add = (kind: Kind, { attempt, revision }: { attempt?: number; revision?: string }) => {
     const one: Found = { dimension: "revision", kind };
@@ -177,34 +188,31 @@ function recordDifferences(task: QualityTask, window: Span, named: (revision: st
   const { history, events } = task;
   const { submissions, evaluations, integrations } = events;
   const stated = history?.timeline.flatMap(({ time, stated: rows }) => rows.map((row) => ({ ...row, time }))) ?? [];
-  if (within(task.started, window) || submissionConcerns(task, window)) {
-    for (const row of evaluations)
-      if (establishedSubmission(submissions, row) === undefined) add("evaluation-not-submitted", row);
-    const evaluated = evaluations.flatMap((row) => establishedSubmission(submissions, row) ?? []);
-    for (const row of submissions) {
-      const replaced = submissions.some((one) => one.time > row.time && one.change === row.change);
-      if (!judged(task, row.time) && !replaced) continue;
-      if (!evaluated.some((one) => one.time === row.time && one.attempt === row.attempt && sameRevision(one, row)))
-        add("submission-not-evaluated", row);
-    }
-    const failed = stated.filter(({ state }) => state === "failed");
-    for (const rows of Map.groupBy(failed, (row) => JSON.stringify([row.change, row.revision])).values()) {
-      const [head] = rows;
-      const evidence = rows.map((row) => evidenceFor(task, row, "failed", row.time));
-      if (evidence.some(({ submitted }) => !submitted)) add("failed-revision-not-submitted", { ...head });
-      if (evidence.some(({ evaluated: judgedSo }) => !judgedSo)) add("failed-revision-not-evaluated", { ...head });
-    }
+  for (const row of evaluations)
+    if (establishedSubmission(submissions, row) === undefined) add("evaluation-not-submitted", row);
+  const evaluated = evaluations.flatMap((row) => establishedSubmission(submissions, row) ?? []);
+  for (const row of submissions) {
+    const replaced = submissions.some((one) => one.time > row.time && one.change === row.change);
+    if (!judged(task, row.time) && !replaced) continue;
+    if (!evaluated.some((one) => one.time === row.time && one.attempt === row.attempt && sameRevision(one, row)))
+      add("submission-not-evaluated", row);
+  }
+  const failed = stated.filter(({ state }) => state === "failed");
+  for (const rows of Map.groupBy(failed, (row) => JSON.stringify([row.change, row.revision])).values()) {
+    const [head] = rows;
+    const evidence = rows.map((row) => evidenceFor(task, row, "failed", row.time));
+    if (evidence.some(({ submitted }) => !submitted)) add("failed-revision-not-submitted", { ...head });
+    if (evidence.some(({ evaluated: judgedSo }) => !judgedSo)) add("failed-revision-not-evaluated", { ...head });
   }
   const known = [...submissions, ...stated];
-  const single = known.every(({ change }) => change === undefined);
   for (const { change, head_sha: revision, time } of integrations) {
-    // A merge that names no change is of the whole task, and in a task that names none every merge is.
+    // A merge that names no change is of the whole task.
     const seen = known.some(
       (row) =>
         row.time <= time &&
         row.revision !== undefined &&
         row.revision.toLowerCase() === revision?.toLowerCase() &&
-        (change === undefined || single || row.change === change),
+        (change === undefined || row.change === change),
     );
     // `integrated-revision-not-recorded` already says so of a merge the integration itself rests on.
     const unsaid = revision === undefined && task.merge?.unrecorded === true;
@@ -247,7 +255,9 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
   for (const { name, head } of acceptedHeads(task)) {
     const evidence = accepted
       .filter(({ heads }) => heads.get(name) === head)
-      .map(({ time }) => evidenceFor(task, { change: name, revision: head }, "passed", time));
+      .map(({ time }) =>
+        evidenceFor(task, { change: name, revision: head }, "passed", checkedAt(task, name, head, time)),
+      );
     if (evidence.some(({ submitted }) => !submitted)) add("accepted-revision-not-submitted", head);
     if (evidence.some(({ evaluated }) => !evaluated)) add("accepted-revision-not-evaluated", head);
   }
@@ -278,7 +288,10 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
   const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
   const refused = new Set(workspace.refused);
   const named = (key: string) => reportKey(config, key) ?? "";
-  const relevant = workspace.tasks.filter((task) => concerns(task, window));
+  // A later merge moves no figure, so its day may be one the task is otherwise not about.
+  const relevant = workspace.tasks.filter(
+    (task) => concerns(task, window) || task.events.integrations.some(({ time }) => within(time, window)),
+  );
   const keys = new Set(relevant.map((task) => task.key));
   const { inventory } = workspace.source;
   const conflicts = [...inventory.profiles].flatMap(([key, profile]) =>
@@ -299,7 +312,7 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
         ...attemptDifferences(task),
         ...lostEvidence(task, window),
         ...revisionDifferences(task, (revision) => named(`revision:${revision}`)),
-        ...recordDifferences(task, window, (revision) => named(`revision:${revision}`)),
+        ...recordDifferences(task, (revision) => named(`revision:${revision}`)),
       ].map((found): Difference => ({ ...found, task: named(task.key) })),
     ),
     ...unlisted.map(({ key }): Difference => ({ dimension: "task", kind: "task-not-listed", task: named(key) })),

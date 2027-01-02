@@ -135,7 +135,7 @@ the exclusion reason. Exclusion totals by kind and reason count only listings st
 A listed task whose id names no workspace, such as one with a part missing, may belong to any of them. When
 it was listed before the window ends, it is counted apart (`unassignable_tasks`) and completeness is `unknown`.
 The report never guesses its workspace or prints its id. This holds for listed `FM_TASK_ID` ids too.
-While completeness is `unknown`, outcome counts and corrective volume are withheld.
+While completeness is `unknown`, outcome counts, also by stratum, and corrective volume are withheld.
 
 The report counts
 tasks, attempts and revisions on each side and lists every difference by kind (`src/learn/quality/reconcile.ts`).
@@ -158,9 +158,9 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
   of it. Work awaiting its verdict is exempt.
 - `evaluation-not-submitted`: no earlier submission is established to be the one evaluated.
 - `accepted-revision-not-submitted`, `accepted-revision-not-evaluated`, `failed-revision-not-submitted`,
-  `failed-revision-not-evaluated`: when the outcome was given, its head had no submission, or the latest
+  `failed-revision-not-evaluated`: when the outcome was given for that change, its head had no submission, or the latest
   submission of that head had no evaluation with that verdict.
-- `integration-not-matched`: the merge, even one after the task was integrated, names a change no outcome
+- `integration-not-matched`: the merge, even one after the task was integrated or on a day no figure is about, names a change no outcome
   names, or a head nobody had submitted or stated for that change, or no head.
 
 A match is established when both records name the same revision, on the same change and attempt, in order

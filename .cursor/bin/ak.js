@@ -42775,7 +42775,7 @@ function firstVerdict(task) {
   const { boundary: end } = firstSubmission(task);
   const initial = events.submissions.filter((row) => row.time < end);
   const changes = Map.groupBy(initial, (row) => row.change);
-  const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
+  const verdicts = Map.groupBy(events.evaluations, (row) => establishedSubmission(events.submissions, row));
   const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
   const accounted = (row) => initial.some((one) => one.time <= row.time && one.revision !== undefined && one.revision.toLowerCase() === row.revision?.toLowerCase() && compatible(one, row));
   const settled2 = (rows2, of, from = 0) => {
@@ -43023,6 +43023,12 @@ function evidenceFor({ events }, head, verdict, time) {
   const evaluated = evaluations.some((row) => row.time <= time && row.verdict === verdict && sameRevision(row, head) && (latest === undefined || establishedSubmission(submissions2, row)?.time === latest.time));
   return { submitted: latest !== undefined, evaluated };
 }
+function checkedAt({ history }, name, head, time) {
+  const before = history?.timeline.filter((instant) => instant.time <= time) ?? [];
+  const check2 = before.findLast(({ stated }) => stated.some((row) => row.state === "verified" && (row.change ?? "") === name && row.revision === head));
+  const since = before.findLastIndex(({ heads }) => heads.get(name) !== head) + 1;
+  return check2?.time ?? before[since]?.time ?? time;
+}
 function lostEvidence(task, window) {
   const found = [];
   const add = (kind) => found.push({ dimension: "task", kind });
@@ -43044,7 +43050,7 @@ function lostEvidence(task, window) {
   }
   return found;
 }
-function recordDifferences(task, window, named) {
+function recordDifferences(task, named) {
   const found = [];
   const add = (kind, { attempt, revision }) => {
     const one = { dimension: "revision", kind };
@@ -43057,32 +43063,29 @@ function recordDifferences(task, window, named) {
   const { history, events } = task;
   const { submissions: submissions2, evaluations, integrations } = events;
   const stated = history?.timeline.flatMap(({ time, stated: rows2 }) => rows2.map((row) => ({ ...row, time }))) ?? [];
-  if (within(task.started, window) || submissionConcerns(task, window)) {
-    for (const row of evaluations)
-      if (establishedSubmission(submissions2, row) === undefined)
-        add("evaluation-not-submitted", row);
-    const evaluated = evaluations.flatMap((row) => establishedSubmission(submissions2, row) ?? []);
-    for (const row of submissions2) {
-      const replaced = submissions2.some((one) => one.time > row.time && one.change === row.change);
-      if (!judged2(task, row.time) && !replaced)
-        continue;
-      if (!evaluated.some((one) => one.time === row.time && one.attempt === row.attempt && sameRevision(one, row)))
-        add("submission-not-evaluated", row);
-    }
-    const failed2 = stated.filter(({ state }) => state === "failed");
-    for (const rows2 of Map.groupBy(failed2, (row) => JSON.stringify([row.change, row.revision])).values()) {
-      const [head] = rows2;
-      const evidence = rows2.map((row) => evidenceFor(task, row, "failed", row.time));
-      if (evidence.some(({ submitted }) => !submitted))
-        add("failed-revision-not-submitted", { ...head });
-      if (evidence.some(({ evaluated: judgedSo }) => !judgedSo))
-        add("failed-revision-not-evaluated", { ...head });
-    }
+  for (const row of evaluations)
+    if (establishedSubmission(submissions2, row) === undefined)
+      add("evaluation-not-submitted", row);
+  const evaluated = evaluations.flatMap((row) => establishedSubmission(submissions2, row) ?? []);
+  for (const row of submissions2) {
+    const replaced = submissions2.some((one) => one.time > row.time && one.change === row.change);
+    if (!judged2(task, row.time) && !replaced)
+      continue;
+    if (!evaluated.some((one) => one.time === row.time && one.attempt === row.attempt && sameRevision(one, row)))
+      add("submission-not-evaluated", row);
+  }
+  const failed2 = stated.filter(({ state }) => state === "failed");
+  for (const rows2 of Map.groupBy(failed2, (row) => JSON.stringify([row.change, row.revision])).values()) {
+    const [head] = rows2;
+    const evidence = rows2.map((row) => evidenceFor(task, row, "failed", row.time));
+    if (evidence.some(({ submitted }) => !submitted))
+      add("failed-revision-not-submitted", { ...head });
+    if (evidence.some(({ evaluated: judgedSo }) => !judgedSo))
+      add("failed-revision-not-evaluated", { ...head });
   }
   const known2 = [...submissions2, ...stated];
-  const single = known2.every(({ change }) => change === undefined);
   for (const { change, head_sha: revision, time } of integrations) {
-    const seen = known2.some((row) => row.time <= time && row.revision !== undefined && row.revision.toLowerCase() === revision?.toLowerCase() && (change === undefined || single || row.change === change));
+    const seen = known2.some((row) => row.time <= time && row.revision !== undefined && row.revision.toLowerCase() === revision?.toLowerCase() && (change === undefined || row.change === change));
     const unsaid = revision === undefined && task.merge?.unrecorded === true;
     if (unnamed(history, change) || !seen && !unsaid)
       add("integration-not-matched", { revision });
@@ -43120,7 +43123,7 @@ function revisionDifferences(task, named) {
   const add = (kind, revision) => found.push(revision === undefined ? { dimension: "revision", kind } : { dimension: "revision", kind, revision: named(revision) });
   const accepted = task.history?.timeline.filter(({ state }) => state === "verified") ?? [];
   for (const { name, head } of acceptedHeads(task)) {
-    const evidence = accepted.filter(({ heads }) => heads.get(name) === head).map(({ time }) => evidenceFor(task, { change: name, revision: head }, "passed", time));
+    const evidence = accepted.filter(({ heads }) => heads.get(name) === head).map(({ time }) => evidenceFor(task, { change: name, revision: head }, "passed", checkedAt(task, name, head, time)));
     if (evidence.some(({ submitted }) => !submitted))
       add("accepted-revision-not-submitted", head);
     if (evidence.some(({ evaluated }) => !evaluated))
@@ -43157,7 +43160,7 @@ function reconcile(config, workspace, window) {
   const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
   const refused2 = new Set(workspace.refused);
   const named = (key) => reportKey(config, key) ?? "";
-  const relevant = workspace.tasks.filter((task) => concerns(task, window));
+  const relevant = workspace.tasks.filter((task) => concerns(task, window) || task.events.integrations.some(({ time }) => within(time, window)));
   const keys = new Set(relevant.map((task) => task.key));
   const { inventory } = workspace.source;
   const conflicts = [...inventory.profiles].flatMap(([key, profile]) => profile.workspace === workspace.name && (keys.has(key) || within(inventory.tasks.get(key)?.started, window)) ? profile.conflicts.map((field3) => ({
@@ -43173,7 +43176,7 @@ function reconcile(config, workspace, window) {
       ...attemptDifferences(task),
       ...lostEvidence(task, window),
       ...revisionDifferences(task, (revision) => named(`revision:${revision}`)),
-      ...recordDifferences(task, window, (revision) => named(`revision:${revision}`))
+      ...recordDifferences(task, (revision) => named(`revision:${revision}`))
     ].map((found) => ({ ...found, task: named(task.key) }))),
     ...unlisted.map(({ key }) => ({ dimension: "task", kind: "task-not-listed", task: named(key) }))
   ];
@@ -43263,7 +43266,7 @@ function armBlocks(arm, report) {
   if (baseline && (baseline.period !== "ended" || baseline.gaps.length > 0))
     add("baseline-ineligible", [baseline.period, ...baseline.gaps].join(", "));
   const needed = DEFINITION.comparison.min_evidence_coverage;
-  const silent = strata.reduce((sum2, stratum) => sum2 + stratum.no_outcome, 0);
+  const silent = strata.reduce((sum2, stratum) => sum2 + (stratum.no_outcome ?? 0), 0);
   const refused2 = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
   const unclassified = strata.filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown")).reduce((sum2, stratum) => sum2 + Math.max(stratum.listed, stratum.verified, stratum.integrated), 0);
   const { missing: missing2, incidents_complete: complete, immature, denominator } = total2.defect_incidence;
@@ -43317,7 +43320,7 @@ function compareReports(control, candidate) {
       listed: found?.listed ?? 0,
       verified: found?.verified ?? 0,
       integrated: found?.integrated ?? 0,
-      no_outcome: found?.no_outcome ?? 0
+      no_outcome: report.reconciliation.completeness.state === "known" ? found?.no_outcome ?? 0 : null
     };
   };
   return {
@@ -43410,7 +43413,7 @@ var init_compare = __esm(() => {
             listed: count2,
             verified: count2,
             integrated: count2,
-            no_outcome: count2
+            no_outcome: { type: ["integer", "null"], minimum: 0 }
           }
         }
       }
@@ -43522,7 +43525,7 @@ function renderComparison(comparison) {
     `promotion: ${comparison.promotion}${comparison.promotion === "evaluable" ? " (not an approval)" : ""}`,
     ...comparison.blocks.map(({ reason, arm, detail }) => `  ${reason} (${arm}): ${detail}`),
     `task mix distance: listed ${shown(mix.listed)}, verified ${shown(mix.verified)}, integrated ${shown(mix.integrated)}, at most ${mix.max}`,
-    ...comparison.strata.map(({ work_class, risk, repository, control, candidate }) => `  ${work_class}/${risk}/${repository}: control ${control.listed} listed, ${control.verified} verified, ${control.integrated} integrated, ${control.no_outcome} silent; candidate ${candidate.listed} listed, ${candidate.verified} verified, ${candidate.integrated} integrated, ${candidate.no_outcome} silent`)
+    ...comparison.strata.map(({ work_class, risk, repository, control, candidate }) => `  ${work_class}/${risk}/${repository}: control ${control.listed} listed, ${control.verified} verified, ${control.integrated} integrated, ${shown(control.no_outcome)} silent; candidate ${candidate.listed} listed, ${candidate.verified} verified, ${candidate.integrated} integrated, ${shown(candidate.no_outcome)} silent`)
   ];
 }
 var shown = (value) => value === null ? "unknown" : String(value);
@@ -43532,14 +43535,14 @@ function grouped(tasks, by) {
   const groups = Map.groupBy(tasks, (task) => JSON.stringify(by.map((name) => task.labels[name])));
   return [...groups].toSorted(([a], [b]) => a < b ? -1 : 1).map(([, members]) => members);
 }
-function strataOf(tasks, window) {
+function strataOf(tasks, window, whole) {
   const population = tasks.filter((task) => within(task.started, window) || within(verifiedAt(task), window) || within(integratedAt(task), window));
   return grouped(population, ["repository", "work_class", "risk"]).flatMap((members) => {
     const [first] = members;
     if (first === undefined)
       return [];
     const started = members.filter((task) => within(task.started, window));
-    const ended = (state) => started.filter((task) => task.outcome.state === state).length;
+    const ended = (state) => whole ? started.filter((task) => task.outcome.state === state).length : null;
     const { repository, work_class, risk } = first.labels;
     return [
       {
@@ -43631,7 +43634,7 @@ function report({ config, others }, workspace, window, by) {
       labels: Object.fromEntries(by.map((name) => [name, members[0]?.labels[name] ?? ""])),
       measures: measure(members, repairs, scope2)
     })),
-    strata: strataOf(tasks, window),
+    strata: strataOf(tasks, window, listed),
     defects: defectLinks(config, covered, window, asOf),
     agent_os: agentOsCohorts(started, window, unlinked, listed)
   };
