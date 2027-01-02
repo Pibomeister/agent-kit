@@ -45416,7 +45416,7 @@ function savedReport(ctx, arm, path) {
   return parseReport(text3) ?? { error: `the ${arm} file holds no quality report` };
 }
 function compare(args, ctx) {
-  const bad = badFlags(args, ["control", "candidate", "json"], ["control", "candidate"]);
+  const bad = args.positional.length > 0 ? "an argument belongs to no flag" : badFlags(args, ["control", "candidate", "json"], ["control", "candidate"]);
   const [control, candidate] = [flag(args, "control"), flag(args, "candidate")];
   if (bad !== null || control === undefined || candidate === undefined) {
     ctx.io.err(`ak learn stats quality-compare: ${bad ?? "--control and --candidate are required"}; usage: ak learn ${COMPARE_USAGE}`);

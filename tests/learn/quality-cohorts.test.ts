@@ -2696,6 +2696,19 @@ describe("evidence that is lost, unmatched or contested", () => {
     expect(all.wait_minutes).toEqual({ value: null, lower_bound: 5, sample_size: 1, missing: 6 });
   });
 
+  test("quality-compare never echoes positional paths", async () => {
+    const path = "/private/customer-x/control.json";
+    for (const args of [
+      [path, "--candidate", "b", "--json"],
+      ["--control", "a", "--candidate", "b", path, "--json"],
+    ]) {
+      const { code, out, err } = await learn(ctx, ["stats", "quality-compare", ...args]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      expect(err).not.toContain(path);
+    }
+  });
+
   test("a report that cannot be loaded is named by arm and code, never by path", async () => {
     const dir = scratch();
     const good = join(dir, "good.json");

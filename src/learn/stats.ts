@@ -538,7 +538,10 @@ function savedReport(ctx: LearnContext, arm: "control" | "candidate", path: stri
 }
 
 function compare(args: LearnArgs, ctx: LearnContext): number {
-  const bad = badFlags(args, ["control", "candidate", "json"], ["control", "candidate"]);
+  const bad =
+    args.positional.length > 0
+      ? "an argument belongs to no flag"
+      : badFlags(args, ["control", "candidate", "json"], ["control", "candidate"]);
   const [control, candidate] = [flag(args, "control"), flag(args, "candidate")];
   if (bad !== null || control === undefined || candidate === undefined) {
     ctx.io.err(
