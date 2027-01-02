@@ -987,6 +987,10 @@ references:
 # Schemas — 42. `common` holds shared $defs and validates no document itself.
 # ---------------------------------------------------------------------------
 schemas:
+  - id: factory-v1
+    batch: 1
+    status: authored
+    summary: Versioned factory event wire contract.
   - id: common
     batch: 1
     status: authored
