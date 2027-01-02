@@ -152,7 +152,7 @@ references:
 
 schemas:
   baseline: 14
-  catalog: 42
+  catalog: 44
   expansions:
     - ids: [case]
       reason: >-
@@ -254,6 +254,12 @@ schemas:
         Final ship checks the attestation the run supervisor writes for one head: its validation
         gate, its independent review, the reviewer and the authors.
       commits: [3f419f03]
+    - ids: [task-outcome, work-inventory]
+      reason: >-
+        Both task reports read one source of outcomes, and a verified end needs its evidence in a
+        declared shape; the tasks, attempts and exclusions behind a report are a separate record.
+      commits: [a09a263e]
+      docs: [docs/decisions/0023-stable-task-identity-and-outcomes.md]
 
 profiles:
   baseline: 4
