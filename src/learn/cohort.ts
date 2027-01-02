@@ -151,11 +151,13 @@ interface CohortReport {
     state: "known" | "unknown";
     /** Why it is unknown; null when it is known. */
     reason: string | null;
-    /** The figure is for tasks started from `since` to `through`, and no compared task started later; null while unknown. */
+    /** The figure is for every task started from `since` to `through`, plus the `earlier` ones; null while unknown. */
     since: string | null;
     through: string | null;
     /** Listed, not excluded tasks that started then, or that hold an assigned unit; null while unknown. */
     listed: number | null;
+    /** How many of those started before `since`: each holds an assigned unit, however long before; null while unknown. */
+    earlier: number | null;
     /** The share of those with an assigned unit in one arm and a known end, in percent. */
     pct: number | null;
   };
@@ -248,7 +250,7 @@ function attributed(configs: readonly LearnConfig[], experiment: string, source:
 }
 
 function unknownCompleteness(reason: string): CohortReport["completeness"] {
-  return { state: "unknown", reason, since: null, through: null, listed: null, pct: null };
+  return { state: "unknown", reason, since: null, through: null, listed: null, earlier: null, pct: null };
 }
 
 function listedCompleteness(
@@ -281,6 +283,7 @@ function listedCompleteness(
     since: new Date(covered.since).toISOString(),
     through: new Date(covered.through).toISOString(),
     listed: listed.length,
+    earlier: listed.filter(([, task]) => task.started < since).length,
     pct: percentOf(complete, listed.length),
   };
 }
@@ -368,9 +371,11 @@ function meanText(value: Mean): string {
   return value.mean === null ? "-" : `${value.mean} (n=${value.n})`;
 }
 
-function completenessText({ state, reason, since, through, listed, pct }: CohortReport["completeness"]): string {
+function completenessText(completeness: CohortReport["completeness"]): string {
+  const { state, reason, since, through, listed, earlier, pct } = completeness;
   if (state === "unknown") return `unknown (${reason})`;
-  return `${pct ?? "-"}% of ${listed} listed task(s), for work started ${since} .. ${through}`;
+  const before = earlier ? `, plus ${earlier} assigned task(s) that started earlier` : "";
+  return `${pct ?? "-"}% of ${listed} listed task(s), for work started ${since} .. ${through}${before}`;
 }
 
 function countsText(counts: Record<string, number>): string {

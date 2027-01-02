@@ -28,8 +28,10 @@ The holdout experiment compares tasks. Three things kept it from doing so.
 4. **One reader serves both reports.** `verified` needs a verifier, the exact revision, an acceptance
    version and a receipt, at the latest head of every pull request. The report names what is missing.
    The evidence counts only from the `verified` line that carries it, and a failure or a reopening
-   voids it. Two installs that state different heads at one instant leave the head unknown until a
-   later check.
+   voids it. A blank value states nothing, so it clears no requirement. What several installs say at
+   one instant is reconciled per pull request, and never by the order they are read in: different
+   heads, different acceptance versions or a failure beside a check leave it unverified until a later
+   check, and disputed versions also need a later line that states one.
 5. **Work is listed apart from outcomes.** Without an inventory that covers the window up to the latest
    task known to have started, completeness is unknown.
 6. **The fleet ledger is history.** It is read only on `--legacy-fleet-ledger`, and its checked

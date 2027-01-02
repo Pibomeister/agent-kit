@@ -19,7 +19,8 @@ is reported and ignored. `FM_TASK_ID` is still read when it is unset, with its a
 `ak learn stats tasks` and `stats cohort` read outcomes through one reader that needs no Firstmate.
 `task-outcomes.jsonl` has a version 2 that requires a verifier, the exact revision, an acceptance
 version and a receipt before a task counts as `verified`; a version 1 `completed` now reads as
-`claimed`. `work-inventory.jsonl` lists the work, and without it, or past its coverage, completeness is `unknown`. Sessions
+`claimed`. Installs that disagree on a pull request at the same instant leave it unverified until a later
+check. `work-inventory.jsonl` lists the work, and without it, or past its coverage, completeness is `unknown`. Sessions
 with no task are left out of both arms, as is new work under a reused id until a session of it starts. The `--json` shape of both reports changed.
 **`AK_LEARN_FLEET_LEDGER` alone no longer does anything:** pass `--legacy-fleet-ledger` to read it.
 

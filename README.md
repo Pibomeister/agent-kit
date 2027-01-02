@@ -186,12 +186,14 @@ the tasks appends to, under `<config dir>/agent-kit/learn/`:
   only when each of its pull requests has evidence naming the verifier, the exact revision tested, the
   acceptance version and a receipt, and that revision is the latest head recorded. Otherwise it stays
   `claimed`, and the report names the missing check. A claim cannot supply that evidence, and a failure
-  or a reopening voids it. Two installs that record different heads at the same instant leave the task
-  unverified until a later check. `failed`, `abandoned`, `pending` and `missing` are counted apart.
+  or a reopening voids it. A blank head or acceptance version states nothing. Installs that disagree at
+  the same instant on a pull request's head, state or acceptance version leave it unverified until a
+  later check, and disputed versions also need a later line that states one. `failed`, `abandoned`, `pending` and `missing` are counted apart.
 - `work-inventory.jsonl` (`schemas/work-inventory.schema.json`) lists the work, its attempts and its
   exclusions. Completeness is `unknown` without it, when its coverage starts after the window does, or
   when a task is known to have started at or after the coverage ends. Otherwise the report prints when
-  the coverage ends beside the figure.
+  the coverage ends beside the figure. `stats cohort` counts from the first assignment, and says how many
+  assigned tasks that started before it are in the figure too.
 
 This package ships no writer for either file, so until something writes them every outcome is missing.
 To attribute history recorded before they existed, `stats tasks --legacy-fleet-ledger [PATH]` reads

@@ -10,9 +10,10 @@
  * without that stays `claimed`, with the missing checks by name. A check is the evidence of its own
  * `verified` line: a later claim cannot supply it for another head, and a failure or a reopening voids
  * it. Lines of one install are ordered by time, then by place in the file. Across installs only time
- * orders them, so two heads at one instant leave the head unknown until a later check names it.
- * Nothing is inferred from a file that
- * is absent: an unreported task is `missing`, and with no inventory completeness is unknown.
+ * orders them: what several say at one instant is reconciled change by change, and where they disagree
+ * nothing counts as verified until a later check. Neither the order the installs are read in nor the
+ * order of a line's members changes an outcome. Nothing is inferred from a file that is absent: an
+ * unreported task is `missing`, and with no inventory completeness is unknown.
  */
 import Ajv2020 from "ajv/dist/2020.js";
 import { readFileSync } from "node:fs";
@@ -38,6 +39,19 @@ export type MissingCheck =
   | "acceptance-version"
   | "acceptance-version-current"
   | "receipt";
+
+/** The order a report lists them in, whichever change lacks them. */
+const CHECK_ORDER: readonly MissingCheck[] = [
+  "outcome",
+  "verification",
+  "verifier",
+  "tested-revision",
+  "head-revision",
+  "tested-revision-current",
+  "acceptance-version",
+  "acceptance-version-current",
+  "receipt",
+];
 
 export interface OutcomeView {
   state: OutcomeState;
@@ -240,7 +254,8 @@ interface Change {
   checked: boolean;
   /** The latest known head; undefined while unknown or contested. */
   head?: string;
-  acceptance?: string;
+  /** The acceptance version the change is held to; null while contested, until a later line states one. */
+  acceptance?: string | null;
   /** What the standing check rests on, or, with none standing, the latest evidence nobody vouches for. */
   evidence?: Evidence;
 }
@@ -258,7 +273,8 @@ function missingChecks(change: Change): MissingCheck[] {
   else if (change.head === undefined || !FULL_SHA.test(change.head)) missing.push("head-revision");
   else if (tested.toLowerCase() !== change.head.toLowerCase()) missing.push("tested-revision-current");
   if (!said(accepted)) missing.push("acceptance-version");
-  else if (said(change.acceptance) && change.acceptance !== accepted) missing.push("acceptance-version-current");
+  else if (change.acceptance !== undefined && change.acceptance !== accepted)
+    missing.push("acceptance-version-current");
   if (!said(receipt)) missing.push("receipt");
   return missing;
 }
@@ -306,9 +322,14 @@ interface Progress {
   changes: Map<string, Change>;
   /** The state the latest line about the task as a whole gave, until a line about a change follows it. */
   whole?: Change["state"];
-  /** The acceptance version the task is held to, for a change not seen yet. */
-  acceptance?: string;
+  /** The acceptance version the task is held to, for a change not seen yet; null while contested. */
+  acceptance?: string | null;
   metrics: Metrics;
+}
+
+/** A change no line has been about yet. */
+function unseen(progress: Progress): Change {
+  return { state: "pending", checked: false, acceptance: progress.acceptance };
 }
 
 /** One line applied to the task. A line that names no change sets the acceptance version of all of them. */
@@ -324,8 +345,7 @@ function advance(progress: Progress, row: TimedRow): void {
   if (!aboutTask(row)) {
     progress.whole = undefined;
     const name = row.change ?? "";
-    const before = changes.get(name) ?? { state: "pending", checked: false, acceptance: progress.acceptance };
-    changes.set(name, applied(before, row));
+    changes.set(name, applied(changes.get(name) ?? unseen(progress), row));
     return;
   }
   const state = row.state === "verified" ? "claimed" : row.state;
@@ -338,76 +358,185 @@ function advance(progress: Progress, row: TimedRow): void {
   }
 }
 
-/** From the word that proves most to the one that proves least: of lines no order ties, the least wins. */
-const STRENGTH = ["verified", "claimed", "pending", "abandoned", "failed"];
-
-/** The lines of one instant, one list per install, in an order that does not depend on the order of the installs. */
-function byInstall(rows: readonly TimedRow[]): TimedRow[][] {
-  return [...Map.groupBy(rows, (row) => row.install).values()]
-    .map((lines) => ({
-      lines,
-      rank: STRENGTH.indexOf(lines.at(-1)?.state ?? "failed"),
-      text: JSON.stringify(lines.map(({ install: _install, ...row }) => row)),
-    }))
-    .toSorted((a, b) => a.rank - b.rank || (a.text < b.text ? -1 : Number(a.text > b.text)))
-    .map(({ lines }) => lines);
-}
-
-/** What one install's lines of an instant leave as the last word on one change. */
-interface Stated {
-  state: OutcomeRow["state"];
+/** What one install's lines of an instant say of one change, and what they alone would leave of it. */
+interface Account {
+  left: Change;
+  /** A line is about this change, or about the task as a whole. */
+  touched: boolean;
+  /** A line is about this change itself. */
+  spoke: boolean;
+  /** A line failed, abandoned or reopened it, and no evidence of this install's own followed. */
+  voided: boolean;
+  /** A line brought evidence, and a `verified` line did. */
+  offered: boolean;
+  verified: boolean;
+  /** The last head and acceptance version stated. A revision that was only tested is not a stated head. */
   head?: string;
   acceptance?: string;
 }
 
-function statedIn(lines: readonly TimedRow[]): Map<string, Stated> {
-  const stated = new Map<string, Stated>();
+function accountOf(lines: readonly TimedRow[], name: string, left: Change): Account {
+  const account: Account = { left, touched: false, spoke: false, voided: false, offered: false, verified: false };
   for (const row of lines) {
-    if (aboutTask(row)) continue;
-    const before = stated.get(row.change ?? "");
-    stated.set(row.change ?? "", {
-      state: row.state,
-      head: (row.head_sha ?? row.evidence?.tested_sha)?.toLowerCase() ?? before?.head,
-      acceptance: row.acceptance_version ?? before?.acceptance,
-    });
+    const whole = aboutTask(row);
+    const own = !whole && (row.change ?? "") === name;
+    if (own || row.change === undefined) account.acceptance = row.acceptance_version ?? account.acceptance;
+    if (!own && !whole) continue;
+    account.touched = true;
+    if (!["claimed", "verified"].includes(row.state)) account.voided = true;
+    if (!own) continue;
+    account.spoke = true;
+    account.head = row.head_sha?.toLowerCase() ?? account.head;
+    if (row.evidence === undefined) continue;
+    account.offered = true;
+    if (row.state !== "verified") continue;
+    account.verified = true;
+    account.voided = false;
   }
-  return stated;
+  return account;
+}
+
+/** The different values stated, leaving out what is absent or blank. */
+function distinct(values: ReadonlyArray<string | undefined>): string[] {
+  return [...new Set(values.flatMap((value) => (value !== undefined && said(value) ? [value] : [])))];
+}
+
+/** The values stated, when every one of `values` states one; otherwise none. */
+function supplied(values: ReadonlyArray<string | undefined>): string[] {
+  return values.every(said) ? distinct(values).toSorted() : [];
+}
+
+/** The one value all of `values` state. */
+function agreed(values: ReadonlyArray<string | undefined>): string | undefined {
+  const found = supplied(values);
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** What every one of several pieces of evidence supplies, and, for its subject, agrees on. */
+function shared(all: readonly Evidence[]): Evidence | undefined {
+  if (all.length === 0) return undefined;
+  return {
+    verifier: supplied(all.map((one) => one.verifier))[0],
+    tested_sha: agreed(all.map((one) => one.tested_sha?.toLowerCase())),
+    acceptance_version: agreed(all.map((one) => one.acceptance_version)),
+    receipt_ref: supplied(all.map((one) => one.receipt_ref))[0],
+  };
+}
+
+/** The check that stands after one instant of several installs, and the evidence under it. */
+function checkedBy(accounts: readonly Account[], contested: boolean): Pick<Change, "checked" | "evidence"> {
+  const evidenceOf = (some: readonly Account[]) => some.flatMap(({ left }) => left.evidence ?? []);
+  const offered = accounts.filter((account) => account.offered);
+  const fresh = offered.filter((account) => account.verified && account.left.checked);
+  const subjects = evidenceOf(offered);
+  const disputed =
+    contested ||
+    accounts.some((account) => account.voided) ||
+    distinct(subjects.map((one) => one.tested_sha?.toLowerCase())).length > 1 ||
+    distinct(subjects.map((one) => one.acceptance_version)).length > 1;
+  // A new check stands beside a bare claim. With none, the earlier one stands only if every install leaves it.
+  const stands = fresh.length > 0 || accounts.every((account) => account.left.checked);
+  const source = [fresh, offered, accounts].find((some) => some.length > 0) ?? [];
+  return { checked: stands && !disputed, evidence: shared(evidenceOf(source)) };
+}
+
+/** The state several installs leave at one instant: no end that only some of them report counts as success. */
+function stateOf(accounts: readonly Account[], contested: boolean): Change["state"] {
+  const spoken = accounts.filter((account) => account.spoke);
+  const states = new Set((spoken.length > 0 ? spoken : accounts).map((account) => account.left.state));
+  const [only] = states;
+  if (only !== undefined && states.size === 1) return only;
+  // A failure of a revision, or under criteria, that may not be current settles nothing.
+  if (states.has("failed") && !contested) return "failed";
+  return states.has("pending") ? "pending" : "claimed";
 }
 
 /**
- * Installs that name different heads, or acceptance versions, for one change at one instant: nothing
- * says which is current, so none is, until a later check names it.
+ * One change after an instant at which several installs wrote. Nothing says whose line came last, so
+ * different heads leave none, and different acceptance versions leave none, until a later line states it.
  */
-function contest(changes: Map<string, Change>, installs: readonly TimedRow[][]): void {
-  const all = installs.flatMap((lines) => [...statedIn(lines)]);
-  for (const [name, words] of Map.groupBy(all, ([change]) => change)) {
-    const change = changes.get(name);
-    const distinct = (pick: (stated: Stated) => string | undefined) =>
-      new Set(words.flatMap(([, stated]) => pick(stated) ?? []));
-    const heads = distinct((stated) => stated.head).size > 1;
-    const acceptances = distinct((stated) => stated.acceptance).size > 1;
-    if (change === undefined || !(heads || acceptances)) continue;
-    change.checked = false;
-    if (heads) change.head = undefined;
-    if (acceptances) change.acceptance = undefined;
-    // An end that only one side reports, of a revision that may not be current, settles nothing.
-    const states = distinct((stated) => stated.state);
-    if (states.size > 1) change.state = states.has("pending") ? "pending" : "claimed";
-  }
+function reconciled(before: Change, all: readonly Account[]): Change {
+  const versions = distinct(all.map((account) => account.acceptance));
+  const accounts = all.filter((account) => account.touched);
+  if (accounts.length === 0) return before;
+  const stated = distinct(accounts.map((account) => account.head));
+  // An install that states no head still speaks of the revision its evidence tested.
+  const implied = accounts.map(({ head, offered, left }) =>
+    head === undefined && offered ? left.evidence?.tested_sha?.toLowerCase() : head,
+  );
+  const heads = distinct(implied).length > 1;
+  const contested = heads || versions.length > 1;
+  return {
+    state: stateOf(accounts, contested),
+    head: heads ? undefined : (stated[0] ?? before.head),
+    acceptance: versions.length > 1 ? null : (versions[0] ?? before.acceptance),
+    ...checkedBy(accounts, contested),
+  };
+}
+
+/** The last word on the task as a whole; an install whose last line was about a change has none. */
+function wholeOf(words: ReadonlyArray<Progress["whole"]>): Progress["whole"] {
+  const first = (["failed", "pending", "claimed"] as const).find((state) => words.includes(state));
+  return first ?? (words.every((word) => word === "abandoned") ? "abandoned" : undefined);
+}
+
+/** Of different figures at one instant, the highest. */
+function metricsOf(all: readonly Metrics[]): Metrics {
+  const rounds = all.flatMap((one) => one.review_rounds ?? []);
+  const reworks = all.flatMap((one) => one.rework ?? []);
+  const interventions = all.flatMap((one) => one.human_interventions ?? []);
+  const metrics: Metrics = {};
+  if (rounds.length > 0) metrics.review_rounds = Math.max(...rounds);
+  if (reworks.length > 0) metrics.rework = reworks.includes(true);
+  if (interventions.length > 0) metrics.human_interventions = Math.max(...interventions);
+  return metrics;
+}
+
+/** The lines of one instant, one list per install: each install's are applied alone, then reconciled. */
+function together(before: Progress, installs: readonly TimedRow[][]): Progress {
+  const named = installs.flat().flatMap((row) => (aboutTask(row) ? [] : [row.change ?? ""]));
+  const known = new Map([...new Set([...before.changes.keys(), ...named])].map((name) => [name, unseen(before)]));
+  for (const [name, change] of before.changes) known.set(name, change);
+  const alone = installs.map((lines) => {
+    const changes = new Map([...known].map(([name, change]) => [name, { ...change }]));
+    const progress: Progress = { ...before, changes, metrics: {} };
+    for (const row of lines) advance(progress, row);
+    return { lines, progress };
+  });
+  const changes = new Map(
+    [...known].map(([name, change]) => [
+      name,
+      reconciled(
+        change,
+        alone.map(({ lines, progress }) => accountOf(lines, name, progress.changes.get(name) ?? change)),
+      ),
+    ]),
+  );
+  const versions = distinct(
+    installs.map(
+      (lines) => lines.findLast((row) => row.change === undefined && row.acceptance_version)?.acceptance_version,
+    ),
+  );
+  return {
+    changes,
+    whole: wholeOf(alone.map(({ progress }) => progress.whole)),
+    acceptance: versions.length > 1 ? null : (versions[0] ?? before.acceptance),
+    metrics: { ...before.metrics, ...metricsOf(alone.map(({ progress }) => progress.metrics)) },
+  };
 }
 
 /** One task's lines, oldest first, as the outcome they add up to. */
 function folded(rows: readonly TimedRow[]): OutcomeView {
-  const progress: Progress = { changes: new Map(), metrics: {} };
+  let progress: Progress = { changes: new Map(), metrics: {} };
   for (const instant of Map.groupBy(rows, (row) => row.time).values()) {
-    const installs = byInstall(instant);
-    for (const row of installs.flat()) advance(progress, row);
-    if (installs.length > 1) contest(progress.changes, installs);
+    const installs = [...Map.groupBy(instant, (row) => row.install).values()];
+    if (installs.length > 1) progress = together(progress, installs);
+    else for (const row of instant) advance(progress, row);
   }
   const { changes, whole, metrics } = progress;
   const view = (state: OutcomeState, missing: readonly MissingCheck[] = []): OutcomeView => ({
     state,
-    missing_checks: [...new Set(missing)],
+    missing_checks: CHECK_ORDER.filter((check) => missing.includes(check)),
     ...metrics,
   });
   if (whole === "failed" || whole === "abandoned") return view(whole);
@@ -421,6 +550,16 @@ function folded(rows: readonly TimedRow[]): OutcomeView {
   if (whole === "pending") return view("pending", ["verification", ...missing]);
   if (missing.length === 0) return view("verified");
   return view(live.some((change) => change.state === "pending") ? "pending" : "claimed", missing);
+}
+
+/** `row` without a blank head or acceptance version: a blank states nothing, so it replaces nothing. */
+function withoutBlanks<Row extends Pick<OutcomeRow, "head_sha" | "acceptance_version">>(row: Row): Row {
+  const { head_sha: head, acceptance_version: acceptance } = row;
+  return {
+    ...row,
+    head_sha: said(head) ? head : undefined,
+    acceptance_version: said(acceptance) ? acceptance : undefined,
+  };
 }
 
 /** The outcomes and inventory of one or more installs, as one set of tasks. */
@@ -450,7 +589,7 @@ export function readTaskSource(configs: readonly LearnConfig[]): TaskSource {
       }
       if (!Number.isNaN(at)) time = at;
       valid += 1;
-      byTask.set(key, [...(byTask.get(key) ?? []), { ...(second ? row : upgraded(row)), time, install }]);
+      byTask.set(key, [...(byTask.get(key) ?? []), { ...withoutBlanks(second ? row : upgraded(row)), time, install }]);
     }
   }
   const outcomes = new Map<string, OutcomeView>();

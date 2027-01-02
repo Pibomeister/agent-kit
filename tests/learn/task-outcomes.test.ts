@@ -16,7 +16,12 @@ import { ensureMemoryLedger, memoryDir, SECTIONS } from "../../src/learn/memory/
 import { OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { RawStore } from "../../src/learn/memory/raw-store.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
-import { TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
+import {
+  type OutcomeView,
+  readTaskSource,
+  TASK_OUTCOMES_FILE,
+  WORK_INVENTORY_FILE,
+} from "../../src/learn/sources/task-outcomes.ts";
 import { taskLedger } from "../../src/learn/task-ledger.ts";
 import { taskIdentity, withTask } from "../../src/util/task-identity.ts";
 import { gitRepo, reportedTask, scratch, testContext, type TestContext } from "./helpers.ts";
@@ -127,6 +132,69 @@ async function eitherOrder(first: object[], second: object[], later: object[] = 
   });
   expect(ab).toEqual(ba);
   return ab;
+}
+
+type Line = ReturnType<typeof outcome>;
+
+/** A complete check of `NEW`, later than every line before it. */
+function laterCheck(extra: OutcomeMembers = {}): Line {
+  return outcome("verified", { head_sha: NEW, evidence: evidence(NEW), ...extra });
+}
+
+const reversed = (lines: readonly object[]) =>
+  lines.map((item) => Object.fromEntries(Object.entries(item).toReversed()));
+
+/** Every one file that `files` could have been, had their lines been written one after another. */
+function interleaved(files: ReadonlyArray<readonly Line[]>): Line[][] {
+  const left = files.filter((lines) => lines.length > 0);
+  if (left.length === 0) return [[]];
+  return left.flatMap((lines, index) =>
+    interleaved(left.with(index, lines.slice(1))).map((rest) => [...lines.slice(0, 1), ...rest]),
+  );
+}
+
+/** Every order of `items`. */
+function orders<Item>(items: readonly Item[]): Item[][] {
+  if (items.length < 2) return [[...items]];
+  return items.flatMap((item, index) => orders(items.toSpliced(index, 1)).map((rest) => [item, ...rest]));
+}
+
+/** A line's `members` in other orders: reversed, and with each one moved to the front and to the back. */
+function keyOrders(members: ReadonlyArray<[string, unknown]>): object[] {
+  const moved = members.flatMap((member, index) => {
+    const rest = members.toSpliced(index, 1);
+    return [
+      [member, ...rest],
+      [...rest, member],
+    ];
+  });
+  return [members.toReversed(), ...moved].map((order) => Object.fromEntries(order));
+}
+
+/** What the reader makes of one file per install, read in the given order. */
+function outcomeOf(hosts: readonly Install[], files: ReadonlyArray<readonly object[]>): OutcomeView | undefined {
+  for (const [index, lines] of files.entries()) {
+    const runtime = hosts[index]?.ctx.config.runtimeDir ?? "";
+    mkdirSync(runtime, { recursive: true });
+    writeFileSync(join(runtime, TASK_OUTCOMES_FILE), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  }
+  const configs = hosts.slice(0, files.length).map((host) => host.ctx.config);
+  return [...readTaskSource(configs).outcomes.byTask.values()][0];
+}
+
+/** The outcome of one file per install, the same for every order of the installs and of any line's members. */
+function inAnyOrder(...files: object[][]) {
+  const hosts = files.map(() => install());
+  const expected = outcomeOf(hosts, files);
+  for (const order of orders(files)) expect(outcomeOf(hosts, order)).toEqual(expected);
+  for (const [file, lines] of files.entries())
+    for (const [place, line] of lines.entries())
+      for (const moved of keyOrders(Object.entries(line))) {
+        const changed = files.map((own, index) => (index === file ? own.with(place, moved) : own));
+        expect(outcomeOf(hosts, changed)).toEqual(expected);
+        expect(outcomeOf(hosts, changed.toReversed())).toEqual(expected);
+      }
+  return expected;
 }
 
 /** Each arm's units, exposures and verified tasks, control first. */
@@ -359,6 +427,27 @@ describe("T08: a claim is not a verified task", () => {
       "claimed",
       ["acceptance-version-current"],
     ],
+    ...["", " \t"].map((blank): [string, object[], string, string[]] => [
+      `${blank === "" ? "an empty" : "a blank"} acceptance version after new criteria`,
+      [
+        outcome("verified", { head_sha: NEW, acceptance_version: "1", evidence: full }),
+        outcome("claimed", { acceptance_version: "2" }),
+        outcome("claimed", { acceptance_version: blank }),
+        outcome("claimed", { head_sha: NEW, acceptance_version: blank }),
+      ],
+      "claimed",
+      ["acceptance-version-current"],
+    ]),
+    [
+      "a blank head after a new one",
+      [
+        outcome("verified", { head_sha: OLD, evidence: evidence(OLD) }),
+        outcome("claimed", { head_sha: NEW }),
+        outcome("claimed", { head_sha: " " }),
+      ],
+      "claimed",
+      ["tested-revision-current"],
+    ],
     [
       "new acceptance criteria before the change is first seen",
       [
@@ -502,6 +591,127 @@ describe("T08: a claim is not a verified task", () => {
     test("one install's own lines keep their order in the file", async () => {
       const moved = { ...verifiedOld, head_sha: NEW, evidence: full };
       expect((await eitherOrder([claimedNew, moved], [claimedNew]))?.state).toBe("verified");
+    });
+  });
+
+  describe("several installs at one instant, in any order of installs and members", () => {
+    const at = new Date().toISOString();
+    const line = (state: string, extra: OutcomeMembers = {}) => outcome(state, { ...extra, at });
+    const check = (head: string, extra: OutcomeMembers = {}) =>
+      line("verified", { head_sha: head, acceptance_version: "1", evidence: evidence(head), ...extra });
+    const contestedHead: OutcomeView = { state: "claimed", missing_checks: ["verification", "head-revision"] };
+    const contestedCriteria: OutcomeView = {
+      state: "claimed",
+      missing_checks: ["verification", "acceptance-version-current"],
+    };
+
+    test("a stated head still competes when a later line of its install tests another", () => {
+      const moved = [line("claimed", { head_sha: NEW }), line("verified", { evidence: evidence(OLD) })];
+      expect(inAnyOrder(moved, [check(OLD)])).toEqual(contestedHead);
+      // A check that names no head does not say which of the two is current.
+      const headless = outcome("verified", { evidence: evidence(OLD) });
+      expect(inAnyOrder([...moved, headless], [check(OLD)])?.state).toBe("claimed");
+      expect(inAnyOrder([...moved, laterCheck()], [check(OLD)])).toEqual({ state: "verified", missing_checks: [] });
+    });
+
+    test("a failure stands whatever its install went on to say of another pull request", () => {
+      const one = { change: "pr-1" };
+      const two = check(OLD, { change: "pr-2" });
+      const failed = line("failed", { ...one, head_sha: OLD });
+      expect(inAnyOrder([failed, two], [check(OLD, one)])).toEqual({ state: "failed", missing_checks: [] });
+      // Taking the failure back is not evidence, and the other install's check may have come before it.
+      for (const retraction of [line("claimed", one), line("claimed"), line("verified", one)])
+        expect(inAnyOrder([failed, two, retraction], [check(OLD, one)])?.state).toBe("claimed");
+      expect(inAnyOrder([failed, two, check(OLD, one)], [check(OLD, one)])?.state).toBe("verified");
+      const recovered = outcome("verified", { ...one, head_sha: OLD, evidence: evidence(OLD) });
+      expect(inAnyOrder([failed, two, recovered], [check(OLD, one)])?.state).toBe("verified");
+    });
+
+    test("an end or a reopening that one install reports is not success", () => {
+      const one = { change: "pr-1" };
+      const two = check(OLD, { change: "pr-2" });
+      for (const [state, expected] of [
+        ["failed", "failed"],
+        ["pending", "pending"],
+        ["abandoned", "claimed"],
+      ] as const) {
+        expect(inAnyOrder([two, line(state, one)], [check(OLD, one)])?.state).toBe(expected);
+        expect(inAnyOrder([line(state)], [check(OLD, one)])?.state).toBe(expected);
+      }
+      // An abandonment the others do not dispute still leaves the rest of the task to be judged.
+      expect(inAnyOrder([line("abandoned", one)], [two], [line("claimed")])?.state).toBe("verified");
+      expect(inAnyOrder([line("abandoned")], [line("abandoned", one)])?.state).toBe("abandoned");
+    });
+
+    test("different criteria for the whole task reach every pull request and wait for a later version and check", () => {
+      const ago = new Date(Date.parse(at) - 1000).toISOString();
+      const second = { ...full, acceptance_version: "2" };
+      const before = ["pr-1", "pr-2"].map((change) =>
+        outcome("verified", { change, head_sha: NEW, acceptance_version: "2", evidence: second, at: ago }),
+      );
+      const [first, other] = [
+        line("claimed", { acceptance_version: "1" }),
+        line("claimed", { acceptance_version: "2" }),
+      ];
+      expect(inAnyOrder([...before, first], [other])).toEqual(contestedCriteria);
+      const settle = outcome("claimed", { acceptance_version: "2" });
+      const checks = ["pr-1", "pr-2"].map((change) => laterCheck({ change, evidence: second }));
+      // Neither a later version nor a later check is enough alone, and a blank version is neither.
+      expect(inAnyOrder([...before, first, settle], [other])?.missing_checks).toEqual(["verification"]);
+      const unsettled: OutcomeView = { state: "claimed", missing_checks: ["acceptance-version-current"] };
+      expect(inAnyOrder([...before, first, ...checks], [other])).toEqual(unsettled);
+      const blank = outcome("claimed", { acceptance_version: " " });
+      expect(inAnyOrder([...before, first, blank, ...checks], [other])).toEqual(unsettled);
+      expect(inAnyOrder([...before, first, settle, ...checks], [other])?.state).toBe("verified");
+      // A pull request first seen afterwards is held to the unresolved criteria too.
+      expect(inAnyOrder([first, laterCheck({ change: "pr-3", evidence: second })], [other])).toEqual(unsettled);
+    });
+
+    test("criteria one install sets for the task compete with those another sets for a pull request", () => {
+      const own = check(NEW, { change: "pr-1" });
+      expect(inAnyOrder([own], [line("claimed", { acceptance_version: "2" })])).toEqual(contestedCriteria);
+      const silent = line("verified", { change: "pr-1", head_sha: NEW, evidence: full });
+      expect(inAnyOrder([silent], [line("claimed", { acceptance_version: "2" })])).toEqual({
+        state: "claimed",
+        missing_checks: ["acceptance-version-current"],
+      });
+    });
+
+    test("an incomplete check beside a complete one, and different figures, read one way", () => {
+      const partial = check(OLD, { evidence: { ...evidence(OLD), receipt_ref: undefined } });
+      expect(inAnyOrder([partial], [check(OLD)])).toEqual({ state: "claimed", missing_checks: ["receipt"] });
+      const figures = (review_rounds: number, rework: boolean) => ({ ...check(OLD), review_rounds, rework });
+      expect(inAnyOrder([figures(3, false)], [figures(1, true)])).toMatchObject({ review_rounds: 3, rework: true });
+    });
+
+    test("no short history of two or three installs depends on order, or is verified unless every sequence of its lines is", () => {
+      const one = { change: "pr-1" };
+      const palette = [
+        check(OLD, one),
+        check(NEW, one),
+        line("verified", { ...one, evidence: evidence(OLD) }),
+        line("claimed", { ...one, head_sha: NEW }),
+        line("failed", one),
+        line("pending"),
+        line("claimed", { acceptance_version: "2" }),
+        check(OLD, { change: "pr-2" }),
+      ];
+      const singles = palette.map((item) => [item]);
+      const files = [...singles, ...palette.flatMap((first) => palette.map((second) => [first, second]))];
+      const hosts = [install(), install(), install()];
+      let verified = 0;
+      const agree = (...group: Line[][]) => {
+        const found = outcomeOf(hosts, group);
+        expect(outcomeOf(hosts, group.toReversed())).toEqual(found);
+        expect(outcomeOf(hosts, group.map(reversed))).toEqual(found);
+        if (found?.state !== "verified") return;
+        verified += 1;
+        // Any of these could be what happened, so success must not depend on which one did.
+        for (const lines of interleaved(group)) expect(outcomeOf(hosts, [lines])?.state).toBe("verified");
+      };
+      for (const lines of files) for (const other of singles) agree(lines, other);
+      for (const a of singles) for (const b of singles) for (const c of singles) agree(a, b, c);
+      expect(verified).toBeGreaterThan(0);
     });
   });
 
@@ -656,19 +866,31 @@ describe("the work inventory", () => {
       since: "2026-12-03T10:00:00.000Z",
       through: "2026-12-04T00:00:00.000Z",
       listed: 1,
+      earlier: 1,
       pct: 100,
     });
     const text = async () => (await learn(at, ["stats", "cohort"])).out;
+    // The assigned task started at 09:00, before the window its assignment opens at 10:00. Work that
+    // started before the window with no assignment is in neither the figure nor its label.
+    append(at, WORK_INVENTORY_FILE, listed("agent-os:linear:unassigned", Date.parse("2026-12-03T09:30:00Z")));
     expect(await text()).toContain(
-      "100% of 1 listed task(s), for work started 2026-12-03T10:00:00.000Z .. 2026-12-04T00:00:00.000Z",
+      "100% of 1 listed task(s), for work started 2026-12-03T10:00:00.000Z .. 2026-12-04T00:00:00.000Z, plus 1 assigned task(s) that started earlier",
     );
 
     append(at, WORK_INVENTORY_FILE, listed(open, Date.parse("2026-12-05T09:00:00Z")));
     const reason = "inventory coverage ends 2026-12-04T00:00:00.000Z, before the latest known task started";
-    expect(completeness()).toEqual({ state: "unknown", reason, since: null, through: null, listed: null, pct: null });
+    expect(completeness()).toEqual({
+      state: "unknown",
+      reason,
+      since: null,
+      through: null,
+      listed: null,
+      earlier: null,
+      pct: null,
+    });
     expect(await text()).toContain(`completeness: unknown (${reason})`);
     append(at, WORK_INVENTORY_FILE, { ...coverage, until: "2026-12-06T00:00:00Z" });
-    expect(completeness()).toMatchObject({ state: "known", listed: 2, pct: 50 });
+    expect(completeness()).toMatchObject({ state: "known", listed: 2, earlier: 1, pct: 50 });
 
     // A unit the inventory should have listed, and did not, disproves the coverage.
     append(at, ASSIGNMENTS_FILE, { ...assignment, unit: "stray", assigned_at: "2026-12-05T10:00:00Z" });
