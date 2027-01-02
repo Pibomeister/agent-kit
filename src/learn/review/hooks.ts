@@ -24,6 +24,7 @@ import { recordWorktree } from "../memory/registry.ts";
 import { AK_ENTRY } from "../core/roles.ts";
 import { nowIso } from "../core/store.ts";
 import { appendCapped, carrierOf, sessionKey } from "../core/trace.ts";
+import { taskIdentity } from "../../util/task-identity.ts";
 import type { HookPayload } from "../hooks.ts";
 import { clientLaneOf } from "./client-lanes.ts";
 import { appendEvents, type ReviewEvent } from "./events.ts";
@@ -389,6 +390,7 @@ export function promptHook(
   const platform = hookSource(args, ctx);
   const ts = nowIso();
   const session = machine.length > 0 ? sessionKey(ctx.config, payload.session_id ?? "") : null;
+  const stable = taskIdentity(ctx.env);
   const events: ReviewEvent[] = machine.map((found) =>
     machineCorrectionEvent(found, {
       text: prompt,
@@ -396,7 +398,7 @@ export function promptHook(
       project,
       platform,
       session,
-      task: ctx.env.AK_LEARN_TASK_ID,
+      task: stable?.source === "stable" ? stable.id : undefined,
     }),
   );
   if (human !== null)

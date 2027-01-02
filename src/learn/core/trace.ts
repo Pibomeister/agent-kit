@@ -266,6 +266,11 @@ function installSalt(config: LearnConfig): Buffer | null {
   }
 }
 
+/** Whether this install already has its salt. Asked before reading another install, whose salt must never be created here. */
+export function hasSalt(config: LearnConfig): boolean {
+  return existsSync(join(config.runtimeDir, SALT_FILE));
+}
+
 /**
  * A project's key: HMAC-SHA-256 of its real root path under the install salt,
  * 12 hex. Resolving the real path is a stat-level call, so the scheduled path

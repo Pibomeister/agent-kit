@@ -5,7 +5,7 @@ import { runLearn } from "../../src/learn/cli.ts";
 import { loadConfig } from "../../src/learn/core/config.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
 import { SPAN_FILE, type SpanRow } from "../../src/learn/core/trace.ts";
-import { assignArm, controlPercent, unitTask } from "../../src/learn/memory/holdout.ts";
+import { assignArm, controlPercent, taskArm } from "../../src/learn/memory/holdout.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { ledgerId, OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { reviewLedger } from "../../src/learn/review/ledger.ts";
@@ -236,6 +236,7 @@ describe("session-start under the holdout", () => {
           "experiment",
           "unit",
           "task",
+          "task_basis",
           "unit_basis",
           "config_dir_id",
           "root_key",
@@ -289,11 +290,11 @@ describe("session-start under the holdout", () => {
   });
 });
 
-/** The first synthetic task id this install puts in `arm` (`task:<id>` is the unit's draw). */
-function taskIn(ctx: TestContext, arm: "control" | "treated"): string {
+/** The first synthetic task id this install puts in `arm` (`taskArm` is the unit's draw). */
+function taskIn(ctx: TestContext, arm: "control" | "treated", prefix = "task-"): string {
   for (let index = 0; index < 1_000; index += 1) {
-    const id = `task-${index}`;
-    if (assignArm(ctx.config, ctx.env, `task:${id}`, "unused").arm === arm) return id;
+    const id = `${prefix}${index}`;
+    if (taskArm(ctx.config, ctx.env, id).arm === arm) return id;
   }
   throw new Error(`no task drew ${arm}`);
 }
@@ -314,13 +315,6 @@ function under(ctx: TestContext, extra: Record<string, string>): TestContext {
 }
 
 describe("the task is the holdout unit", () => {
-  test("unitTask: AK_LEARN_TASK_ID, else FM_TASK_ID, trimmed; blank names none", () => {
-    expect(unitTask({ AK_LEARN_TASK_ID: " ak-1 ", FM_TASK_ID: "fm-1" })).toEqual({ id: "ak-1", source: "runner" });
-    expect(unitTask({ AK_LEARN_TASK_ID: "  ", FM_TASK_ID: " fm-1 " })).toEqual({ id: "fm-1", source: "firstmate" });
-    expect(unitTask({ FM_TASK_ID: "" })).toBeUndefined();
-    expect(unitTask({})).toBeUndefined();
-  });
-
   test("two sessions with the same FM_TASK_ID share the task's arm, whatever each session would draw", async () => {
     const { ctx, ledger } = seeded();
     const task = under(ctx, { FM_TASK_ID: taskIn(ctx, "control") });
@@ -349,7 +343,7 @@ describe("the task is the holdout unit", () => {
 
   test("AK_LEARN_TASK_ID wins over FM_TASK_ID", async () => {
     const { ctx, ledger } = seeded();
-    const runner = taskIn(ctx, "treated");
+    const runner = taskIn(ctx, "treated", "shop:linear:");
     const fleet = taskIn(ctx, "control");
     await start(under(ctx, { AK_LEARN_TASK_ID: runner }), { session_id: "s-runner" });
     const both = await start(under(ctx, { AK_LEARN_TASK_ID: runner, FM_TASK_ID: fleet }), { session_id: "s-both" });
@@ -380,8 +374,10 @@ describe("the task is the holdout unit", () => {
     const [before, other, after] = outcomes(ledger);
     expect(after).toMatchObject({ arm: "control", unit_basis: "session", unit: before?.unit ?? "" });
     expect(other).toMatchObject({ arm: "treated", unit_basis: "task" });
-    const runner = await start(under(fleet, { AK_LEARN_TASK_ID: fleet.env.FM_TASK_ID ?? "" }), { session_id: session });
+    // A stable id always decides the arm, so every install that sees it agrees.
+    const stable = taskIn(ctx, "treated", "shop:linear:");
+    const runner = await start(under(fleet, { AK_LEARN_TASK_ID: stable }), { session_id: session });
     expect(runner).toContain("the refund api moved to v2");
-    expect(outcomes(ledger)[3]).toMatchObject({ arm: "treated", unit_basis: "task", unit: other?.unit ?? "" });
+    expect(outcomes(ledger)[3]).toMatchObject({ arm: "treated", unit_basis: "task", task_basis: "stable" });
   });
 });

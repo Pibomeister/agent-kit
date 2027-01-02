@@ -11,9 +11,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
-import { cohortReport, TASK_OUTCOMES_FILE } from "../../src/learn/cohort.ts";
+import { cohortReport } from "../../src/learn/cohort.ts";
+import { TASK_OUTCOMES_FILE } from "../../src/learn/sources/task-outcomes.ts";
 import { readJsonl } from "../../src/learn/core/store.ts";
-import { ASSIGNMENTS_FILE, assignArm, assignUnit, readAssignments } from "../../src/learn/memory/holdout.ts";
+import { ASSIGNMENTS_FILE, assignArm, assignUnit, readAssignments, taskArm } from "../../src/learn/memory/holdout.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
 import { OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
@@ -69,9 +70,14 @@ async function start(
   expect(code).toBe(0);
 }
 
+const SHA = "a".repeat(40);
+
 interface TaskRow {
   task_id: string;
-  status: string;
+  state: string;
+  at?: string;
+  head_sha?: string;
+  evidence?: Record<string, string>;
   review_rounds?: number;
   rework?: boolean;
   human_interventions?: number;
@@ -79,16 +85,23 @@ interface TaskRow {
 
 function taskOutcome(ctx: TestContext, row: TaskRow): void {
   mkdirSync(ctx.config.runtimeDir, { recursive: true });
-  appendFileSync(join(ctx.config.runtimeDir, TASK_OUTCOMES_FILE), `${JSON.stringify({ v: 1, ...row })}\n`);
+  appendFileSync(
+    join(ctx.config.runtimeDir, TASK_OUTCOMES_FILE),
+    `${JSON.stringify({ v: 2, at: new Date().toISOString(), ...row })}\n`,
+  );
 }
 
-/** The first task id this install draws into `arm`. */
+/** Everything a verified outcome needs. */
+function verified(task_id: string): TaskRow {
+  const evidence = { verifier: "ci", tested_sha: SHA, acceptance_version: "1", receipt_ref: "run/1" };
+  return { task_id, state: "verified", head_sha: SHA, evidence };
+}
+
+/** The first task id any install draws into `arm`. */
 function taskIn(ctx: TestContext, arm: "control" | "treated"): string {
   for (let index = 0; index < 1_000; index += 1) {
-    const id = `task-${arm}-${index}`;
-    // A separate experiment, so probing records nothing in the one under test; the draw is the same.
-    const env = { ...ctx.env, AK_LEARN_HOLDOUT_VERSION: "probe" };
-    if (assignUnit(ctx.config, env, "s", "f", id).arm === arm) return id;
+    const id = `shop:test:task-${arm}-${index}`;
+    if (taskArm(ctx.config, ctx.env, id).arm === arm) return id;
   }
   throw new Error(`no task drew ${arm}`);
 }
@@ -261,7 +274,7 @@ describe("persistent holdout assignment (AK-EFF-07)", () => {
 });
 
 describe("ak learn stats cohort", () => {
-  test("joins units with exposures and task outcomes, and counts censored and missing units", async () => {
+  test("joins task units with exposures and outcomes, and counts claims, censored, missing and unknown units apart", async () => {
     const { ctx, ledger } = seeded();
     const control = taskIn(ctx, "control");
     const treated = taskIn(ctx, "treated");
@@ -271,24 +284,26 @@ describe("ak learn stats cohort", () => {
     await start(ctx, "b-1", treated);
     await start(ctx, "c-1", lost);
     await start(ctx, "d-1");
-    taskOutcome(ctx, { task_id: control, status: "pending" });
-    taskOutcome(ctx, { task_id: control, status: "completed", review_rounds: 2, rework: true, human_interventions: 1 });
-    taskOutcome(ctx, { task_id: treated, status: "pending" });
-    taskOutcome(ctx, { task_id: "never-started", status: "abandoned" });
-    taskOutcome(ctx, { task_id: control, status: "done" });
+    taskOutcome(ctx, { task_id: control, state: "pending" });
+    taskOutcome(ctx, { ...verified(control), review_rounds: 2, rework: true, human_interventions: 1 });
+    taskOutcome(ctx, { task_id: treated, state: "pending" });
+    taskOutcome(ctx, { task_id: "shop:test:never-started", state: "abandoned" });
+    taskOutcome(ctx, { task_id: control, state: "done" });
     appendFileSync(join(ctx.config.runtimeDir, TASK_OUTCOMES_FILE), "not json\n");
 
     const report = cohortReport(ctx.config, ctx.env);
-    const lostArm = report.arms.control.task_units === 2 ? report.arms.control : report.arms.treated;
+    const lostArm = report.arms.control.units === 2 ? report.arms.control : report.arms.treated;
     expect(lostArm.missing).toBe(1);
-    expect(report.arms.control.completed).toBe(1);
+    expect(report.arms.control.verified).toBe(1);
     expect(report.arms.control.review_rounds).toEqual({ n: 1, mean: 2 });
     expect(report.arms.control.rework_rate).toEqual({ n: 1, mean: 1 });
     expect(report.arms.treated.censored).toBe(1);
-    expect(report.arms.control.exposures + report.arms.treated.exposures).toBe(5);
-    expect(report.arms.control.session_units + report.arms.treated.session_units).toBe(1);
-    expect(report.arms.control.no_outcome_source + report.arms.treated.no_outcome_source).toBe(1);
-    expect(report.task_outcome_rows).toEqual({ valid: 4, malformed: 2, unmatched: 1 });
+    // The session no task names is in neither arm.
+    expect(report.arms.control.units + report.arms.treated.units).toBe(3);
+    expect(report.arms.control.exposures + report.arms.treated.exposures).toBe(4);
+    expect(report.excluded).toEqual({ unknown: 1, mixed: 0, superseded: 0, listed: {} });
+    expect(report.completeness).toMatchObject({ state: "unknown", reason: "work inventory absent", pct: null });
+    expect(report.task_outcome_rows).toEqual({ state: "read", valid: 4, malformed: 2, unmatched: 1 });
     // The control arm still gets its guardrails; only the lessons are held out.
     expect(report.arms.control.exposures_with_guardrails).toBe(report.arms.control.exposures);
     expect(report.arms.control.exposures_with_lessons).toBe(0);
@@ -339,9 +354,9 @@ describe("ak learn stats cohort", () => {
     const { ctx } = seeded();
     const task = taskIn(ctx, "control");
     await start(ctx, "t-1", ` ${task} `);
-    taskOutcome(ctx, { task_id: `${task}\n`, status: "completed" });
+    taskOutcome(ctx, { ...verified(task), task_id: `${task}\n` });
     const report = cohortReport(ctx.config, ctx.env);
-    expect(report.arms.control.completed).toBe(1);
+    expect(report.arms.control.verified).toBe(1);
     expect(report.arms.control.missing).toBe(0);
     expect(report.task_outcome_rows).toMatchObject({ valid: 1, unmatched: 0 });
   });

@@ -171,10 +171,17 @@ describe("prompt hook", () => {
 
   test("the runner's task is used when the message names none, and codex is recorded as codex", () => {
     const repo = gitRepo(join(scratch(), "app"));
-    const ctx = testContext({ env: { AK_LEARN_TASK_ID: "task-7" } });
+    const ctx = testContext({ env: { AK_LEARN_TASK_ID: " shop:linear:task-7 " } });
     capture(ctx, { cwd: repo, prompt: HOLD }, parseLearnArgs(["--source", "codex"]));
     expect(loadEvents(reviewLedger(ctx.config, repo))).toMatchObject([
-      { source: "supervisor-relay", class: "C4", patterns: "hold", task_id: "task-7", platform: "codex", text: "" },
+      {
+        source: "supervisor-relay",
+        class: "C4",
+        patterns: "hold",
+        task_id: "shop:linear:task-7",
+        platform: "codex",
+        text: "",
+      },
     ]);
   });
 

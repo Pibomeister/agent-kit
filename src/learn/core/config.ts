@@ -54,7 +54,8 @@ export interface LearnConfig {
   /** claude-mem's SQLite database, opened read-only. */
   memDb: string;
   /**
-   * `AK_LEARN_FLEET_LEDGER`: Firstmate's fleet activity ledger, read in place for task outcomes
+   * `AK_LEARN_FLEET_LEDGER`: Firstmate's fleet activity ledger, read in place for historical
+   * attribution and only when `ak learn stats tasks --legacy-fleet-ledger` asks for it
    * (`sources/fleet-ledger.ts`) and never copied. Null when the operator names none.
    */
   fleetLedger: string | null;

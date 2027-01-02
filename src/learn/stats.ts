@@ -7,14 +7,15 @@
  * Rows are read from both retained generations, and a window that starts
  * before the oldest retained row says so instead of reporting a quiet total.
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import type { LearnConfig } from "./core/config.ts";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { type LearnConfig, loadConfig } from "./core/config.ts";
 import type { LearnArea, LearnArgs, LearnContext } from "./core/context.ts";
 import { flag } from "./core/context.ts";
 import { cohortReport, renderCohort } from "./cohort.ts";
 import { judgeRows } from "./core/judge.ts";
 import { mainRepoRoot } from "./core/paths.ts";
-import { projectKey, spanRows, type SpanRow } from "./core/trace.ts";
+import { hasSalt, projectKey, spanRows, type SpanRow } from "./core/trace.ts";
 import { unknownRepo } from "./memory/registry.ts";
 import { renderTaskLedger, taskLedger } from "./task-ledger.ts";
 import {
@@ -341,32 +342,76 @@ function replay(args: LearnArgs, ctx: LearnContext): number {
   return report.self_check ? 0 : 1;
 }
 
-const COHORT_USAGE =
-  "stats cohort [--json]   holdout units per arm joined with exposures and runner task outcomes, with missingness";
+/**
+ * The other installs `--installs DIR[,DIR]` names, each by its config directory (`CLAUDE_CONFIG_DIR`).
+ * They are read in place; one that has never run the learning runtime is an error, not an empty install.
+ */
+function otherInstalls(args: LearnArgs, ctx: LearnContext): LearnConfig[] | { error: string } {
+  const named = (flag(args, "installs") ?? "").split(",").flatMap((dir) => dir.trim() || []);
+  const found = new Map<string, LearnConfig>();
+  for (const dir of named) {
+    const config = loadConfig({ CLAUDE_CONFIG_DIR: resolve(ctx.cwd, dir) });
+    if (!hasSalt(config)) return { error: `--installs: ${dir} holds no learning runtime` };
+    const real = realpathSync(config.runtimeDir);
+    if (real !== ownRuntime(ctx.config)) found.set(real, config);
+  }
+  return [...found.values()];
+}
+
+function ownRuntime(config: LearnConfig): string {
+  return existsSync(config.runtimeDir) ? realpathSync(config.runtimeDir) : config.runtimeDir;
+}
+
+const INSTALLS_USAGE = "--installs DIR[,DIR] reads other config directories beside this one";
+const COHORT_USAGE = `stats cohort [--installs DIR[,DIR]] [--json]   holdout task units per arm joined with exposures and task outcomes, with missingness; ${INSTALLS_USAGE}`;
 
 function cohort(args: LearnArgs, ctx: LearnContext): number {
-  const bad = badFlags(args, ["json"], []);
+  const bad = badFlags(args, ["json", "installs"], ["installs"]);
   if (bad !== null) {
     ctx.io.err(`ak learn stats cohort: ${bad}; usage: ak learn ${COHORT_USAGE}`);
     return 2;
   }
-  const report = cohortReport(ctx.config, ctx.env);
+  const others = otherInstalls(args, ctx);
+  if ("error" in others) {
+    ctx.io.err(`ak learn stats cohort: ${others.error}`);
+    return 2;
+  }
+  const report = cohortReport(ctx.config, ctx.env, others);
   if (args.flags.has("json")) ctx.io.out(JSON.stringify(report, null, 2));
   else for (const line of renderCohort(report)) ctx.io.out(line);
   return 0;
 }
 
-const TASKS_USAGE =
-  "stats tasks [--days N] [--json]   one row per task started in the last N days (default 7): arm, ids shown, corrections, tokens, outcome, and the share of complete rows";
+const TASKS_USAGE = `stats tasks [--days N] [--installs DIR[,DIR]] [--legacy-fleet-ledger [PATH]] [--json]   one row per task started in the last N days (default 7): arm, ids shown, corrections, tokens, outcome, and the share of complete rows; ${INSTALLS_USAGE}; --legacy-fleet-ledger attributes history from Firstmate's fleet ledger instead (PATH, else AK_LEARN_FLEET_LEDGER) and verifies nothing`;
+
+/** The fleet ledger `--legacy-fleet-ledger` asks for; no path without the flag, whatever the environment names. */
+function legacyFleetLedger(args: LearnArgs, ctx: LearnContext): { path?: string } | { error: string } {
+  const asked = args.flags.get("legacy-fleet-ledger");
+  if (asked === undefined) return {};
+  const path = asked === true ? ctx.config.fleetLedger : asked;
+  return path === null
+    ? { error: "--legacy-fleet-ledger wants a path when AK_LEARN_FLEET_LEDGER names none" }
+    : { path };
+}
 
 function tasks(args: LearnArgs, ctx: LearnContext): number {
-  const bad = badFlags(args, ["days", "json"], ["days"]);
+  const bad = badFlags(args, ["days", "json", "installs", "legacy-fleet-ledger"], ["days", "installs"]);
   const days = daysOf(args, 7);
   if (bad !== null || days === null) {
     ctx.io.err(`ak learn stats tasks: ${bad ?? "--days wants a whole number of days"}; usage: ak learn ${TASKS_USAGE}`);
     return 2;
   }
-  const report = taskLedger(ctx.config, Date.now(), days);
+  const others = otherInstalls(args, ctx);
+  const legacy = legacyFleetLedger(args, ctx);
+  if ("error" in others) {
+    ctx.io.err(`ak learn stats tasks: ${others.error}`);
+    return 2;
+  }
+  if ("error" in legacy) {
+    ctx.io.err(`ak learn stats tasks: ${legacy.error}`);
+    return 2;
+  }
+  const report = taskLedger(ctx.config, Date.now(), days, { others, legacyFleetLedger: legacy.path });
   if (report === null) {
     ctx.io.err("ak learn stats tasks: the install salt is unreadable, so no session can be joined to its task");
     return 1;

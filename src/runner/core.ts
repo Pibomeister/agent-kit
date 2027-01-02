@@ -7,6 +7,7 @@ import type { ValidateFunction } from "ajv";
 
 import { artifactHash, canonicalJson, sha256Hex } from "../util/hash.ts";
 import { unknownSelector } from "../util/suggest.ts";
+import type { TaskIdentity } from "../util/task-identity.ts";
 import { isDesignReport } from "../lifecycle/design-report.ts";
 import { structuredShipEvidenceRefusal, type Snapshot } from "../lifecycle/gate.ts";
 import { protectedActivation } from "../lifecycle/protected-command.ts";
@@ -285,6 +286,11 @@ export class Runner {
         start_authority: { type: "object", required: ["kind", "grant"] },
         implementer: { type: "string" },
         excluded_actors: { type: "array", items: { type: "string" } },
+        task: {
+          type: "object",
+          required: ["id", "source"],
+          properties: { id: { type: "string", minLength: 1 }, source: { enum: ["stable", "legacy"] } },
+        },
         revision: { type: "string" },
         diff_hash: { type: "string" },
         created_at: { type: "string" },
@@ -648,6 +654,7 @@ export class Runner {
     revision: string,
     standingGrant: StandingGrant,
     excludedActors: string[] = [],
+    task?: TaskIdentity,
   ): Run {
     if (!REVISION.test(revision)) throw new Error("revision must be a full version-control object id");
     const observed = this.observedSnapshot();
@@ -720,6 +727,7 @@ export class Runner {
       behavior: behavior.binding,
     };
     if (behavior.observation !== undefined) run.isolation_observation = behavior.observation;
+    if (task !== undefined) run.task = task;
     this.save(run);
     this.persistBehaviorEvidence(run, work);
     return run;
@@ -888,6 +896,7 @@ export class Runner {
         opened_at: run.created_at,
         branch: run.id,
         base: run.revision,
+        task: run.task,
         schema_version: RUN_SCHEMA_VERSION,
         behavior: run.behavior,
         isolation_observation: run.isolation_observation,

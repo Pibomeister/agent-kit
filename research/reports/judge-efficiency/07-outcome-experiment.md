@@ -1,5 +1,9 @@
 # AK-EFF-07 — Holdout units, outcome joins and the experiment manifest
 
+> Superseded in part by [ADR-0023](../../../docs/decisions/0023-stable-task-identity-and-outcomes.md):
+> task ids, unsalted keys and draws for `AK_LEARN_TASK_ID`, the version 2 outcome row, the work
+> inventory, and session units leaving the comparison. This page records the design before it.
+
 Code: `src/learn/memory/holdout.ts` (`assignUnit`), `src/learn/cohort.ts`
 (`ak learn stats cohort`). Tests: `tests/learn/cohort.test.ts`, `tests/learn/holdout.test.ts`.
 

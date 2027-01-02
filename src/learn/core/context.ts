@@ -79,6 +79,8 @@ export const LEARN_VALUE_FLAGS = new Set([
   "home",
   "cadence",
   "chats",
+  "installs",
+  "legacy-fleet-ledger",
 ]);
 
 export function parseLearnArgs(argv: readonly string[]): LearnArgs {

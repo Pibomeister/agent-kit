@@ -64,6 +64,7 @@ import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { artifactHash } from "../util/hash.ts";
+import { taskIdentity, type TaskIdentity } from "../util/task-identity.ts";
 import { exportProtectedRevision } from "./protected-export.ts";
 import {
   protectedActivation,
@@ -751,6 +752,8 @@ export interface RunRecord {
   behavior?: BehaviorBinding;
   /** Present when the run opened without protected isolation (shadow mode on macOS). */
   isolation_observation?: IsolationObservation;
+  /** The task the run belongs to (`util/task-identity.ts`); absent when nothing named one. */
+  task?: TaskIdentity;
 }
 
 /** The supervisor declaration a run was stamped with at `open --ticket`. */
@@ -1207,6 +1210,8 @@ export interface OpenArgs {
   policy?: Policy;
   /** The valid supervisor declaration in force at open, stamped on the run. */
   supervisor?: RunSupervisor;
+  /** The task the opening environment names, stamped on the run. */
+  task?: TaskIdentity;
 }
 
 function callerProject(path: string): { ok: true; doc: JsonObject; hash: string } | { ok: false; reason: string } {
@@ -1298,6 +1303,21 @@ function importPhaseRecords(dir: string, run: RunRecord, now: string): void {
       atomicJson(recordPath(dir, run.run_id, copy), copy);
     }
   }
+}
+
+/**
+ * The task a run opens under: the one its environment names, else the protected parent's, else the one
+ * the latest run of the same ticket on the same branch had, so a retry from a bare shell stays linked.
+ */
+function runTask(a: OpenArgs, branch: string, ticketId: string, parent: string | undefined): TaskIdentity | undefined {
+  if (a.task !== undefined) return a.task;
+  const inherited = parent === undefined ? undefined : readRunRecord(a.dir, parent)?.task;
+  if (inherited !== undefined) return inherited;
+  const runs = join(a.dir, "runs");
+  return (existsSync(runs) ? readdirSync(runs) : [])
+    .flatMap((name) => readRunRecord(a.dir, name) ?? [])
+    .filter((run) => run.branch === branch && run.ticket.id === ticketId && run.task !== undefined)
+    .toSorted((x, y) => y.opened_at.localeCompare(x.opened_at))[0]?.task;
 }
 
 export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false; reason: string } {
@@ -1406,6 +1426,8 @@ export function openRun(a: OpenArgs): { ok: true; run: RunRecord } | { ok: false
   };
   if (a.policy !== undefined) run.policy = a.policy;
   if (a.supervisor !== undefined) run.supervisor = a.supervisor;
+  const task = runTask(a, branch.text, id, bound?.binding_run_id);
+  if (task !== undefined) run.task = task;
   const parent = bound === undefined ? undefined : loadProtectedParentRun(bound.binding_run_id, a.dir, a.project);
   const boundPolicy = bindBehaviorPolicy({
     runId,
@@ -4537,7 +4559,7 @@ export function main(
       return 2;
     }
     const binding = str("binding");
-    const openArgs: OpenArgs = { dir, project, ticket: resolve(cwd, ticket) };
+    const openArgs: OpenArgs = { dir, project, ticket: resolve(cwd, ticket), task: taskIdentity(process.env) };
     if (binding !== undefined) openArgs.binding = resolve(cwd, binding);
     const projectRecord = str("project-record");
     if (projectRecord !== undefined) openArgs.projectRecord = resolve(cwd, projectRecord);
