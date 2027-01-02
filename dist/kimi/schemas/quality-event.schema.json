@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-kit.local/schemas/quality-event.schema.json",
+  "title": "Quality event",
+  "description": "One line of '<runtimeDir>/quality-events.jsonl': one fact about a task that neither its outcome (task-outcome.schema.json) nor its listing (work-inventory.schema.json) states. `ak learn stats quality` and `ak learn stats baseline` read the file and never write it. 'event_id' makes an event count once however often it is delivered: a repeat with the same content is ignored, and two different contents under one id count as neither. Times are ISO 8601 and stored in UTC. Nothing here decides whether a task was accepted or whether it exists. A 'coverage' line is what makes silence mean zero; without it, silence is unknown. No line may hold a path, a URL, a prompt or a credential, and there is no member for a share of a quota, because spend is never derived from one.",
+  "type": "object",
+  "required": ["v", "record"],
+  "properties": { "v": { "const": 1 } },
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "label": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$" },
+    "revision": {
+      "description": "A full revision, 40 or 64 hex digits.",
+      "type": "string",
+      "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+    },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "count": { "type": "integer", "minimum": 0 },
+    "amount": { "type": "number", "minimum": 0 }
+  },
+  "oneOf": [
+    {
+      "description": "What one session of the task ran on.",
+      "additionalProperties": false,
+      "required": ["event_id", "task_id", "at"],
+      "properties": {
+        "v": true,
+        "record": { "const": "run" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "attempt": { "$ref": "#/$defs/attempt" },
+        "agentkit_version": { "$ref": "#/$defs/label" },
+        "runtime": { "$ref": "#/$defs/label" },
+        "harness": { "$ref": "#/$defs/label" },
+        "model": {
+          "description": "What the host says answered, as a label to group by. Nothing selects by it.",
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    {
+      "description": "The worker handed a revision over for independent evaluation.",
+      "additionalProperties": false,
+      "required": ["event_id", "task_id", "at"],
+      "properties": {
+        "v": true,
+        "record": { "const": "submission" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "attempt": { "$ref": "#/$defs/attempt" },
+        "change": { "$ref": "#/$defs/id" },
+        "revision": { "$ref": "#/$defs/revision" }
+      }
+    },
+    {
+      "description": "An independent evaluation that finished. One that did not finish is not an evaluation and is not written. Passing one does not verify the task: that takes a 'verified' outcome line with its evidence.",
+      "additionalProperties": false,
+      "required": ["event_id", "task_id", "at", "evaluator", "verdict"],
+      "properties": {
+        "v": true,
+        "record": { "const": "evaluation" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "attempt": { "$ref": "#/$defs/attempt" },
+        "change": { "$ref": "#/$defs/id" },
+        "revision": { "$ref": "#/$defs/revision" },
+        "evaluator": { "$ref": "#/$defs/id" },
+        "verdict": { "enum": ["passed", "failed"] }
+      }
+    },
+    {
+      "description": "The task was sent back after submission: to correct the work, or because what was asked for changed.",
+      "additionalProperties": false,
+      "required": ["event_id", "task_id", "at", "reason"],
+      "properties": {
+        "v": true,
+        "record": { "const": "return" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "reason": { "enum": ["corrective", "scope-change"] }
+      }
+    },
+    {
+      "description": "A change of the task, or the whole task when no change is named, was merged.",
+      "additionalProperties": false,
+      "required": ["event_id", "task_id", "at"],
+      "properties": {
+        "v": true,
+        "record": { "const": "integration" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "change": {
+          "description": "Spelled as the task's outcome lines spell it.",
+          "$ref": "#/$defs/id"
+        },
+        "head_sha": {
+          "description": "The head that was merged. It has to be the head the evidence is for.",
+          "$ref": "#/$defs/revision"
+        },
+        "merge_sha": { "$ref": "#/$defs/revision" }
+      }
+    },
+    {
+      "description": "What is known of one defect at 'at'. 'task_id' is the task that caused it, never the one that repairs it. Later lines with the same 'defect_id' update the same defect, member by member, so a defect counts once whatever is learned about it.",
+      "additionalProperties": false,
+      "required": ["event_id", "defect_id", "task_id", "at", "found_at", "status"],
+      "properties": {
+        "v": true,
+        "record": { "const": "defect" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "defect_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "found_at": {
+          "description": "When the defect appeared. It decides whether the defect falls within the maturity horizon; confirming it may take longer.",
+          "type": "string"
+        },
+        "status": { "enum": ["reported", "confirmed", "dismissed"] },
+        "attributable": {
+          "description": "Whether the task caused it. Until somebody says, a confirmed defect leaves the task neither affected nor free of defects.",
+          "type": "boolean"
+        },
+        "severity": {
+          "description": "By the rubric of the frozen baseline definition.",
+          "enum": ["P0", "P1", "P2", "P3"]
+        },
+        "production": { "type": "boolean" },
+        "corrective_task_ids": {
+          "description": "The tasks that repair it. Each is listed in the inventory as work of its own.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" }
+        }
+      }
+    },
+    {
+      "description": "Active human time spent on the task. Zero is a measurement and is written as zero.",
+      "additionalProperties": false,
+      "required": ["event_id", "task_id", "at", "minutes"],
+      "properties": {
+        "v": true,
+        "record": { "const": "attention" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "minutes": { "$ref": "#/$defs/amount" },
+        "decisions": { "$ref": "#/$defs/count" },
+        "wait_minutes": {
+          "description": "How long the work waited for the person. Never added to 'minutes'.",
+          "$ref": "#/$defs/amount"
+        }
+      }
+    },
+    {
+      "description": "What one session or judge run of the task consumed, as measured. Retries are events of their own and add up. A member nobody measured is left out, never written as zero.",
+      "additionalProperties": false,
+      "required": ["event_id", "task_id", "at"],
+      "properties": {
+        "v": true,
+        "record": { "const": "usage" },
+        "event_id": { "$ref": "#/$defs/id" },
+        "task_id": { "$ref": "#/$defs/id" },
+        "at": { "type": "string" },
+        "attempt": { "$ref": "#/$defs/attempt" },
+        "tokens": {
+          "description": "Every token of the run, cache reads and writes included.",
+          "$ref": "#/$defs/count"
+        },
+        "judge_calls": { "$ref": "#/$defs/count" },
+        "cost_usd": {
+          "description": "The cost the host or the bill reports.",
+          "$ref": "#/$defs/amount"
+        }
+      }
+    },
+    {
+      "description": "The producer's statement that every event of one sort in one workspace from 'since' up to 'until' is written, in this file or, for 'outcomes', in task-outcomes.jsonl.",
+      "additionalProperties": false,
+      "required": ["workspace", "of", "since", "until"],
+      "properties": {
+        "v": true,
+        "record": { "const": "coverage" },
+        "workspace": { "$ref": "#/$defs/id" },
+        "of": { "enum": ["outcomes", "integrations", "defects", "returns"] },
+        "since": { "type": "string" },
+        "until": { "type": "string" }
+      }
+    }
+  ]
+}

@@ -386,6 +386,7 @@
     ".cursor/schemas/pack.schema.json",
     ".cursor/schemas/plan-record.schema.json",
     ".cursor/schemas/project.schema.json",
+    ".cursor/schemas/quality-event.schema.json",
     ".cursor/schemas/review-event.schema.json",
     ".cursor/schemas/review-ledger.schema.json",
     ".cursor/schemas/review-pattern.schema.json",

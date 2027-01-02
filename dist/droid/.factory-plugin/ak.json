@@ -343,6 +343,7 @@
     "schemas/pack.schema.json",
     "schemas/plan-record.schema.json",
     "schemas/project.schema.json",
+    "schemas/quality-event.schema.json",
     "schemas/review-event.schema.json",
     "schemas/review-ledger.schema.json",
     "schemas/review-pattern.schema.json",
