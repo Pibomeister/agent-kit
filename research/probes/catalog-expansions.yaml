@@ -152,8 +152,12 @@ references:
 
 schemas:
   baseline: 14
-  catalog: 45
+  catalog: 46
   expansions:
+    - ids: [factory-v1]
+      reason: >-
+        Factory events need a versioned contract for local validation and exchange with consumers.
+      commits: [8bc59eb8]
     - ids: [case]
       reason: >-
         Every evals case.yaml declared schema_version "1.1" and nothing checked it, so a case

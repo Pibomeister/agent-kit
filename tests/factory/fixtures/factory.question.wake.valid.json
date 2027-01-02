@@ -1,0 +1,29 @@
+{
+  "schema": "factory/v1",
+  "kind": "factory.question.wake",
+  "id": "event",
+  "task_id": "personal:tracker:SF-01",
+  "ts": "2027-01-02T19:00:00Z",
+  "actor": {
+    "role": "implementer"
+  },
+  "trust": {
+    "grants_authority": false
+  },
+  "payload": {
+    "wake_id": "wake",
+    "question_id": "123e4567-e89b-42d3-a456-426614174000",
+    "answer": {
+      "answer_id": "123e4567-e89b-42d3-a456-426614174000",
+      "option_id": "a",
+      "artifact_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "confirmed": true
+    },
+    "resume": {
+      "entrypoint": "/ak:super-align",
+      "args_ref": "args",
+      "charter_hash": null
+    },
+    "run_id": "run"
+  }
+}

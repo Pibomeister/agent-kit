@@ -1,0 +1,42 @@
+{
+  "schema": "factory/v1",
+  "kind": "factory.cap.reached",
+  "id": "event",
+  "task_id": "personal:tracker:SF-01",
+  "ts": "2027-01-02T19:00:00Z",
+  "actor": {
+    "role": "implementer"
+  },
+  "trust": {
+    "grants_authority": false
+  },
+  "payload": {
+    "run_id": "run",
+    "ticket_id": "SF-01",
+    "attempt": 1,
+    "state": "cap-reached",
+    "head": {
+      "repo": "owner/repo",
+      "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "diff_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "cap": {
+      "limit": "ticket-budget",
+      "used": 500,
+      "value": 500
+    },
+    "usage": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "cache_read": null,
+      "cache_write": null,
+      "ieq": null,
+      "usd_real_cents": null,
+      "usd_estimate_cents": null,
+      "price_table": null
+    },
+    "machine": "zflow",
+    "seat": "implementer",
+    "unexpected": true
+  }
+}

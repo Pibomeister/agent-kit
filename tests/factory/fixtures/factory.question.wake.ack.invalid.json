@@ -1,0 +1,19 @@
+{
+  "schema": "factory/v1",
+  "kind": "factory.question.wake.ack",
+  "id": "event",
+  "task_id": "personal:tracker:SF-01",
+  "ts": "2027-01-02T19:00:00Z",
+  "actor": {
+    "role": "implementer"
+  },
+  "trust": {
+    "grants_authority": false
+  },
+  "payload": {
+    "outcome": "refused",
+    "session_id": null,
+    "reason": "stale",
+    "unexpected": true
+  }
+}

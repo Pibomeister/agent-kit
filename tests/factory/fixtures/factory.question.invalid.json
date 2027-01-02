@@ -1,0 +1,46 @@
+{
+  "schema": "factory/v1",
+  "kind": "factory.question",
+  "id": "event",
+  "task_id": "personal:tracker:SF-01",
+  "ts": "2027-01-02T19:00:00Z",
+  "actor": {
+    "role": "implementer"
+  },
+  "trust": {
+    "grants_authority": false
+  },
+  "payload": {
+    "id": "123e4567-e89b-42d3-a456-426614174000",
+    "run_id": "run",
+    "ticket_id": "SF-01",
+    "operation": "align.run",
+    "question": "Choose?",
+    "options": [
+      {
+        "id": "a",
+        "label": "A",
+        "recommended": true
+      },
+      {
+        "id": "b",
+        "label": "B",
+        "recommended": false
+      }
+    ],
+    "evidence_refs": [
+      {
+        "id": "artifact",
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "blocked_artifact_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "resume": {
+      "entrypoint": "/ak:super-align",
+      "args_ref": "args",
+      "charter_hash": null
+    },
+    "expires_at": "2027-01-02T20:00:00Z",
+    "unexpected": true
+  }
+}
