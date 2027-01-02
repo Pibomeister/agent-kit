@@ -87,12 +87,19 @@ cutoff (`as_of`), even when the last day counted ended earlier.
 | Attention and efficiency | Count measured events through the cutoff for all starts in the window. Usage must account for every known run, session and attempt. The denominator needs first acceptance or uninterrupted outcome evidence from start to cutoff ruling it out. |
 | Defect incidence and incidents | Use discovery time for the 14-day horizon and defect event coverage from integration to the cutoff for completeness. |
 
-When a listed or observed attempt has no submission record, count it as missing for first pass and
+A later pass cannot settle an earlier evaluation whose identifiers could match the initial submission
+but do not establish that match. A retry cannot supply the first attempt’s submission record.
+When the first listed or observed attempt has no submission record, count it as missing for first pass and
 rework unless covered outcomes establish that it never submitted. Keep it out of the recorded
 denominator without direct evidence of submission. Withhold the rework rate, its lower bound and
 any claim of zero scope changes while submission evidence is missing.
 
 ## Defects
+
+Resolve event IDs across installs after filtering by workspace and cutoff, before checking task
+lifetimes. Different contents under one ID invalidate all copies. At the same instant, updates to
+one defect combine the fields they state. Disagreement leaves that field unknown and counts as a
+conflict. Without agreement on owner or discovery time the defect cannot be placed in a cohort.
 
 A defect belongs to the task that caused it, whenever it is found. Lines that share a `defect_id` update
 one defect, and an `event_id` counts once across files and installs. So a defect that appears on day 12

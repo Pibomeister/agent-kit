@@ -779,13 +779,13 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
   };
 }
 
-function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
+function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): OutcomeView {
   let progress: Progress = { changes: new Map(), metrics: {} };
-  const timeline: TaskHistory["timeline"] = [];
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
+    if (!timeline) continue;
     const { state } = viewOf(progress);
     const heads = new Map<string, string>();
     const changes: string[] = [];
@@ -804,10 +804,7 @@ function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
       rework: progress.metrics.rework,
     });
   }
-  return {
-    view: viewOf(progress),
-    timeline,
-  };
+  return viewOf(progress);
 }
 
 /** The outcome the lines so far add up to. */
@@ -893,9 +890,10 @@ export function readTaskSource(
     const own = rows.filter((row) => row.time >= after && row.time <= asOf).toSorted((a, b) => a.time - b.time);
     const [first] = own;
     if (first === undefined) continue;
-    const found = { workspace: workspaceOf(first.task_id), ...folded(own) };
-    history.set(key, found);
-    outcomes.set(key, found.view);
+    const timeline: TaskHistory["timeline"] | undefined = workspace === undefined ? undefined : [];
+    const view = folded(own, timeline);
+    if (timeline) history.set(key, { workspace: workspaceOf(first.task_id), view, timeline });
+    outcomes.set(key, view);
   }
   return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes, history } };
 }

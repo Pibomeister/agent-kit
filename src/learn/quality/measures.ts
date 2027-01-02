@@ -253,8 +253,9 @@ export function escaped(task: QualityTask): Defect[] {
 function undecided(task: QualityTask, merged: number): boolean {
   return task.events.defects.some(
     ({ status, attributable, found }) =>
-      (status === "reported" ? attributable !== false : status === "confirmed" && attributable === null) &&
-      within(found, { from: merged, to: merged + MATURITY_MS }),
+      (status === null || status === "reported"
+        ? attributable !== false
+        : status === "confirmed" && attributable === null) && within(found, { from: merged, to: merged + MATURITY_MS }),
   );
 }
 
@@ -320,7 +321,7 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
   };
 }
 
-function firstSubmission({ events, history, outcome, attempted }: QualityTask) {
+function firstSubmission({ events, history, outcome, attempted, attemptStarts }: QualityTask) {
   const end = history?.timeline.find(
     ({ state, rework }) => (outcome.rework && rework) || ["claimed", "verified", "failed"].includes(state),
   );
@@ -330,21 +331,26 @@ function firstSubmission({ events, history, outcome, attempted }: QualityTask) {
     end?.time ?? Infinity,
   );
   const submittedAt = events.submissions[0]?.time ?? Infinity;
-  const lost = attempted && submittedAt === Infinity && outcome.state === "missing";
-  return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt || lost };
-}
-
-function firstVerdict({ events, history, attemptStarts }: QualityTask): "passed" | "failed" | null {
-  const [first] = events.submissions;
-  if (!first) return null;
   const records = [...attemptStarts, ...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
   const attempt = Math.min(...records.flatMap((row) => row.attempt ?? []));
   const feedback = events.evaluations[0]?.time ?? Infinity;
-  const end = Math.min(
+  const boundary = Math.min(
     events.returns[0]?.time ?? Infinity,
-    ...records.filter((row) => row.attempt !== undefined && row.attempt > attempt).map((row) => row.time),
-    events.submissions.find((row) => row.time > first.time && row.time >= feedback)?.time ?? Infinity,
+    ...records.flatMap((row) => (row.attempt !== undefined && row.attempt > attempt ? [row.time] : [])),
+    events.submissions.find((row) => row.time > submittedAt && row.time >= feedback)?.time ?? Infinity,
   );
+  const lost = submittedAt === Infinity ? attempted && outcome.state === "missing" : submittedAt >= boundary;
+  return {
+    time: Math.min(submittedAt, evidence),
+    missing: evidence < submittedAt || lost,
+    boundary,
+    attemptAt: Math.min(...records.flatMap((row) => (row.attempt === attempt ? [row.time] : []))),
+  };
+}
+
+function firstVerdict(task: QualityTask): "passed" | "failed" | null {
+  const { events, history } = task;
+  const { boundary: end } = firstSubmission(task);
   const initial = events.submissions.filter((row) => row.time < end);
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
@@ -352,7 +358,24 @@ function firstVerdict({ events, history, attemptStarts }: QualityTask): "passed"
   for (const [submission] of changes.values()) {
     const rows = verdicts.get(submission) ?? [];
     const [earliest] = rows;
-    if (!earliest) missing = true;
+    if (
+      !submission ||
+      !earliest ||
+      verdicts
+        .get(undefined)
+        ?.some(
+          (row) =>
+            row.time < end &&
+            row.time >= submission.time &&
+            row.time <= earliest.time &&
+            (row.attempt === undefined || submission.attempt === undefined || row.attempt === submission.attempt) &&
+            (row.change === undefined || submission.change === undefined || row.change === submission.change) &&
+            (row.revision === undefined ||
+              submission.revision === undefined ||
+              row.revision.toLowerCase() === submission.revision.toLowerCase()),
+        )
+    )
+      missing = true;
     else if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
   }
   for (const row of history?.timeline ?? []) {
@@ -369,6 +392,12 @@ function firstVerdict({ events, history, attemptStarts }: QualityTask): "passed"
   return missing ? null : "passed";
 }
 
+function submissionConcerns(task: QualityTask, window: Span, first = firstSubmission(task)) {
+  return (
+    within(first.time, window) || (first.missing && (within(task.started, window) || within(first.attemptAt, window)))
+  );
+}
+
 const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
   task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
 
@@ -380,7 +409,7 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
   });
   const missing = tasks.filter((task) => {
     const first = firstSubmission(task);
-    return first.missing && (within(task.started, window) || within(first.time, window));
+    return first.missing && submissionConcerns(task, window, first);
   });
   const unrecorded = missing.length;
   const verdicts = submitted.flatMap((task) => firstVerdict(task) ?? []);
@@ -388,9 +417,7 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
     (task) =>
       within(task.started, window) &&
       within(firstSubmission(task).time, window) &&
-      (within(task.events.submissions[0]?.time, window) ||
-        task.events.returns.length > 0 ||
-        task.outcome.rework === true),
+      (task.events.returns.length > 0 || task.outcome.rework === true),
   );
   const recorded = [...submitted, ...evidenced];
   const reworked = recorded.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
@@ -610,7 +637,7 @@ export function concerns(task: QualityTask, window: Span): boolean {
     within(task.acceptance.at, window) ||
     within(task.merge?.at, window) ||
     task.unresolved.some((at) => within(at, window)) ||
-    within(firstSubmission(task).time, window) ||
+    submissionConcerns(task, window) ||
     (task.started < window.to && outstanding(task)) ||
     inBacklog(task, window)
   );

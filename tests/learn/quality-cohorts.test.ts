@@ -19,7 +19,7 @@ import { OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
 import { compareReports, parseReport } from "../../src/learn/quality/compare.ts";
 import { addDays, dayOf, DEFINITION, DEFINITION_REF, startOfDay } from "../../src/learn/quality/definition.ts";
-import { covers, QUALITY_EVENTS_FILE } from "../../src/learn/quality/events.ts";
+import { covers, QUALITY_EVENTS_FILE, readQualityEvents } from "../../src/learn/quality/events.ts";
 import type { Figure } from "../../src/learn/quality/measures.ts";
 import { baselineSnapshot, qualityReport, type QualityReport } from "../../src/learn/quality/report.ts";
 import type { Dimension } from "../../src/learn/quality/tasks.ts";
@@ -2388,5 +2388,120 @@ describe("incomplete histories and first attempts", () => {
     });
     append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(4), state: "abandoned", at: "2026-11-10T15:00:00Z" });
     expect(quality(ctx).total.rework).toMatchObject({ denominator: 6, missing: 0, scope_changes: 0 });
+  });
+});
+
+describe("quality evidence boundaries", () => {
+  test("a passing retry cannot establish whether the listed or observed first attempt submitted", () => {
+    for (const listed of [true, false]) {
+      const ctx = loaded((row) => {
+        if (row.event_id === "e-36") return [];
+        if (row.task_id !== Q(3)) return [row];
+        if (row.state === "failed" || row.record === "return") return [];
+        if (row.attempt === 1 && row.record !== (listed ? "attempt" : "run")) return [];
+        return [row];
+      });
+      const { total } = quality(ctx);
+      expect(total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2, submission_unrecorded: 1 });
+      expect(total.rework).toMatchObject({
+        denominator: 6,
+        missing: 1,
+        value: null,
+        lower_bound: null,
+        scope_changes: null,
+      });
+      expect(quality(ctx, { from: "2026-11-05", to: "2026-11-06" }).total.rework.missing).toBe(1);
+    }
+  });
+
+  test("a later pass cannot resolve an earlier verdict missing a submission identifier", () => {
+    for (const field of ["attempt", "revision", "change"]) {
+      const ctx = loaded((row) => {
+        if (row.event_id !== "e-3" && row.event_id !== "e-10") return [row];
+        if (field === "change" && row.event_id === "e-3") return [row];
+        const at = row.event_id === "e-3" ? "2026-11-02T18:30:00Z" : "2026-11-03T15:30:00Z";
+        return [row, { ...row, at, event_id: `early-${row.event_id}`, verdict: "failed", [field]: undefined }];
+      });
+      expect(quality(ctx).total.first_pass).toMatchObject(
+        field === "change"
+          ? { numerator: 3, denominator: 5, missing: 2 }
+          : { numerator: 2, denominator: 4, missing: 3 },
+      );
+    }
+  });
+
+  test("pre-start copies with conflicting IDs invalidate all eight kinds of task evidence", () => {
+    const ctx = loaded((row) => {
+      if (row.task_id !== Q(1) && row.event_id !== "e-20" && row.event_id !== "e-25") return [row];
+      if (row.event_id === undefined) return [row];
+      const at = "2026-11-01T12:00:00Z";
+      return [row, { ...row, at, found_at: row.record === "defect" ? at : undefined }];
+    });
+    const report = quality(ctx);
+    expect(report.sources.quality_events.conflicting).toBe(8);
+    expect(report.total.integrated_volume.value).toBeNull();
+    const inventory = readTaskSource([ctx.config], AS_OF, "agent-os").inventory;
+    const events = readQualityEvents([ctx.config], "agent-os", AS_OF, inventory);
+    expect(events.byTask.has(taskKey(ctx.config, Q(1)) ?? "")).toBe(false);
+  });
+
+  test("simultaneous defect disagreements clear only disputed fields in either install and ID order", () => {
+    const a = loaded();
+    for (const event_id of ["a-first", "z-last"]) {
+      for (const override of [
+        { status: "dismissed" },
+        { attributable: false, severity: "P2", production: true, corrective_task_ids: [] },
+        { task_id: Q(2) },
+        { found_at: "2026-11-09T12:00:00Z" },
+      ]) {
+        const b = install();
+        append(b, QUALITY_EVENTS_FILE, {
+          v: 1,
+          record: "defect",
+          task_id: Q(3),
+          event_id,
+          defect_id: "D-1",
+          at: "2026-11-11T12:00:00Z",
+          found_at: "2026-11-10T12:00:00Z",
+          status: "confirmed",
+          ...override,
+        });
+        for (const configs of [
+          [a.config, b.config],
+          [b.config, a.config],
+        ]) {
+          const inventory = readTaskSource(configs, AS_OF, "agent-os").inventory;
+          const events = readQualityEvents(configs, "agent-os", AS_OF, inventory);
+          expect(events.conflicting).toBe(1);
+          expect(events.coverage).toEqual([]);
+          const defects = [...events.byTask.values()].flatMap((rows) => rows.defects);
+          if (override.status) expect(defects[0]).toMatchObject({ status: null, severity: "P1", attributable: true });
+          else if (override.severity)
+            expect(defects[0]).toMatchObject({
+              status: "confirmed",
+              severity: null,
+              production: null,
+              attributable: null,
+              corrective: [],
+            });
+          else expect(defects).toEqual([]);
+        }
+        const report = quality(a, { others: [b] });
+        expect(report.total.defect_incidence).toMatchObject({ numerator: null, missing: 4, value: null });
+        expect(report.defects).toEqual([]);
+      }
+    }
+  });
+
+  test("unscoped task reads retain final outcomes without quality snapshots", () => {
+    const ctx = loaded();
+    const legacy = readTaskSource([ctx.config], AS_OF).outcomes;
+    const scoped = readTaskSource([ctx.config], AS_OF, "agent-os").outcomes;
+    const key = taskKey(ctx.config, Q(2)) ?? "";
+    expect(legacy.history.size).toBe(0);
+    expect(legacy.byTask.get(key)?.state).toBe("verified");
+    expect(legacy.byTask.get(taskKey(ctx.config, Q(4)) ?? "")?.state).toBe("failed");
+    expect(scoped.byTask).toEqual(legacy.byTask);
+    expect(scoped.history.get(key)?.timeline).toHaveLength(4);
   });
 });

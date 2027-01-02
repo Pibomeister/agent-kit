@@ -98,7 +98,7 @@ export interface Defect {
   /** The task that caused it. */
   key: string;
   found: number;
-  status: DefectRow["status"];
+  status: DefectRow["status"] | null;
   /** Null while nobody has said whether the task caused it. */
   attributable: boolean | null;
   severity: Severity | null;
@@ -172,31 +172,58 @@ function defectOf(
   updates: ReadonlyArray<Timed<DefectRow>>,
   config: LearnConfig,
   inventory: TaskSource["inventory"],
-): Defect[] {
-  const last = updates.at(-1);
-  if (!last || beforeStart(inventory, last.key, Date.parse(last.found_at))) return [];
-  const rows = updates.filter(
-    (row) => row.key === last.key && !beforeStart(inventory, row.key, Date.parse(row.found_at)),
-  );
-  const stated = <T>(pick: (row: DefectRow) => T | undefined) => rows.flatMap((row) => pick(row) ?? []).at(-1);
-  const correction = rows.findLast((row) => row.corrective_task_ids !== undefined);
-  const repairs = (correction?.corrective_task_ids ?? [])
-    .filter((task) => workspaceOf(task) === workspaceOf(last.task_id))
-    .flatMap((task) => taskKey(config, task) ?? []);
-  return [
-    {
+  events: QualityEvents,
+): Defect | undefined {
+  let current: Defect | undefined;
+  for (const [time, rows] of Map.groupBy(updates, (row) => row.time)) {
+    let conflict = false;
+    const agreed = <T>(pick: (row: Timed<DefectRow>) => T | undefined, previous: T | null = null): T | null => {
+      const values = new Map<string, T>();
+      for (const row of rows) {
+        const value = pick(row);
+        if (value !== undefined) values.set(JSON.stringify(value), value);
+      }
+      if (values.size > 1) {
+        conflict = true;
+        return null;
+      }
+      return values.values().next().value ?? previous;
+    };
+    const key = agreed((row) => row.key);
+    const found = agreed((row) => Date.parse(row.found_at));
+    if (current?.key !== key) current = undefined;
+    const status = agreed((row) => row.status);
+    const attributable: Defect["attributable"] = agreed((row) => row.attributable, current?.attributable);
+    const severity: Defect["severity"] = agreed((row) => row.severity, current?.severity);
+    const production: Defect["production"] = agreed((row) => row.production, current?.production);
+    const corrective: Defect["corrective"] | null = agreed((row) => {
+      if (row.corrective_task_ids === undefined) return undefined;
+      const repairs = row.corrective_task_ids.flatMap((task) =>
+        workspaceOf(task) === workspaceOf(row.task_id) ? (taskKey(config, task) ?? []) : [],
+      );
+      return [...new Set(repairs)].toSorted();
+    }, current?.corrective);
+    if (conflict) events.conflicting += 1;
+    if (key === null || found === null || beforeStart(inventory, key, found)) {
+      current = undefined;
+      continue;
+    }
+    const times: number[] = current?.times ?? [];
+    times.push(time);
+    current = {
       id,
-      key: last.key,
-      found: Date.parse(last.found_at),
-      status: last.status,
-      attributable: stated((row) => row.attributable) ?? null,
-      severity: stated((row) => row.severity) ?? null,
-      production: stated((row) => row.production) ?? null,
-      corrective: [...new Set(repairs)].toSorted(),
-      correctedAt: correction?.time ?? last.time,
-      times: rows.map((row) => row.time),
-    },
-  ];
+      key,
+      found,
+      status,
+      attributable,
+      severity,
+      production,
+      corrective: corrective ?? [],
+      correctedAt: rows.some((row) => row.corrective_task_ids !== undefined) ? time : (current?.correctedAt ?? time),
+      times,
+    };
+  }
+  return current;
 }
 
 export function noEvents(): TaskEvents {
@@ -258,7 +285,6 @@ export function readQualityEvents(
       const key = taskKey(config, row.task_id);
       const time = Date.parse(row.at);
       if (key === null || workspaceOf(row.task_id) !== workspace) continue;
-      if (row.record !== "defect" && beforeStart(inventory, key, time)) continue;
       const known = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set() };
       known.contents.add(contentOf(row));
       events.set(row.event_id, known);
@@ -279,10 +305,12 @@ export function readQualityEvents(
       const known = defects.get(row.defect_id) ?? { rows: [], config };
       known.rows.push(row);
       defects.set(row.defect_id, known);
-    } else file(of(row.key), row);
+    } else if (!beforeStart(inventory, row.key, row.time)) file(of(row.key), row);
   }
-  for (const [id, { rows, config }] of defects)
-    for (const defect of defectOf(id, rows, config, inventory)) of(defect.key).defects.push(defect);
+  for (const [id, { rows, config }] of defects) {
+    const defect = defectOf(id, rows, config, inventory, found);
+    if (defect) of(defect.key).defects.push(defect);
+  }
   const state = joined(states);
   // A line that could not be used may be the very event a statement says was written.
   const whole = state !== "unreadable" && found.malformed === 0 && found.conflicting === 0;
