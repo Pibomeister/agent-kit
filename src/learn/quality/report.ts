@@ -6,7 +6,7 @@
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
 import { addDays, dayOf, DEFINITION, DEFINITION_REF, MATURITY_MS, startOfDay } from "./definition.ts";
-import { concerns, coverageRatio, escaped, measure, type Measures } from "./measures.ts";
+import { concerns, coverageRatio, escaped, matureAt, measure, type Measures } from "./measures.ts";
 import { type Reconciliation, reconcile } from "./reconcile.ts";
 import {
   type Dimension,
@@ -39,6 +39,7 @@ interface Stratum {
   risk: string;
   listed: number;
   verified: number;
+  integrated: number;
   failed: number;
   no_outcome: number;
 }
@@ -50,20 +51,23 @@ function grouped(tasks: readonly QualityTask[], by: readonly Dimension[]) {
   return [...groups].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([, members]) => members);
 }
 
-function strataOf(started: readonly QualityTask[]): Stratum[] {
-  return grouped(started, ["repository", "work_class", "risk"]).flatMap((members) => {
+function strataOf(tasks: readonly QualityTask[], window: Span): Stratum[] {
+  const population = tasks.filter((task) => within(task.started, window) || within(integratedAt(task), window));
+  return grouped(population, ["repository", "work_class", "risk"]).flatMap((members) => {
     const [first] = members;
     if (first === undefined) return [];
+    const started = members.filter((task) => within(task.started, window));
     const ended = (state: QualityTask["outcome"]["state"]) =>
-      members.filter((task) => task.outcome.state === state).length;
+      started.filter((task) => task.outcome.state === state).length;
     const { repository, work_class, risk } = first.labels;
     return [
       {
         repository,
         work_class,
         risk,
-        listed: members.length,
-        verified: members.filter((task) => task.verified !== null).length,
+        listed: started.length,
+        integrated: members.filter((task) => within(integratedAt(task), window)).length,
+        verified: started.filter((task) => task.verified !== null).length,
         failed: ended("failed"),
         no_outcome: ended("missing"),
       },
@@ -72,10 +76,13 @@ function strataOf(started: readonly QualityTask[]): Stratum[] {
 }
 
 /** Every confirmed defect in the rate, with the task that caused it and the tasks that repair it. */
-function defectLinks(config: LearnConfig, tasks: readonly QualityTask[], window: Span) {
+function defectLinks(config: LearnConfig, tasks: readonly QualityTask[], window: Span, asOf: number) {
   const named = (key: string) => reportKey(config, key) ?? "";
   return tasks
-    .filter((task) => within(integratedAt(task), window))
+    .filter((task) => {
+      const at = integratedAt(task);
+      return at !== null && within(at, window) && matureAt(at, asOf);
+    })
     .flatMap((task) =>
       escaped(task).map((defect) => ({
         defect: named(`defect:${defect.id}`),
@@ -153,8 +160,8 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
       labels: Object.fromEntries(by.map((name) => [name, members[0]?.labels[name] ?? ""])),
       measures: measure(members, repairs, scope),
     })),
-    strata: strataOf(started),
-    defects: defectLinks(config, tasks, window),
+    strata: strataOf(tasks, window),
+    defects: defectLinks(config, tasks, window, asOf),
     agent_os: agentOsCohorts(started, window, unlinked, listed),
   };
 }

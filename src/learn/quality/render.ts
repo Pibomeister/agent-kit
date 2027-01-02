@@ -108,10 +108,10 @@ export function renderComparison(comparison: Comparison): string[] {
   return [
     `promotion: ${comparison.promotion}${comparison.promotion === "evaluable" ? " (not an approval)" : ""}`,
     ...comparison.blocks.map(({ reason, arm, detail }) => `  ${reason} (${arm}): ${detail}`),
-    `task mix distance: listed ${shown(mix.listed)}, verified ${shown(mix.verified)}, at most ${mix.max}`,
+    `task mix distance: listed ${shown(mix.listed)}, verified ${shown(mix.verified)}, integrated ${shown(mix.integrated)}, at most ${mix.max}`,
     ...comparison.strata.map(
       ({ work_class, risk, repository, control, candidate }) =>
-        `  ${work_class}/${risk}/${repository}: control ${control.verified} of ${control.listed} verified, ${control.no_outcome} silent; candidate ${candidate.verified} of ${candidate.listed} verified, ${candidate.no_outcome} silent`,
+        `  ${work_class}/${risk}/${repository}: control ${control.verified} of ${control.listed} verified, ${control.integrated} integrated, ${control.no_outcome} silent; candidate ${candidate.verified} of ${candidate.listed} verified, ${candidate.integrated} integrated, ${candidate.no_outcome} silent`,
     ),
   ];
 }

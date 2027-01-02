@@ -12,7 +12,7 @@ import eventSchema from "../../../schemas/quality-event.schema.json" with { type
 import type { LearnConfig } from "../core/config.ts";
 import { scrubSecrets } from "../core/secrets.ts";
 import { taskKey } from "../core/task.ts";
-import { joined, linesOf, type ReadState, workspaceOf } from "../sources/task-outcomes.ts";
+import { joined, linesOf, outsideScope, type ReadState, workspaceOf } from "../sources/task-outcomes.ts";
 
 export const QUALITY_EVENTS_FILE = "quality-events.jsonl";
 
@@ -97,6 +97,8 @@ export interface Defect {
   production: boolean | null;
   /** The keys of the tasks that repair it. */
   corrective: string[];
+  correctedAt: number;
+  times: number[];
 }
 
 export interface TaskEvents {
@@ -159,8 +161,8 @@ function defectOf(id: string, rows: ReadonlyArray<Timed<DefectRow>>, config: Lea
   const last = rows.at(-1);
   if (last === undefined) return [];
   const stated = <T>(pick: (row: DefectRow) => T | undefined) => rows.flatMap((row) => pick(row) ?? []).at(-1);
-  const repairs = rows
-    .flatMap((row) => row.corrective_task_ids ?? [])
+  const correction = rows.findLast((row) => row.corrective_task_ids !== undefined);
+  const repairs = (correction?.corrective_task_ids ?? [])
     .filter((task) => workspaceOf(task) === workspaceOf(last.task_id))
     .flatMap((task) => taskKey(config, task) ?? []);
   return [
@@ -173,6 +175,8 @@ function defectOf(id: string, rows: ReadonlyArray<Timed<DefectRow>>, config: Lea
       severity: stated((row) => row.severity) ?? null,
       production: stated((row) => row.production) ?? null,
       corrective: [...new Set(repairs)].toSorted(),
+      correctedAt: correction?.time ?? last.time,
+      times: rows.map((row) => row.time),
     },
   ];
 }
@@ -210,6 +214,7 @@ export function readQualityEvents(configs: readonly LearnConfig[], workspace: st
     states.push(lines.state);
     found.malformed += lines.malformed;
     for (const row of lines.rows) {
+      if (outsideScope(row, workspace, asOf, "events")) continue;
       if (!isEvent(row) || !dated(row) || !printable(row)) {
         found.malformed += 1;
         continue;
@@ -221,7 +226,7 @@ export function readQualityEvents(configs: readonly LearnConfig[], workspace: st
       }
       const key = taskKey(config, row.task_id);
       const time = Date.parse(row.at);
-      if (key === null || workspaceOf(row.task_id) !== workspace || time > asOf) continue;
+      if (key === null || workspaceOf(row.task_id) !== workspace) continue;
       const known = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set() };
       known.contents.add(contentOf(row));
       events.set(row.event_id, known);

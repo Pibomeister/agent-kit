@@ -17,7 +17,7 @@ import {
   SEVERITIES,
   type Severity,
 } from "./events.ts";
-import { integratedAt, outstanding, type QualityTask, type Span, UNKNOWN, within } from "./tasks.ts";
+import { attemptsSeen, integratedAt, outstanding, type QualityTask, type Span, UNKNOWN, within } from "./tasks.ts";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -99,13 +99,14 @@ interface Day {
  * One sort of event per calendar day: a day nobody vouches for is unknown when it is empty. No day is
  * vouched for while the inventory is not whole, because work nobody listed is in no count here.
  */
-function perDay(scope: Scope, of: Covered, times: readonly number[]) {
+function perDay(scope: Scope, of: Covered, times: readonly number[], unresolved = new Set<string>()) {
   const counts = new Map<string, number>();
   for (const at of times) counts.set(dayOf(at), (counts.get(dayOf(at)) ?? 0) + 1);
   const days = daysBetween(dayOf(scope.window.from), dayOf(scope.window.to));
   const starts = [...days.map((day) => startOfDay(day) ?? scope.window.to), scope.window.to];
   const whole = days.map(
-    (_, index) =>
+    (day, index) =>
+      !unresolved.has(day) &&
       scope.listed &&
       covers(scope.events, of, starts[index] ?? scope.window.from, starts[index + 1] ?? scope.window.to),
   );
@@ -152,6 +153,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
     scope,
     "integrations",
     merged.flatMap((task) => integratedAt(task) ?? []),
+    new Set(tasks.flatMap(({ merge }) => (merge?.unrecorded && within(merge.at, window) ? [dayOf(merge.at)] : []))),
   );
   const waiting = tasks.filter(
     (task) => task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to,
@@ -172,7 +174,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
       ...integrated.figure,
       /** Merged in the window without being accepted at the merged head. In no other figure. */
       unaccepted: counted(
-        tasks.filter((task) => within(task.merge?.at, window) && integratedAt(task) === null).length,
+        tasks.filter((task) => within(task.merge?.at, window) && task.merge?.mismatch === true).length,
         integrated.figure.missing === 0,
       ),
     },
@@ -215,13 +217,17 @@ function undecided(task: QualityTask, merged: number): boolean {
   );
 }
 
+export function matureAt(at: number, asOf: number): boolean {
+  return at + MATURITY_MS <= asOf;
+}
+
 /** Mature tasks with a defect over all mature tasks; each task once, however many defects it has. */
-function defects(tasks: readonly QualityTask[], scope: Scope) {
+function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean) {
   const merged = tasks.flatMap((task) => {
     const at = integratedAt(task);
     return at !== null && within(at, scope.window) ? [{ task, at }] : [];
   });
-  const mature = merged.filter(({ at }) => at + MATURITY_MS <= scope.asOf);
+  const mature = merged.filter(({ at }) => matureAt(at, scope.asOf));
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
   const silent = mature.filter(
     ({ task, at }) =>
@@ -229,7 +235,6 @@ function defects(tasks: readonly QualityTask[], scope: Scope) {
   );
   const incidents = mature.flatMap(({ task }) => escaped(task));
   // With no inventory there is no task to have a defect, which is not the same as no defect.
-  const complete = scope.listed && covers(scope.events, "integrations", scope.window.from, scope.window.to);
   const certain = complete && silent.length === 0;
   const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
   const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
@@ -255,7 +260,7 @@ function defects(tasks: readonly QualityTask[], scope: Scope) {
     /** Merged less than the horizon ago: reported, and in no rate yet. */
     immature: {
       tasks: merged.length - mature.length,
-      affected: merged.filter(({ task, at }) => at + MATURITY_MS > scope.asOf && escaped(task).length > 0).length,
+      affected: merged.filter(({ task, at }) => !matureAt(at, scope.asOf) && escaped(task).length > 0).length,
     },
     /** Defects of these tasks that the rate leaves out, and why. */
     left_out: {
@@ -298,15 +303,8 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
   const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
     task.events.returns.some((row) => row.reason === reason && row.time >= since(task));
   const reworked = submitted.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
-  const silent = submitted.filter(
-    (task) =>
-      !reworked.includes(task) &&
-      task.outcome.rework !== false &&
-      !covers(events, "returns", since(task), task.verified ?? scope.asOf),
-  ).length;
-  const unstated = submitted.filter(
-    (task) => !covers(events, "returns", since(task), task.verified ?? scope.asOf),
-  ).length;
+  const unstated = submitted.filter((task) => !covers(events, "returns", since(task), scope.asOf));
+  const silent = unstated.filter((task) => !reworked.includes(task)).length;
   const nothing = submitted.length === 0 && unrecorded > 0;
   return {
     first_pass: {
@@ -333,7 +331,7 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
       }),
       scope_changes: counted(
         submitted.filter((task) => returned(task, "scope-change")).length,
-        scope.read.inventory && unrecorded === 0 && unstated === 0,
+        scope.read.inventory && unrecorded === 0 && unstated.length === 0,
       ),
     },
   };
@@ -385,6 +383,7 @@ function perVerified(
   used: (task: QualityTask) => { amount: number; whole: boolean } | null,
 ): Figure {
   const amounts = started.map(used);
+  const unknown = started.map((task) => task.outcome.state === "missing");
   const measured = amounts.flatMap((one) => one ?? []);
   return figure(scope, {
     numerator: measured.length === 0 ? null : sum(measured.map((one) => one.amount)),
@@ -392,7 +391,8 @@ function perVerified(
     unit,
     source,
     sample: measured.length,
-    missing: amounts.filter((one) => one === null || !one.whole).length,
+    missing: amounts.filter((one, index) => one === null || !one.whole || unknown[index]).length,
+    incompleteDenominator: !scope.listed || unknown.includes(true),
   });
 }
 
@@ -400,6 +400,15 @@ function perVerified(
 function total<Row>(rows: readonly Row[], member: (row: Row) => number | undefined) {
   const stated = rows.flatMap((row) => member(row) ?? []);
   return stated.length === 0 ? null : { amount: sum(stated), whole: stated.length === rows.length };
+}
+
+function usage(task: QualityTask, field: "tokens" | "judge_calls" | "cost_usd") {
+  const rows = task.events.usage;
+  const amount = total(rows, (row) => row[field]);
+  if (amount === null) return null;
+  const recorded = new Set(rows.map((row) => row.attempt));
+  const whole = amount.whole && [...task.attempts, ...attemptsSeen(task)].every((attempt) => recorded.has(attempt));
+  return { amount: amount.amount, whole };
 }
 
 /** A sum of what was recorded; null when nothing was. */
@@ -419,14 +428,12 @@ function resources(started: readonly QualityTask[], scope: Scope) {
       wait_minutes: recorded(people.flatMap((row) => row.wait_minutes ?? [])),
     },
     efficiency: {
-      tokens: perVerified(started, scope, "tokens per verified task", events, (task) =>
-        total(task.events.usage, (row) => row.tokens),
-      ),
+      tokens: perVerified(started, scope, "tokens per verified task", events, (task) => usage(task, "tokens")),
       judge_calls: perVerified(started, scope, "judge calls per verified task", events, (task) =>
-        total(task.events.usage, (row) => row.judge_calls),
+        usage(task, "judge_calls"),
       ),
       cost_usd: perVerified(started, scope, "measured USD per verified task", events, (task) =>
-        total(task.events.usage, (row) => row.cost_usd),
+        usage(task, "cost_usd"),
       ),
     },
   };
@@ -487,7 +494,7 @@ export function measure(tasks: readonly QualityTask[], repairs: ReadonlySet<stri
     integrated_volume: integrated,
     backlog,
     days,
-    defect_incidence: defects(tasks, scope),
+    defect_incidence: defects(tasks, scope, integrated.missing === 0),
     ...submissions(tasks, scope),
     evidence_coverage: coverage(started, scope),
     ...resources(started, scope),

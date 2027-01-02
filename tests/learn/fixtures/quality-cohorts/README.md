@@ -42,5 +42,5 @@ names Q-9 as the repair. Until Q-9 is listed, reconciliation flags it, the link 
 
 `candidate-easier/` (T11) is seven low-risk features, every one accepted at once. Against the control's
 listed mix (feature/low 3, bugfix/medium 2, feature/high 1, bugfix/low 1, of 7), 4 / 7 = 0.5714 of the
-work differs; against its verified mix (2, 2, 0, 1, of 5), 3 / 5 = 0.6. The lost-telemetry candidate is
+work differs; against its verified mix (2, 2, 0, 1, of 5), 3 / 5 = 0.6. Two of the four integrations were low-risk features, so the integrated mix differs by 0.5. The lost-telemetry candidate is
 the control with every line about the failed task, Q-4, taken out of the two telemetry files.

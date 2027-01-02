@@ -8,7 +8,7 @@ import { reportKey } from "../core/task.ts";
 import { completenessOf } from "../sources/task-outcomes.ts";
 import { matchesSubmission } from "./events.ts";
 import { concerns, lacking } from "./measures.ts";
-import { observed, type QualityTask, type Span, within, type Workspace } from "./tasks.ts";
+import { attemptsSeen, observed, type QualityTask, type Span, within, type Workspace } from "./tasks.ts";
 
 type Kind =
   /** Reported on, and not in the inventory. In no figure. */
@@ -42,11 +42,6 @@ interface Difference {
   revision?: string;
 }
 
-function attemptsSeen({ events }: QualityTask): number[] {
-  const rows = [...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
-  return [...new Set(rows.flatMap((row) => row.attempt ?? []))].toSorted((a, b) => a - b);
-}
-
 function revisionsOf(rows: ReadonlyArray<{ change?: string; revision?: string }>): Set<string> {
   return new Set(
     rows.flatMap((row) =>
@@ -57,7 +52,10 @@ function revisionsOf(rows: ReadonlyArray<{ change?: string; revision?: string }>
 
 function acceptedHeads({ history }: QualityTask) {
   if (history === undefined) return [];
-  return [...history.accepted].flatMap(([name, heads]) => [...heads].map((head) => ({ name, head })));
+  const accepted = history.timeline
+    .filter((instant) => instant.state === "verified")
+    .flatMap(({ heads }) => [...heads].map(([name, head]) => ({ name, head })));
+  return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
 }
 
 type Found = Omit<Difference, "task">;
@@ -108,8 +106,7 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
     )
       add("accepted-revision-not-evaluated", head);
   }
-  if (task.merge?.mismatch === true || (task.merge !== null && task.verified === null))
-    add("integrated-revision-not-accepted");
+  if (task.merge?.mismatch === true) add("integrated-revision-not-accepted");
   if (task.merge?.unrecorded === true) add("integrated-revision-not-recorded");
   if (task.partly) add("partly-integrated");
   return found;
@@ -129,7 +126,7 @@ function completeness({ source }: Workspace, window: Span, unlisted: number) {
 
 export function reconcile(config: LearnConfig, workspace: Workspace, window: Span) {
   const started = workspace.tasks.filter((task) => within(task.started, window));
-  const unlisted = workspace.unlisted.filter((task) => task.since < window.to && task.until >= window.from);
+  const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
   const refused = new Set(workspace.refused);
   const named = (key: string) => reportKey(config, key) ?? "";
   const differences = [
@@ -154,7 +151,7 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
       with_outcome: started.filter((task) => task.outcome.state !== "missing").length,
       with_every_field: started.filter((task) => lacking(task).length === 0).length,
       not_listed: unlisted.length,
-      not_listed_verified: unlisted.filter((task) => task.verified).length,
+      not_listed_verified: unlisted.filter((task) => task.verified.some((at) => within(at, window))).length,
     },
     attempts: {
       listed: attempts.reduce((count, { listed }) => count + listed.length, 0),

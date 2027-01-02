@@ -17,6 +17,7 @@ interface ComparedStratum {
   risk: string;
   listed: number;
   verified: number;
+  integrated: number;
   no_outcome: number;
 }
 
@@ -99,13 +100,14 @@ const isReport = new Ajv({ strict: false }).compile<ComparedReport>({
       type: "array",
       items: {
         type: "object",
-        required: ["repository", "work_class", "risk", "listed", "verified", "no_outcome"],
+        required: ["repository", "work_class", "risk", "listed", "verified", "integrated", "no_outcome"],
         properties: {
           repository: { type: "string" },
           work_class: { type: "string" },
           risk: { type: "string" },
           listed: count,
           verified: count,
+          integrated: count,
           no_outcome: count,
         },
       },
@@ -151,6 +153,7 @@ type Reason =
   | "unclassified-tasks"
   | "task-mix-differs"
   | "delivered-mix-differs"
+  | "integrated-mix-differs"
   | "defects-not-observed"
   | "defects-immature";
 
@@ -164,7 +167,7 @@ interface Block {
 function mixDistance(
   control: readonly ComparedStratum[],
   candidate: readonly ComparedStratum[],
-  of: "listed" | "verified",
+  of: "listed" | "verified" | "integrated",
 ): number | null {
   const counts = (strata: readonly ComparedStratum[]) => {
     const all = strata.reduce((sum, stratum) => sum + stratum[of], 0);
@@ -198,7 +201,7 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
   const refused = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
   const unclassified = strata
     .filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown"))
-    .reduce((sum, stratum) => sum + stratum.listed, 0);
+    .reduce((sum, stratum) => sum + Math.max(stratum.listed, stratum.integrated), 0);
   const { missing, immature, denominator } = total.defect_incidence;
   if (total.tasks === null || total.tasks === 0) add("no-tasks", "no eligible task started in the window");
   if (completeness.state !== "known" || tasks.not_listed > 0)
@@ -228,13 +231,13 @@ export interface Comparison {
   promotion: "blocked" | "evaluable";
   blocks: Block[];
   /** From 0, the same mix, to 1, no stratum in common; null when an arm has no such task. */
-  mix_distance: { listed: number | null; verified: number | null; max: number };
+  mix_distance: { listed: number | null; verified: number | null; integrated: number | null; max: number };
   strata: Array<{
     work_class: string;
     risk: string;
     repository: string;
-    control: { listed: number; verified: number; no_outcome: number };
-    candidate: { listed: number; verified: number; no_outcome: number };
+    control: { listed: number; verified: number; integrated: number; no_outcome: number };
+    candidate: { listed: number; verified: number; integrated: number; no_outcome: number };
   }>;
 }
 
@@ -243,6 +246,7 @@ export function compareReports(control: ComparedReport, candidate: ComparedRepor
   const max = DEFINITION.comparison.max_mix_distance;
   const listed = mixDistance(control.strata, candidate.strata, "listed");
   const verified = mixDistance(control.strata, candidate.strata, "verified");
+  const integrated = mixDistance(control.strata, candidate.strata, "integrated");
   const blocks: Block[] = [];
   const both = (reason: Reason, detail: string) => blocks.push({ reason, arm: "both", detail });
   if (control.definition.sha256 !== candidate.definition.sha256)
@@ -258,6 +262,13 @@ export function compareReports(control: ComparedReport, candidate: ComparedRepor
         ? "an arm verified nothing"
         : `${verified} of the verified work differs in repository, work class or risk; at most ${max}`,
     );
+  if (integrated === null || integrated > max)
+    both(
+      "integrated-mix-differs",
+      integrated === null
+        ? "an arm integrated nothing"
+        : `${integrated} of the integrated work differs in repository, work class or risk; at most ${max}`,
+    );
   blocks.push(...armBlocks("control", control), ...armBlocks("candidate", candidate));
   const names = new Map([...control.strata, ...candidate.strata].map((one) => [stratumName(one), one]));
   const side = (report: ComparedReport, name: string) => {
@@ -265,6 +276,7 @@ export function compareReports(control: ComparedReport, candidate: ComparedRepor
     return {
       listed: found?.listed ?? 0,
       verified: found?.verified ?? 0,
+      integrated: found?.integrated ?? 0,
       no_outcome: found?.no_outcome ?? 0,
     };
   };
@@ -272,7 +284,7 @@ export function compareReports(control: ComparedReport, candidate: ComparedRepor
     schema: "agent-kit.quality-comparison/v1",
     promotion: blocks.length > 0 ? "blocked" : "evaluable",
     blocks,
-    mix_distance: { listed: display(listed), verified: display(verified), max },
+    mix_distance: { listed: display(listed), verified: display(verified), integrated: display(integrated), max },
     strata: [...names]
       .toSorted(([a], [b]) => (a < b ? -1 : 1))
       .map(([name, { work_class, risk, repository }]) => ({

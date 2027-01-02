@@ -102,9 +102,7 @@ export interface TaskHistory {
   /** When the task first had complete evidence for every change then known, in epoch milliseconds. */
   first_verified: number | null;
   changes: string[];
-  accepted: Map<string, Set<string>>;
-  /** The times of its first and latest line, in epoch milliseconds. */
-  span: { since: number; until: number };
+  timeline: Array<{ time: number; state: OutcomeState; heads: Map<string, string> }>;
 }
 
 interface Inventory {
@@ -257,7 +255,35 @@ function profileOf(rows: readonly TaskListing[], attempts: ReadonlySet<number>):
   };
 }
 
-function readInventory(configs: readonly LearnConfig[], asOf: number): Inventory {
+export function outsideScope(
+  row: unknown,
+  workspace: string | undefined,
+  asOf: number,
+  source: "inventory" | "outcomes" | "events",
+): boolean {
+  if (!(row instanceof Object)) return false;
+  const future = (time: unknown) => typeof time === "string" && Date.parse(time) > asOf;
+  if (source !== "outcomes" && "record" in row && row.record === "coverage") {
+    if (
+      source === "events" &&
+      "workspace" in row &&
+      typeof row.workspace === "string" &&
+      row.workspace.trim() !== "" &&
+      row.workspace !== workspace
+    )
+      return true;
+    return "since" in row && future(row.since);
+  }
+  if (workspace !== undefined && "task_id" in row && typeof row.task_id === "string") {
+    const owner = workspaceOf(row.task_id);
+    if (owner !== null && owner !== workspace) return true;
+  }
+  if (source === "inventory") return "started_at" in row && future(row.started_at);
+  if (source === "outcomes" && "v" in row && row.v === 1) return "completed_at" in row && future(row.completed_at);
+  return "at" in row && future(row.at);
+}
+
+function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?: string): Inventory {
   const inventory: Inventory = {
     state: "absent",
     malformed: 0,
@@ -276,6 +302,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number): Inventory
     inventory.malformed += lines.malformed;
     for (const row of lines.rows) {
       if (!validInventoryRow(row)) {
+        if (outsideScope(row, workspace, asOf, "inventory")) continue;
         inventory.malformed += 1;
         continue;
       }
@@ -688,27 +715,27 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
 }
 
 /** One task's lines, oldest first, as the outcome they add up to and the first time that was `verified`. */
-function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace" | "span"> {
+function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
   let progress: Progress = { changes: new Map(), metrics: {} };
-  const accepted = new Map<string, Set<string>>();
-  let verified: number | null = null;
+  const timeline: TaskHistory["timeline"] = [];
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
-    if (viewOf(progress).state !== "verified") continue;
-    verified ??= time;
+    const { state } = viewOf(progress);
+    const heads = new Map<string, string>();
     for (const [name, change] of progress.changes) {
-      if (change.state === "abandoned" || change.head === undefined) continue;
-      accepted.set(name, (accepted.get(name) ?? new Set()).add(change.head.toLowerCase()));
+      if (change.state !== "abandoned" && change.head !== undefined && missingChecks(change).length === 0)
+        heads.set(name, change.head.toLowerCase());
     }
+    timeline.push({ time, state, heads });
   }
   const live = [...progress.changes].filter(([, change]) => change.state !== "abandoned");
   return {
     view: viewOf(progress),
-    first_verified: verified,
+    first_verified: timeline.find((instant) => instant.state === "verified")?.time ?? null,
     changes: live.map(([name]) => name),
-    accepted,
+    timeline,
   };
 }
 
@@ -747,8 +774,12 @@ function withoutBlanks<Row extends Pick<OutcomeRow, "head_sha" | "acceptance_ver
  * The outcomes and inventory of one or more installs, as one set of tasks. Outcome lines written after
  * `asOf` are left out, so a report for a past moment reads what was known of the work by then.
  */
-export function readTaskSource(configs: readonly LearnConfig[], asOf = Number.POSITIVE_INFINITY): TaskSource {
-  const inventory = readInventory(configs, asOf);
+export function readTaskSource(
+  configs: readonly LearnConfig[],
+  asOf = Number.POSITIVE_INFINITY,
+  workspace?: string,
+): TaskSource {
+  const inventory = readInventory(configs, asOf, workspace);
   const states: ReadState[] = [];
   const byTask = new Map<string, TimedRow[]>();
   let valid = 0;
@@ -762,12 +793,14 @@ export function readTaskSource(configs: readonly LearnConfig[], asOf = Number.PO
     for (const row of lines.rows) {
       const second = isOutcome(row);
       if (!second && !isFirstOutcome(row)) {
+        if (outsideScope(row, workspace, asOf, "outcomes")) continue;
         malformed += 1;
         continue;
       }
       const at = Date.parse((second ? row.at : row.completed_at) ?? "");
       const key = taskKey(config, row.task_id);
       if (key === null || (second && Number.isNaN(at))) {
+        if (outsideScope(row, workspace, asOf, "outcomes")) continue;
         malformed += 1;
         continue;
       }
@@ -783,8 +816,7 @@ export function readTaskSource(configs: readonly LearnConfig[], asOf = Number.PO
     const own = rows.filter((row) => row.time >= after && row.time <= asOf).toSorted((a, b) => a.time - b.time);
     const [first] = own;
     if (first === undefined) continue;
-    const span = { since: first.time, until: own.at(-1)?.time ?? first.time };
-    const found = { workspace: workspaceOf(first.task_id), span, ...folded(own) };
+    const found = { workspace: workspaceOf(first.task_id), ...folded(own) };
     history.set(key, found);
     outcomes.set(key, found.view);
   }

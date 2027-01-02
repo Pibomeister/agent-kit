@@ -551,7 +551,9 @@ describe("T14: a defect on day 12 after integration", () => {
   test("before the task is mature it shows as immature, and in no rate", () => {
     const ctx = loaded();
     append(ctx, QUALITY_EVENTS_FILE, ...late);
-    const { defect_incidence: defects } = quality(ctx, { asOf: Date.parse("2026-11-17T12:00:00Z") }).total;
+    const report = quality(ctx, { asOf: Date.parse("2026-11-17T12:00:00Z") });
+    expect(report.defects).toEqual([]);
+    const { defect_incidence: defects } = report.total;
     expect(defects).toMatchObject({ numerator: 0, denominator: 1, immature: { tasks: 3, affected: 2 } });
   });
 
@@ -576,8 +578,12 @@ describe("T11: a candidate that looks better for what it leaves out", () => {
   test("only easier tasks: the imbalance is exposed and promotion is blocked", () => {
     const comparison = candidate("candidate-easier");
     expect(comparison.promotion).toBe("blocked");
-    expect(comparison.mix_distance).toEqual({ listed: 0.5714, verified: 0.6, max: 0.1 });
-    expect(reasons(comparison)).toEqual(["both:task-mix-differs", "both:delivered-mix-differs"]);
+    expect(comparison.mix_distance).toEqual({ listed: 0.5714, verified: 0.6, integrated: 0.5, max: 0.1 });
+    expect(reasons(comparison)).toEqual([
+      "both:task-mix-differs",
+      "both:delivered-mix-differs",
+      "both:integrated-mix-differs",
+    ]);
     expect(comparison.strata).toHaveLength(4);
   });
 
@@ -853,7 +859,7 @@ describe("quality evidence boundaries", () => {
       ),
     );
     expect(total.backlog).toMatchObject({ tasks: null, unknown: 1 });
-    expect(total.rework).toMatchObject({ value: null, missing: 2 });
+    expect(total.rework).toMatchObject({ value: null, missing: 6 });
   });
 
   test("a missing submission can dilute rework, so the observed ratio is no lower bound", () => {
@@ -902,6 +908,7 @@ describe("quality evidence boundaries", () => {
         risk: String(i),
         listed,
         verified: listed,
+        integrated: listed,
         no_outcome: 0,
       }));
     control.strata = strata(5000);
@@ -909,7 +916,174 @@ describe("quality evidence boundaries", () => {
     expect(reasons(compareReports(control, candidate))).toEqual([
       "both:task-mix-differs",
       "both:delivered-mix-differs",
+      "both:integrated-mix-differs",
       "candidate:incomplete-evidence",
     ]);
+  });
+});
+
+describe("evidence at the time of the work", () => {
+  test("a check must stand when the head merges, even if the same head passes later", () => {
+    const ctx = loaded();
+    const head_sha = "a1".repeat(20);
+    const task = { v: 2, task_id: Q(1), head_sha };
+    append(
+      ctx,
+      TASK_OUTCOMES_FILE,
+      { ...task, state: "pending", at: "2026-11-02T20:00:00Z" },
+      { ...task, state: "verified", at: "2026-11-02T22:00:00Z", evidence: check(head_sha) },
+    );
+    const report = quality(ctx);
+    expect(report.total.verified_volume.numerator).toBe(5);
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unaccepted: 1 });
+    expect(kinds(report)).toEqual(["integrated-revision-not-accepted"]);
+    const late = quality(loaded((row) => (row.event_id === "e-4" ? [{ ...row, at: "2026-11-02T18:59:00Z" }] : [row])));
+    expect(late.total.defect_incidence.denominator).toBe(3);
+  });
+
+  test("an unidentified merged head leaves the defect denominator unresolved", () => {
+    const ctx = loaded((row) => (row.event_id === "e-23" ? [{ ...row, head_sha: undefined }] : [row]));
+    const report = quality(ctx);
+    expect(report.total.defect_incidence).toMatchObject({ value: null, lower_bound: null });
+    expect(report.total.integrated_volume.missing).toBe(1);
+    expect(kinds(report)).toEqual(["integrated-revision-not-recorded"]);
+    expect(snapshot(ctx, new Date(AS_OF).toISOString()).gaps).toContain(
+      "1 day(s) without complete integration coverage",
+    );
+    const saved = parsed(report);
+    expect(compareReports(saved, saved).promotion).toBe("blocked");
+  });
+
+  test("a backlog integration changes the integrated mix without changing starts", () => {
+    const ctx = loaded();
+    const control = parsed(quality(ctx));
+    const task_id = Q(9);
+    const head_sha = "9".repeat(40);
+    append(ctx, WORK_INVENTORY_FILE, {
+      v: 1,
+      record: "task",
+      task_id,
+      started_at: "2026-10-31T10:00:00Z",
+      repository: "example/app",
+      work_class: "feature",
+      risk: "medium",
+    });
+    append(ctx, TASK_OUTCOMES_FILE, {
+      v: 2,
+      task_id,
+      state: "verified",
+      head_sha,
+      evidence: check(head_sha),
+      at: "2026-10-31T13:00:00Z",
+    });
+    append(ctx, QUALITY_EVENTS_FILE, {
+      v: 1,
+      record: "integration",
+      event_id: "backlog",
+      task_id,
+      head_sha,
+      at: "2026-11-03T12:00:00Z",
+    });
+    const comparison = compareReports(control, parsed(quality(ctx)));
+    expect(comparison.mix_distance).toMatchObject({ listed: 0, verified: 0, integrated: 0.2 });
+    expect(reasons(comparison)).toEqual(["both:integrated-mix-differs"]);
+  });
+
+  test("a replacement repair list can clear both an unlisted reference and an earlier credit", () => {
+    const ctx = loaded();
+    const defect = {
+      v: 1,
+      record: "defect",
+      task_id: Q(3),
+      defect_id: "D-1",
+      found_at: "2026-11-10T12:00:00Z",
+      status: "confirmed",
+    };
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...defect, event_id: "wrong", at: "2026-11-13T12:00:00Z", corrective_task_ids: [Q(9)] },
+      { ...defect, event_id: "clear", at: "2026-11-14T12:00:00Z", corrective_task_ids: [] },
+    );
+    const report = quality(ctx);
+    expect(report.reconciliation.completeness.state).toBe("known");
+    expect(report.defects[0]?.corrective_tasks).toEqual([]);
+    expect(report.total.verified_volume.corrective).toBe(0);
+  });
+
+  test("foreign and future malformed records do not invalidate local coverage", () => {
+    const ctx = loaded();
+    const future = "2026-12-22T12:00:00Z";
+    const foreign = { task_id: "other:linear:Q-1" };
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...foreign, record: "run" },
+      { v: 1, record: "run", task_id: Q(1), event_id: "future", at: future, model: `ghp_${"a1B2".repeat(9)}` },
+    );
+    append(ctx, TASK_OUTCOMES_FILE, foreign, { v: 2, task_id: Q(1), at: future });
+    append(ctx, WORK_INVENTORY_FILE, foreign, { record: "attempt", task_id: Q(1), started_at: future });
+    const report = quality(ctx);
+    expect(report.reconciliation.completeness.state).toBe("known");
+    expect(report.total.verified_volume.missing).toBe(0);
+    expect(report.total.integrated_volume.missing).toBe(0);
+  });
+
+  test("a missing outcome can lower every per-verification rate", () => {
+    const { attention, efficiency } = quality(
+      loaded((row, file) =>
+        row.task_id === Q(1) && (file === TASK_OUTCOMES_FILE || row.record === "attention") ? [] : [row],
+      ),
+    ).total;
+    expect(attention).toMatchObject({ numerator: 60, denominator: 4 });
+    for (const figure of [attention, ...Object.values(efficiency)])
+      expect(figure).toMatchObject({ value: null, lower_bound: null, missing: 1 });
+  });
+
+  test("one missing retry leaves tokens, calls and cost partial", () => {
+    const { efficiency } = quality(loaded((row) => (row.event_id === "e-28" ? [] : [row]))).total;
+    expect(efficiency.tokens.numerator).toBe(10800);
+    expect(efficiency.judge_calls.numerator).toBe(12);
+    expect(efficiency.cost_usd.numerator).toBe(4.9);
+    for (const figure of Object.values(efficiency)) expect(figure).toMatchObject({ missing: 1, value: null });
+  });
+
+  test("withdrawal cannot remove a failed attempt", () => {
+    const ctx = loaded();
+    append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "exclusion", task_id: Q(4), reason: "withdrawn" });
+    const report = quality(ctx);
+    expect(report.total.outcomes.failed).toBe(1);
+    expect(report.reconciliation.attempts.listed).toBe(8);
+    expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("candidate:exclusion-not-admitted");
+  });
+
+  test("unlisted work is counted only on days with activity and verification", () => {
+    const ctx = loaded();
+    const task_id = Q(9);
+    const head_sha = "9".repeat(40);
+    append(
+      ctx,
+      TASK_OUTCOMES_FILE,
+      { v: 2, task_id, at: "2026-10-31T12:00:00Z", state: "pending" },
+      { v: 2, task_id, at: "2026-12-02T12:00:00Z", state: "verified", head_sha, evidence: check(head_sha) },
+    );
+    expect(quality(ctx).reconciliation.tasks.not_listed).toBe(0);
+    append(ctx, QUALITY_EVENTS_FILE, { v: 1, record: "run", task_id, event_id: "middle", at: "2026-11-05T12:00:00Z" });
+    expect(quality(ctx).reconciliation.tasks).toMatchObject({ not_listed: 1, not_listed_verified: 0 });
+  });
+
+  test("contiguous inventory spans cover the first task and the whole baseline", () => {
+    const split = "2026-11-02T12:00:00Z";
+    const ctx = loaded((row, file) =>
+      file === WORK_INVENTORY_FILE && row.record === "coverage"
+        ? [
+            { ...row, since: split },
+            { ...row, until: split },
+          ]
+        : [row],
+    );
+    const baseline = snapshot(ctx, new Date(AS_OF).toISOString());
+    expect(baseline.first_day).toBe("2026-11-02");
+    expect(baseline.report?.reconciliation.completeness.state).toBe("known");
   });
 });

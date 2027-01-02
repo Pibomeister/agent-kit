@@ -76,7 +76,7 @@ export interface Workspace {
   /** Tasks the inventory excludes for a reason the definition does not admit: they stay eligible. */
   refused: string[];
   /** Tasks something reported on that the inventory does not list, with when. */
-  unlisted: Array<{ key: string; since: number; until: number; verified: boolean }>;
+  unlisted: Array<{ key: string; times: number[]; verified: number[] }>;
   /** Session starts that name no task, each session once at its first start. They name no workspace either. */
   unlinked: number[];
   /** Tasks only sessions name: no record says which workspace they belong to. */
@@ -120,18 +120,21 @@ function mergeOf({ integrations }: TaskEvents, history: TaskHistory | undefined)
     const first = integrations.find((row) => name === "" || row.change === undefined || row.change === name);
     if (first === undefined) return null;
     const merged = first.head_sha?.toLowerCase();
+    const standing = history?.timeline.findLast(({ time }) => time <= first.time);
     return {
       at: first.time,
-      mismatch: merged !== undefined && !history?.accepted.get(first.change ?? name)?.has(merged),
+      mismatch: merged !== undefined && standing?.heads.get(first.change ?? name) !== merged,
       unrecorded: merged === undefined,
     };
   });
   const done = merges.flatMap((merge) => merge ?? []);
   if (done.length < merges.length) return { merge: null, partly: done.length > 0 };
+  const at = Math.max(...done.map((merge) => merge.at));
+  const accepted = history?.timeline.findLast((instant) => instant.time <= at)?.state === "verified";
   return {
     merge: {
-      at: Math.max(...done.map((merge) => merge.at)),
-      mismatch: done.some((merge) => merge.mismatch),
+      at,
+      mismatch: done.some((merge) => merge.mismatch) || !accepted,
       unrecorded: done.some((merge) => merge.unrecorded),
     },
     partly: false,
@@ -154,20 +157,23 @@ function current(events: TaskEvents, after: number): TaskEvents {
   };
 }
 
-/** The span of everything reported on a task, or null when nothing was. */
 function activity(
   events: TaskEvents | undefined,
   history: TaskHistory | undefined,
   references: readonly number[] = [],
 ) {
   const { defects, ...rows } = events ?? noEvents();
-  const times = [
+  return [
     ...references,
     ...Object.values(rows).flatMap((list) => list.map((row) => row.time)),
-    ...defects.map((defect) => defect.found),
-    ...(history === undefined ? [] : [history.span.since, history.span.until]),
+    ...defects.flatMap((defect) => [defect.found, ...defect.times]),
+    ...(history?.timeline.map(({ time }) => time) ?? []),
   ];
-  return times.length === 0 ? null : { since: Math.min(...times), until: Math.max(...times) };
+}
+
+export function attemptsSeen({ events }: QualityTask): number[] {
+  const rows = [...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
+  return [...new Set(rows.flatMap((row) => row.attempt ?? []))].toSorted((a, b) => a - b);
 }
 
 function sessionsOf(configs: readonly LearnConfig[], asOf: number) {
@@ -193,7 +199,14 @@ export function readWorkspace(
   asOf: number,
 ): Workspace {
   const configs = [config, ...others];
-  const source = readTaskSource(configs, asOf);
+  const source = readTaskSource(configs, asOf, workspace);
+  const coverage: TaskSource["inventory"]["coverage"] = [];
+  for (const span of source.inventory.coverage.toSorted((a, b) => a.since - b.since)) {
+    const previous = coverage.at(-1);
+    if (previous && span.since <= previous.until) previous.until = Math.max(previous.until, span.until);
+    else coverage.push(span);
+  }
+  source.inventory.coverage = coverage;
   const read = readQualityEvents(configs, workspace, asOf);
   // The statement about outcomes is of the other file, so it holds only while that one is whole.
   const events =
@@ -222,13 +235,25 @@ export function readWorkspace(
       found.excluded.kind = (found.excluded.kind ?? 0) + 1;
       continue;
     }
-    if (reason !== undefined && Object.hasOwn(DEFINITION.exclusion_reasons, reason)) {
+    const history = outcomes.history.get(key);
+    const own = current(events.byTask.get(key) ?? noEvents(), listed.after);
+    const sessionCount = [...(sessions.get(key)?.values() ?? [])].filter((at) => at >= listed.after).length;
+    const attempted =
+      profile.attempts.length > 0 ||
+      sessionCount > 0 ||
+      [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some(
+        (rows) => rows.length > 0,
+      ) ||
+      history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending");
+    if (
+      reason !== undefined &&
+      Object.hasOwn(DEFINITION.exclusion_reasons, reason) &&
+      !(reason === "withdrawn" && attempted)
+    ) {
       found.excluded[reason] = (found.excluded[reason] ?? 0) + 1;
       continue;
     }
     if (reason !== undefined) found.refused.push(key);
-    const history = outcomes.history.get(key);
-    const own = current(events.byTask.get(key) ?? noEvents(), listed.after);
     found.tasks.push({
       key,
       started: listed.started,
@@ -241,7 +266,7 @@ export function readWorkspace(
       verified: history?.first_verified ?? null,
       ...mergeOf(own, history),
       events: own,
-      sessions: [...(sessions.get(key)?.values() ?? [])].filter((at) => at >= listed.after).length,
+      sessions: sessionCount,
     });
   }
   const references = new Map<string, number[]>();
@@ -249,7 +274,7 @@ export function readWorkspace(
     for (const defect of task.events.defects)
       defect.corrective = defect.corrective.filter((key) => {
         if (inventory.profiles.has(key)) return true;
-        references.set(key, [...(references.get(key) ?? []), defect.found]);
+        references.set(key, [...(references.get(key) ?? []), defect.correctedAt]);
         return false;
       });
   const reported = new Set([
@@ -260,8 +285,9 @@ export function readWorkspace(
   for (const key of reported) {
     if (inventory.profiles.has(key)) continue;
     const history = outcomes.history.get(key);
-    const span = activity(events.byTask.get(key), history, references.get(key));
-    if (span !== null) found.unlisted.push({ key, ...span, verified: (history?.first_verified ?? null) !== null });
+    const times = activity(events.byTask.get(key), history, references.get(key));
+    const verified = history?.timeline.filter((instant) => instant.state === "verified").map(({ time }) => time) ?? [];
+    found.unlisted.push({ key, times, verified });
   }
   for (const [key, starts] of sessions)
     if (key !== "" && !inventory.profiles.has(key) && !outcomes.history.has(key) && !reported.has(key))
@@ -272,12 +298,12 @@ export function readWorkspace(
 
 /** Whether anything at all but the listing mentions the task. */
 export function observed(task: QualityTask): boolean {
-  return task.sessions > 0 || activity(task.events, task.history) !== null;
+  return task.sessions > 0 || activity(task.events, task.history).length > 0;
 }
 
 /** An accepted task whose merge is of the heads that were accepted. */
-export function integratedAt({ merge, verified }: QualityTask): number | null {
-  return merge === null || merge.mismatch || merge.unrecorded || verified === null ? null : merge.at;
+export function integratedAt({ merge }: QualityTask): number | null {
+  return merge === null || merge.mismatch || merge.unrecorded ? null : merge.at;
 }
 
 /** Still owed: started, and neither verified nor ended. */
