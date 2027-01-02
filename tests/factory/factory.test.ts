@@ -9,6 +9,9 @@ import ticket from "./fixtures/factory.ticket.valid.json" with { type: "json" };
 import questionFixture from "./fixtures/factory.question.valid.json" with { type: "json" };
 import answerFixture from "./fixtures/factory.question.answer.valid.json" with { type: "json" };
 import extendedFixture from "./fixtures/factory.cap.extended.valid.json" with { type: "json" };
+import reachedFixture from "./fixtures/factory.cap.reached.valid.json" with { type: "json" };
+import reviewFixture from "./fixtures/factory.review.verdict.valid.json" with { type: "json" };
+import retroFixture from "./fixtures/factory.retro.lesson.valid.json" with { type: "json" };
 import { runCli } from "../../src/cli.ts";
 
 const fixtures = join(import.meta.dir, "fixtures");
@@ -28,6 +31,28 @@ function run(args: string[]) {
 }
 
 describe("factory/v1", () => {
+  test("requires a scoped task identity and preserves colons in native IDs", () => {
+    for (const task_id of ["SF-01", "personal::SF-01", "   ", `w:s:${"x".repeat(253)}`]) {
+      expect(validate({ ...ticket, task_id })).toBe(false);
+      expect(validate.errors?.some((error) => error.instancePath === "/task_id")).toBe(true);
+    }
+    expect(validate({ ...ticket, task_id: "personal:tracker:issue:SF-01" })).toBe(true);
+    expect(validate({ ...ticket, task_id: `w:s:${"x".repeat(252)}` })).toBe(true);
+  });
+  test("requires the stopped state on cap reached events", () => {
+    expect(validate(reachedFixture)).toBe(true);
+    expect(validate({ ...reachedFixture, payload: { ...reachedFixture.payload, state: "building" } })).toBe(false);
+  });
+  test("checks optional artifact schema tags for review and lesson references", () => {
+    for (const [event, field, ref, correct, incorrect] of [
+      [reviewFixture, "review_ref", reviewFixture.payload.review_ref, "review", "lesson"],
+      [retroFixture, "lesson_ref", retroFixture.payload.lesson_ref, "lesson", "ticket"],
+    ] as const) {
+      expect(validate(event)).toBe(true);
+      expect(validate({ ...event, payload: { ...event.payload, [field]: { ...ref, schema: correct } } })).toBe(true);
+      expect(validate({ ...event, payload: { ...event.payload, [field]: { ...ref, schema: incorrect } } })).toBe(false);
+    }
+  });
   test("validates each golden kind and rejects its unknown payload field", () => {
     const valid = files.filter((f) => f.endsWith(".valid.json"));
     const invalid = files.filter((f) => f.endsWith(".invalid.json"));

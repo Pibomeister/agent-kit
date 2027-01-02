@@ -313,7 +313,8 @@
       ],
       "properties": {
         "review_ref": {
-          "$ref": "common.schema.json#/$defs/artifact_ref"
+          "$ref": "common.schema.json#/$defs/artifact_ref",
+          "properties": { "schema": { "const": "review" } }
         },
         "mode": {
           "enum": ["full", "delta", "readiness"]
@@ -692,7 +693,8 @@
       "required": ["lesson_ref", "trigger_kind", "check", "evidence_refs"],
       "properties": {
         "lesson_ref": {
-          "$ref": "common.schema.json#/$defs/artifact_ref"
+          "$ref": "common.schema.json#/$defs/artifact_ref",
+          "properties": { "schema": { "const": "lesson" } }
         },
         "trigger_kind": {
           "enum": ["failure", "correction", "surprising-review-result"]
@@ -758,7 +760,8 @@
     },
     "task_id": {
       "type": "string",
-      "minLength": 1
+      "maxLength": 256,
+      "pattern": "^[^\\s:]+:[^\\s:]+:[^\\s:](?:.*\\S)?$"
     },
     "ts": {
       "$ref": "common.schema.json#/$defs/timestamp"
@@ -1011,7 +1014,8 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "#/$defs/run"
+            "$ref": "#/$defs/run",
+            "properties": { "state": { "const": "cap-reached" } }
           }
         }
       }

@@ -14,7 +14,7 @@
     "run_id": "run",
     "ticket_id": "SF-01",
     "attempt": 1,
-    "state": "building",
+    "state": "cap-reached",
     "head": {
       "repo": "owner/repo",
       "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -22,7 +22,7 @@
     },
     "cap": {
       "limit": "ticket-budget",
-      "used": 0,
+      "used": 500,
       "value": 500
     },
     "usage": {
