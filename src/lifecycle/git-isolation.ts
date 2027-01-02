@@ -4,6 +4,7 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSyn
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import { workerControlledPath } from "../runner/path.ts";
+import { behindLauncher, type GitHost } from "./apple-git.ts";
 
 /** A git call used to walk a nested gitlink. Same shape as `GitResult` without importing the gate. */
 export type NestedGit = (
@@ -34,19 +35,23 @@ export function gitEnv(context: { path: string; home: string }) {
 
 /**
  * Absolute git binary from `/usr/bin` then `/bin` whose real path is outside `workerRoot`.
- * Caller PATH is never searched.
+ * Caller PATH is never searched. On macOS, Apple's launcher is replaced by the git behind it
+ * (`behindLauncher`), and a launcher with no trusted git behind it throws.
  */
-export function resolveTrustedGit(workerRoot: string) {
+export function resolveTrustedGit(workerRoot: string, host?: GitHost) {
   const path = TRUSTED_GIT_PATH;
+  const workerHeld = (file: string) => workerControlledPath(file, workerRoot);
   for (const directory of path.split(delimiter)) {
     const candidate = join(directory, "git");
+    let found: string;
     try {
       accessSync(candidate, constants.X_OK);
-      const binary = realpathSync(candidate);
-      if (!workerControlledPath(binary, workerRoot)) return { binary, path };
+      found = realpathSync(candidate);
     } catch {
       // Try the next fixed location.
+      continue;
     }
+    if (!workerHeld(found)) return { binary: behindLauncher(found, workerHeld, host), path };
   }
   throw new Error("runner cannot find a trusted git executable outside the worker root");
 }

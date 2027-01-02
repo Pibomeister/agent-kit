@@ -18,6 +18,7 @@ import { formatIssue, sortIssues } from "../validation/types.ts";
 import {
   BINDING_FILE,
   findKbProjectRoot,
+  gitUnavailable,
   registerKnowledgebase,
   registryPath,
   resolveKnowledgebase,
@@ -25,6 +26,7 @@ import {
   type ResolvedKb,
 } from "./binding.ts";
 import { intakeBundle, resultLine } from "./bundle-intake.ts";
+import { withoutGit } from "./git.ts";
 import { IN_REPO, readInRepoContext } from "./in-repo.ts";
 import {
   committedScopes,
@@ -359,7 +361,29 @@ function bundleIntake(options: KbOptions, args: KbArgs): number {
   return outcome.result === "refused" ? 1 : 0;
 }
 
+/**
+ * Every command that reaches git passes here, so a machine with no git to run is
+ * reported as that, in the form the command reports in, and never as an answer
+ * about the knowledgebase.
+ */
 export function runKb(argv: readonly string[], options: KbOptions): number {
+  return withoutGit(
+    () => runCommand(argv, options),
+    (reason) => {
+      const command = argv[0];
+      const issue = gitUnavailable(reason);
+      if (command === "read" || command === "publish") {
+        const capability = command === "read" ? "kb-read" : "kb-write";
+        return reportUnresolved(options.io, capability, { resolved: null, state: "failed", issues: [issue] });
+      }
+      if (command === "bundle-intake") options.io.err(`ak kb bundle-intake: ${reason}`);
+      else options.io.out(formatIssue(issue));
+      return 1;
+    },
+  );
+}
+
+function runCommand(argv: readonly string[], options: KbOptions): number {
   const args = parseArgs(argv);
   const command = args.positional[0];
   if (command === undefined || command === "help") {

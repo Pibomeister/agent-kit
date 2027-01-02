@@ -130,6 +130,7 @@ import {
   resolveKnowledgebase,
   type ResolvedKb,
 } from "../kb/binding.ts";
+import { withoutGit } from "../kb/git.ts";
 import { lookupCommittedArtifact, lookupPublishedProject } from "../kb/local-git.ts";
 import {
   assessHumanStep,
@@ -1235,7 +1236,12 @@ function resolveAuthoritativeProject(
   | { lookup: "absent"; kb: ResolvedKb }
   | { lookup: "unavailable"; reason: string }
   | { lookup: "resolved"; project: JsonObject; hash: string; kb: ResolvedKb } {
-  const projectRoot = findKbProjectRoot(worktree);
+  const found = withoutGit<{ root: string } | { reason: string }>(
+    () => ({ root: findKbProjectRoot(worktree) }),
+    (reason) => ({ reason }),
+  );
+  if ("reason" in found) return { lookup: "unavailable", reason: found.reason };
+  const projectRoot = found.root;
   const loaded = loadKbBinding(projectRoot);
   if (loaded.binding === null) {
     const unbound = loaded.issues.length === 0 || loaded.issues.every((issue) => issue.rule === "kb.unbound");
@@ -1248,9 +1254,10 @@ function resolveAuthoritativeProject(
   }
   const resolved = resolveKnowledgebase(projectRoot, registry);
   if (resolved.resolved === null || resolved.state !== "available") {
+    const noGit = resolved.issues.find((issue) => issue.rule === "kb.git-unavailable");
     return {
       lookup: "unavailable",
-      reason: "the authoritative project record is unavailable; missing project cannot turn this run off",
+      reason: `the authoritative project record is unavailable; missing project cannot turn this run off${noGit === undefined ? "" : `: ${noGit.message}`}`,
     };
   }
   const kb = resolved.resolved;

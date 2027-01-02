@@ -341,6 +341,18 @@ describe("selection and start (command seam)", () => {
     expect(r.code).toBe(0);
     const printed: unknown = JSON.parse(r.out);
     expect(printed).toMatchObject({ source: `default-branch:${tip}` });
+    // The bypass check reads this policy too, so a policy that cannot be read has to stop it.
+    const bypass = ak(cwd, "bypass", "check", "--grant", join(cwd, "g.json"), "--task", "t", "--phase", "super-align");
+    expect(bypass.code).toBe(1);
+    expect(bypass.err).toContain("a bypass grant does not apply under the unattended policy");
+  });
+
+  test("a git that does not start is a refusal with its reason, not the legacy policy", () => {
+    const cwd = repo();
+    const resolved = resolvePolicy(cwd, {}, [], { PATH: join(cwd, "nowhere") });
+    expect(resolved).toMatchObject({ ok: false });
+    expect(JSON.stringify(resolved)).toContain(`cannot run git in ${cwd}`);
+    expect(resolvePolicy(cwd, {})).toEqual({ ok: true });
   });
 
   test("a bypass grant is refused under the policy", () => {

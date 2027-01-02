@@ -59,6 +59,8 @@ import {
 import { hostname } from "node:os";
 import { join } from "node:path";
 
+import { pathGit } from "./apple-git.ts";
+
 export interface LaneIdentity {
   lane: string;
   branch: string;
@@ -567,8 +569,15 @@ export interface GitResult {
 export type GitRunner = (project: string, args: readonly string[]) => GitResult;
 
 export const runGit: GitRunner = (project, args) => {
-  const result = spawnSync("git", ["-C", project, ...args], { encoding: "utf8" });
-  return { code: result.status ?? 1, text: (result.stdout ?? "").trim(), stderr: (result.stderr ?? "").trim() };
+  let program: string;
+  try {
+    program = pathGit(process.env);
+  } catch (cause) {
+    return { code: 1, text: "", stderr: cause instanceof Error ? cause.message : String(cause) };
+  }
+  const result = spawnSync(program, ["-C", project, ...args], { encoding: "utf8" });
+  const stderr = result.error?.message ?? result.stderr ?? "";
+  return { code: result.status ?? 1, text: (result.stdout ?? "").trim(), stderr: stderr.trim() };
 };
 
 /** This worktree's lane identity: its top level and current branch (or head sha when detached). */

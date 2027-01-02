@@ -9,10 +9,12 @@
  * with and the attestation final ship takes. It reads no forge and spawns nothing but local git. The gate
  * (`gate.ts`) holds containment, readability, head ancestry and the ship sequence.
  *
- * Bundled into `bin/ak-gate.mjs` with `gate.ts`, so it imports only `node:` built-ins.
+ * Bundled into `bin/ak-gate.mjs` with `gate.ts`, so it imports only `node:` built-ins and modules that do the same.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+
+import { pathGit } from "./apple-git.ts";
 
 export const POLICY_ENV = "AK_LIFECYCLE_POLICY";
 export const SUPERVISOR_ENV = "AK_LIFECYCLE_SUPERVISOR";
@@ -74,16 +76,20 @@ export const parseJson = (source: string): Json | undefined => {
 export const sha256Digest = (bytes: Uint8Array | string): string =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
-const exec = (cmd: string, args: readonly string[], cwd?: string, env?: NodeJS.ProcessEnv) => {
+/** Runs git in `cwd`; throws when it did not start or did not finish, which is no answer about a ref or a file. */
+const exec = (cmd: string, args: readonly string[], cwd: string, env?: NodeJS.ProcessEnv) => {
   const r = spawnSync(cmd, args, { cwd, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { code: r.status ?? 1, out: r.stdout ?? "" };
+  if (r.error !== undefined || r.status === null)
+    throw new Error(`cannot run git in ${cwd}: ${r.error?.message ?? `it was stopped by ${r.signal}`}`);
+  return { code: r.status, out: r.stdout };
 };
 
 /**
  * The active policy: the environment first, else the default-branch configuration at the local
  * `refs/remotes/origin/HEAD`, never the working tree or the task branch. Undefined is the legacy policy.
  * Only the configuration's `policy` key is read; any other key is ignored. `gitOptions` go before each git
- * subcommand: final ship passes its guard there, and a read that fails under it is the legacy policy.
+ * subcommand: final ship passes its guard there, and a read git answers with a failure is the legacy policy.
+ * A git that cannot be found, started or finished is a refusal with its reason.
  * `gitEnv`, when set, is the environment those git reads run in, so final ship can drop redirecting variables.
  */
 export function resolvePolicy(
@@ -103,17 +109,23 @@ export function resolvePolicy(
       return { ok: false, reason: `${POLICY_ENV} accepts only '${UNATTENDED}', not '${value}'` };
     return { ok: true, policy: stamp("environment") };
   }
-  const rev = exec(
-    "git",
-    [...gitOptions, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"],
-    project,
-    gitEnv,
-  );
-  const revision = rev.out.trim();
-  if (rev.code !== 0 || revision === "") return { ok: true };
-  const file = exec("git", [...gitOptions, "show", `${revision}:${CONFIG_FILE}`], project, gitEnv);
-  if (file.code !== 0 || field(parseJson(file.out), "policy") !== UNATTENDED) return { ok: true };
-  return { ok: true, policy: stamp(`default-branch:${revision}`) };
+  try {
+    const program = pathGit(gitEnv, project);
+    const rev = exec(
+      program,
+      [...gitOptions, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"],
+      project,
+      gitEnv,
+    );
+    const revision = rev.out.trim();
+    if (rev.code !== 0 || revision === "") return { ok: true };
+    const file = exec(program, [...gitOptions, "show", `${revision}:${CONFIG_FILE}`], project, gitEnv);
+    if (file.code !== 0 || field(parseJson(file.out), "policy") !== UNATTENDED) return { ok: true };
+    return { ok: true, policy: stamp(`default-branch:${revision}`) };
+  } catch (cause) {
+    // A git that cannot run is not a missing policy: reading it as the legacy policy would drop the opt-in silently.
+    return { ok: false, reason: cause instanceof Error ? cause.message : String(cause) };
+  }
 }
 
 // ── the two supervisor files ─────────────────────────────────────────────────

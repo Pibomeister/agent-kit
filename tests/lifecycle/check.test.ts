@@ -87,6 +87,16 @@ function ak(cwd: string, ...argv: string[]) {
   return { code, out, err: err.join("\n") };
 }
 
+/** Compares an exit code; a wrong one prints what the gate said, so the failure names its cause. */
+function expectCode(run: { code: number; out: string[]; err: string }, code: number): void {
+  expect(run.code, run.err || run.out.join("\n")).toBe(code);
+}
+
+/** `expectCode` for a packaged gate run as a child process. */
+function expectExit(child: { exitCode: number; stdout: Buffer; stderr: Buffer }, code: number): void {
+  expect(child.exitCode, child.stderr.toString() || child.stdout.toString()).toBe(code);
+}
+
 const record = (cwd: string, ...gates: Gate[]) => {
   for (const g of gates) {
     const branch = git(cwd, "symbolic-ref", "--quiet", "--short", "HEAD");
@@ -99,7 +109,7 @@ const record = (cwd: string, ...gates: Gate[]) => {
       const recorded = ak(cwd, "record", "--gate", g, "--receipt", receipt(cwd, run, ticketPath));
       expect(recorded.code, recorded.err).toBe(0);
     } else {
-      expect(ak(cwd, "record", "--gate", g).code).toBe(0);
+      expectCode(ak(cwd, "record", "--gate", g), 0);
     }
   }
 };
@@ -203,7 +213,7 @@ function open(cwd: string, id: string): string {
   const ticketPath = ticket(cwd, id);
   const base = git(cwd, "rev-parse", "HEAD");
   const r = ak(cwd, "open", "--ticket", ticketPath);
-  expect(r.code).toBe(0);
+  expectCode(r, 0);
   const match = r.out[0]?.match(/^opened run (.+)$/);
   expect(match).not.toBeNull();
   const run = match![1]!;
@@ -247,14 +257,14 @@ const pointerPath = (cwd: string, branch: string): string =>
 function expectRunAliasesRefused(dir: string, invoke: (...argv: string[]) => ReturnType<typeof ak>): void {
   const ticketPath = ticket(dir, "alias-proof");
   const opened = invoke("open", "--ticket", ticketPath);
-  expect(opened.code).toBe(0);
+  expectCode(opened, 0);
   const run = opened.out[0]?.match(/^opened run (.+)$/)?.[1];
   if (run === undefined) throw new Error("Missing run id");
   for (const gate of ["build-checks", "review-full", "review-readiness"])
-    expect(invoke("record", "--gate", gate).code).toBe(0);
+    expectCode(invoke("record", "--gate", gate), 0);
   const id = "verification-alias";
   const failed = receipt(dir, run, ticketPath, { id, status: "failed", exit_status: 1 });
-  expect(invoke("record", "--gate", "verify", "--receipt", failed).code).toBe(0);
+  expectCode(invoke("record", "--gate", "verify", "--receipt", failed), 0);
   expect(invoke("check", "--evidence").err).toContain("evidence failed");
   const gateDir = join(defaultEvidenceDir(dir), run, "verify");
   const file = readdirSync(gateDir)[0];
@@ -266,15 +276,15 @@ function expectRunAliasesRefused(dir: string, invoke: (...argv: string[]) => Ret
   if (existsSync(join(defaultEvidenceDir(dir), run.toUpperCase(), "verify"))) aliases.push(run.toUpperCase());
   for (const alias of aliases) {
     const attempted = invoke("record", "--gate", "verify", "--run", alias);
-    expect(attempted.code, alias).toBe(1);
+    expect(attempted.code, `${alias}: ${attempted.err || attempted.out.join("\n")}`).toBe(1);
     expect(attempted.err).toContain(`was recorded for run ${run}`);
     expect(readFileSync(path, "utf8")).toBe(before);
     expect(invoke("check", "--evidence").err).toContain("evidence failed");
   }
   const passed = receipt(dir, run, ticketPath, { id });
-  expect(invoke("record", "--gate", "verify", "--receipt", passed).code).toBe(0);
+  expectCode(invoke("record", "--gate", "verify", "--receipt", passed), 0);
   const checked = invoke("check", "--evidence");
-  expect(checked.code).toBe(1);
+  expectCode(checked, 1);
   expect(checked.err).toContain("evidence unstable");
 }
 
@@ -293,9 +303,9 @@ describe("ak lifecycle check, standalone", () => {
       output_digest: undefined,
       artifacts: undefined,
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", claimed).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", claimed), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("receipt must have required property 'output_digest'");
   });
 
@@ -316,7 +326,7 @@ describe("ak lifecycle check, standalone", () => {
       ],
     });
     const run = openedRun(dir, ticketPath);
-    expect(
+    expectCode(
       ak(
         dir,
         "record",
@@ -330,8 +340,9 @@ describe("ak lifecycle check, standalone", () => {
         "codex",
         "--seat-id",
         "build-1",
-      ).code,
-    ).toBe(0);
+      ),
+      0,
+    );
     record(dir, "review-full", "review-readiness");
     const sameSeat = receipt(dir, run, ticketPath, {
       created_by: { role: "verifier" },
@@ -344,9 +355,9 @@ describe("ak lifecycle check, standalone", () => {
         attestation: { id: "seat-build-1", hash: `sha256:${"b".repeat(64)}` },
       },
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", sameSeat).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", sameSeat), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain(
       "refused: receipt " +
         basename(sameSeat, ".json") +
@@ -376,7 +387,7 @@ describe("ak lifecycle check, standalone", () => {
         variant === "host-unattested"
           ? ["--class", "green", "--author-kind", "agent", "--host", "codex", "--seat-id", "build-1"]
           : [];
-      expect(ak(dir, "record", "--gate", "build-checks", ...seatFlags).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "build-checks", ...seatFlags), 0);
       record(dir, "review-full", "review-readiness");
       const receiptPath = receipt(dir, run, ticketPath, {
         created_by: { role: "verifier" },
@@ -392,10 +403,10 @@ describe("ak lifecycle check, standalone", () => {
           attestation: variant === "changed-recipe" ? { id: "seat-verify-3", hash: `sha256:${"3".repeat(64)}` } : null,
         },
       });
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath), 0);
       const checked = ak(dir, "check");
       if (variant === "guided") {
-        expect(checked.code).toBe(0);
+        expectCode(checked, 0);
         expect(checked.err).toContain(
           `note: verifier seat verify-3 on receipt ${basename(receiptPath, ".json")} is host-unattested: worker-attested evidence, counted for guided ship only`,
         );
@@ -405,7 +416,7 @@ describe("ak lifecycle check, standalone", () => {
         });
         continue;
       }
-      expect(checked.code).toBe(1);
+      expectCode(checked, 1);
       if (variant === "changed-recipe") {
         expect(checked.err).toContain("refused: evidence recipe-mismatch");
       } else {
@@ -445,9 +456,9 @@ describe("ak lifecycle check, standalone", () => {
         attestation: { id: "seat-verify-1", hash: `sha256:${"d".repeat(64)}` },
       },
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", logOnly).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", logOnly), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain(
       `refused: criterion AC-1 requires frontend evidence rendered-screenshot, but no current receipt at`,
     );
@@ -471,7 +482,7 @@ describe("ak lifecycle check, standalone", () => {
       ],
     });
     const run = openedRun(dir, ticketPath);
-    expect(
+    expectCode(
       ak(
         dir,
         "record",
@@ -485,8 +496,9 @@ describe("ak lifecycle check, standalone", () => {
         "codex",
         "--seat-id",
         "build-1",
-      ).code,
-    ).toBe(0);
+      ),
+      0,
+    );
     record(dir, "review-full", "review-readiness");
     const borrowed = receipt(
       dir,
@@ -500,9 +512,9 @@ describe("ak lifecycle check, standalone", () => {
       },
       [{ name: "settings.png", contents: "png\n", kind: "screenshot" }],
     );
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", borrowed).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", borrowed), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: criterion AC-1 requires frontend evidence rendered-screenshot");
     expect(checked.err).toContain("was produced by implementer seat build-1");
   });
@@ -512,7 +524,7 @@ describe("ak lifecycle check, standalone", () => {
       const dir = repo();
       const ticketPath = ticket(dir, `declared-independence-${variant}`);
       const run = openedRun(dir, ticketPath);
-      expect(
+      expectCode(
         ak(
           dir,
           "record",
@@ -526,8 +538,9 @@ describe("ak lifecycle check, standalone", () => {
           "codex",
           "--seat-id",
           "build-1",
-        ).code,
-      ).toBe(0);
+        ),
+        0,
+      );
       record(dir, "review-full", "review-readiness");
       const receiptPath = receipt(
         dir,
@@ -545,13 +558,13 @@ describe("ak lifecycle check, standalone", () => {
               },
             },
       );
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath), 0);
       const checked = ak(dir, "check");
       if (variant === "verifier") {
-        expect(checked.code).toBe(0);
+        expectCode(checked, 0);
         continue;
       }
-      expect(checked.code).toBe(1);
+      expectCode(checked, 1);
       expect(checked.err).toContain(
         `refused: receipt ${basename(receiptPath, ".json")} was created by implementer; an independent verifier seat is required`,
       );
@@ -563,7 +576,7 @@ describe("ak lifecycle check, standalone", () => {
     const dir = repo();
     const ticketPath = ticket(dir, "seat-survives-fix-round");
     const run = openedRun(dir, ticketPath);
-    expect(
+    expectCode(
       ak(
         dir,
         "record",
@@ -577,15 +590,16 @@ describe("ak lifecycle check, standalone", () => {
         "codex",
         "--seat-id",
         "build-1",
-      ).code,
-    ).toBe(0);
+      ),
+      0,
+    );
     git(dir, "add", "src/a.js");
     git(dir, "commit", "-q", "-m", "fix round");
     record(dir, "build-checks", "review-full", "review-readiness");
     const selfCheck = receipt(dir, run, ticketPath, { created_by: { role: "implementer" } });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", selfCheck).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", selfCheck), 0);
     const refused = ak(dir, "check");
-    expect(refused.code).toBe(1);
+    expectCode(refused, 1);
     expect(refused.err).toContain(
       `refused: receipt ${basename(selfCheck, ".json")} was created by implementer; an independent verifier seat is required`,
     );
@@ -598,7 +612,7 @@ describe("ak lifecycle check, standalone", () => {
         attestation: { id: "seat-build-1", hash: `sha256:${"9".repeat(64)}` },
       },
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", sameSeat).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", sameSeat), 0);
     expect(ak(dir, "check").err).toContain(
       `refused: receipt ${basename(sameSeat, ".json")} was produced by implementer seat build-1`,
     );
@@ -613,7 +627,7 @@ describe("ak lifecycle check, standalone", () => {
     openedRun(dir, ticketPath);
     record(dir, "build-checks", "review-full", "review-readiness", "verify");
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain(
       "refused: criterion AC-1 declares frontend surface, but no named check requires an evidence kind for it",
     );
@@ -638,8 +652,8 @@ describe("ak lifecycle check, standalone", () => {
         attestation: { id: "seat-verify-6", hash: `sha256:${"7".repeat(64)}` },
       },
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", logged).code).toBe(0);
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", logged), 0);
+    expectCode(ak(dir, "check"), 0);
   });
 
   test("every declared artifact is copied and re-hashed", () => {
@@ -679,12 +693,12 @@ describe("ak lifecycle check, standalone", () => {
       [{ name: "request.trace", contents: traceContents, kind: "trace" }],
     );
     const traceDigest = `sha256:${createHash("sha256").update(traceContents).digest("hex")}`;
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", traced).code).toBe(0);
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", traced), 0);
+    expectCode(ak(dir, "check"), 0);
     const stored = join(defaultEvidenceDir(dir), run, "artifacts", traceDigest.replace(/^sha256:/, ""));
     writeFileSync(stored, "tampered\n");
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("evidence artifact-missing");
   });
   test("a gate record carries delegation class and implementer author kind plus host", () => {
@@ -701,7 +715,7 @@ describe("ak lifecycle check, standalone", () => {
       "--host",
       "codex",
     );
-    expect(recorded.code).toBe(0);
+    expectCode(recorded, 0);
     const gateDir = join(defaultEvidenceDir(dir), "feature", "build-checks");
     const [recordFile] = readdirSync(gateDir);
     expect(recordFile).toBeDefined();
@@ -715,33 +729,33 @@ describe("ak lifecycle check, standalone", () => {
 
   test("an unknown subcommand names the one it was probably meant to be", () => {
     const r = ak(repo(), "chek");
-    expect(r.code).toBe(2);
+    expectCode(r, 2);
     expect(r.err.split("\n")[0]).toBe("ak lifecycle: unknown subcommand 'chek'; did you mean check?");
   });
 
   test("a named run the store has never held is flagged as a likely typo, with the runs it does hold", () => {
     const dir = repo();
-    expect(ak(dir, "record", "--gate", "build-checks").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "build-checks"), 0);
     const typo = ak(dir, "check", "--run", "featuer");
-    expect(typo.code).toBe(1);
+    expectCode(typo, 1);
     expect(typo.err).toContain(`note: in ${defaultEvidenceDir(dir)}, unknown run 'featuer'; did you mean feature?`);
     const known = ak(dir, "check", "--run", "feature");
-    expect(known.code).toBe(1);
+    expectCode(known, 1);
     expect(known.err).not.toContain("unknown run");
   });
 
   test("a --host outside the shipped adapters is refused before it can replace a readable record", () => {
     const dir = repo();
     const identity = ["--class", "green", "--author-kind", "agent"];
-    expect(ak(dir, "record", "--gate", "build-checks", ...identity, "--host", "codex").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "build-checks", ...identity, "--host", "codex"), 0);
     const blank = ak(dir, "record", "--gate", "build-checks", ...identity, "--host=");
-    expect(blank.code).toBe(2);
+    expectCode(blank, 2);
     expect(blank.err).toContain("--host must be one of claude-code, codex,");
     const model = ak(dir, "record", "--gate", "build-checks", ...identity, "--host", "sonnet-4");
-    expect(model.code).toBe(2);
+    expectCode(model, 2);
     expect(model.err).toContain("--host must be one of claude-code, codex,");
-    expect(ak(dir, "record", "--gate", "build-checks", ...identity, "--host", "claude-code").code).toBe(0);
-    expect(ak(dir, "record", "--gate", "build-checks", ...identity, "--host", "codex").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "build-checks", ...identity, "--host", "claude-code"), 0);
+    expectCode(ak(dir, "record", "--gate", "build-checks", ...identity, "--host", "codex"), 0);
     const records = readRecords(defaultEvidenceDir(dir), "feature", "build-checks");
     expect(records.map((entry) => entry.implementer)).toEqual([{ author_kind: "agent", host: "codex" }]);
     const programmatic = recordGate({
@@ -767,8 +781,8 @@ describe("ak lifecycle check, standalone", () => {
   test("re-recording a snapshot without the identity flags keeps its class and implementer", () => {
     const dir = repo();
     const identity = ["--class", "yellow-agent", "--author-kind", "agent", "--host", "codex"];
-    expect(ak(dir, "record", "--gate", "build-checks", ...identity).code).toBe(0);
-    expect(ak(dir, "record", "--gate", "build-checks").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "build-checks", ...identity), 0);
+    expectCode(ak(dir, "record", "--gate", "build-checks"), 0);
     const records = readRecords(defaultEvidenceDir(dir), "feature", "build-checks");
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
@@ -779,7 +793,7 @@ describe("ak lifecycle check, standalone", () => {
 
   test("a record whose implementer is null is skipped, not thrown on", () => {
     const dir = repo();
-    expect(ak(dir, "record", "--gate", "build-checks").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "build-checks"), 0);
     const gateDir = join(defaultEvidenceDir(dir), "feature", "build-checks");
     const [recordFile] = readdirSync(gateDir);
     if (recordFile === undefined) throw new Error("gate record was not written");
@@ -794,7 +808,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, ...PRE_SHIP_GATES);
     const r = ak(dir, "check");
     expect(r.err).toContain("note: v1 marker, no evidence references: history, not proof");
-    expect(r.code).toBe(0);
+    expectCode(r, 0);
     expect(r.out[0]).toContain(`ok: run feature has current evidence for ${PRE_SHIP_GATES.join(", ")}`);
   });
 
@@ -803,11 +817,11 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, ...PRE_SHIP_GATES);
 
     const compatible = ak(dir, "check");
-    expect(compatible.code).toBe(0);
+    expectCode(compatible, 0);
     expect(compatible.err).toContain("note: v1 marker, no evidence references: history, not proof");
 
     const strengthened = ak(dir, "check", "--evidence");
-    expect(strengthened.code).toBe(1);
+    expectCode(strengthened, 1);
     expect(strengthened.err).toContain("refused: evidence unavailable");
   });
 
@@ -816,7 +830,7 @@ describe("ak lifecycle check, standalone", () => {
     const ticketPath = ticket(dir, "design-report-only");
     const run = openedRun(dir, ticketPath);
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify"), 0);
     const reportDir = mkdtempSync(join(tmpdir(), "ak-design-report-"));
     const reportPath = join(reportDir, "design-report.json");
     writeFileSync(
@@ -831,7 +845,7 @@ describe("ak lifecycle check, standalone", () => {
     );
     plant(dir, run, reportPath);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("evidence design-report");
     expect(checked.err).toContain("design-review artifact, not a verifier receipt");
     expect(checked.err).not.toContain("evidence malformed");
@@ -843,10 +857,10 @@ describe("ak lifecycle check, standalone", () => {
     const opened = ak(dir, "open", "--ticket", ticketPath);
     const run = opened.out[0]!.replace(/^opened run /, "");
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)), 0);
 
     const checked = ak(dir, "check", "--json");
-    expect(checked.code).toBe(0);
+    expectCode(checked, 0);
     const decision = JSON.parse(checked.out.join("\n"));
     expect(decision).toMatchObject({
       run_id: run,
@@ -862,9 +876,9 @@ describe("ak lifecycle check, standalone", () => {
     const dir = repo();
     const run = open(dir, "missing-evidence");
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify"), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: evidence missing");
     expect(run).toMatch(/^feature-[0-9a-f]{12}$/);
   });
@@ -873,14 +887,14 @@ describe("ak lifecycle check, standalone", () => {
     const dir = repo();
     const run = open(dir, "ship-missing-evidence");
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify"), 0);
     const shipped = ak(dir, "record", "--gate", "ship-preflight");
-    expect(shipped.code).toBe(1);
+    expectCode(shipped, 1);
     expect(shipped.err).toContain("refused: evidence missing");
     expect(shipped.err).toContain("AC-1 has no passed evidence at this head");
     expect(readRecords(defaultEvidenceDir(dir), run, "ship-preflight")).toEqual([]);
     record(dir, "verify");
-    expect(ak(dir, "record", "--gate", "ship-preflight").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "ship-preflight"), 0);
   });
 
   test("a forged binding_run_id does not skip the ship-preflight re-check", () => {
@@ -920,7 +934,7 @@ describe("ak lifecycle check, standalone", () => {
       })}\n`,
     );
     const shipped = ak(dir, "record", "--gate", "ship-preflight");
-    expect(shipped.code).toBe(1);
+    expectCode(shipped, 1);
     expect(shipped.err).toContain("has no current evidence");
     expect(readRecords(evidence, run, "ship-preflight")).toEqual([]);
   });
@@ -930,13 +944,13 @@ describe("ak lifecycle check, standalone", () => {
     const ticketPath = ticket(dir, "ship-stale-evidence");
     const run = openedRun(dir, ticketPath);
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify"), 0);
     const stale = receipt(dir, run, ticketPath, {
       source_revision: { repo: "demo", revision: "f".repeat(40), diff_hash: `sha256:${"0".repeat(64)}` },
     });
     plant(dir, run, stale);
     const shipped = ak(dir, "record", "--gate", "ship-preflight");
-    expect(shipped.code).toBe(1);
+    expectCode(shipped, 1);
     expect(shipped.err).toContain("refused: evidence wrong-revision");
     expect(shipped.err).toContain(basename(stale, ".json"));
     expect(readRecords(defaultEvidenceDir(dir), run, "ship-preflight")).toEqual([]);
@@ -950,9 +964,9 @@ describe("ak lifecycle check, standalone", () => {
     });
     const run = openedRun(dir, ticketPath);
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify"), 0);
     const shipped = ak(dir, "record", "--gate", "ship-preflight");
-    expect(shipped.code).toBe(1);
+    expectCode(shipped, 1);
     expect(shipped.err).toContain("has no acceptance criteria or named verification");
     expect(readRecords(defaultEvidenceDir(dir), run, "ship-preflight")).toEqual([]);
   });
@@ -963,9 +977,9 @@ describe("ak lifecycle check, standalone", () => {
     const run = ak(dir, "open", "--ticket", ticketPath).out[0]!.replace(/^opened run /, "");
     record(dir, "build-checks", "review-full", "review-readiness");
     const extra = { ticket: { id: "another-task", schema: "ticket", hash: `sha256:${"f".repeat(64)}` } };
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, extra)).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, extra)), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: evidence wrong-task");
     expect(checked.err).not.toContain("evidence unstable");
   });
@@ -978,16 +992,16 @@ describe("ak lifecycle check, standalone", () => {
     const snapshot = takeSnapshot(dir) as Exclude<ReturnType<typeof takeSnapshot>, string>;
     const stale = receipt(dir, run, ticketPath, { source_revision: { ...snapshot, revision: "f".repeat(40) } });
     const recorded = ak(dir, "record", "--gate", "verify", "--receipt", stale);
-    expect(recorded.code).toBe(0);
+    expectCode(recorded, 0);
     expect(recorded.err).toContain(stale);
     expect(recorded.err).toContain("f".repeat(40));
     const unevidenced = ak(dir, "check");
-    expect(unevidenced.code).toBe(1);
+    expectCode(unevidenced, 1);
     expect(unevidenced.err).toContain("refused: evidence missing");
 
     plant(dir, run, stale);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: evidence wrong-revision");
   });
 
@@ -996,7 +1010,7 @@ describe("ak lifecycle check, standalone", () => {
     const ticketPath = ticket(dir, "leftover-failure");
     const run = ak(dir, "open", "--ticket", ticketPath).out[0]!.replace(/^opened run /, "");
     const leftover = receipt(dir, run, ticketPath, { status: "failed", exit_status: 1 });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", leftover).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", leftover), 0);
     const before = git(dir, "rev-parse", "HEAD");
     writeFileSync(join(dir, "src/a.js"), "export const a = 21;\n");
     git(dir, "commit", "-qam", "fix");
@@ -1012,11 +1026,11 @@ describe("ak lifecycle check, standalone", () => {
       "--receipt",
       receipt(dir, run, ticketPath),
     );
-    expect(recorded.code).toBe(0);
+    expectCode(recorded, 0);
     expect(recorded.err).toContain(leftover);
     expect(recorded.err).toContain(before);
     const checked = ak(dir, "check", "--json");
-    expect(checked.code).toBe(0);
+    expectCode(checked, 0);
     expect(JSON.parse(checked.out.join("\n"))).toMatchObject({ outcome: "allowed", reasons: [] });
   });
 
@@ -1028,7 +1042,7 @@ describe("ak lifecycle check, standalone", () => {
     git(dir, "commit", "-qam", "next head");
     record(dir, "build-checks", "review-full", "review-readiness");
     const id = "verification-new-head";
-    expect(
+    expectCode(
       ak(
         dir,
         "record",
@@ -1036,12 +1050,13 @@ describe("ak lifecycle check, standalone", () => {
         "verify",
         "--receipt",
         receipt(dir, run, ticketPath, { id, status: "failed", exit_status: 1 }),
-      ).code,
-    ).toBe(0);
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })).code).toBe(0);
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)).code).toBe(0);
+      ),
+      0,
+    );
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })), 0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: evidence unstable: AC-1 has both failed and passed evidence at this head");
   });
 
@@ -1055,9 +1070,9 @@ describe("ak lifecycle check, standalone", () => {
       exit_status: 0,
       exit_disagreement: { verdict_from: "output", output_reports: "2 fail" },
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", failed).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", failed), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: evidence failed: AC-1 has failed evidence at this head");
   });
 
@@ -1069,18 +1084,18 @@ describe("ak lifecycle check, standalone", () => {
       record(dir, "build-checks", "review-full", "review-readiness");
       const receiptPath = receipt(dir, run, ticketPath);
       const receiptDoc = JSON.parse(readFileSync(receiptPath, "utf8"));
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath), 0);
       const gateDir = join(defaultEvidenceDir(dir), run, "verify");
       const gateRecord = JSON.parse(readFileSync(join(gateDir, readdirSync(gateDir)[0]!), "utf8"));
       const hash = target === "receipt" ? gateRecord.evidence[0].hash : receiptDoc.output_digest;
       const stored = join(defaultEvidenceDir(dir), run, "artifacts", hash.replace(/^sha256:/, ""));
       writeFileSync(stored, Buffer.concat([readFileSync(stored), Buffer.from("x")]));
       const checked = ak(dir, "check");
-      expect(checked.code).toBe(1);
+      expectCode(checked, 1);
       expect(checked.err).toContain(target === "receipt" ? "evidence digest-mismatch" : "evidence output-missing");
 
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath).code).toBe(0);
-      expect(ak(dir, "check").code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receiptPath), 0);
+      expectCode(ak(dir, "check"), 0);
     }
   });
 
@@ -1097,16 +1112,16 @@ describe("ak lifecycle check, standalone", () => {
         output_digest: undefined,
         artifacts: undefined,
       });
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", unrun).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", unrun), 0);
 
       const alone = ak(dir, "check");
-      expect(alone.code).toBe(1);
+      expectCode(alone, 1);
       expect(alone.err).toContain("refused: evidence uncovered: AC-1 has no passed evidence at this head");
       expect(alone.err).not.toContain("output-missing");
 
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)), 0);
       const checked = ak(dir, "check", "--json");
-      expect(checked.code).toBe(0);
+      expectCode(checked, 0);
       expect(JSON.parse(checked.out.join("\n"))).toMatchObject({ outcome: "allowed", reasons: [] });
     }
   });
@@ -1122,9 +1137,9 @@ describe("ak lifecycle check, standalone", () => {
       record(dir, "build-checks", "review-full", "review-readiness");
       const ref = JSON.parse(readFileSync(receipt(dir, run, ticketPath), "utf8")).ticket;
       const bound = receipt(dir, run, ticketPath, { ticket: { id: ref.id, hash: ref.hash, schema } });
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", bound).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", bound), 0);
       const checked = ak(dir, "check");
-      expect(checked.code).toBe(code);
+      expectCode(checked, code);
       if (code === 1) expect(checked.err).toContain("refused: evidence wrong-task");
     }
   });
@@ -1135,7 +1150,7 @@ describe("ak lifecycle check, standalone", () => {
     const run = ak(dir, "open", "--ticket", ticketPath).out[0]!.replace(/^opened run /, "");
     const unlisted = receipt(dir, run, ticketPath, { artifacts: undefined });
     const refused = ak(dir, "record", "--gate", "verify", "--receipt", unlisted);
-    expect(refused.code).toBe(1);
+    expectCode(refused, 1);
     expect(refused.err).toContain(unlisted);
     expect(refused.err).toContain(JSON.parse(readFileSync(unlisted, "utf8")).output_digest);
     expect(existsSync(join(defaultEvidenceDir(dir), run, "verify"))).toBe(false);
@@ -1147,15 +1162,16 @@ describe("ak lifecycle check, standalone", () => {
     const run = ak(dir, "open", "--ticket", ticketPath).out[0]!.replace(/^opened run /, "");
     record(dir, "build-checks", "review-full", "review-readiness");
     const id = "verification-corrected";
-    expect(
-      ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id, check: undefined })).code,
-    ).toBe(0);
+    expectCode(
+      ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id, check: undefined })),
+      0,
+    );
     const defective = ak(dir, "check");
-    expect(defective.code).toBe(1);
+    expectCode(defective, 1);
     expect(defective.err).toContain("refused: evidence unknown-check");
 
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })).code).toBe(0);
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })), 0);
+    expectCode(ak(dir, "check"), 0);
   });
 
   test("a failed receipt stays refused after a passing receipt is re-recorded under its id", () => {
@@ -1164,7 +1180,7 @@ describe("ak lifecycle check, standalone", () => {
     const run = ak(dir, "open", "--ticket", ticketPath).out[0]!.replace(/^opened run /, "");
     record(dir, "build-checks", "review-full", "review-readiness");
     const id = "verification-sticky";
-    expect(
+    expectCode(
       ak(
         dir,
         "record",
@@ -1172,11 +1188,12 @@ describe("ak lifecycle check, standalone", () => {
         "verify",
         "--receipt",
         receipt(dir, run, ticketPath, { id, status: "failed", exit_status: 1 }),
-      ).code,
-    ).toBe(0);
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })).code).toBe(0);
+      ),
+      0,
+    );
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: evidence unstable: AC-1 has both failed and passed evidence at this head");
   });
 
@@ -1242,11 +1259,11 @@ describe("ak lifecycle check, standalone", () => {
       record(dir, "build-checks", "review-full", "review-readiness");
       const id = "verification-sticky-malformed";
       const failed = receipt(dir, run, ticketPath, { id, status: "failed", exit_status: 1, ...extra });
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", failed).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", failed), 0);
       expect(ak(dir, "check", "--evidence").err).toContain("evidence malformed");
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, { id })), 0);
       const checked = ak(dir, "check", "--evidence");
-      expect(checked.code).toBe(1);
+      expectCode(checked, 1);
       expect(checked.err).toContain("evidence malformed");
     });
   }
@@ -1269,13 +1286,13 @@ describe("ak lifecycle check, standalone", () => {
       const originalHash = `sha256:${createHash("sha256").update(originalBytes).digest("hex")}`;
       const canonicalHash = artifactHash(JSON.parse(originalBytes.toString()));
       expect(canonicalHash).not.toBe(originalHash);
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", original).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", original), 0);
 
       const corrected = receipt(dir, run, ticketPath, {
         id: "verification-corrected",
         supersedes: { id: "verification-original", hash: hashDomain === "canonical" ? canonicalHash : originalHash },
       });
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", corrected).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", corrected), 0);
       const stored = readFileSync(join(defaultEvidenceDir(dir), run, "artifacts", originalHash.slice(7)));
       expect(stored).toEqual(originalBytes);
       expect(`sha256:${createHash("sha256").update(stored).digest("hex")}`).toBe(originalHash);
@@ -1293,7 +1310,7 @@ describe("ak lifecycle check, standalone", () => {
     const ticketPath = ticket(dir, "wrong-correction-hash");
     const run = openedRun(dir, ticketPath);
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(
+    expectCode(
       ak(
         dir,
         "record",
@@ -1301,9 +1318,10 @@ describe("ak lifecycle check, standalone", () => {
         "verify",
         "--receipt",
         receipt(dir, run, ticketPath, { id: "verification-original", status: "failed", exit_status: 1 }),
-      ).code,
-    ).toBe(0);
-    expect(
+      ),
+      0,
+    );
+    expectCode(
       ak(
         dir,
         "record",
@@ -1314,8 +1332,9 @@ describe("ak lifecycle check, standalone", () => {
           id: "verification-corrected",
           supersedes: { id: "verification-original", hash: `sha256:${"f".repeat(64)}` },
         }),
-      ).code,
-    ).toBe(0);
+      ),
+      0,
+    );
     expect(ak(dir, "check").err).toContain("refused: evidence unstable: AC-1 has both failed and passed evidence");
   });
 
@@ -1335,14 +1354,14 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, "build-checks", "review-full", "review-readiness");
     const original = receipt(dir, run, ticketPath, { id: "verification-original", status: "failed", exit_status: 1 });
     const originalHash = `sha256:${createHash("sha256").update(readFileSync(original)).digest("hex")}`;
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", original).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", original), 0);
     const correction = receipt(dir, run, ticketPath, {
       id: "verification-lint",
       check: "lint-check",
       supports: ["AC-2"],
       supersedes: { id: "verification-original", hash: originalHash },
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", correction).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", correction), 0);
     expect(ak(dir, "check").err).toContain("refused: evidence failed: AC-1 has failed evidence");
   });
 
@@ -1366,12 +1385,12 @@ describe("ak lifecycle check, standalone", () => {
       supports: ["AC-1", "AC-2"],
     });
     const originalHash = `sha256:${createHash("sha256").update(readFileSync(original)).digest("hex")}`;
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", original).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", original), 0);
     const correction = receipt(dir, run, ticketPath, {
       id: "verification-partial",
       supersedes: { id: "verification-original", hash: originalHash },
     });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", correction).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", correction), 0);
     expect(ak(dir, "check").err).toContain("AC-2 has failed evidence");
   });
 
@@ -1381,10 +1400,10 @@ describe("ak lifecycle check, standalone", () => {
     const run = ak(dir, "open", "--ticket", ticketPath).out[0]!.replace(/^opened run /, "");
     record(dir, "build-checks", "review-full", "review-readiness");
     const failed = receipt(dir, run, ticketPath, { status: "failed", exit_status: 1 });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", failed).code).toBe(0);
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", failed), 0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: evidence unstable: AC-1 has both failed and passed evidence at this head");
   });
 
@@ -1393,7 +1412,7 @@ describe("ak lifecycle check, standalone", () => {
       const dir = repo();
       record(dir, ...PRE_SHIP_GATES.filter((g) => g !== missing));
       const r = ak(dir, "check");
-      expect(r.code).toBe(1);
+      expectCode(r, 1);
       expect(r.err).toContain(`refused: gate ${missing} has no current evidence`);
       for (const other of PRE_SHIP_GATES.filter((g) => g !== missing)) expect(r.err).not.toContain(`gate ${other} `);
     });
@@ -1404,7 +1423,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, ...PRE_SHIP_GATES);
     writeFileSync(join(dir, "src/a.js"), "export const a = 3;\n");
     const r = ak(dir, "check");
-    expect(r.code).toBe(1);
+    expectCode(r, 1);
     expect(r.err).toContain("refused: gate verify has no current evidence (the latest record is for");
     expect(r.err).toContain("refused: gate review-readiness has no current evidence");
     // build-checks and review-full were on this revision, which is still the head's.
@@ -1435,7 +1454,7 @@ describe("ak lifecycle check, standalone", () => {
 
     writeFileSync(join(dir, "src/a.js"), "export const a = 4;\n");
     const r = ak(dir, "check", "--gates", "verify,review-full");
-    expect(r.code).toBe(1);
+    expectCode(r, 1);
     for (const gate of ["verify", "review-full"] as const) {
       const snapshot = latest[gate]!.snapshot;
       const named = `${snapshot.revision.slice(0, 12)}/${snapshot.diff_hash.replace(/^sha256:/, "").slice(0, 12)}`;
@@ -1453,11 +1472,11 @@ describe("ak lifecycle check, standalone", () => {
     const good = JSON.parse(readFileSync(join(evidence, file!), "utf8")) as Partial<GateRecord>;
     delete good.recorded_at;
     writeFileSync(join(evidence, "zz-foreign.json"), `${JSON.stringify(good, null, 2)}\n`);
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "check"), 0);
 
     writeFileSync(join(evidence, file!), `${JSON.stringify(good, null, 2)}\n`);
     const r = ak(dir, "check");
-    expect(r.code).toBe(1);
+    expectCode(r, 1);
     expect(r.err).toContain("refused: gate verify has no current evidence (no record for run feature");
   });
 
@@ -1471,7 +1490,7 @@ describe("ak lifecycle check, standalone", () => {
     expect(ak(dir, "check").err).toContain("refused: gate review-full has no current evidence (the full review is for");
     record(dir, "review-delta");
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(0);
+    expectCode(checked, 0);
     expect(checked.out[0]).toContain(`ok: run ${run}`);
     expect(
       readdirSync(join(defaultEvidenceDir(dir), run, "review-full")).filter((name) => name.endsWith(".json")),
@@ -1486,7 +1505,7 @@ describe("ak lifecycle check, standalone", () => {
     writeFileSync(join(dir, "src/a.js"), "export const a = 5;\n");
     record(dir, "verify", "review-full", "review-readiness");
     const r = ak(dir, "check");
-    expect(r.code).toBe(1);
+    expectCode(r, 1);
     expect(r.err).toContain(
       "refused: gate build-checks has no current evidence (every record is for a revision that is not an ancestor",
     );
@@ -1497,7 +1516,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, "build-checks");
     git(dir, "commit", "-qam", "build");
     record(dir, ...PRE_SHIP_GATES);
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "check"), 0);
     git(dir, "checkout", "-q", "main");
     git(dir, "merge", "-q", "--no-ff", "-m", "merge feature", "feature");
     git(dir, "checkout", "-q", "feature");
@@ -1505,7 +1524,7 @@ describe("ak lifecycle check, standalone", () => {
     writeFileSync(join(dir, "src/a.js"), "export const a = 6;\n"); // new work that skips super-build
     record(dir, "verify", "review-delta", "review-readiness");
     const r = ak(dir, "check");
-    expect(r.code).toBe(1);
+    expectCode(r, 1);
     expect(r.err).toContain(
       "refused: gate build-checks has no current evidence (every record is for a revision that is not an ancestor",
     );
@@ -1518,7 +1537,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, "build-checks");
     git(dir, "commit", "-qam", "task one");
     record(dir, ...PRE_SHIP_GATES);
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "check"), 0);
 
     git(dir, "checkout", "-q", "main");
     git(dir, "merge", "-q", "--squash", "feature");
@@ -1529,7 +1548,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, "verify", "review-delta", "review-readiness");
 
     const inherited = ak(dir, "check");
-    expect(inherited.code).toBe(0);
+    expectCode(inherited, 0);
     expect(inherited.err).toContain(
       "note: build-checks for run feature was recorded before this branch last took main (",
     );
@@ -1561,7 +1580,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, "verify", "review-delta", "review-readiness");
 
     const inherited = ak(dir, "check");
-    expect(inherited.code).toBe(0);
+    expectCode(inherited, 0);
     expect(inherited.err).toContain(
       "note: build-checks for run feature was recorded before this branch last took main (",
     );
@@ -1570,7 +1589,7 @@ describe("ak lifecycle check, standalone", () => {
     writeFileSync(join(dir, "src/a.js"), "export const a = 8;\n");
     record(dir, "verify", "review-delta", "review-readiness");
     const refused = ak(dir, "check");
-    expect(refused.code).toBe(1);
+    expectCode(refused, 1);
     expect(refused.err).toContain("since it left main at");
     expect(refused.err).not.toContain("refs/remotes/origin/HEAD");
   });
@@ -1579,7 +1598,7 @@ describe("ak lifecycle check, standalone", () => {
     const dir = repo();
     record(dir, ...PRE_SHIP_GATES);
     const freshRun = ak(dir, "check", "--run", "task-2");
-    expect(freshRun.code).toBe(1);
+    expectCode(freshRun, 1);
     for (const gate of PRE_SHIP_GATES) {
       expect(freshRun.err).toContain(`refused: gate ${gate} has no current evidence (no record for run task-2`);
     }
@@ -1592,13 +1611,13 @@ describe("ak lifecycle check, standalone", () => {
     const followUp = open(dir, "follow-up");
     record(dir, "verify", "review-full", "review-readiness");
     const omitted = ak(dir, "check", "--evidence", "--gates", "verify,review-full,review-delta,review-readiness");
-    expect(omitted.code).toBe(1);
+    expectCode(omitted, 1);
     expect(omitted.err).toContain("ship decision did not check required gate build-checks");
     const missing = ak(dir, "check", "--evidence");
-    expect(missing.code).toBe(1);
+    expectCode(missing, 1);
     expect(missing.err).toContain(`gate build-checks has no current evidence (no record for run ${followUp}`);
     record(dir, "build-checks");
-    expect(ak(dir, "check", "--evidence").code).toBe(0);
+    expectCode(ak(dir, "check", "--evidence"), 0);
     expect(ak(dir, "check", "--evidence", "--gates", "verify,review-full,review-delta,review-readiness").err).toContain(
       "ship decision did not check required gate build-checks",
     );
@@ -1625,7 +1644,7 @@ describe("ak lifecycle check, standalone", () => {
     const second = open(dir, "task-2");
     expect(second).not.toBe(first);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain(`gate build-checks has no current evidence (no record for run ${second}`);
     expect(checked.err).toContain(`gate review-full has no current evidence (no record for run ${second}`);
   });
@@ -1634,23 +1653,23 @@ describe("ak lifecycle check, standalone", () => {
     const dir = repo();
     const run = open(dir, "dry-run-then-publish");
     record(dir, ...PRE_SHIP_GATES, "ship-preflight");
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "check"), 0);
 
     const again = ak(dir, "record", "--gate", "ship-preflight");
     expect(again.err).toBe("");
-    expect(again.code).toBe(0);
+    expectCode(again, 0);
     expect(again.out[0]).toContain(`recorded ship-preflight for run ${run}`);
-    expect(ak(dir, "record", "--gate", "ship-preflight").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "ship-preflight"), 0);
     for (const gate of PRE_SHIP_GATES) {
       const other = ak(dir, "record", "--gate", gate);
-      expect(other.code).toBe(1);
+      expectCode(other, 1);
       expect(other.err).toContain("run closed; open a new run");
     }
 
     writeFileSync(join(dir, "src/a.js"), "export const a = 9;\n");
     for (const gate of ["ship-preflight", "verify"] as const) {
       const moved = ak(dir, "record", "--gate", gate);
-      expect(moved.code).toBe(1);
+      expectCode(moved, 1);
       expect(moved.err).toContain("run closed; open a new run");
     }
   });
@@ -1659,17 +1678,17 @@ describe("ak lifecycle check, standalone", () => {
     const dir = repo();
     git(dir, "checkout", "-q", "-b", "feat/x");
     const opened = ak(dir, "open", "--ticket", ticket(dir, "collide"));
-    expect(opened.code).toBe(0);
+    expectCode(opened, 0);
     const run = opened.out[0]!.replace(/^opened run /, "");
     record(dir, ...PRE_SHIP_GATES);
 
     git(dir, "checkout", "-q", "-b", "feat-x");
     const before = ak(dir, "check");
-    expect(before.code).toBe(1);
+    expectCode(before, 1);
     expect(before.err).toContain("no record for run feat-x ");
     record(dir, ...PRE_SHIP_GATES);
     const v1 = ak(dir, "check");
-    expect(v1.code).toBe(0);
+    expectCode(v1, 0);
     expect(v1.out[0]).toContain("ok: run feat-x has current evidence");
 
     git(dir, "checkout", "-q", "feat/x");
@@ -1701,7 +1720,7 @@ describe("ak lifecycle check, standalone", () => {
     for (const branch of ["feat/x", "feat-x"]) {
       git(dir, "checkout", "-q", "-b", branch);
       const opened = ak(dir, "open", "--ticket", ticket(dir, "collide"));
-      expect(opened.code).toBe(0);
+      expectCode(opened, 0);
       runs[branch] = opened.out[0]!.replace(/^opened run /, "");
       expect(JSON.parse(readFileSync(pointerPath(dir, branch), "utf8")).run_id).toBe(runs[branch]!);
     }
@@ -1711,12 +1730,12 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, ...PRE_SHIP_GATES, "ship-preflight");
     expect(ak(dir, "check").out[0]).toContain(`ok: run ${runs["feat/x"]} has current evidence`);
     const closed = ak(dir, "record", "--gate", "verify");
-    expect(closed.code).toBe(1);
+    expectCode(closed, 1);
     expect(closed.err).toContain("run closed; open a new run");
 
     git(dir, "checkout", "-q", "feat-x");
     const other = ak(dir, "check");
-    expect(other.code).toBe(1);
+    expectCode(other, 1);
     expect(other.err).toContain(`no record for run ${runs["feat-x"]} `);
     record(dir, ...PRE_SHIP_GATES);
     expect(ak(dir, "check").out[0]).toContain(`ok: run ${runs["feat-x"]} has current evidence`);
@@ -1740,7 +1759,7 @@ describe("ak lifecycle check, standalone", () => {
 
     const checked = ak(dir, "check");
     expect(checked.err).toBe("");
-    expect(checked.code).toBe(0);
+    expectCode(checked, 0);
     expect(checked.out[0]).toContain(`ok: run ${run}`);
   });
 
@@ -1761,7 +1780,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, "verify", "review-delta", "review-readiness");
 
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(0);
+    expectCode(checked, 0);
     expect(checked.err).toBe("");
     expect(checked.out[0]).toContain(`ok: run ${run}`);
     const pointer = JSON.parse(readFileSync(pointerPath(dir, "feature"), "utf8"));
@@ -1776,7 +1795,7 @@ describe("ak lifecycle check, standalone", () => {
     record(dir, "verify", "review-full", "review-readiness");
     const r = ak(dir, "check");
     expect(r.err).toContain("note: v1 marker, no evidence references: history, not proof");
-    expect(r.code).toBe(0);
+    expectCode(r, 0);
   });
 
   test("records live under the git common directory, so a linked worktree's run is found from any worktree", () => {
@@ -1785,21 +1804,21 @@ describe("ak lifecycle check, standalone", () => {
     const linked = join(mkdtempSync(join(tmpdir(), "ak-wt-")), "wt");
     git(dir, "worktree", "add", "-q", "-b", "topic", linked);
     const r = ak(linked, "record", "--gate", "verify");
-    expect(r.code).toBe(0);
+    expectCode(r, 0);
     expect(r.out[0]).toContain(join(realpathSync(dir), ".git", "agent-kit", "evidence", "topic", "verify"));
-    expect(ak(dir, "check", "--run", "topic", "--gates", "verify", "--project", linked).code).toBe(0);
+    expectCode(ak(dir, "check", "--run", "topic", "--gates", "verify", "--project", linked), 0);
     expect(git(dir, "status", "--porcelain")).toBe("");
   });
 
   test("an explicit run and directory are what a Firstmate worker passes, and a detached head needs one", () => {
     const dir = repo();
     const store = mkdtempSync(join(tmpdir(), "ak-store-"));
-    expect(ak(dir, "record", "--gate", "verify", "--run", "ak-T-1", "--dir", store).code).toBe(0);
-    expect(ak(dir, "check", "--gates", "verify", "--run", "ak-T-1", "--dir", store).code).toBe(0);
-    expect(ak(dir, "check", "--gates", "verify").code).toBe(1);
+    expectCode(ak(dir, "record", "--gate", "verify", "--run", "ak-T-1", "--dir", store), 0);
+    expectCode(ak(dir, "check", "--gates", "verify", "--run", "ak-T-1", "--dir", store), 0);
+    expectCode(ak(dir, "check", "--gates", "verify"), 1);
     git(dir, "checkout", "-q", "--detach");
     const r = ak(dir, "check");
-    expect(r.code).toBe(2);
+    expectCode(r, 2);
     expect(r.err).toContain("pass --run <id>");
     expect(existsSync(join(store, "runs", "ak-T-1", "run.json"))).toBe(false);
     expect(existsSync(join(store, "branches"))).toBe(false);
@@ -1808,8 +1827,8 @@ describe("ak lifecycle check, standalone", () => {
   test("bad usage exits 2 and names the gates", () => {
     const dir = repo();
     expect(ak(dir, "record", "--gate", "deploy").err).toContain("--gate must be one of build-checks");
-    expect(ak(dir, "check", "--gates", "verify,merge").code).toBe(2);
-    expect(ak(dir, "nope").code).toBe(2);
+    expectCode(ak(dir, "check", "--gates", "verify,merge"), 2);
+    expectCode(ak(dir, "nope"), 2);
   });
 });
 
@@ -1825,7 +1844,7 @@ describe("the gate a bundle carries", () => {
 
     // Bun otherwise gives the child the launcher's startup environment, before tests/preload.ts cleans process.env.
     const legacy = Bun.spawnSync(argv, { cwd, env: process.env });
-    expect(legacy.exitCode).toBe(1);
+    expectExit(legacy, 1);
     expect(legacy.stderr.toString()).toContain("typed command");
 
     // Under the unattended policy super-align needs a valid supervisor declaration outside the checkout.
@@ -1933,27 +1952,27 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
       const node = (...argv: string[]) => Bun.spawnSync(["node", script, ...argv], { cwd: dir, env: process.env });
       const ticketPath = ticket(dir, `${host}-ticket`);
       const opened = node("open", "--ticket", ticketPath);
-      expect(opened.exitCode).toBe(0);
+      expectExit(opened, 0);
       expect(opened.stdout.toString()).toMatch(/^opened run feature-[0-9a-f]{12}\n$/);
       const run = opened.stdout
         .toString()
         .trim()
         .replace(/^opened run /, "");
       for (const gate of ["build-checks", "review-full", "review-readiness"])
-        expect(node("record", "--gate", gate).exitCode).toBe(0);
+        expectExit(node("record", "--gate", gate), 0);
       const original = receipt(dir, run, ticketPath, {
         id: "verification-original",
         status: "failed",
         exit_status: 1,
       });
-      expect(node("record", "--gate", "verify", "--receipt", original).exitCode).toBe(0);
+      expectExit(node("record", "--gate", "verify", "--receipt", original), 0);
       const intermediate = receipt(dir, run, ticketPath, {
         id: "verification-intermediate",
         status: "failed",
         exit_status: 1,
         supersedes: { id: "verification-original", hash: artifactHash(JSON.parse(readFileSync(original, "utf8"))) },
       });
-      expect(node("record", "--gate", "verify", "--receipt", intermediate).exitCode).toBe(0);
+      expectExit(node("record", "--gate", "verify", "--receipt", intermediate), 0);
       const corrected = receipt(dir, run, ticketPath, {
         id: "verification-corrected",
         supersedes: {
@@ -1961,17 +1980,17 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
           hash: artifactHash(JSON.parse(readFileSync(intermediate, "utf8"))),
         },
       });
-      expect(node("record", "--gate", "verify", "--receipt", corrected).exitCode).toBe(0);
+      expectExit(node("record", "--gate", "verify", "--receipt", corrected), 0);
       const correctedCheck = node("check", "--evidence", "--json");
       expect(correctedCheck.exitCode, correctedCheck.stdout.toString()).toBe(0);
       expect(JSON.parse(correctedCheck.stdout.toString())).toMatchObject({ outcome: "allowed" });
       const identity = ["--class", "green", "--author-kind", "agent"];
-      expect(node("record", "--gate", "verify", "--run", host, ...identity, "--host", "sonnet-4").exitCode).toBe(2);
-      expect(node("record", "--gate", "verify", "--run", host, ...identity, "--host", host).exitCode).toBe(0);
+      expectExit(node("record", "--gate", "verify", "--run", host, ...identity, "--host", "sonnet-4"), 2);
+      expectExit(node("record", "--gate", "verify", "--run", host, ...identity, "--host", host), 0);
       const ok = node("check", "--gates", "verify", "--run", host);
       expect(ok.stdout.toString()).toContain(`ok: run ${host} has current evidence for verify`);
       const refused = node("check", "--run", host);
-      expect(refused.exitCode).toBe(1);
+      expectExit(refused, 1);
       expect(refused.stderr.toString()).toContain("refused: gate build-checks has no current evidence");
     }
   });
@@ -2012,44 +2031,44 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
       const dir = repo();
       const ticketPath = ticket(dir, id);
       const opened = node(dir, "open", "--ticket", ticketPath);
-      expect(opened.exitCode).toBe(0);
+      expectExit(opened, 0);
       const run = opened.stdout
         .toString()
         .trim()
         .replace(/^opened run /, "");
       for (const gate of ["build-checks", "review-full", "review-readiness"])
-        expect(node(dir, "record", "--gate", gate).exitCode).toBe(0);
+        expectExit(node(dir, "record", "--gate", gate), 0);
       return { dir, ticketPath, run, node: (...argv: string[]) => node(dir, ...argv) };
     };
 
     const legacy = repo();
-    for (const gate of PRE_SHIP_GATES)
-      expect(node(legacy, "record", "--gate", gate, "--run", "legacy").exitCode).toBe(0);
-    expect(node(legacy, "check", "--run", "legacy").exitCode).toBe(0);
+    for (const gate of PRE_SHIP_GATES) expectExit(node(legacy, "record", "--gate", gate, "--run", "legacy"), 0);
+    expectExit(node(legacy, "check", "--run", "legacy"), 0);
     expect(node(legacy, "check", "--run", "legacy", "--evidence").stderr.toString()).toContain("evidence unavailable");
 
     const allowed = start(`${host}-allowed`);
-    expect(
-      allowed.node("record", "--gate", "verify", "--receipt", receipt(allowed.dir, allowed.run, allowed.ticketPath))
-        .exitCode,
-    ).toBe(0);
+    expectExit(
+      allowed.node("record", "--gate", "verify", "--receipt", receipt(allowed.dir, allowed.run, allowed.ticketPath)),
+      0,
+    );
     expect(JSON.parse(allowed.node("check", "--json").stdout.toString()).outcome).toBe("allowed");
     const malformed = start(`${host}-malformed`);
-    expect(
+    expectExit(
       malformed.node(
         "record",
         "--gate",
         "verify",
         "--receipt",
         receipt(malformed.dir, malformed.run, malformed.ticketPath, { project: { id: "demo", repo: null } }),
-      ).exitCode,
-    ).toBe(0);
+      ),
+      0,
+    );
     const malformedCheck = malformed.node("check", "--evidence");
-    expect(malformedCheck.exitCode).toBe(1);
+    expectExit(malformedCheck, 1);
     expect(malformedCheck.stderr.toString()).toContain("/project/repo must be string");
     const erased = start(`${host}-malformed-failure`);
     const stickyId = "verification-malformed-failure";
-    expect(
+    expectExit(
       erased.node(
         "record",
         "--gate",
@@ -2061,31 +2080,33 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
           exit_status: 1,
           project: { id: "demo", repo: null },
         }),
-      ).exitCode,
-    ).toBe(0);
-    expect(
+      ),
+      0,
+    );
+    expectExit(
       erased.node(
         "record",
         "--gate",
         "verify",
         "--receipt",
         receipt(erased.dir, erased.run, erased.ticketPath, { id: stickyId }),
-      ).exitCode,
-    ).toBe(0);
+      ),
+      0,
+    );
     const stillFailed = erased.node("check", "--evidence");
-    expect(stillFailed.exitCode).toBe(1);
+    expectExit(stillFailed, 1);
     expect(stillFailed.stderr.toString()).toContain("/project/repo must be string");
 
     const missing = start(`${host}-missing`);
-    expect(missing.node("record", "--gate", "verify").exitCode).toBe(0);
+    expectExit(missing.node("record", "--gate", "verify"), 0);
     expect(missing.node("check").stderr.toString()).toContain("evidence missing");
 
     const task = start(`${host}-wrong-task`);
     const otherTask = { ticket: { id: "other", schema: "ticket", hash: `sha256:${"e".repeat(64)}` } };
-    expect(
-      task.node("record", "--gate", "verify", "--receipt", receipt(task.dir, task.run, task.ticketPath, otherTask))
-        .exitCode,
-    ).toBe(0);
+    expectExit(
+      task.node("record", "--gate", "verify", "--receipt", receipt(task.dir, task.run, task.ticketPath, otherTask)),
+      0,
+    );
     expect(task.node("check").stderr.toString()).toContain("evidence wrong-task");
 
     const revision = start(`${host}-wrong-revision`);
@@ -2094,7 +2115,7 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
       source_revision: { ...snapshot, revision: "e".repeat(40) },
     });
     const skipped = revision.node("record", "--gate", "verify", "--receipt", stale);
-    expect(skipped.exitCode).toBe(0);
+    expectExit(skipped, 0);
     expect(skipped.stderr.toString()).toContain("e".repeat(40));
     expect(revision.node("check").stderr.toString()).toContain("evidence missing");
     plant(revision.dir, revision.run, stale);
@@ -2106,14 +2127,14 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
       exit_status: 0,
       exit_disagreement: { verdict_from: "output", output_reports: "2 fail" },
     });
-    expect(zero.node("record", "--gate", "verify", "--receipt", zeroReceipt).exitCode).toBe(0);
+    expectExit(zero.node("record", "--gate", "verify", "--receipt", zeroReceipt), 0);
     expect(zero.node("check").stderr.toString()).toContain("evidence failed: AC-1");
 
     for (const target of ["receipt", "output"] as const) {
       const scenario = start(`${host}-tamper-${target}`);
       const receiptPath = receipt(scenario.dir, scenario.run, scenario.ticketPath);
       const receiptDoc = JSON.parse(readFileSync(receiptPath, "utf8"));
-      expect(scenario.node("record", "--gate", "verify", "--receipt", receiptPath).exitCode).toBe(0);
+      expectExit(scenario.node("record", "--gate", "verify", "--receipt", receiptPath), 0);
       const gateDir = join(defaultEvidenceDir(scenario.dir), scenario.run, "verify");
       const gate = JSON.parse(readFileSync(join(gateDir, readdirSync(gateDir)[0]!), "utf8"));
       const hash = target === "receipt" ? gate.evidence[0].hash : receiptDoc.output_digest;
@@ -2125,19 +2146,26 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
     }
 
     const unstable = start(`${host}-unstable`);
-    expect(
+    expectExit(
       unstable.node(
         "record",
         "--gate",
         "verify",
         "--receipt",
         receipt(unstable.dir, unstable.run, unstable.ticketPath, { status: "failed", exit_status: 1 }),
-      ).exitCode,
-    ).toBe(0);
-    expect(
-      unstable.node("record", "--gate", "verify", "--receipt", receipt(unstable.dir, unstable.run, unstable.ticketPath))
-        .exitCode,
-    ).toBe(0);
+      ),
+      0,
+    );
+    expectExit(
+      unstable.node(
+        "record",
+        "--gate",
+        "verify",
+        "--receipt",
+        receipt(unstable.dir, unstable.run, unstable.ticketPath),
+      ),
+      0,
+    );
     expect(unstable.node("check").stderr.toString()).toContain("evidence unstable: AC-1");
 
     const deltaDir = repo();
@@ -2146,20 +2174,16 @@ console.log(JSON.stringify(cases.map(({ doc }) => verificationShapeReasons(doc).
       .stdout.toString()
       .trim()
       .replace(/^opened run /, "");
-    expect(node(deltaDir, "record", "--gate", "build-checks").exitCode).toBe(0);
-    expect(
-      node(deltaDir, "record", "--gate", "verify", "--receipt", receipt(deltaDir, deltaRun, deltaTicket)).exitCode,
-    ).toBe(0);
-    expect(node(deltaDir, "record", "--gate", "review-full").exitCode).toBe(0);
+    expectExit(node(deltaDir, "record", "--gate", "build-checks"), 0);
+    expectExit(node(deltaDir, "record", "--gate", "verify", "--receipt", receipt(deltaDir, deltaRun, deltaTicket)), 0);
+    expectExit(node(deltaDir, "record", "--gate", "review-full"), 0);
     git(deltaDir, "add", `${host}-delta.json`);
     git(deltaDir, "commit", "-qam", "first head");
     writeFileSync(join(deltaDir, "src/a.js"), "export const a = 12;\n");
-    expect(
-      node(deltaDir, "record", "--gate", "verify", "--receipt", receipt(deltaDir, deltaRun, deltaTicket)).exitCode,
-    ).toBe(0);
-    expect(node(deltaDir, "record", "--gate", "review-delta").exitCode).toBe(0);
-    expect(node(deltaDir, "record", "--gate", "review-readiness").exitCode).toBe(0);
-    expect(node(deltaDir, "check").exitCode).toBe(0);
+    expectExit(node(deltaDir, "record", "--gate", "verify", "--receipt", receipt(deltaDir, deltaRun, deltaTicket)), 0);
+    expectExit(node(deltaDir, "record", "--gate", "review-delta"), 0);
+    expectExit(node(deltaDir, "record", "--gate", "review-readiness"), 0);
+    expectExit(node(deltaDir, "check"), 0);
     expect(readdirSync(join(defaultEvidenceDir(deltaDir), deltaRun, "review-full"))).toHaveLength(1);
     // Dozens of node gate spawns in one synchronous body: 40.8s in one serial-lane run, 138.6s in another
     // at load average 55-60 on 16 CPUs, past the earlier 120s allowance.
@@ -2238,7 +2262,7 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
             ? { ...ref, hash: `sha256:${"f".repeat(64)}` }
             : ref;
       const extra = { ...defect.receipt, ticket: ticketRef };
-      expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, extra)).code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath, extra)), 0);
       if (defect.gateRefId !== undefined) {
         const gateDir = join(defaultEvidenceDir(dir), run, "verify");
         for (const path of readdirSync(gateDir).map((file) => join(gateDir, file)))
@@ -2250,10 +2274,10 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
       const checked = ak(dir, "check");
       if (refusal === null) {
         expect(checked.err).not.toContain("refused");
-        expect(checked.code).toBe(0);
+        expectCode(checked, 0);
         return;
       }
-      expect(checked.code).toBe(1);
+      expectCode(checked, 1);
       expect(checked.err).toContain(refusal);
     });
   }
@@ -2263,16 +2287,16 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     const ticketPath = ticket(dir, "schema-v2");
     const run = openedRun(dir, ticketPath);
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)), 0);
     const allowed = ak(dir, "check", "--json");
-    expect(allowed.code).toBe(0);
+    expectCode(allowed, 0);
     expect(JSON.parse(allowed.out.join("\n"))).toMatchObject({ outcome: "allowed" });
 
     const v2Path = receipt(dir, run, ticketPath, { schema_version: 2 });
     expect(JSON.parse(readFileSync(v2Path, "utf8"))).toMatchObject({ schema_version: 2, status: "passed" });
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", v2Path).code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", v2Path), 0);
     const checked = ak(dir, "check", "--json");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(JSON.parse(checked.out.join("\n"))).toMatchObject({ outcome: "refused" });
     expect(checked.out.join("\n")).toContain('"code": "unsupported-version"');
   });
@@ -2281,7 +2305,7 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     const dir = repo();
     const ticketPath = ticket(dir, "legacy-isolation");
     const run = openedRun(dir, ticketPath);
-    expect(
+    expectCode(
       ak(
         dir,
         "record",
@@ -2295,10 +2319,11 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
         "codex",
         "--seat-id",
         "build-1",
-      ).code,
-    ).toBe(0);
+      ),
+      0,
+    );
     record(dir, "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify"), 0);
     const legacyReceipt = receipt(dir, run, ticketPath, { created_by: { role: "verifier" } });
     const receiptBytes = readFileSync(legacyReceipt);
     expect(receiptBytes.toString()).toContain('"schema": "verification"');
@@ -2327,7 +2352,7 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     expect(legacy.schema_version).toBe(2);
     expect(legacy).not.toHaveProperty("policy");
     const checked = ak(dir, "check", "--json");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(JSON.parse(checked.out.join("\n"))).toMatchObject({ outcome: "refused" });
     expect(checked.out.join("\n")).toContain("names no verifier seat");
     expect(checked.out.join("\n")).not.toContain('"isolation": "runner-attested"');
@@ -2345,10 +2370,10 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     const ticketPath = ticket(dir, "partial-gates");
     const run = openedRun(dir, ticketPath);
     record(dir, "build-checks", "review-full", "review-readiness");
-    expect(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)).code).toBe(0);
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "verify", "--receipt", receipt(dir, run, ticketPath)), 0);
+    expectCode(ak(dir, "check"), 0);
     const partial = ak(dir, "check", "--gates", "build-checks,verify,review-full");
-    expect(partial.code).toBe(1);
+    expectCode(partial, 1);
     expect(partial.err).toContain("refused: ship decision did not check required gate review-readiness");
   });
 
@@ -2362,7 +2387,7 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     writeFileSync(join(dir, "src/a.js"), "export const a = 5;\n"); // changed after the delta review
     record(dir, "verify", "review-readiness");
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: gate review-full has no current evidence (the full review is for");
     expect(checked.err).toContain("and no review-delta covers");
   });
@@ -2371,24 +2396,24 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     const dir = repo();
     open(dir, "changes-requested");
     record(dir, "build-checks", "verify");
-    expect(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested"), 0);
     git(dir, "commit", "-qam", "build");
     writeFileSync(join(dir, "src/a.js"), "export const a = 4;\n"); // the fix for the requested changes
     record(dir, "verify", "review-readiness");
     const before = ak(dir, "check");
-    expect(before.code).toBe(1);
+    expectCode(before, 1);
     expect(before.err).toContain(", which requested changes, and no review-delta covers");
     record(dir, "review-delta");
-    expect(ak(dir, "check").code).toBe(0);
+    expectCode(ak(dir, "check"), 0);
   });
 
   test("a full review that requested changes does not count at its own head", () => {
     const dir = repo();
     open(dir, "changes-requested-head");
     record(dir, "build-checks", "verify", "review-readiness");
-    expect(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested"), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: gate review-full has no current evidence (the full review is for");
   });
 
@@ -2396,14 +2421,14 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     const dir = repo();
     open(dir, "changes-requested-stale");
     record(dir, "build-checks", "verify");
-    expect(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested"), 0);
     git(dir, "commit", "-qam", "build");
     writeFileSync(join(dir, "src/a.js"), "export const a = 4;\n");
     record(dir, "review-delta");
     writeFileSync(join(dir, "src/a.js"), "export const a = 5;\n"); // changed after the delta review
     record(dir, "verify", "review-readiness");
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain(", which requested changes, and no review-delta covers");
   });
 
@@ -2412,7 +2437,7 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     open(dir, "delta-only");
     record(dir, "build-checks", "verify", "review-delta", "review-readiness");
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("refused: gate review-full has no current evidence (no record for run");
   });
 
@@ -2421,26 +2446,26 @@ describe("ak lifecycle check, each evidence refusal alone", () => {
     open(dir, "delta-first");
     git(dir, "commit", "-qam", "build");
     record(dir, "build-checks", "verify", "review-delta", "review-readiness");
-    expect(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "review-full", "--verdict", "changes-requested"), 0);
     const checked = ak(dir, "check");
-    expect(checked.code).toBe(1);
+    expectCode(checked, 1);
     expect(checked.err).toContain("and no review-delta covers");
   });
 
   test("--verdict is refused on any gate but review-full", () => {
     const dir = repo();
     const r = ak(dir, "record", "--gate", "review-delta", "--verdict", "changes-requested");
-    expect(r.code).toBe(2);
+    expectCode(r, 2);
     expect(r.err).toContain("--verdict is only valid with --gate review-full");
-    expect(ak(dir, "record", "--gate", "review-full", "--verdict", "maybe").code).toBe(2);
+    expectCode(ak(dir, "record", "--gate", "review-full", "--verdict", "maybe"), 2);
   });
 
   test("--verdict approved is refused: an approved full review carries no verdict", () => {
     const dir = repo();
     const r = ak(dir, "record", "--gate", "review-full", "--verdict", "approved");
-    expect(r.code).toBe(2);
+    expectCode(r, 2);
     expect(r.err).toContain("an approved full review is recorded without --verdict");
-    expect(ak(dir, "record", "--gate", "review-full").code).toBe(0);
+    expectCode(ak(dir, "record", "--gate", "review-full"), 0);
   });
 });
 
@@ -2455,7 +2480,7 @@ describe("readRecords, each stored-record filter alone", () => {
   for (const [name, change] of variants) {
     test(`a record naming ${name} is not read`, () => {
       const dir = repo();
-      expect(ak(dir, "record", "--gate", "build-checks").code).toBe(0);
+      expectCode(ak(dir, "record", "--gate", "build-checks"), 0);
       const gateDir = join(defaultEvidenceDir(dir), "feature", "build-checks");
       const [written] = readRecords(defaultEvidenceDir(dir), "feature", "build-checks");
       expect(written).toBeDefined();

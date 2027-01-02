@@ -38,7 +38,7 @@ import commonSchema from "../../schemas/common.schema.json" with { type: "json" 
 import { isInside } from "../util/fs.ts";
 import { artifactHash, canonicalJson } from "../util/hash.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { commonDir, git, listWorktrees, workTreeTop } from "./git.ts";
+import { commonDir, git, listWorktrees, rethrowGitUnavailable, workTreeTop } from "./git.ts";
 
 /** The checks a refusal names, in the order they run. The first that fails ends the run. */
 export const BUNDLE_CHECKS = [
@@ -337,7 +337,8 @@ function everyCitedResolves(bundle: EvidenceBundle, handoff: BoundHandoff, knowl
         return false;
     }
     return true;
-  } catch {
+  } catch (cause) {
+    rethrowGitUnavailable(cause);
     return false;
   }
 }
@@ -460,7 +461,8 @@ function insideProject(handoff: BoundHandoff, project: string): boolean {
       if (root === dirname(root)) break;
     }
     return false;
-  } catch {
+  } catch (cause) {
+    rethrowGitUnavailable(cause);
     return true;
   }
 }

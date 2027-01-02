@@ -1,10 +1,30 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 
+import { pathGit } from "../lifecycle/apple-git.ts";
+
 interface GitRun {
   status: number;
   stdout: string;
   stderr: string;
+}
+
+/** No git may be run on this machine, and why. Not an answer about a repository, so it is never read as one. */
+class GitUnavailable extends Error {}
+
+/** `body()`, or `otherwise(reason)` when the machine has no git to run. Any other error passes through. */
+export function withoutGit<T>(body: () => T, otherwise: (reason: string) => T): T {
+  try {
+    return body();
+  } catch (cause) {
+    if (cause instanceof GitUnavailable) return otherwise(cause.message);
+    throw cause;
+  }
+}
+
+/** Passes on, from a `catch` that reads any other error as an answer, the one that is not. */
+export function rethrowGitUnavailable(cause: unknown): void {
+  if (cause instanceof GitUnavailable) throw cause;
 }
 
 /** A git invocation. Runner.start passes its isolated git; other callers use `git`. */
@@ -18,13 +38,19 @@ function gitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 }
 
 function runGit(root: string, args: readonly string[], env: NodeJS.ProcessEnv, input?: string): GitRun {
-  const run = spawnSync("git", ["--literal-pathspecs", "-C", root, ...args], {
+  let program: string;
+  try {
+    program = pathGit(env);
+  } catch (cause) {
+    throw new GitUnavailable(cause instanceof Error ? cause.message : String(cause));
+  }
+  const run = spawnSync(program, ["--literal-pathspecs", "-C", root, ...args], {
     encoding: "utf8",
     env,
     input,
     maxBuffer: Infinity,
   });
-  return { status: run.status ?? 1, stdout: run.stdout ?? "", stderr: run.stderr ?? "" };
+  return { status: run.status ?? 1, stdout: run.stdout ?? "", stderr: run.error?.message ?? run.stderr ?? "" };
 }
 
 /**
@@ -32,6 +58,7 @@ function runGit(root: string, args: readonly string[], env: NodeJS.ProcessEnv, i
  * `GIT_*` variable from the caller -- `GIT_DIR` or `GIT_WORK_TREE` set by a
  * hook would point a publish at the repository the run is working in, which is
  * the one place it must never land (adapters/knowledgebase/CONTRACT.md §3).
+ * Throws `GitUnavailable` when the lookup of git itself refuses (`pathGit`).
  */
 export function git(root: string, args: readonly string[], input?: string): GitRun {
   return runGit(root, args, gitEnv(), input);

@@ -11,7 +11,7 @@ import inRepoSchema from "../../schemas/kb-backends/in-repo.schema.json" with { 
 import localGitSchema from "../../schemas/kb-backends/local-git.schema.json" with { type: "json" };
 import { isDir, isInside, readTextIfPresent } from "../util/fs.ts";
 import { error, note, warning, type Issue } from "../validation/types.ts";
-import { commonDir, git, gitForRevision, workTreeTop, type GitFn } from "./git.ts";
+import { commonDir, git, gitForRevision, withoutGit, workTreeTop, type GitFn } from "./git.ts";
 import { IN_REPO, inRepoBindingIssues, resolveInRepo, type InRepoLocation } from "./in-repo.ts";
 
 /**
@@ -354,6 +354,9 @@ function checkRoot(root: string, projectRoot: string | null): Issue[] {
   return [];
 }
 
+/** The issue of a machine with no git to run: the reason the lookup gave, and not a claim about any repository. */
+export const gitUnavailable = (reason: string): Issue => error("kb.git-unavailable", BINDING_FILE, reason);
+
 /**
  * Record where knowledgebase `id` is checked out on this machine. The
  * operator's step, run once: it writes the registry and nothing else, and
@@ -389,6 +392,13 @@ export function resolveKnowledgebase(
   revision?: string,
   gitFn?: GitFn,
 ): KbResolution {
+  return withoutGit(
+    () => resolveBinding(projectRoot, registryFile, revision, gitFn),
+    (reason) => ({ resolved: null, state: "failed", issues: [gitUnavailable(reason)] }),
+  );
+}
+
+function resolveBinding(projectRoot: string, registryFile: string, revision?: string, gitFn?: GitFn): KbResolution {
   const loaded = loadKbBinding(projectRoot, revision, gitFn);
   if (loaded.binding === null) {
     const unbound = loaded.issues.every((issue) => issue.rule === "kb.unbound");
