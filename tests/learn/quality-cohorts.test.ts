@@ -311,7 +311,7 @@ describe("unknown stays unknown", () => {
       missing: 28,
     });
     expect(total.days[1]).toEqual({ day: "2026-11-03", verified: 1, integrated: null });
-    expect(parts(total.defect_incidence)).toMatchObject({ numerator: 1, value: null, lower_bound: 0.25, missing: 3 });
+    expect(parts(total.defect_incidence)).toMatchObject({ numerator: 1, value: null, lower_bound: null, missing: 3 });
     expect(parts(total.rework)).toMatchObject({ numerator: 1, value: null, missing: 6 });
     expect(total.backlog).toMatchObject({ tasks: null, unknown: 1 });
   });
@@ -482,9 +482,11 @@ describe("T14: a defect on day 12 after integration", () => {
     return { ctx, report: quality(ctx) };
   }
 
-  test("updates the cohort of the task that caused it, once, and links the repair", () => {
+  test("updates the original cohort once and flags the unlisted repair", () => {
     const { ctx, report } = after(...late);
-    expect(parts(report.total.defect_incidence)).toEqual(whole(2, 4, 0.5));
+    expect(parts(report.total.defect_incidence)).toMatchObject({ numerator: 2, denominator: 4, value: null });
+    expect(report.reconciliation.completeness.state).toBe("unknown");
+    expect(kinds(report)).toEqual(["task-not-listed"]);
     expect(report.total.defect_incidence.incidents).toEqual({
       total: 2,
       by_severity: { P0: 1, P1: 1, P2: 0, P3: 0, unrated: 0 },
@@ -495,15 +497,18 @@ describe("T14: a defect on day 12 after integration", () => {
       task: named(2),
       severity: "P0",
       days_after_merge: 12,
-      corrective_tasks: [named(9)],
+      corrective_tasks: [],
     });
-    // The feature cohort that merged the task takes it; nothing else about any cohort moves.
     expect([incidence(before), incidence(report)]).toEqual([
       [1, 0],
       [1, 1],
     ]);
-    expect(report.total.days).toEqual(before.total.days);
-    expect(report.total.verified_volume).toEqual(before.total.verified_volume);
+    append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "task", task_id: Q(9), started_at: "2026-11-18T11:00:00Z" });
+    const listed = quality(ctx);
+    expect(listed.defects.find(({ severity }) => severity === "P0")?.corrective_tasks).toEqual([named(9)]);
+    expect(parts(listed.total.defect_incidence)).toEqual(whole(2, 4, 0.5));
+    expect(listed.total.days).toEqual(before.total.days);
+    expect(listed.total.verified_volume).toEqual(before.total.verified_volume);
   });
 
   test("is idempotent: delivered again, in any order or by a second install, it changes nothing", () => {
@@ -534,7 +539,9 @@ describe("T14: a defect on day 12 after integration", () => {
       [{ status: "dismissed" }, "dismissed", 0],
       [{ attributable: false }, "unattributed", 0],
     ] as const) {
-      const { defect_incidence: defects } = after(...late.map((row) => ({ ...row, ...change }))).report.total;
+      const { defect_incidence: defects } = after(
+        ...late.map((row) => ({ ...row, ...change, corrective_task_ids: undefined })),
+      ).report.total;
       // One still to be decided leaves the rate open; one decided against the task's fault does not.
       expect(defects).toMatchObject({ numerator: 1, missing, value: missing === 0 ? 0.25 : null });
       expect(defects.left_out[where]).toBe(1);
@@ -764,5 +771,145 @@ describe("isolation and the commands", () => {
       expect(code).toBe(2);
       expect(err).toContain("usage: ak learn stats");
     }
+  });
+});
+
+describe("quality evidence boundaries", () => {
+  test("a reopened head without a check is absent from integrated volume and defect exposure", () => {
+    const head_sha = "b".repeat(40);
+    const ctx = loaded((row) => (row.event_id === "e-4" ? [{ ...row, head_sha }] : [row]));
+    append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(1), state: "pending", at: "2026-11-02T20:00:00Z", head_sha });
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unaccepted: 1 });
+    expect(report.total.defect_incidence.denominator).toBe(3);
+    expect(report.reconciliation.revisions.accepted).toBe(6);
+    expect(kinds(report)).toEqual(["integrated-revision-not-accepted"]);
+  });
+
+  test("missing merge coverage blocks both baseline and comparison even with three mature merges", () => {
+    const ctx = loaded((row) => (row.of === "integrations" || row.event_id === "e-23" ? [] : [row]));
+    const report = quality(ctx);
+    expect(report.total.defect_incidence).toMatchObject({ denominator: 3, value: null, lower_bound: null });
+    expect(snapshot(ctx, new Date(AS_OF).toISOString()).gaps).toContain(
+      "28 day(s) without complete integration coverage",
+    );
+    const saved = parsed(report);
+    expect(reasons(compareReports(saved, saved))).toContain("candidate:integrations-not-vouched-for");
+  });
+
+  test("future retries and task id reuse leave a historical report unchanged", () => {
+    const ctx = loaded();
+    const before = quality(ctx);
+    const future = { v: 1, started_at: "2026-12-21T12:00:00Z" };
+    append(
+      ctx,
+      WORK_INVENTORY_FILE,
+      { ...future, task_id: Q(2), record: "attempt", attempt: 2 },
+      { ...future, task_id: Q(1), record: "task" },
+    );
+    expect(quality(ctx)).toEqual(before);
+  });
+
+  test("a retry cannot supply a missing first verdict and a sibling change cannot pass another head", () => {
+    const report = quality(
+      loaded((row) => {
+        if (row.event_id === "e-19") return [];
+        return row.event_id === "e-11" ? [{ ...row, change: "pr/1" }] : [row];
+      }),
+    );
+    expect(report.total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2 });
+    expect(kinds(report)).toEqual(["accepted-revision-not-evaluated"]);
+  });
+
+  test("a foreign repair supplies no link and unknown production status gives no count", () => {
+    const report = quality(
+      loaded((row) =>
+        row.event_id === "e-25"
+          ? [{ ...row, corrective_task_ids: ["other:linear:Q-1"], production: undefined }]
+          : [row],
+      ),
+    );
+    expect(report.defects[0]?.corrective_tasks).toEqual([]);
+    expect(report.total.verified_volume.corrective).toBe(0);
+    expect(report.total.defect_incidence.incidents.production).toBeNull();
+    expect(report.reconciliation.completeness.state).toBe("known");
+  });
+
+  test("usage alone starts collection, an earlier silent listing and an empty requested day cannot", () => {
+    const ctx = loaded((row, file) =>
+      row.task_id === Q(1) && file !== WORK_INVENTORY_FILE && row.record !== "usage" ? [] : [row],
+    );
+    append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "task", task_id: Q(9), started_at: "2026-11-02T12:00:00Z" });
+    expect(snapshot(ctx, new Date(AS_OF).toISOString()).started_at).toBe("2026-11-02T15:10:00.000Z");
+    expect(
+      baselineSnapshot({ config: ctx.config, others: [] }, { workspace: "agent-os", asOf: AS_OF, start: "2026-11-04" }),
+    ).toHaveProperty("error");
+  });
+
+  test("coverage ending in November cannot establish December backlog or returns", () => {
+    const { total } = quality(
+      loaded((row) =>
+        row.of === "integrations" || row.of === "returns" ? [{ ...row, until: "2026-11-30T06:00:00Z" }] : [row],
+      ),
+    );
+    expect(total.backlog).toMatchObject({ tasks: null, unknown: 1 });
+    expect(total.rework).toMatchObject({ value: null, missing: 2 });
+  });
+
+  test("a missing submission can dilute rework, so the observed ratio is no lower bound", () => {
+    const report = quality(loaded((row) => (row.event_id === "e-2" ? [] : [row])));
+    expect(report.total.rework).toMatchObject({ numerator: 1, denominator: 6, value: null, lower_bound: null });
+  });
+
+  test("a run missing labels leaves the baseline ineligible after serialization", () => {
+    const ctx = loaded((row) =>
+      row.event_id === "e-17"
+        ? [{ ...row, agentkit_version: undefined, runtime: undefined, harness: undefined, model: undefined }]
+        : [row],
+    );
+    const baseline = snapshot(ctx, new Date(AS_OF).toISOString());
+    expect(baseline.report?.total.evidence_coverage.missing_fields).toMatchObject({
+      agentkit_version: 1,
+      runtime: 1,
+      harness: 1,
+      model: 1,
+    });
+    expect(baseline.agentkit_versions).toContain("unknown");
+    expect(parseReport(JSON.stringify({ ...baseline, schema: "other" }))).toBeNull();
+    const saved = parseReport(JSON.stringify(baseline));
+    if (saved === null) throw new Error("expected a saved baseline");
+    expect(reasons(compareReports(saved, saved))).toContain("control:baseline-ineligible");
+  });
+
+  test("an unfinished baseline cannot be evaluated even with mature recorded integrations", () => {
+    const baseline = snapshot(loaded(), "2026-12-01T00:00:00Z");
+    const saved = parseReport(JSON.stringify(baseline));
+    if (saved === null) throw new Error("expected a saved baseline");
+    expect(reasons(compareReports(saved, saved))).toEqual([
+      "control:baseline-ineligible",
+      "candidate:baseline-ineligible",
+    ]);
+  });
+
+  test("display rounding cannot admit coverage below 98% or a mix shift above 10%", () => {
+    const control = parsed(quality(loaded()));
+    const candidate = structuredClone(control);
+    candidate.total.evidence_coverage = { numerator: 489, denominator: 499, value: 0.98 };
+    const strata = (first: number) =>
+      [first, 9999 - first].map((listed, i) => ({
+        repository: "app",
+        work_class: "feature",
+        risk: String(i),
+        listed,
+        verified: listed,
+        no_outcome: 0,
+      }));
+    control.strata = strata(5000);
+    candidate.strata = strata(4000);
+    expect(reasons(compareReports(control, candidate))).toEqual([
+      "both:task-mix-differs",
+      "both:delivered-mix-differs",
+      "candidate:incomplete-evidence",
+    ]);
   });
 });

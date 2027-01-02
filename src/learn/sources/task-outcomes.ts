@@ -101,8 +101,8 @@ export interface TaskHistory {
   view: OutcomeView;
   /** When the task first had complete evidence for every change then known, in epoch milliseconds. */
   first_verified: number | null;
-  /** The changes not abandoned, each with its latest known head; the name is empty when no line names one. */
-  changes: Array<{ name: string; head: string | null }>;
+  changes: string[];
+  accepted: Map<string, Set<string>>;
   /** The times of its first and latest line, in epoch milliseconds. */
   span: { since: number; until: number };
 }
@@ -257,7 +257,7 @@ function profileOf(rows: readonly TaskListing[], attempts: ReadonlySet<number>):
   };
 }
 
-function readInventory(configs: readonly LearnConfig[]): Inventory {
+function readInventory(configs: readonly LearnConfig[], asOf: number): Inventory {
   const inventory: Inventory = {
     state: "absent",
     malformed: 0,
@@ -283,6 +283,7 @@ function readInventory(configs: readonly LearnConfig[]): Inventory {
         inventory.coverage.push({ since: Date.parse(row.since), until: Date.parse(row.until) });
         continue;
       }
+      if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf) continue;
       const key = taskKey(config, row.task_id);
       if (key === null) inventory.malformed += 1;
       else if (row.record === "exclusion") inventory.excluded.set(key, row.reason);
@@ -689,18 +690,25 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
 /** One task's lines, oldest first, as the outcome they add up to and the first time that was `verified`. */
 function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace" | "span"> {
   let progress: Progress = { changes: new Map(), metrics: {} };
+  const accepted = new Map<string, Set<string>>();
   let verified: number | null = null;
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
-    if (verified === null && viewOf(progress).state === "verified") verified = time;
+    if (viewOf(progress).state !== "verified") continue;
+    verified ??= time;
+    for (const [name, change] of progress.changes) {
+      if (change.state === "abandoned" || change.head === undefined) continue;
+      accepted.set(name, (accepted.get(name) ?? new Set()).add(change.head.toLowerCase()));
+    }
   }
   const live = [...progress.changes].filter(([, change]) => change.state !== "abandoned");
   return {
     view: viewOf(progress),
     first_verified: verified,
-    changes: live.map(([name, change]) => ({ name, head: change.head?.toLowerCase() ?? null })),
+    changes: live.map(([name]) => name),
+    accepted,
   };
 }
 
@@ -740,7 +748,7 @@ function withoutBlanks<Row extends Pick<OutcomeRow, "head_sha" | "acceptance_ver
  * `asOf` are left out, so a report for a past moment reads what was known of the work by then.
  */
 export function readTaskSource(configs: readonly LearnConfig[], asOf = Number.POSITIVE_INFINITY): TaskSource {
-  const inventory = readInventory(configs);
+  const inventory = readInventory(configs, asOf);
   const states: ReadState[] = [];
   const byTask = new Map<string, TimedRow[]>();
   let valid = 0;

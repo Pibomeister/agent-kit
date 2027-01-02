@@ -6,6 +6,7 @@
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
 import { completenessOf } from "../sources/task-outcomes.ts";
+import { matchesSubmission } from "./events.ts";
 import { concerns, lacking } from "./measures.ts";
 import { observed, type QualityTask, type Span, within, type Workspace } from "./tasks.ts";
 
@@ -46,13 +47,17 @@ function attemptsSeen({ events }: QualityTask): number[] {
   return [...new Set(rows.flatMap((row) => row.attempt ?? []))].toSorted((a, b) => a - b);
 }
 
-function revisionsOf(rows: ReadonlyArray<{ revision?: string }>): Set<string> {
-  return new Set(rows.flatMap((row) => row.revision?.toLowerCase() ?? []));
+function revisionsOf(rows: ReadonlyArray<{ change?: string; revision?: string }>): Set<string> {
+  return new Set(
+    rows.flatMap((row) =>
+      row.revision === undefined ? [] : [JSON.stringify([row.change ?? "", row.revision.toLowerCase()])],
+    ),
+  );
 }
 
-/** The heads the task's evidence is for; none while it is not verified. */
-function acceptedHeads({ outcome, history }: QualityTask): string[] {
-  return outcome.state === "verified" ? (history?.changes ?? []).flatMap(({ head }) => head ?? []) : [];
+function acceptedHeads({ history }: QualityTask) {
+  if (history === undefined) return [];
+  return [...history.accepted].flatMap(([name, heads]) => [...heads].map((head) => ({ name, head })));
 }
 
 type Found = Omit<Difference, "task">;
@@ -77,20 +82,31 @@ function attemptDifferences(task: QualityTask): Found[] {
   ];
 }
 
-function revisionDifferences(task: QualityTask, name: (revision: string) => string): Found[] {
+function revisionDifferences(task: QualityTask, named: (revision: string) => string): Found[] {
   const found: Found[] = [];
   const add = (kind: Kind, revision?: string) =>
     found.push(
       revision === undefined
         ? { dimension: "revision", kind }
-        : { dimension: "revision", kind, revision: name(revision) },
+        : { dimension: "revision", kind, revision: named(revision) },
     );
-  const submitted = revisionsOf(task.events.submissions);
-  const evaluated = revisionsOf(task.events.evaluations);
-  const passed = revisionsOf(task.events.evaluations.filter((row) => row.verdict === "passed"));
-  for (const head of acceptedHeads(task)) {
-    if (submitted.size > 0 && !submitted.has(head)) add("accepted-revision-not-submitted", head);
-    if (evaluated.size > 0 && !passed.has(head)) add("accepted-revision-not-evaluated", head);
+  const { submissions, evaluations } = task.events;
+  for (const { name, head } of acceptedHeads(task)) {
+    const matches = (row: { change?: string; revision?: string }) =>
+      (row.change ?? "") === name && row.revision?.toLowerCase() === head;
+    const submitted = submissions.filter(matches);
+    if (submissions.some((row) => row.revision !== undefined) && submitted.length === 0)
+      add("accepted-revision-not-submitted", head);
+    if (
+      evaluations.some((row) => row.revision !== undefined) &&
+      !evaluations.some(
+        (row) =>
+          matches(row) &&
+          row.verdict === "passed" &&
+          (submitted.length === 0 || submitted.some((submission) => matchesSubmission(submission, row))),
+      )
+    )
+      add("accepted-revision-not-evaluated", head);
   }
   if (task.merge?.mismatch === true || (task.merge !== null && task.verified === null))
     add("integrated-revision-not-accepted");
@@ -153,7 +169,7 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
       evaluated: started.reduce((count, task) => count + revisionsOf(task.events.evaluations).size, 0),
       /** Verified tasks no submission names a revision for: nothing to hold the accepted head against. */
       tasks_without_submitted: started.filter(
-        (task) => task.outcome.state === "verified" && revisionsOf(task.events.submissions).size === 0,
+        (task) => task.verified !== null && revisionsOf(task.events.submissions).size === 0,
       ).length,
     },
     differences,

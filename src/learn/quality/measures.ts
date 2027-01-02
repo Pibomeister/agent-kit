@@ -8,13 +8,21 @@
  */
 import { settled } from "../sources/task-outcomes.ts";
 import { dayOf, daysBetween, DEFINITION, MATURITY_MS, percentileOf, startOfDay } from "./definition.ts";
-import { type Covered, covers, type Defect, type QualityEvents, SEVERITIES, type Severity } from "./events.ts";
+import {
+  type Covered,
+  covers,
+  type Defect,
+  matchesSubmission,
+  type QualityEvents,
+  SEVERITIES,
+  type Severity,
+} from "./events.ts";
 import { integratedAt, outstanding, type QualityTask, type Span, UNKNOWN, within } from "./tasks.ts";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-type Source = "work-inventory" | "task-outcomes" | "quality-events" | "session-records";
+type Source = "work-inventory" | "task-outcomes" | "quality-events";
 
 export interface Figure {
   numerator: number | null;
@@ -61,11 +69,12 @@ interface Parts {
   missing: number;
   /** The missing ones are left out of the denominator, so they bound nothing. */
   apart?: boolean;
+  incompleteDenominator?: boolean;
 }
 
 function figure({ window }: Scope, parts: Parts): Figure {
   const { numerator, denominator, unit, source, sample, missing, apart = false } = parts;
-  const rate = ratio(numerator, denominator);
+  const rate = parts.incompleteDenominator ? null : ratio(numerator, denominator);
   return {
     numerator,
     denominator,
@@ -147,7 +156,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
   const waiting = tasks.filter(
     (task) => task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to,
   );
-  const known = waiting.filter((task) => covers(events, "integrations", task.verified ?? 0, window.to));
+  const known = waiting.filter((task) => covers(events, "integrations", task.verified ?? 0, asOf));
   return {
     days: accepted.days.map(({ day, count }, index): Day => ({
       day,
@@ -220,13 +229,15 @@ function defects(tasks: readonly QualityTask[], scope: Scope) {
   );
   const incidents = mature.flatMap(({ task }) => escaped(task));
   // With no inventory there is no task to have a defect, which is not the same as no defect.
-  const certain = scope.read.inventory && silent.length === 0;
+  const complete = scope.listed && covers(scope.events, "integrations", scope.window.from, scope.window.to);
+  const certain = complete && silent.length === 0;
   const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
   const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
   return {
     ...figure(scope, {
       numerator: mature.length > 0 && silent.length === mature.length ? null : affected.length,
       denominator: mature.length,
+      incompleteDenominator: !complete,
       unit: "share of mature integrated tasks",
       source: ["quality-events", "task-outcomes"],
       sample: mature.length - silent.length,
@@ -237,7 +248,9 @@ function defects(tasks: readonly QualityTask[], scope: Scope) {
     incidents: {
       total: counted(incidents.length, certain),
       by_severity: bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
-      production: counted(incidents.filter((defect) => defect.production).length, certain),
+      production: incidents.some((defect) => defect.production === null)
+        ? null
+        : counted(incidents.filter((defect) => defect.production).length, certain),
     },
     /** Merged less than the horizon ago: reported, and in no rate yet. */
     immature: {
@@ -263,7 +276,12 @@ function impliesSubmission({ events, outcome }: QualityTask): boolean {
 }
 
 /** The verdict of the earliest completed evaluation; of several at that instant, a failure wins. */
-function firstVerdict({ events: { evaluations } }: QualityTask): "passed" | "failed" | null {
+function firstVerdict({ events }: QualityTask): "passed" | "failed" | null {
+  const firstAt = events.submissions[0]?.time;
+  const submissions = events.submissions.filter((row) => row.time === firstAt);
+  const evaluations = events.evaluations.filter((row) =>
+    submissions.some((submission) => matchesSubmission(submission, row)),
+  );
   const [first] = evaluations;
   if (first === undefined) return null;
   return evaluations.some((row) => row.time === first.time && row.verdict === "failed") ? "failed" : "passed";
@@ -284,10 +302,10 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
     (task) =>
       !reworked.includes(task) &&
       task.outcome.rework !== false &&
-      !covers(events, "returns", since(task), task.verified ?? window.to),
+      !covers(events, "returns", since(task), task.verified ?? scope.asOf),
   ).length;
   const unstated = submitted.filter(
-    (task) => !covers(events, "returns", since(task), task.verified ?? window.to),
+    (task) => !covers(events, "returns", since(task), task.verified ?? scope.asOf),
   ).length;
   const nothing = submitted.length === 0 && unrecorded > 0;
   return {
@@ -311,6 +329,7 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
         source: ["quality-events", "task-outcomes"],
         sample: submitted.length - silent,
         missing: silent + unrecorded,
+        incompleteDenominator: unrecorded > 0,
       }),
       scope_changes: counted(
         submitted.filter((task) => returned(task, "scope-change")).length,
@@ -328,6 +347,10 @@ export function lacking({ labels, assigned, outcome }: QualityTask): string[] {
     ["outcome", outcome.state !== "missing"],
   ]);
   return DEFINITION.required_fields.filter((name) => fields.get(name) !== true);
+}
+
+export function coverageRatio({ numerator, denominator, value }: Pick<Figure, "numerator" | "denominator" | "value">) {
+  return value === null || numerator === null || !denominator ? null : numerator / denominator;
 }
 
 /** Of the tasks that started in the window, how many carry every required field. */
@@ -379,12 +402,6 @@ function total<Row>(rows: readonly Row[], member: (row: Row) => number | undefin
   return stated.length === 0 ? null : { amount: sum(stated), whole: stated.length === rows.length };
 }
 
-/** The task's tokens from its usage events, or, with none, from its sessions' own records: never both. */
-function tokensOf({ events, session_tokens: own }: QualityTask) {
-  const stated = total(events.usage, (row) => row.tokens);
-  return stated ?? (own === null ? null : { amount: own.total, whole: own.whole });
-}
-
 /** A sum of what was recorded; null when nothing was. */
 function recorded(values: readonly number[]): number | null {
   return values.length === 0 ? null : sum(values);
@@ -402,7 +419,9 @@ function resources(started: readonly QualityTask[], scope: Scope) {
       wait_minutes: recorded(people.flatMap((row) => row.wait_minutes ?? [])),
     },
     efficiency: {
-      tokens: perVerified(started, scope, "tokens per verified task", [...events, "session-records"], tokensOf),
+      tokens: perVerified(started, scope, "tokens per verified task", events, (task) =>
+        total(task.events.usage, (row) => row.tokens),
+      ),
       judge_calls: perVerified(started, scope, "judge calls per verified task", events, (task) =>
         total(task.events.usage, (row) => row.judge_calls),
       ),

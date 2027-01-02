@@ -94,7 +94,7 @@ export interface Defect {
   /** Null while nobody has said whether the task caused it. */
   attributable: boolean | null;
   severity: Severity | null;
-  production: boolean;
+  production: boolean | null;
   /** The keys of the tasks that repair it. */
   corrective: string[];
 }
@@ -108,6 +108,18 @@ export interface TaskEvents {
   attention: Array<Timed<AttentionRow>>;
   usage: Array<Timed<UsageRow>>;
   defects: Defect[];
+}
+
+export function matchesSubmission(
+  submission: TaskEvents["submissions"][number],
+  evaluation: TaskEvents["evaluations"][number],
+): boolean {
+  return (
+    evaluation.time >= submission.time &&
+    evaluation.attempt === submission.attempt &&
+    evaluation.change === submission.change &&
+    evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase()
+  );
 }
 
 export interface QualityEvents {
@@ -147,7 +159,10 @@ function defectOf(id: string, rows: ReadonlyArray<Timed<DefectRow>>, config: Lea
   const last = rows.at(-1);
   if (last === undefined) return [];
   const stated = <T>(pick: (row: DefectRow) => T | undefined) => rows.flatMap((row) => pick(row) ?? []).at(-1);
-  const repairs = rows.flatMap((row) => row.corrective_task_ids ?? []).flatMap((task) => taskKey(config, task) ?? []);
+  const repairs = rows
+    .flatMap((row) => row.corrective_task_ids ?? [])
+    .filter((task) => workspaceOf(task) === workspaceOf(last.task_id))
+    .flatMap((task) => taskKey(config, task) ?? []);
   return [
     {
       id,
@@ -156,7 +171,7 @@ function defectOf(id: string, rows: ReadonlyArray<Timed<DefectRow>>, config: Lea
       status: last.status,
       attributable: stated((row) => row.attributable) ?? null,
       severity: stated((row) => row.severity) ?? null,
-      production: stated((row) => row.production) ?? false,
+      production: stated((row) => row.production) ?? null,
       corrective: [...new Set(repairs)].toSorted(),
     },
   ];

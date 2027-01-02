@@ -15,8 +15,7 @@ import {
   type TaskProfile,
   type TaskSource,
 } from "../sources/task-outcomes.ts";
-import { taskLedger } from "../task-ledger.ts";
-import { DAY_MS, DEFINITION } from "./definition.ts";
+import { DEFINITION } from "./definition.ts";
 import { MODEL_LABEL, noEvents, type QualityEvents, readQualityEvents, RUN_LABELS, type TaskEvents } from "./events.ts";
 
 /** What tasks are grouped by. The first three are set when the work is listed, the rest by its sessions. */
@@ -63,8 +62,6 @@ export interface QualityTask extends Merged {
   verified: number | null;
   events: TaskEvents;
   sessions: number;
-  /** Tokens of the task's own sessions, when every one of them has a record. */
-  session_tokens: { total: number; whole: boolean } | null;
 }
 
 export interface Workspace {
@@ -88,9 +85,8 @@ export interface Workspace {
 
 /** The one value all of `values` agree on. */
 function oneOf(values: ReadonlyArray<string | undefined>): string {
-  const [first, ...rest] = new Set(
-    values.flatMap((value) => (value === undefined || value === UNKNOWN ? [] : [value])),
-  );
+  if (values.some((value) => value === undefined || value === UNKNOWN)) return UNKNOWN;
+  const [first, ...rest] = new Set(values);
   if (first === undefined) return UNKNOWN;
   return rest.length > 0 ? "mixed" : first;
 }
@@ -118,18 +114,15 @@ function labelsOf(config: LearnConfig, profile: TaskProfile, { runs }: TaskEvent
  * merge. A merge that names no change is of the whole task. Merging one change twice moves nothing.
  */
 function mergeOf({ integrations }: TaskEvents, history: TaskHistory | undefined): Merged {
-  const changes = history?.changes ?? [];
-  const named = changes.filter(({ name }) => name !== "");
-  const needed = named.length > 0 ? named : [{ name: null, head: null }];
-  const heads = changes.flatMap(({ head }) => head ?? []);
-  const merges = needed.map(({ name, head }) => {
-    const first = integrations.find((row) => name === null || row.change === undefined || row.change === name);
+  const named = history?.changes.filter((name) => name !== "") ?? [];
+  const needed = named.length > 0 ? named : [""];
+  const merges = needed.map((name) => {
+    const first = integrations.find((row) => name === "" || row.change === undefined || row.change === name);
     if (first === undefined) return null;
     const merged = first.head_sha?.toLowerCase();
-    const expected = head === null ? heads : [head];
     return {
       at: first.time,
-      mismatch: merged !== undefined && expected.length > 0 && !expected.includes(merged),
+      mismatch: merged !== undefined && !history?.accepted.get(first.change ?? name)?.has(merged),
       unrecorded: merged === undefined,
     };
   });
@@ -161,22 +154,15 @@ function current(events: TaskEvents, after: number): TaskEvents {
   };
 }
 
-/** Tokens per task as the sessions' own records give them, by the key the ledger reports. */
-function sessionTokens(config: LearnConfig, others: readonly LearnConfig[], asOf: number) {
-  const ledger = taskLedger(config, asOf, Math.floor(asOf / DAY_MS), { others });
-  return new Map(
-    (ledger?.rows ?? []).flatMap(({ task, tokens }) => {
-      if (tokens === null) return [];
-      const total = tokens.input_uncached + tokens.cache_read + (tokens.cache_write ?? 0) + tokens.output;
-      return [[task, { total, whole: tokens.cache_write !== null }] as const];
-    }),
-  );
-}
-
 /** The span of everything reported on a task, or null when nothing was. */
-function activity(events: TaskEvents | undefined, history: TaskHistory | undefined) {
+function activity(
+  events: TaskEvents | undefined,
+  history: TaskHistory | undefined,
+  references: readonly number[] = [],
+) {
   const { defects, ...rows } = events ?? noEvents();
   const times = [
+    ...references,
     ...Object.values(rows).flatMap((list) => list.map((row) => row.time)),
     ...defects.map((defect) => defect.found),
     ...(history === undefined ? [] : [history.span.since, history.span.until]),
@@ -215,7 +201,6 @@ export function readWorkspace(
       ? read
       : { ...read, coverage: read.coverage.filter((span) => span.of !== "outcomes") };
   const sessions = sessionsOf(configs, asOf);
-  const tokens = sessionTokens(config, others, asOf);
   const { inventory, outcomes } = source;
   const found: Workspace = {
     name: workspace,
@@ -231,7 +216,7 @@ export function readWorkspace(
   };
   for (const [key, profile] of inventory.profiles) {
     const listed = inventory.tasks.get(key);
-    if (profile.workspace !== workspace || listed === undefined || listed.started > asOf) continue;
+    if (profile.workspace !== workspace || listed === undefined) continue;
     const reason = inventory.excluded.get(key);
     if (DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
       found.excluded.kind = (found.excluded.kind ?? 0) + 1;
@@ -257,21 +242,29 @@ export function readWorkspace(
       ...mergeOf(own, history),
       events: own,
       sessions: [...(sessions.get(key)?.values() ?? [])].filter((at) => at >= listed.after).length,
-      session_tokens: tokens.get(reportKey(config, key) ?? "") ?? null,
     });
   }
+  const references = new Map<string, number[]>();
+  for (const task of found.tasks)
+    for (const defect of task.events.defects)
+      defect.corrective = defect.corrective.filter((key) => {
+        if (inventory.profiles.has(key)) return true;
+        references.set(key, [...(references.get(key) ?? []), defect.found]);
+        return false;
+      });
   const reported = new Set([
+    ...references.keys(),
     ...[...outcomes.history].flatMap(([key, history]) => (history.workspace === workspace ? [key] : [])),
     ...events.byTask.keys(),
   ]);
   for (const key of reported) {
     if (inventory.profiles.has(key)) continue;
     const history = outcomes.history.get(key);
-    const span = activity(events.byTask.get(key), history);
+    const span = activity(events.byTask.get(key), history, references.get(key));
     if (span !== null) found.unlisted.push({ key, ...span, verified: (history?.first_verified ?? null) !== null });
   }
   for (const [key, starts] of sessions)
-    if (key !== "" && !inventory.profiles.has(key) && !outcomes.history.has(key) && !events.byTask.has(key))
+    if (key !== "" && !inventory.profiles.has(key) && !outcomes.history.has(key) && !reported.has(key))
       found.unplaced.push({ at: Math.min(...starts.values()) });
   found.tasks.sort((a, b) => a.started - b.started || (a.key < b.key ? -1 : 1));
   return found;
@@ -284,7 +277,7 @@ export function observed(task: QualityTask): boolean {
 
 /** An accepted task whose merge is of the heads that were accepted. */
 export function integratedAt({ merge, verified }: QualityTask): number | null {
-  return merge === null || merge.mismatch || verified === null ? null : merge.at;
+  return merge === null || merge.mismatch || merge.unrecorded || verified === null ? null : merge.at;
 }
 
 /** Still owed: started, and neither verified nor ended. */

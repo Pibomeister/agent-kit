@@ -6,12 +6,14 @@
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
 import { addDays, dayOf, DEFINITION, DEFINITION_REF, MATURITY_MS, startOfDay } from "./definition.ts";
-import { concerns, escaped, measure, type Measures } from "./measures.ts";
+import { concerns, coverageRatio, escaped, measure, type Measures } from "./measures.ts";
 import { type Reconciliation, reconcile } from "./reconcile.ts";
 import {
   type Dimension,
   DIMENSIONS,
   integratedAt,
+  observed,
+  UNKNOWN,
   type QualityTask,
   readWorkspace,
   type Span,
@@ -190,27 +192,27 @@ export function qualityReport(installs: Installs, options: ReportOptions): Quali
  * inventory vouches for that day from its beginning. It is read from the records and never declared, so
  * a baseline nobody collected has no start.
  */
-function firstDay({ tasks, source }: Workspace): { day: string; task: number } | null {
+function firstDay({ tasks, source }: Workspace, requested?: string): { day: string; task: number } | null {
   for (const task of tasks) {
     const day = dayOf(task.started);
+    if (requested !== undefined && day !== requested) continue;
     const start = startOfDay(day);
     const vouched =
       start !== null && source.inventory.coverage.some((span) => span.since <= start && span.until > task.started);
-    if (vouched && (task.sessions > 0 || task.history !== undefined || task.events.runs.length > 0))
-      return { day, task: task.started };
+    if (vouched && observed(task)) return { day, task: task.started };
   }
   return null;
 }
 
 function versionsIn(tasks: readonly QualityTask[], window: Span): string[] {
   const runs = tasks.flatMap((task) => task.events.runs).filter((run) => within(run.time, window));
-  return [...new Set(runs.flatMap((run) => run.agentkit_version ?? []))].toSorted();
+  return [...new Set(runs.map((run) => run.agentkit_version ?? UNKNOWN))].toSorted();
 }
 
 /** What keeps the snapshot from serving as the baseline of an experiment, so far. */
 function gapsIn(found: QualityReport, versions: readonly string[]): string[] {
   const { total, reconciliation } = found;
-  const { value } = total.evidence_coverage;
+  const value = coverageRatio(total.evidence_coverage);
   const needed = DEFINITION.comparison.min_evidence_coverage;
   const gaps: string[] = [];
   if (reconciliation.completeness.reason !== null)
@@ -218,9 +220,13 @@ function gapsIn(found: QualityReport, versions: readonly string[]): string[] {
   else if (value === null || value < needed) gaps.push(`evidence coverage ${value ?? "unknown"}, below ${needed}`);
   if (total.verified_volume.missing > 0)
     gaps.push(`${total.verified_volume.missing} day(s) nobody says every outcome was recorded for`);
+  if (total.integrated_volume.missing > 0)
+    gaps.push(`${total.integrated_volume.missing} day(s) without complete integration coverage`);
   if (total.defect_incidence.missing > 0)
     gaps.push(`${total.defect_incidence.missing} mature task(s) whose defects nobody says were all recorded`);
-  if (versions.length > 1) gaps.push(`the policy changed: AgentKit versions ${versions.join(", ")}`);
+  if (versions.includes(UNKNOWN)) gaps.push("AgentKit version missing from a run");
+  const known = versions.filter((version) => version !== UNKNOWN);
+  if (known.length > 1) gaps.push(`the policy changed: AgentKit versions ${known.join(", ")}`);
   return gaps;
 }
 
@@ -252,19 +258,18 @@ export function baselineSnapshot(
 ): BaselineSnapshot | { error: string } {
   const { asOf, start } = options;
   const workspace = readWorkspace(installs.config, installs.others, options.workspace, asOf);
-  const first = firstDay(workspace);
+  const first = firstDay(workspace, start);
   const empty = {
     schema: "agent-kit.quality-baseline/v1" as const,
     definition: DEFINITION_REF,
     as_of: iso(asOf),
     days_wanted: DEFINITION.window_days,
   };
-  if (start !== undefined && (first === null || start < first.day))
-    return { error: `nothing was collected on ${start}; the records start ${first?.day ?? "nowhere"}` };
-  const day = start ?? first?.day;
+  if (start !== undefined && first === null)
+    return { error: `nothing was collected on ${start}; the records start ${firstDay(workspace)?.day ?? "nowhere"}` };
+  const day = first?.day;
   const from = day === undefined ? null : startOfDay(day);
-  const task = workspace.tasks.find(({ started }) => from !== null && started >= from);
-  if (day === undefined || from === null || first === null || task === undefined)
+  if (day === undefined || from === null || first === null)
     return {
       ...empty,
       started_at: null,
@@ -284,7 +289,7 @@ export function baselineSnapshot(
   const versions = versionsIn(workspace.tasks, { from, to: closes });
   return {
     ...empty,
-    started_at: iso(task.started),
+    started_at: iso(first.task),
     first_day: day,
     end_day: end,
     matures_at: iso(closes + MATURITY_MS),

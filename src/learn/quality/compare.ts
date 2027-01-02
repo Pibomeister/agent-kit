@@ -8,6 +8,7 @@
  * work, which the candidate's own telemetry does not write.
  */
 import Ajv from "ajv";
+import { coverageRatio } from "./measures.ts";
 import { DEFINITION } from "./definition.ts";
 
 interface ComparedStratum {
@@ -22,6 +23,7 @@ interface ComparedStratum {
 /** What of a report the comparison reads. */
 interface ComparedReport {
   schema: string;
+  baseline?: { period: string; gaps: string[] };
   definition: { sha256: string };
   reporter: string;
   workspace: string;
@@ -32,7 +34,8 @@ interface ComparedReport {
   };
   total: {
     tasks: number | null;
-    evidence_coverage: { value: number | null };
+    evidence_coverage: { value: number | null; numerator: number; denominator: number };
+    integrated_volume: { missing: number };
     verified_volume: { missing: number };
     defect_incidence: { missing: number; denominator: number | null; immature: { tasks: number } };
   };
@@ -45,6 +48,7 @@ const isReport = new Ajv({ strict: false }).compile<ComparedReport>({
   required: ["schema", "definition", "reporter", "workspace", "reconciliation", "total", "strata"],
   properties: {
     schema: { const: "agent-kit.quality-cohorts/v1" },
+    baseline: false,
     definition: { type: "object", required: ["sha256"], properties: { sha256: { type: "string" } } },
     reporter: { type: "string", minLength: 1 },
     workspace: { type: "string", minLength: 1 },
@@ -66,14 +70,19 @@ const isReport = new Ajv({ strict: false }).compile<ComparedReport>({
     },
     total: {
       type: "object",
-      required: ["tasks", "evidence_coverage", "verified_volume", "defect_incidence"],
+      required: ["tasks", "evidence_coverage", "verified_volume", "integrated_volume", "defect_incidence"],
       properties: {
         tasks: { type: ["integer", "null"], minimum: 0 },
         evidence_coverage: {
           type: "object",
-          required: ["value"],
-          properties: { value: { type: ["number", "null"], minimum: 0, maximum: 1 } },
+          required: ["value", "numerator", "denominator"],
+          properties: {
+            numerator: count,
+            denominator: count,
+            value: { type: ["number", "null"], minimum: 0, maximum: 1 },
+          },
         },
+        integrated_volume: { type: "object", required: ["missing"], properties: { missing: count } },
         verified_volume: { type: "object", required: ["missing"], properties: { missing: count } },
         defect_incidence: {
           type: "object",
@@ -104,6 +113,17 @@ const isReport = new Ajv({ strict: false }).compile<ComparedReport>({
   },
 });
 
+const isBaseline = new Ajv().compile<{ period: string; gaps: string[]; report: unknown }>({
+  type: "object",
+  required: ["schema", "period", "gaps", "report"],
+  properties: {
+    schema: { const: "agent-kit.quality-baseline/v1" },
+    period: { enum: ["not-started", "collecting", "maturing", "ended"] },
+    gaps: { type: "array", items: { type: "string" } },
+    report: {},
+  },
+});
+
 /** A saved `stats quality --json` report, or the one inside a saved `stats baseline --json`; null for anything else. */
 export function parseReport(text: string): ComparedReport | null {
   let value: unknown;
@@ -113,8 +133,8 @@ export function parseReport(text: string): ComparedReport | null {
     return null;
   }
   if (isReport(value)) return value;
-  const inner = value instanceof Object && "report" in value ? value.report : null;
-  return isReport(inner) ? inner : null;
+  if (!isBaseline(value) || !isReport(value.report)) return null;
+  return { ...value.report, baseline: { period: value.period, gaps: value.gaps } };
 }
 
 type Reason =
@@ -123,6 +143,8 @@ type Reason =
   | "no-tasks"
   | "incomplete-inventory"
   | "incomplete-evidence"
+  | "baseline-ineligible"
+  | "integrations-not-vouched-for"
   | "outcomes-missing"
   | "outcomes-not-vouched-for"
   | "exclusion-not-admitted"
@@ -144,15 +166,18 @@ function mixDistance(
   candidate: readonly ComparedStratum[],
   of: "listed" | "verified",
 ): number | null {
-  const shares = (strata: readonly ComparedStratum[]) => {
+  const counts = (strata: readonly ComparedStratum[]) => {
     const all = strata.reduce((sum, stratum) => sum + stratum[of], 0);
-    return { all, by: new Map(strata.map((one) => [stratumName(one), all === 0 ? 0 : one[of] / all])) };
+    return { all, by: new Map(strata.map((one) => [stratumName(one), one[of]])) };
   };
-  const [a, b] = [shares(control), shares(candidate)];
+  const [a, b] = [counts(control), counts(candidate)];
   if (a.all === 0 || b.all === 0) return null;
   const names = new Set([...a.by.keys(), ...b.by.keys()]);
-  const moved = [...names].reduce((sum, name) => sum + Math.abs((a.by.get(name) ?? 0) - (b.by.get(name) ?? 0)), 0);
-  return Math.round((moved / 2) * 10_000) / 10_000;
+  const moved = [...names].reduce(
+    (sum, name) => sum + Math.abs((a.by.get(name) ?? 0) * b.all - (b.by.get(name) ?? 0) * a.all),
+    0,
+  );
+  return moved / (2 * a.all * b.all);
 }
 
 const stratumName = ({ repository, work_class, risk }: ComparedStratum) =>
@@ -164,7 +189,10 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
   const blocks: Block[] = [];
   const add = (reason: Reason, detail: string) => blocks.push({ reason, arm, detail });
   const { completeness, tasks, differences } = reconciliation;
-  const coverage = total.evidence_coverage.value;
+  const coverage = coverageRatio(total.evidence_coverage);
+  const { baseline } = report;
+  if (baseline && (baseline.period !== "ended" || baseline.gaps.length > 0))
+    add("baseline-ineligible", [baseline.period, ...baseline.gaps].join(", "));
   const needed = DEFINITION.comparison.min_evidence_coverage;
   const silent = strata.reduce((sum, stratum) => sum + stratum.no_outcome, 0);
   const refused = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
@@ -180,6 +208,11 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
   if (silent > 0) add("outcomes-missing", `${silent} listed task(s) with no outcome: a lost failure looks the same`);
   if (total.verified_volume.missing > 0)
     add("outcomes-not-vouched-for", `${total.verified_volume.missing} day(s) whose outcomes may not all be recorded`);
+  if (total.integrated_volume.missing > 0)
+    add(
+      "integrations-not-vouched-for",
+      `${total.integrated_volume.missing} day(s) without complete integration coverage`,
+    );
   if (refused > 0)
     add("exclusion-not-admitted", `${refused} task(s) excluded for a reason the definition does not admit`);
   if (unclassified > 0) add("unclassified-tasks", `${unclassified} task(s) with no repository, work class or risk`);
@@ -206,6 +239,7 @@ export interface Comparison {
 }
 
 export function compareReports(control: ComparedReport, candidate: ComparedReport): Comparison {
+  const display = (value: number | null) => (value === null ? null : Math.round(value * 10_000) / 10_000);
   const max = DEFINITION.comparison.max_mix_distance;
   const listed = mixDistance(control.strata, candidate.strata, "listed");
   const verified = mixDistance(control.strata, candidate.strata, "verified");
@@ -238,7 +272,7 @@ export function compareReports(control: ComparedReport, candidate: ComparedRepor
     schema: "agent-kit.quality-comparison/v1",
     promotion: blocks.length > 0 ? "blocked" : "evaluable",
     blocks,
-    mix_distance: { listed, verified, max },
+    mix_distance: { listed: display(listed), verified: display(verified), max },
     strata: [...names]
       .toSorted(([a], [b]) => (a < b ? -1 : 1))
       .map(([name, { work_class, risk, repository }]) => ({

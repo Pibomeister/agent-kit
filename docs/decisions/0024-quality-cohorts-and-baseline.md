@@ -59,8 +59,7 @@ written after it are not read.
 | Latency | First accepted in the window | Nearest-rank median and p95 from assignment to acceptance. Work still owed shows with its age |
 
 Spend comes only from a measured `cost_usd`. The schema has no member for a share of a quota, and a line
-that adds one is refused. Tokens come from `usage` events, or, for a task with none, from its sessions'
-own records; the two are never added.
+that adds one is refused. Tokens come from dated `usage` events. Current session totals cannot establish usage at the reporting cutoff.
 
 Every figure has `numerator`, `denominator`, `value`, `lower_bound`, `unit`, `window`, `source`,
 `sample_size` and `missing`.

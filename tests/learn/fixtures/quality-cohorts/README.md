@@ -38,7 +38,7 @@ sent back once for a change of scope. `other:linear:Q-1` is another workspace's 
 
 `defect-day-12.jsonl` (T14) is appended to the control: defect D-2 (P0, in production) of Q-2 appeared on
 11-16 20:00, twelve days after the last merge of Q-2. Its first line is there twice, and a later line
-links the repair, Q-9. Incidence becomes 2 / 4 and incidents 2.
+names Q-9 as the repair. Until Q-9 is listed, reconciliation flags it, the link is withheld and the two affected tasks among four recorded integrations give no certain rate.
 
 `candidate-easier/` (T11) is seven low-risk features, every one accepted at once. Against the control's
 listed mix (feature/low 3, bugfix/medium 2, feature/high 1, bugfix/low 1, of 7), 4 / 7 = 0.5714 of the
