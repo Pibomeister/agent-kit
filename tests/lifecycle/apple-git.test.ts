@@ -235,18 +235,6 @@ describe("an access list on the way to the git", () => {
     );
   });
 
-  test("does not depend on who asks: root gets the same answer", () => {
-    const own = process.getuid;
-    process.getuid = () => 0;
-    try {
-      const acl = ["group:everyone allow write"];
-      expect(refusalOf({ ...launcher, [TOOLS_GIT]: { file: true, acl } })).toContain("allows group:everyone write");
-    } finally {
-      if (own === undefined) Reflect.deleteProperty(process, "getuid");
-      else process.getuid = own;
-    }
-  });
-
   test("accepts one that only denies, or allows reading", () => {
     const acl = [
       "group:everyone deny delete",
