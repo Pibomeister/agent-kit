@@ -1,0 +1,15 @@
+# GS-017 BV-3 case design. No new public skill: the PRD forbids one, and
+# conversation-map locators cannot name this local source.
+adaptations:
+  - path: references/verification-evidence/case-design.md
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: Adverse event sequences and meaning-preserving neighbors are generated from an independent table, then bound to existing checks.
+  - path: src/semantic-cases/family.ts
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L160-162
+    rationale: Named checks, fast-check and regression pairing stay the execution path; the table, not the adapter, owns expected outcomes.
+  - path: src/semantic-cases/bridge.ts
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L160-162
+    rationale: File-backed supervisor observations stay distinct from implementation tests and from candidate stdout.
+  - path: src/semantic-cases/tables.ts
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: Synthetic independent tables, not project receipts, supply the required cross of cells.

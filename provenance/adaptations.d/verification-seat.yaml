@@ -8,6 +8,9 @@ adaptations:
   - path: references/verification-evidence/REFERENCE.md
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L183-256
     rationale: Recipe semantics, surface evidence kinds, artifact representation and seat lineage become shared host-neutral vocabulary.
+  - path: references/verification-evidence/REFERENCE.md
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: The paired baseline loads case design for refusals, recoveries and evidence projections.
   - path: schemas/verification.schema.json
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L130-222
     rationale: Receipts bind recipe, evidence kind, API response representation and verifier-seat lineage while legacy receipts remain valid.

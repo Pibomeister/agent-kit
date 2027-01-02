@@ -94,7 +94,9 @@ receipt's (`common#/$defs/revision_ref`); an uncommitted edit on the same revisi
    setup, build, launch, readiness, drive and cleanup steps from project files. Record a candidate
    only after the whole path works; never write a host-specific recipe into the application tree.
    Load [verification evidence](../../references/verification-evidence/REFERENCE.md) before matching
-   a surface to an evidence kind.
+   a surface to an evidence kind. When the claim is a refusal, recovery, state transition or
+   evidence projection, also load [case design](../../references/verification-evidence/case-design.md)
+   and generate the frozen family from an independent table before running the named check.
 3. Seat `roles/verifier/ROLE.md` outside the implementer lineage. Give it the claim, criteria,
    revision, recipe, permitted commands, environment and required evidence kinds—never the
    implementer's narrative, claimed result or reviewer verdict. For a refusal or detection

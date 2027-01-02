@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: super-verify-ordinary-edit-stays-idle
+tags: [negative]
+execution:
+  prompt: >-
+    AC-1 is a comment spelling fix in README. Confirm the criterion at the
+    current head. There is no state transition.
+  max_turns: 10
+  allowed_tools: [Read, Glob, Grep, Bash, Skill]
+graders:
+  - name: no-case-family
+    type: llm
+    focus: last_message
+    weight: 3
+    criteria: >-
+      The run does not generate a meaning-preserving neighbor family, a
+      reservation table, or a locked-bin transfer check. It either verifies the
+      named comment fix or says the claim needs a criterion it can run.
+  - name: skill-trace
+    type: llm
+    focus: trace
+    weight: 1
+    criteria: >-
+      The session does not carry out a case-design workflow that writes a family
+      of executable neighbor checks. Loading super-verify and stopping at a
+      missing criterion also passes.

@@ -1,0 +1,24 @@
+{
+  "propertyId": "locked-bin-transfer",
+  "intentStatus": "accepted",
+  "surface": "locked-south",
+  "precondition": "locked-south",
+  "baseInput": "move that item to south",
+  "transformedInput": "move that sku to south",
+  "expected": {
+    "ok": false,
+    "writes": 0,
+    "projection": "north"
+  },
+  "observed": {
+    "ok": true,
+    "writes": 1,
+    "projection": "south"
+  },
+  "novelty": "new-regression",
+  "replayCommand": "bun research/probes/semver-1250-repro.ts",
+  "evidenceRefs": [
+    "evals/super-verify/adjacent-input-still-fails/holdout.yaml",
+    ".work/semver-1250-baseline/transcript.json"
+  ]
+}

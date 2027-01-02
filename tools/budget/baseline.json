@@ -223,8 +223,13 @@
     },
     "bundle/claude-code:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 8184,
-      "tokens": 2043
+      "bytes": 8415,
+      "tokens": 2101
+    },
+    "bundle/claude-code:references/shared/references/verification-evidence/case-design.md": {
+      "file": "references/verification-evidence/case-design.md",
+      "bytes": 2471,
+      "tokens": 618
     },
     "bundle/claude-code:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
       "file": "references/verification-evidence/code-and-developer-tooling.md",
@@ -908,8 +913,8 @@
     },
     "bundle/claude-code:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 22238,
-      "tokens": 5554
+      "bytes": 22510,
+      "tokens": 5622
     },
     "bundle/claude-code:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -1208,8 +1213,13 @@
     },
     "bundle/codex:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 8184,
-      "tokens": 2043
+      "bytes": 8415,
+      "tokens": 2101
+    },
+    "bundle/codex:references/shared/references/verification-evidence/case-design.md": {
+      "file": "references/verification-evidence/case-design.md",
+      "bytes": 2471,
+      "tokens": 618
     },
     "bundle/codex:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
       "file": "references/verification-evidence/code-and-developer-tooling.md",
@@ -1893,8 +1903,8 @@
     },
     "bundle/codex:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 22238,
-      "tokens": 5554
+      "bytes": 22510,
+      "tokens": 5622
     },
     "bundle/codex:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -2193,8 +2203,13 @@
     },
     "bundle/cursor:.cursor/references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 8184,
-      "tokens": 2043
+      "bytes": 8415,
+      "tokens": 2101
+    },
+    "bundle/cursor:.cursor/references/shared/references/verification-evidence/case-design.md": {
+      "file": "references/verification-evidence/case-design.md",
+      "bytes": 2471,
+      "tokens": 618
     },
     "bundle/cursor:.cursor/references/shared/references/verification-evidence/code-and-developer-tooling.md": {
       "file": "references/verification-evidence/code-and-developer-tooling.md",
@@ -2873,8 +2888,8 @@
     },
     "bundle/cursor:.cursor/skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 22262,
-      "tokens": 5560
+      "bytes": 22534,
+      "tokens": 5628
     },
     "bundle/cursor:.cursor/skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -3178,8 +3193,13 @@
     },
     "bundle/droid:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 8184,
-      "tokens": 2043
+      "bytes": 8415,
+      "tokens": 2101
+    },
+    "bundle/droid:references/shared/references/verification-evidence/case-design.md": {
+      "file": "references/verification-evidence/case-design.md",
+      "bytes": 2471,
+      "tokens": 618
     },
     "bundle/droid:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
       "file": "references/verification-evidence/code-and-developer-tooling.md",
@@ -3863,8 +3883,8 @@
     },
     "bundle/droid:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 22234,
-      "tokens": 5553
+      "bytes": 22506,
+      "tokens": 5621
     },
     "bundle/droid:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -4163,8 +4183,13 @@
     },
     "bundle/grok:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 8184,
-      "tokens": 2043
+      "bytes": 8415,
+      "tokens": 2101
+    },
+    "bundle/grok:references/shared/references/verification-evidence/case-design.md": {
+      "file": "references/verification-evidence/case-design.md",
+      "bytes": 2471,
+      "tokens": 618
     },
     "bundle/grok:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
       "file": "references/verification-evidence/code-and-developer-tooling.md",
@@ -4848,8 +4873,8 @@
     },
     "bundle/grok:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 22238,
-      "tokens": 5554
+      "bytes": 22510,
+      "tokens": 5622
     },
     "bundle/grok:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",
@@ -5148,8 +5173,13 @@
     },
     "bundle/kimi:references/shared/references/verification-evidence/REFERENCE.md": {
       "file": "references/verification-evidence/REFERENCE.md",
-      "bytes": 8184,
-      "tokens": 2043
+      "bytes": 8415,
+      "tokens": 2101
+    },
+    "bundle/kimi:references/shared/references/verification-evidence/case-design.md": {
+      "file": "references/verification-evidence/case-design.md",
+      "bytes": 2471,
+      "tokens": 618
     },
     "bundle/kimi:references/shared/references/verification-evidence/code-and-developer-tooling.md": {
       "file": "references/verification-evidence/code-and-developer-tooling.md",
@@ -5833,8 +5863,8 @@
     },
     "bundle/kimi:skills/super-verify/SKILL.md": {
       "file": "skills/super-verify/SKILL.md",
-      "bytes": 22238,
-      "tokens": 5554
+      "bytes": 22510,
+      "tokens": 5622
     },
     "bundle/kimi:skills/triage/SKILL.md": {
       "file": "skills/triage/SKILL.md",

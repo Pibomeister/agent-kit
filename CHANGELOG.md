@@ -7,6 +7,15 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.217
+
+Shadow-only case design on GS-017. Given an accepted property and one failing
+example, `src/semantic-cases` generates a deterministic family of
+meaning-preserving neighbors, a valid neighbor, recovery and a fixture-relax
+cell. Expected values come from an independent table. The existing supervisor
+oracle and named checks still own trusted verdicts. Off mode is unchanged.
+There is no new public skill, phase or mandatory command.
+
 ## 0.1.215
 
 `AK_LEARN_TASK_ID`, in the form `<workspace>:<source>:<native task id>`, now identifies a task on

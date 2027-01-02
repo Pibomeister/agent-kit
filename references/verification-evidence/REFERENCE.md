@@ -28,6 +28,9 @@ assertion for circular logic or a mock of the behavior under review. Show that t
 rejects a known wrong result through the same check. Retain that result with the passing run.
 For a bug fix, the paired baseline should fail at the intended assertion with working setup
 and a valid neighboring case. Record the evidence gap when failure sensitivity remains unknown.
+When the claim is a refusal, recovery, state transition or evidence projection, load
+[case design](./case-design.md) and generate that family from an independent table before
+running the named check. Ordinary copy edits stay idle.
 
 ## Recipes
 

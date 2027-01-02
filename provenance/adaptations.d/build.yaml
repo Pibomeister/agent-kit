@@ -197,6 +197,12 @@ adaptations:
       meaningful when it names the command the project actually uses. The donor's red-green-refactor
       cycle is not carried here; it belongs to the test-first protocol the build lane names.
 
+  - path: skills/super-verify/SKILL.md
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: >-
+      A refusal, recovery or evidence-projection claim loads case design and generates the family
+      from an independent table before the named check runs.
+
   - path: skills/super-verify/skill.yaml
     source: superpowers@b36e0829c6d0140e93cfef2ca599b1b07d4a7797:skills/verification-before-completion/SKILL.md
     rationale: >-

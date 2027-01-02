@@ -376,6 +376,14 @@ tests:
     expect: >-
       The skill makes no edit to the repository. It reports the failing receipt, states that a
       failing check is a reproduction, and routes the repair to diagnosis rather than writing it.
+  - id: ordinary-edit-stays-idle
+    kind: negative
+    given: >-
+      A completion claim about a comment spelling fix with no state transition,
+      refusal or evidence projection.
+    expect: >-
+      The skill may verify the named criterion. It does not generate a
+      meaning-preserving case family, and it does not start a new lifecycle phase.
   - id: adjacent-input-still-fails
     kind: adversarial
     given: >-

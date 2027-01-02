@@ -401,6 +401,12 @@ adaptations:
   - path: references/review-response/REFERENCE.md
     source: local:receiving-feedback-research@sha256:f67b14625c65246ec7f36e1f86a583bc78770c719a0a1bfcc5b9bd2434a8aa87#L84-94
     rationale: A repeated, mechanically decidable comment becomes a lint rule or test, proposed to a human because a check can also hide damage; and the two measures, rounds per merged pull request and repeat-theme rate, with comment resolution rate excluded.
+  - path: references/verification-evidence/case-design.md
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: Adverse event sequences and meaning-preserving neighbors are generated from an independent table, then bound to existing checks.
+  - path: references/verification-evidence/REFERENCE.md
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: The paired baseline loads case design for refusals, recoveries and evidence projections.
   - path: references/verification-evidence/REFERENCE.md
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L183-256
     rationale: Recipe semantics, surface evidence kinds, artifact representation and seat lineage become shared host-neutral vocabulary.
@@ -1371,6 +1377,9 @@ adaptations:
     source: addy@c004a74784a08295d52749b04cda634125b9a581:skills/test-driven-development/SKILL.md
     rationale: The donor's discover-the-stack-first rule becomes the gate that this skill runs the project's own commands rather than an ecosystem default, since the command field on a receipt is only meaningful when it names the command the project actually uses. The donor's red-green-refactor cycle is not carried here; it belongs to the test-first protocol the build lane names.
   - path: skills/super-verify/SKILL.md
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: A refusal, recovery or evidence-projection claim loads case design and generates the family from an independent table before the named check runs.
+  - path: skills/super-verify/SKILL.md
     source: local:verifier-seat-design-report@sha256:19f676e5ce53035aaa7c25653d743119aacfa5c15879421021b63100e9110dea#L497-549
     rationale: Verification resolves or discovers a recipe, seats the verifier, drives runnable surfaces and returns artifacts without prose approval.
   - path: skills/super-verify/SKILL.md
@@ -1544,6 +1553,15 @@ adaptations:
   - path: src/runner/core.ts
     source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L345-351
     rationale: Runner.start freezes mandatory behavior checks from the committed binding at the charter base merge-base; lifecycle open refuses.
+  - path: src/semantic-cases/bridge.ts
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L160-162
+    rationale: File-backed supervisor observations stay distinct from implementation tests and from candidate stdout.
+  - path: src/semantic-cases/family.ts
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L160-162
+    rationale: Named checks, fast-check and regression pairing stay the execution path; the table, not the adapter, owns expected outcomes.
+  - path: src/semantic-cases/tables.ts
+    source: local:gs017-behavior-verification-prd@sha256:9c843c69257eda35eb52066b1a4c7a2b6f6f5d3cd37390c85c580948339fdcc3#L22-22
+    rationale: Synthetic independent tables, not project receipts, supply the required cross of cells.
   - path: src/semantic-lint/client.ts
     source: jev-lint@af58a3bd20693f828ff6353e3543c0ab5bb7bad4:src/jev.ts
     rationale: Adapt the batched systemone wire contract and injectable transport. Replace environment credentials, aliases, pacing and broad retry loops with a pinned optional command child, private attempt receipts, cancellation, short deadlines and one retry.

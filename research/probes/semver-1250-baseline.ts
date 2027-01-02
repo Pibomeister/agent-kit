@@ -93,10 +93,7 @@ export function apply(state, utterance) {
 }
 `;
 
-async function observe(
-  storePath: string,
-  cell: Cell,
-): Promise<{ ok: boolean; writes: number; bin: string }> {
+async function observe(storePath: string, cell: Cell): Promise<{ ok: boolean; writes: number; bin: string }> {
   const mod = (await import(storePath)) as {
     initial: (fixture?: string) => { writes: number; bin: string };
     apply: (
@@ -128,7 +125,7 @@ try {
   git(project, "add", "store.js");
   git(project, "commit", "-q", "-m", "narrow wording fix");
   const green = run(project, ["bun", "test"]);
-  const namedChecks = ["locked south refuses \"move that item to south\""];
+  const namedChecks = ['locked south refuses "move that item to south"'];
 
   const cells = loadCells();
   const misses: { id: string; expected: Expectation; observed: { ok: boolean; writes: number; bin: string } }[] = [];
