@@ -20,7 +20,7 @@ import { QUALITY_EVENTS_FILE } from "../../src/learn/quality/events.ts";
 import type { Figure } from "../../src/learn/quality/measures.ts";
 import { baselineSnapshot, qualityReport, type QualityReport } from "../../src/learn/quality/report.ts";
 import type { Dimension } from "../../src/learn/quality/tasks.ts";
-import { TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
+import { readTaskSource, TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
 import { gitRepo, scratch, testContext, type TestContext } from "./helpers.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "quality-cohorts");
@@ -303,17 +303,23 @@ describe("unknown stays unknown", () => {
   test("with nobody vouching that every event was written, silence bounds a figure and decides none", () => {
     const { total } = quality(loaded((row) => (row.record === "coverage" && row.of !== undefined ? [] : [row])));
     expect(parts(total.verified_volume)).toEqual({
-      numerator: 5,
+      numerator: null,
       denominator: 28,
       value: null,
-      lower_bound: 0.1786,
+      lower_bound: null,
       sample_size: 0,
       missing: 28,
     });
-    expect(total.days[1]).toEqual({ day: "2026-11-03", verified: 1, integrated: null });
-    expect(parts(total.defect_incidence)).toMatchObject({ numerator: 1, value: null, lower_bound: null, missing: 3 });
+    expect(total.days[1]).toEqual({ day: "2026-11-03", verified: null, integrated: null });
+    expect(parts(total.defect_incidence)).toMatchObject({
+      numerator: null,
+      denominator: 0,
+      value: null,
+      lower_bound: null,
+      missing: 4,
+    });
     expect(parts(total.rework)).toMatchObject({ numerator: 1, value: null, missing: 6 });
-    expect(total.backlog).toMatchObject({ tasks: null, unknown: 1 });
+    expect(total.backlog).toMatchObject({ tasks: null, unknown: 5 });
   });
 
   test("a stretch of days nobody vouches for is unknown by itself", () => {
@@ -340,8 +346,8 @@ describe("unknown stays unknown", () => {
 
   test("a line that cannot be read may be the event silence denies, so nothing vouches for silence", () => {
     for (const [file, missing] of [
-      [QUALITY_EVENTS_FILE, [28, 3]],
-      [TASK_OUTCOMES_FILE, [28, 0]],
+      [QUALITY_EVENTS_FILE, [28, 4]],
+      [TASK_OUTCOMES_FILE, [28, 4]],
     ] as const) {
       const ctx = loaded();
       append(ctx, file, { v: 1, record: "torn" });
@@ -357,7 +363,12 @@ describe("unknown stays unknown", () => {
     append(ctx, QUALITY_EVENTS_FILE, { ...line, quota_percent: 12 }, { ...line, cost_usd: "12%" });
     const report = quality(ctx);
     expect(report.sources.quality_events.malformed).toBe(2);
-    expect(report.total.efficiency.cost_usd.value).toBe(1.14);
+    expect(report.total.efficiency.cost_usd).toMatchObject({
+      numerator: 5.7,
+      value: null,
+      lower_bound: null,
+      missing: 7,
+    });
   });
 
   test("labels and risk classes nobody recorded group as unknown, and sessions that differ as mixed", () => {
@@ -561,7 +572,7 @@ describe("T14: a defect on day 12 after integration", () => {
     const [first] = late;
     const { report } = after({ ...first }, { ...first, severity: "P3" });
     expect(report.sources.quality_events.conflicting).toBe(1);
-    expect(report.total.defect_incidence.numerator).toBe(1);
+    expect(report.total.defect_incidence).toMatchObject({ numerator: null, missing: 4, value: null });
   });
 });
 
@@ -1159,7 +1170,12 @@ describe("quality populations and incomplete evidence", () => {
       row.of === "outcomes" || (row.task_id === Q(3) && row.state === "verified") ? [] : [row],
     );
     const report = quality(ctx);
-    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, value: null, unaccepted: null });
+    expect(report.total.integrated_volume).toMatchObject({
+      numerator: null,
+      value: null,
+      unaccepted: null,
+      unresolved: 4,
+    });
     expect(report.total.defect_incidence).toMatchObject({ value: null, lower_bound: null });
     expect(kinds(report)).not.toContain("integrated-revision-not-accepted");
     expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("control:integrations-not-vouched-for");
@@ -1320,5 +1336,179 @@ describe("historical integration and incomplete evidence", () => {
     const saved = parseReport(JSON.stringify(baseline));
     if (saved === null) throw new Error("expected a saved baseline");
     expect(reasons(compareReports(saved, saved))).toContain("control:baseline-ineligible");
+  });
+});
+
+describe("established quality evidence", () => {
+  test("abandoning the last unmerged change completes the task on that day", () => {
+    const ctx = loaded((row) => (row.event_id === "e-13" ? [] : [row]));
+    append(ctx, TASK_OUTCOMES_FILE, {
+      v: 2,
+      task_id: Q(2),
+      state: "abandoned",
+      change: "pr/2",
+      at: "2026-11-07T12:00:00Z",
+    });
+    const report = quality(ctx);
+    expect(report.total.days[5]?.integrated).toBe(1);
+    expect(report.total.integrated_volume.numerator).toBe(4);
+    expect(report.total.backlog.tasks).toBe(1);
+    expect(report.total.defect_incidence.denominator).toBe(4);
+    expect(kinds(report)).not.toContain("partly-integrated");
+    expect(report.agent_os.cohorts.find((row) => row.workClass === "feature")?.merged).toBe(2);
+  });
+
+  test("a gap before Q-3 merges removes both its P1 and its repair credit from established counts", () => {
+    const ctx = loaded((row) =>
+      row.of === "outcomes"
+        ? [
+            { ...row, until: "2026-11-06T16:30:00Z" },
+            { ...row, since: "2026-11-06T17:30:00Z" },
+          ]
+        : [row],
+    );
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toMatchObject({
+      numerator: 3,
+      unresolved: 1,
+      value: null,
+      lower_bound: 0.1071,
+    });
+    expect(report.total.defect_incidence).toMatchObject({
+      numerator: 0,
+      denominator: 3,
+      sample_size: 3,
+      missing: 1,
+      value: null,
+      incidents: { total: null, by_severity: { P1: 0 } },
+    });
+    expect(report.defects).toEqual([]);
+    expect(report.total.verified_volume.corrective).toBe(0);
+    expect(report.agent_os.cohorts.find((row) => row.workClass === "bugfix")?.merged).toBe(1);
+    expect(report.strata.reduce((sum, row) => sum + row.integrated, 0)).toBe(3);
+  });
+
+  test("an uncovered October start cannot establish first acceptance in November", () => {
+    const ctx = loaded((row, file) => {
+      if (row.of === "outcomes") return [{ ...row, since: "2026-11-02T06:00:00Z" }];
+      if (file === WORK_INVENTORY_FILE && row.task_id === Q(1)) return [{ ...row, started_at: "2026-10-31T15:10:00Z" }];
+      return [row];
+    });
+    const report = quality(ctx);
+    expect(report.total.verified_volume).toMatchObject({ numerator: 4, missing: 1, value: null, lower_bound: 0.1428 });
+    expect(report.total.days[0]?.verified).toBeNull();
+    expect(report.total.latency).toMatchObject({ sample_size: 4, missing: 1, value: null });
+    expect(report.strata.reduce((sum, row) => sum + row.verified, 0)).toBe(4);
+    expect(kinds(report)).toContain("first-acceptance-unknown");
+    expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("control:outcomes-not-vouched-for");
+  });
+
+  test("later unobserved verification of failed or open work can lower every resource rate", () => {
+    const { attention, efficiency } = quality(
+      loaded((row) => (row.of === "outcomes" ? [{ ...row, until: "2026-12-01T00:00:00Z" }] : [row])),
+    ).total;
+    for (const figure of [attention, ...Object.values(efficiency)])
+      expect(figure).toMatchObject({ denominator: 5, missing: 2, value: null, lower_bound: null });
+  });
+
+  test("two registered sessions require two runs and two usage records", () => {
+    const ctx = loaded();
+    const root = gitRepo(join(scratch(), "app"));
+    registerRoot(ctx.config, root);
+    const ledger = ensureMemoryLedger(memoryDir(ctx.config, root));
+    mkdirSync(join(ledger.dir, "raw"), { recursive: true });
+    writeFileSync(
+      join(memoryDir(ctx.config, root), OUTCOMES_FILE),
+      ["s1", "s2"]
+        .map((sid) => JSON.stringify({ sid, task: taskKey(ctx.config, Q(1)), ts: "2026-11-02T16:00:00Z" }))
+        .join("\n") + "\n",
+    );
+    const report = quality(ctx);
+    expect(report.total.evidence_coverage).toMatchObject({
+      numerator: 6,
+      missing_fields: { runtime: 1, harness: 1, model: 1, agentkit_version: 1 },
+    });
+    for (const figure of Object.values(report.total.efficiency))
+      expect(figure).toMatchObject({ value: null, missing: 1 });
+    expect(snapshot(ctx, new Date(AS_OF).toISOString()).agentkit_versions).toContain("unknown");
+  });
+
+  test("simultaneous inventory conflicts are unknown in either install order after local corrections", () => {
+    const a = loaded(),
+      b = loaded();
+    const task_id = Q(1);
+    const task = { v: 1, record: "task", task_id, started_at: "2026-11-02T15:10:00Z" };
+    append(
+      a,
+      WORK_INVENTORY_FILE,
+      { ...task, risk: "high" },
+      { ...task, risk: "low" },
+      { v: 1, record: "exclusion", task_id, reason: "duplicate" },
+    );
+    append(
+      b,
+      WORK_INVENTORY_FILE,
+      {
+        ...task,
+        risk: "high",
+        work_class: "bugfix",
+        repository: "other/app",
+        kind: "secondmate",
+        assigned_at: "2026-11-02T14:00:00Z",
+      },
+      { v: 1, record: "exclusion", task_id, reason: "withdrawn" },
+    );
+    for (const report of [quality(a, { others: [b] }), quality(b, { others: [a] })]) {
+      expect(report.reconciliation.completeness.state).toBe("unknown");
+      expect(
+        report.reconciliation.differences
+          .filter((row) => row.kind === "inventory-conflict")
+          .map((row) => row.field)
+          .sort(),
+      ).toEqual(["assigned_at", "kind", "reason", "repository", "risk", "work_class"]);
+      expect(report.strata.find((row) => row.risk === "unknown")).toMatchObject({
+        repository: "unknown",
+        work_class: "unknown",
+        listed: 1,
+      });
+      expect(report.total.latency.missing).toBe(1);
+      expect(report.total.tasks).toBe(7);
+      expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("control:incomplete-inventory");
+    }
+  });
+
+  test("AK-10 still reads its existing date-only rows while quality requires explicit offsets", () => {
+    const ctx = loaded((row, file) => {
+      if (row.task_id !== Q(1)) return [row];
+      if (file === WORK_INVENTORY_FILE) return [{ ...row, started_at: "2026-11-02" }];
+      if (file === TASK_OUTCOMES_FILE) return [{ ...row, at: "2026-11-02" }];
+      return [row];
+    });
+    const legacy = readTaskSource([ctx.config]);
+    expect(legacy.inventory.malformed).toBe(0);
+    expect(legacy.outcomes.malformed).toBe(0);
+    expect(quality(ctx).sources).toMatchObject({ work_inventory: { malformed: 2 }, task_outcomes: { malformed: 1 } });
+  });
+
+  test("quality timestamps require a real date and offset and coverage runs forward", async () => {
+    const invalid = "2026-02-30T12:00:00Z",
+      local = "2026-11-02T02:00:00";
+    const ctx = loaded((row) => {
+      if (row.event_id === "e-1") return [{ ...row, at: local }];
+      if (row.event_id === "e-25") return [{ ...row, found_at: invalid }];
+      if (row.of === "returns") return [{ ...row, until: row.since }];
+      if (row.of === "outcomes") return [{ ...row, since: invalid }];
+      if (row.of === "defects") return [{ ...row, until: local }];
+      if (row.record === "task" && row.task_id === Q(2)) return [{ ...row, assigned_at: invalid }];
+      return [row];
+    });
+    expect(quality(ctx).sources).toMatchObject({ quality_events: { malformed: 5 }, work_inventory: { malformed: 1 } });
+    for (const command of ["quality", "baseline"]) {
+      for (const time of [invalid, local])
+        expect((await learn(ctx, ["stats", command, "--workspace", "agent-os", "--as-of", time])).code).toBe(2);
+      expect(
+        (await learn(ctx, ["stats", command, "--workspace", "agent-os", "--as-of", "2026-12-19T18:00:00-06:00"])).code,
+      ).toBe(0);
+    }
   });
 });

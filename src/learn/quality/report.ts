@@ -12,6 +12,7 @@ import {
   type Dimension,
   DIMENSIONS,
   integratedAt,
+  verifiedAt,
   observed,
   UNKNOWN,
   type QualityTask,
@@ -53,7 +54,7 @@ function grouped(tasks: readonly QualityTask[], by: readonly Dimension[]) {
 
 function strataOf(tasks: readonly QualityTask[], window: Span): Stratum[] {
   const population = tasks.filter(
-    (task) => within(task.started, window) || within(task.verified, window) || within(integratedAt(task), window),
+    (task) => within(task.started, window) || within(verifiedAt(task), window) || within(integratedAt(task), window),
   );
   return grouped(population, ["repository", "work_class", "risk"]).flatMap((members) => {
     const [first] = members;
@@ -69,7 +70,7 @@ function strataOf(tasks: readonly QualityTask[], window: Span): Stratum[] {
         risk,
         listed: started.length,
         integrated: members.filter((task) => within(integratedAt(task), window)).length,
-        verified: members.filter((task) => within(task.verified, window)).length,
+        verified: members.filter((task) => within(verifiedAt(task), window)).length,
         failed: ended("failed"),
         no_outcome: ended("missing"),
       },
@@ -104,13 +105,16 @@ function agentOsCohorts(started: readonly QualityTask[], window: Span, unlinkedS
   return {
     from: iso(window.from),
     to: iso(window.to),
-    completeness: known ? "complete" : "unknown",
+    completeness:
+      known && !started.some((task) => task.merge?.state === "uncertain" || task.acceptance.state === "uncertain")
+        ? "complete"
+        : "unknown",
     unlinkedSessions,
     cohorts: grouped(started, ["work_class"]).map((members) => ({
       workClass: members[0]?.labels.work_class ?? "",
       tasks: members.length,
-      verified: members.filter((task) => task.outcome.state === "verified").length,
-      merged: members.filter((task) => task.merge !== null).length,
+      verified: members.filter((task) => verifiedAt(task) !== null).length,
+      merged: members.filter((task) => integratedAt(task) !== null).length,
     })),
   };
 }
@@ -122,9 +126,7 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
   const listed = reconciliation.completeness.state === "known";
   const read = { inventory: source.inventory.state === "read", outcomes: source.outcomes.state === "read" };
   const scope = { window, asOf, events, listed, read };
-  const repairs = new Set(
-    tasks.flatMap((task) => (integratedAt(task) === null ? [] : escaped(task).flatMap((defect) => defect.corrective))),
-  );
+  const repairs = new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
   const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
   return {
     schema: "agent-kit.quality-cohorts/v1" as const,

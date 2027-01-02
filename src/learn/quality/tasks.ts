@@ -10,6 +10,7 @@ import {
   NO_OUTCOME,
   type OutcomeView,
   readTaskSource,
+  timestamp,
   settled,
   type TaskHistory,
   type TaskProfile,
@@ -45,9 +46,7 @@ export const within = (at: number | null | undefined, { from, to }: Span): boole
 interface Merge {
   /** When the last change the task needs was first merged. */
   at: number;
-  /** The merged heads are not the ones the evidence is for. */
-  mismatch: boolean;
-  uncertain: boolean;
+  state: "established" | "uncertain" | "unaccepted";
   /** Some merge did not say which head it merged. */
   unrecorded: boolean;
 }
@@ -68,7 +67,8 @@ export interface QualityTask extends Merged {
   labels: Labels;
   outcome: OutcomeView;
   history: TaskHistory | undefined;
-  verified: number | null;
+  acceptance: ReturnType<typeof firstAcceptance>;
+  conflicts: string[];
   events: TaskEvents;
   sessions: number;
 }
@@ -104,8 +104,8 @@ function safe(value: string | null): string {
   return value !== null && scrubSecrets(value).text === value ? value : UNKNOWN;
 }
 
-function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents): Labels {
-  const runs = coversAttempts({ attempts: profile.attempts, events }, events.runs) ? events.runs : [];
+function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents, sessions: number): Labels {
+  const runs = coversSessions({ attempts: profile.attempts, events, sessions }, events.runs) ? events.runs : [];
   const risk = profile.risk ?? "";
   return {
     repository:
@@ -117,6 +117,16 @@ function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents)
     harness: oneOf(runs.map((run) => run.harness)),
     [MODEL_LABEL]: oneOf(runs.map((run) => run[MODEL_LABEL])),
   };
+}
+
+function firstAcceptance(history: TaskHistory | undefined, events: QualityEvents, started: number, asOf: number) {
+  const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
+  if (!covers(events, "outcomes", started, at === null ? asOf : at + 1)) return { state: "uncertain" as const, at };
+  return at === null ? { state: "none" as const, at } : { state: "established" as const, at };
+}
+
+export function verifiedAt({ acceptance }: QualityTask) {
+  return acceptance.state === "established" ? acceptance.at : null;
 }
 
 /**
@@ -132,7 +142,9 @@ function mergeOf(
   const timeline = history?.timeline ?? [];
   const standing = (at: number) => timeline.findLast(({ time }) => time <= at);
   let partly = false;
-  for (const { time: at } of integrations) {
+  if (integrations.length === 0) return { merge: null, partly: false };
+  const instants = new Set([...integrations, ...timeline].map((row) => row.time));
+  for (const at of [...instants].sort((a, b) => a - b)) {
     const current = standing(at);
     const needed = current?.changes.length ? current.changes : [""];
     const done = needed.flatMap((name) => {
@@ -140,12 +152,14 @@ function mergeOf(
         (row) => row.time <= at && (name === "" || row.change === undefined || row.change === name),
       );
       if (!first) return [];
-      const check = standing(first.time)?.heads.get(first.change ?? name);
+      const key = first.change ?? name;
+      const check = standing(first.time)?.heads.get(key);
+      const head = first.head_sha?.toLowerCase();
       return [
         {
-          mismatch: first.head_sha !== undefined && check?.head !== first.head_sha.toLowerCase(),
+          mismatch: head !== undefined && (check?.head !== head || current?.heads.get(key)?.head !== head),
           unrecorded: first.head_sha === undefined,
-          uncertain: !covers(events, "outcomes", check?.since ?? started, first.time + 1),
+          uncertain: !covers(events, "outcomes", check?.since ?? started, at + 1),
         },
       ];
     });
@@ -153,8 +167,11 @@ function mergeOf(
       return {
         merge: {
           at,
-          mismatch: current?.state !== "verified" || done.some((row) => row.mismatch),
-          uncertain: done.some((row) => row.uncertain),
+          state: done.some((row) => row.uncertain || row.unrecorded)
+            ? "uncertain"
+            : current?.state !== "verified" || done.some((row) => row.mismatch)
+              ? "unaccepted"
+              : "established",
           unrecorded: done.some((row) => row.unrecorded),
         },
         partly: false,
@@ -199,19 +216,23 @@ export function attemptsSeen({ events }: Pick<QualityTask, "events">): number[] 
   return [...new Set(rows.flatMap((row) => row.attempt ?? []))].toSorted((a, b) => a - b);
 }
 
-export function coversAttempts(
-  task: Pick<QualityTask, "attempts" | "events">,
+export function coversSessions(
+  task: Pick<QualityTask, "attempts" | "events" | "sessions">,
   rows: readonly { attempt?: number }[],
 ): boolean {
-  const recorded = new Set(rows.map((row) => row.attempt));
-  return [...task.attempts, ...attemptsSeen(task)].every((attempt) => recorded.has(attempt));
+  if (rows.length < task.sessions) return false;
+  const required = new Map<number | undefined, number>();
+  for (const run of task.events.runs) required.set(run.attempt, (required.get(run.attempt) ?? 0) + 1);
+  for (const attempt of [...task.attempts, ...attemptsSeen(task)]) if (!required.has(attempt)) required.set(attempt, 1);
+  const recorded = Map.groupBy(rows, (row) => row.attempt);
+  return [...required].every(([attempt, count]) => (recorded.get(attempt)?.length ?? 0) >= count);
 }
 
 function sessionsOf(configs: readonly LearnConfig[], asOf: number) {
   const byTask = new Map<string, Map<string, number>>();
   for (const [install, config] of configs.entries())
     for (const { task, sid, ts } of exposuresOf(config)) {
-      const at = Date.parse(ts ?? "");
+      const at = timestamp(ts ?? "");
       if (Number.isNaN(at) || at > asOf) continue;
       const key = task ?? "";
       const sessions = byTask.get(key) ?? new Map<string, number>();
@@ -262,7 +283,7 @@ export function readWorkspace(
     const listed = inventory.tasks.get(key);
     if (profile.workspace !== workspace || listed === undefined) continue;
     const reason = inventory.excluded.get(key);
-    if (DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
+    if (profile.conflicts.length === 0 && DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
       found.excluded.kind = (found.excluded.kind ?? 0) + 1;
       continue;
     }
@@ -277,6 +298,7 @@ export function readWorkspace(
       ) ||
       history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending");
     if (
+      profile.conflicts.length === 0 &&
       reason !== undefined &&
       Object.hasOwn(DEFINITION.exclusion_reasons, reason) &&
       !(reason === "withdrawn" && attempted)
@@ -291,10 +313,11 @@ export function readWorkspace(
       assigned: profile.assigned,
       attempts: profile.attempts,
       reused: listed.after > 0,
-      labels: labelsOf(config, profile, own),
+      labels: labelsOf(config, profile, own, sessionCount),
+      conflicts: profile.conflicts,
       outcome: history?.view ?? NO_OUTCOME,
       history,
-      verified: history?.first_verified ?? null,
+      acceptance: firstAcceptance(history, events, listed.started, asOf),
       ...mergeOf(own, history, events, listed.started),
       events: own,
       sessions: sessionCount,
@@ -335,13 +358,8 @@ export function observed(task: QualityTask): boolean {
   return task.sessions > 0 || activity(task.events, task.history).length > 0;
 }
 
-export function recordedIntegration({ merge }: QualityTask): number | null {
-  return merge && !merge.mismatch && !merge.unrecorded ? merge.at : null;
-}
-
-/** An accepted task whose merge is of the heads that were accepted. */
-export function integratedAt(task: QualityTask): number | null {
-  return task.merge?.uncertain ? null : recordedIntegration(task);
+export function integratedAt({ merge }: QualityTask): number | null {
+  return merge?.state === "established" ? merge.at : null;
 }
 
 /** Still owed: started, and neither verified nor ended. */

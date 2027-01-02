@@ -84,6 +84,7 @@ export interface ListedTask {
 
 /** What the inventory says of a task beside its start: who it belongs to, and what it is compared with. */
 export interface TaskProfile {
+  conflicts: string[];
   /** The first part of a stable id; null for an id that names no workspace. */
   workspace: string | null;
   /** When the assignment was accepted, in epoch milliseconds. */
@@ -99,8 +100,6 @@ export interface TaskProfile {
 export interface TaskHistory {
   workspace: string | null;
   view: OutcomeView;
-  /** When the task first had complete evidence for every change then known, in epoch milliseconds. */
-  first_verified: number | null;
   timeline: Array<{
     time: number;
     state: OutcomeState;
@@ -227,15 +226,26 @@ export function joined(states: readonly ReadState[]): ReadState {
   return states.includes("read") ? "read" : "absent";
 }
 
-function times(...values: ReadonlyArray<string | undefined>): boolean {
-  return values.every((value) => value === undefined || !Number.isNaN(Date.parse(value)));
+export function timestamp(value: string): number {
+  const match =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(value);
+  if (!match) return NaN;
+  const day = Date.parse(match[1] + "T00:00:00Z");
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== match[1]) return NaN;
+  return Date.parse(value);
 }
 
-function validInventoryRow(row: unknown): row is InventoryRow {
+function validInventoryRow(row: unknown, quality: boolean): row is InventoryRow {
   if (!isInventoryRow(row)) return false;
   if (row.record === "exclusion") return true;
-  if (row.record === "task") return times(row.started_at, row.assigned_at);
-  return row.record === "coverage" ? times(row.since, row.until) : times(row.started_at);
+  const parse = quality ? timestamp : Date.parse;
+  if (row.record === "coverage")
+    return quality
+      ? parse(row.since) < parse(row.until)
+      : Number.isFinite(parse(row.since)) && Number.isFinite(parse(row.until));
+  if (!Number.isFinite(parse(row.started_at))) return false;
+  if (row.record === "task") return row.assigned_at === undefined || Number.isFinite(parse(row.assigned_at));
+  return !quality || row.ended_at === undefined || timestamp(row.ended_at) >= parse(row.started_at);
 }
 
 /** The workspace a stable id names; null for any other id. */
@@ -246,19 +256,38 @@ export function workspaceOf(taskId: string): string | null {
 
 type TaskListing = Extract<InventoryRow, { record: "task" }>;
 
-/** What several lines for one start say together: a later line replaces only the members it states. */
-function profileOf(rows: readonly TaskListing[], attempts: ReadonlySet<number>): TaskProfile {
-  const last = (pick: (row: TaskListing) => string | undefined) =>
-    rows.flatMap((row) => pick(row) ?? []).at(-1) ?? null;
-  const assigned = last((row) => row.assigned_at);
-  return {
+function profileOf(rows: readonly (TaskListing & { install: number })[], attempts: ReadonlySet<number>) {
+  const conflicts: string[] = [];
+  function agree<T>(field: string, values: Map<number, T>): T | null {
+    const unique = new Set(values.values());
+    if (unique.size > 1) {
+      conflicts.push(field);
+      return null;
+    }
+    return unique.values().next().value ?? null;
+  }
+  const member = (field: "repository" | "work_class" | "risk" | "kind") =>
+    agree(
+      field,
+      new Map(rows.flatMap((row) => (row[field] === undefined ? [] : [[row.install, row[field]] as const]))),
+    );
+  const profile: TaskProfile = {
+    conflicts,
     workspace: workspaceOf(rows[0]?.task_id ?? ""),
-    assigned: assigned === null ? null : Date.parse(assigned),
-    repository: last((row) => row.repository),
-    work_class: last((row) => row.work_class),
-    risk: last((row) => row.risk),
+    assigned: agree(
+      "assigned_at",
+      new Map(
+        rows.flatMap((row) =>
+          row.assigned_at === undefined ? [] : [[row.install, Date.parse(row.assigned_at)] as const],
+        ),
+      ),
+    ),
+    repository: member("repository"),
+    work_class: member("work_class"),
+    risk: member("risk"),
     attempts: [...attempts].toSorted((a, b) => a - b),
   };
+  return { profile, kind: member("kind") };
 }
 
 export function outsideScope(
@@ -268,7 +297,8 @@ export function outsideScope(
   source: "inventory" | "outcomes" | "events",
 ): boolean {
   if (!(row instanceof Object)) return false;
-  const future = (time: unknown) => typeof time === "string" && Date.parse(time) > asOf;
+  const future = (time: unknown) =>
+    typeof time === "string" && (workspace === undefined ? Date.parse : timestamp)(time) > asOf;
   if (source !== "outcomes" && "record" in row && row.record === "coverage") {
     if (
       source === "events" &&
@@ -300,15 +330,15 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     orphanAttempts: new Map(),
   };
   const states: ReadState[] = [];
-  const starts = new Map<string, Map<number, string | null>>();
+  const exclusions = new Map<string, Map<number, string>>();
   const attempts = inventory.orphanAttempts;
-  const listings = new Map<string, TaskListing[]>();
-  for (const config of configs) {
+  const listings = new Map<string, Array<TaskListing & { install: number }>>();
+  for (const [install, config] of configs.entries()) {
     const lines = linesOf(join(config.runtimeDir, WORK_INVENTORY_FILE));
     states.push(lines.state);
     inventory.malformed += lines.malformed;
     for (const row of lines.rows) {
-      if (!validInventoryRow(row)) {
+      if (!validInventoryRow(row, workspace !== undefined)) {
         if (outsideScope(row, workspace, asOf, "inventory")) continue;
         inventory.malformed += 1;
         continue;
@@ -320,27 +350,34 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
       if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf) continue;
       const key = taskKey(config, row.task_id);
       if (key === null) inventory.malformed += 1;
-      else if (row.record === "exclusion") inventory.excluded.set(key, row.reason);
+      else if (row.record === "exclusion")
+        exclusions.set(key, (exclusions.get(key) ?? new Map()).set(install, row.reason));
       else if (row.record === "task") {
-        starts.set(key, (starts.get(key) ?? new Map()).set(Date.parse(row.started_at), row.kind ?? null));
-        listings.set(key, [...(listings.get(key) ?? []), row]);
+        listings.set(key, [...(listings.get(key) ?? []), { ...row, install }]);
       } else if (workspace === undefined || workspaceOf(row.task_id) === workspace)
         attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: Date.parse(row.started_at) }]);
     }
   }
-  for (const [key, kinds] of starts) {
-    const started = Math.max(...kinds.keys());
-    const after = kinds.size > 1 ? started : 0;
+  for (const [key, rows] of listings) {
+    const starts = new Set(rows.map((row) => Date.parse(row.started_at)));
+    const started = Math.max(...starts);
+    const after = starts.size > 1 ? started : 0;
+    const current = rows.filter((row) => Date.parse(row.started_at) === started);
     const numbers = new Set((attempts.get(key) ?? []).filter((row) => row.at >= after).map((row) => row.attempt));
     attempts.delete(key);
+    const { profile, kind } = profileOf(current, numbers);
     inventory.tasks.set(key, {
-      kind: kinds.get(started) ?? null,
+      kind,
       started,
       after,
       attempts: numbers.size === 0 ? null : numbers.size,
     });
-    const current = (listings.get(key) ?? []).filter((row) => Date.parse(row.started_at) === started);
-    inventory.profiles.set(key, profileOf(current, numbers));
+    inventory.profiles.set(key, profile);
+  }
+  for (const [key, reasons] of exclusions) {
+    const [first, ...rest] = new Set(reasons.values());
+    if (rest.length > 0) inventory.profiles.get(key)?.conflicts.push("reason");
+    else if (first !== undefined) inventory.excluded.set(key, first);
   }
   return { ...inventory, state: joined(states) };
 }
@@ -722,7 +759,6 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
   };
 }
 
-/** One task's lines, oldest first, as the outcome they add up to and the first time that was `verified`. */
 function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
   let progress: Progress = { changes: new Map(), metrics: {} };
   const timeline: TaskHistory["timeline"] = [];
@@ -748,7 +784,6 @@ function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
   }
   return {
     view: viewOf(progress),
-    first_verified: timeline.find((instant) => instant.state === "verified")?.time ?? null,
     timeline,
   };
 }
@@ -811,9 +846,10 @@ export function readTaskSource(
         malformed += 1;
         continue;
       }
-      const at = Date.parse((second ? row.at : row.completed_at) ?? "");
+      const date = second ? row.at : row.completed_at;
+      const at = (workspace === undefined ? Date.parse : timestamp)(date ?? "");
       const key = taskKey(config, row.task_id);
-      if (key === null || (second && Number.isNaN(at))) {
+      if (key === null || ((second || (workspace !== undefined && date !== undefined)) && Number.isNaN(at))) {
         if (outsideScope(row, workspace, asOf, "outcomes")) continue;
         malformed += 1;
         continue;

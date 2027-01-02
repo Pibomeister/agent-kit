@@ -18,9 +18,9 @@ import {
   type Severity,
 } from "./events.ts";
 import {
-  coversAttempts,
+  coversSessions,
   integratedAt,
-  recordedIntegration,
+  verifiedAt,
   outstanding,
   type QualityTask,
   type Span,
@@ -88,7 +88,10 @@ function figure({ window }: Scope, parts: Parts): Figure {
     numerator: numerator === null ? null : rounded(numerator),
     denominator,
     value: missing === 0 || apart ? rate : null,
-    lower_bound: missing === 0 || apart ? null : rate,
+    lower_bound:
+      missing === 0 || apart || rate === null || numerator === null || !denominator
+        ? null
+        : Math.floor((numerator / denominator) * 10000) / 10000,
     unit,
     window: { from: iso(window.from), to: iso(window.to) },
     source,
@@ -152,28 +155,39 @@ function ages(values: readonly number[], certain: boolean): Ages {
   };
 }
 
+function inBacklog(task: QualityTask, window: Span) {
+  return (
+    task.outcome.state === "verified" &&
+    (task.merge === null || task.merge.state === "uncertain") &&
+    (task.acceptance.at ?? window.to) < window.to
+  );
+}
+
 function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, scope: Scope) {
   const { window, asOf, events } = scope;
-  const verified = tasks.filter((task) => within(task.verified, window));
-  const merged = tasks.filter((task) => within(recordedIntegration(task), window));
-  const unresolved = tasks.filter(
-    ({ merge }) => merge && (merge.unrecorded || merge.uncertain) && within(merge.at, window),
-  );
+  const verified = tasks.filter((task) => within(verifiedAt(task), window));
+  const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
+  const unresolved = tasks.filter(({ merge }) => merge?.state === "uncertain" && within(merge.at, window));
   const accepted = perDay(
     scope,
     "outcomes",
-    verified.flatMap((task) => task.verified ?? []),
+    verified.flatMap((task) => verifiedAt(task) ?? []),
+    new Set(uncertain.flatMap(({ acceptance }) => (acceptance.at === null ? [] : [dayOf(acceptance.at)]))),
   );
   const integrated = perDay(
     scope,
     "integrations",
-    merged.flatMap((task) => integratedAt(task) ?? []),
+    tasks.flatMap((task) => {
+      const at = integratedAt(task);
+      return at !== null && within(at, window) ? [at] : [];
+    }),
     new Set(unresolved.flatMap(({ merge }) => (merge ? [dayOf(merge.at)] : []))),
   );
-  const waiting = tasks.filter(
-    (task) => task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to,
-  );
-  const known = waiting.filter((task) => covers(events, "integrations", task.verified ?? 0, asOf));
+  const waiting = tasks.filter((task) => inBacklog(task, window));
+  const known = waiting.filter((task) => {
+    const at = verifiedAt(task);
+    return at !== null && task.merge === null && covers(events, "integrations", at, asOf);
+  });
   return {
     days: accepted.days.map(({ day, count }, index): Day => ({
       day,
@@ -187,19 +201,17 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
     },
     integrated: {
       ...integrated.figure,
-      numerator: merged.length > 0 ? merged.length : integrated.figure.numerator,
       unresolved: unresolved.length,
       /** Merged in the window without being accepted at the merged head. In no other figure. */
       unaccepted: counted(
-        tasks.filter((task) => within(task.merge?.at, window) && task.merge?.mismatch === true && !task.merge.uncertain)
-          .length,
+        tasks.filter((task) => within(task.merge?.at, window) && task.merge?.state === "unaccepted").length,
         integrated.figure.missing === 0,
       ),
     },
     /** Verified and not merged, by how long ago it was verified. */
     backlog: {
       ...ages(
-        known.map((task) => asOf - (task.verified ?? asOf)),
+        known.map((task) => asOf - (verifiedAt(task) ?? asOf)),
         scope.read.inventory && scope.read.outcomes && waiting.length === known.length,
       ),
       /** Verified, no merge recorded, and nobody says every merge was. */
@@ -218,7 +230,7 @@ function bySeverity(values: ReadonlyArray<Severity | "unrated">): Record<Severit
 
 /** The confirmed defects `task` caused that appeared within the horizon after its merge. */
 export function escaped(task: QualityTask): Defect[] {
-  const merged = recordedIntegration(task);
+  const merged = integratedAt(task);
   if (merged === null) return [];
   return task.events.defects.filter(
     ({ status, attributable, found }) =>
@@ -242,11 +254,13 @@ export function matureAt(at: number, asOf: number): boolean {
 /** Mature tasks with a defect over all mature tasks; each task once, however many defects it has. */
 function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean) {
   const merged = tasks.flatMap((task) => {
-    const at = recordedIntegration(task);
+    const at = integratedAt(task);
     return at !== null && within(at, scope.window) ? [{ task, at }] : [];
   });
   const mature = merged.filter(({ at }) => matureAt(at, scope.asOf));
-  const unresolved = mature.filter(({ task }) => task.merge?.uncertain).length;
+  const unresolved = tasks.filter(
+    ({ merge }) => merge?.state === "uncertain" && within(merge.at, scope.window) && matureAt(merge.at, scope.asOf),
+  ).length;
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
   const silent = mature.filter(
     ({ task, at }) =>
@@ -259,14 +273,13 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
   const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
   return {
     ...figure(scope, {
-      numerator:
-        mature.length > 0 && silent.length === mature.length ? null : counted(affected.length, unresolved === 0),
-      denominator: unresolved > 0 ? null : mature.length,
+      numerator: mature.length === silent.length && (!complete || silent.length > 0) ? null : affected.length,
+      denominator: mature.length,
       incompleteDenominator: !complete,
       unit: "share of mature integrated tasks",
       source: ["quality-events", "task-outcomes"],
       sample: mature.length - silent.length,
-      missing: silent.length,
+      missing: silent.length + unresolved,
     }),
     unresolved_integrations: unresolved,
     /** Tasks by the worst defect of each. */
@@ -426,11 +439,11 @@ function perVerified(
   used: (task: QualityTask) => { amount: number; whole: boolean } | null,
 ): Figure {
   const amounts = started.map(used);
-  const unknown = started.map((task) => task.outcome.state === "missing");
+  const unknown = started.map((task) => task.outcome.state === "missing" || task.acceptance.state === "uncertain");
   const measured = amounts.flatMap((one) => one ?? []);
   return figure(scope, {
     numerator: measured.length === 0 ? null : sum(measured.map((one) => one.amount)),
-    denominator: started.filter((task) => task.verified !== null).length,
+    denominator: started.filter((task) => verifiedAt(task) !== null).length,
     unit,
     source,
     sample: measured.length,
@@ -449,13 +462,7 @@ function usage(task: QualityTask, field: "tokens" | "judge_calls" | "cost_usd") 
   const rows = task.events.usage;
   const amount = total(rows, (row) => row[field]);
   if (amount === null) return null;
-  const usageByAttempt = Map.groupBy(rows, (row) => row.attempt);
-  const whole =
-    amount.whole &&
-    coversAttempts(task, rows) &&
-    [...Map.groupBy(task.events.runs, (row) => row.attempt)].every(
-      ([attempt, runs]) => (usageByAttempt.get(attempt)?.length ?? 0) >= runs.length,
-    );
+  const whole = amount.whole && coversSessions(task, rows);
   return { amount: amount.amount, whole };
 }
 
@@ -488,11 +495,16 @@ function resources(started: readonly QualityTask[], scope: Scope) {
 }
 
 function latency(tasks: readonly QualityTask[], scope: Scope) {
-  const verified = tasks.filter((task) => within(task.verified, scope.window));
-  const waits = verified.flatMap(({ assigned, verified: at }) =>
-    assigned === null || at === null || at < assigned ? [] : [at - assigned],
-  );
-  const open = tasks.filter((task) => task.started < scope.window.to && outstanding(task));
+  const verified = tasks.filter((task) => within(verifiedAt(task), scope.window));
+  const uncertain = tasks.filter(
+    (task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, scope.window),
+  ).length;
+  const waits = verified.flatMap((task) => {
+    const at = verifiedAt(task);
+    return task.assigned === null || at === null || at < task.assigned ? [] : [at - task.assigned];
+  });
+  const pending = tasks.filter((task) => task.started < scope.window.to && outstanding(task));
+  const open = pending.filter((task) => task.acceptance.state !== "uncertain");
   return {
     ...figure(scope, {
       numerator: waits.length,
@@ -500,16 +512,16 @@ function latency(tasks: readonly QualityTask[], scope: Scope) {
       unit: "hours from accepted assignment to verification",
       source: ["work-inventory", "task-outcomes"],
       sample: waits.length,
-      missing: verified.length - waits.length,
+      missing: verified.length - waits.length + uncertain,
       apart: true,
     }),
-    value: hours(percentileOf(waits, 50)),
-    p95: hours(percentileOf(waits, 95)),
+    value: uncertain ? null : hours(percentileOf(waits, 50)),
+    p95: uncertain ? null : hours(percentileOf(waits, 95)),
     /** Not verified and not ended, by age since assignment, or since the start where none is recorded. */
     outstanding: {
       ...ages(
         open.map((task) => scope.asOf - (task.assigned ?? task.started)),
-        scope.read.inventory,
+        scope.read.inventory && open.length === pending.length,
       ),
       aged_from_start: open.filter((task) => task.assigned === null).length,
     },
@@ -521,12 +533,14 @@ function outcomes(started: readonly QualityTask[]) {
   const count = (state: QualityTask["outcome"]["state"]) =>
     started.filter((task) => task.outcome.state === state).length;
   return {
-    verified: count("verified"),
+    verified: started.filter((task) => task.outcome.state === "verified" && verifiedAt(task) !== null).length,
     claimed: count("claimed"),
     failed: count("failed"),
     abandoned: count("abandoned"),
     pending: count("pending"),
-    missing: count("missing"),
+    missing:
+      count("missing") +
+      started.filter((task) => task.outcome.state === "verified" && verifiedAt(task) === null).length,
   };
 }
 
@@ -556,10 +570,10 @@ export type Measures = ReturnType<typeof measure>;
 export function concerns(task: QualityTask, window: Span): boolean {
   return (
     within(task.started, window) ||
-    within(task.verified, window) ||
+    within(task.acceptance.at, window) ||
     within(task.merge?.at, window) ||
     within(firstSubmission(task).time, window) ||
     (task.started < window.to && !settled(task.outcome)) ||
-    (task.outcome.state === "verified" && task.merge === null && (task.verified ?? window.to) < window.to)
+    inBacklog(task, window)
   );
 }

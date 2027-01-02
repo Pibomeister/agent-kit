@@ -19,6 +19,7 @@ import { reportKey } from "./core/task.ts";
 import { hasSalt, projectKey, spanRows, type SpanRow } from "./core/trace.ts";
 import { unknownRepo } from "./memory/registry.ts";
 import { compareReports, parseReport } from "./quality/compare.ts";
+import { timestamp } from "./sources/task-outcomes.ts";
 import { dayOf, startOfDay } from "./quality/definition.ts";
 import { renderBaseline, renderComparison, renderQuality } from "./quality/render.ts";
 import { baselineSnapshot, type Installs, qualityReport } from "./quality/report.ts";
@@ -449,7 +450,8 @@ function exportReplay(args: LearnArgs, ctx: LearnContext): number {
   return 0;
 }
 
-const AS_OF_USAGE = "--as-of ISO reads the records as they stood then (default now)";
+const AS_OF_USAGE =
+  "--as-of ISO reads the records as they stood at an RFC 3339 timestamp with an explicit offset or Z (default now)";
 const QUALITY_USAGE = `stats quality --workspace W [--from DAY] [--to DAY] [--by NAME[,NAME]] [--as-of ISO] [--installs DIR[,DIR]] [--json]   quality cohorts of one workspace reconciled with its work inventory, over whole America/Mexico_City days from DAY up to and not including DAY (default the last 28); --by any of ${DIMENSIONS.join(", ")} (default all); ${AS_OF_USAGE}; ${INSTALLS_USAGE}`;
 const BASELINE_USAGE = `stats baseline --workspace W [--start DAY] [--as-of ISO] [--installs DIR[,DIR]] [--json]   the 28-day baseline snapshot under the frozen definition, started by the first collected task; writes nothing and starts no experiment; ${AS_OF_USAGE}; ${INSTALLS_USAGE}`;
 const COMPARE_USAGE =
@@ -463,8 +465,9 @@ function qualityScope(args: LearnArgs, ctx: LearnContext, own: readonly string[]
   const workspace = flag(args, "workspace") ?? "";
   if (!/^[^\s:]+$/.test(workspace)) return { error: "--workspace wants the first part of the task ids to report on" };
   const asked = flag(args, "as-of");
-  const asOf = asked === undefined ? Date.now() : Date.parse(asked);
-  if (Number.isNaN(asOf) || asOf > Date.now()) return { error: "--as-of wants a past time in ISO 8601" };
+  const asOf = asked === undefined ? Date.now() : timestamp(asked);
+  if (Number.isNaN(asOf) || asOf > Date.now())
+    return { error: "--as-of wants a past RFC 3339 timestamp with an explicit offset or Z" };
   const day = ["from", "to", "start"].find((name) => {
     const value = flag(args, name);
     return value !== undefined && startOfDay(value) === null;

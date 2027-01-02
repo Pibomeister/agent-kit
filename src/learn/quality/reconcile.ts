@@ -8,7 +8,7 @@ import { reportKey } from "../core/task.ts";
 import { completenessOf } from "../sources/task-outcomes.ts";
 import { matchesSubmission } from "./events.ts";
 import { concerns, lacking } from "./measures.ts";
-import { attemptsSeen, observed, type QualityTask, type Span, within, type Workspace } from "./tasks.ts";
+import { attemptsSeen, observed, verifiedAt, type QualityTask, type Span, within, type Workspace } from "./tasks.ts";
 
 type Kind =
   /** Reported on, and not in the inventory. In no figure. */
@@ -21,6 +21,8 @@ type Kind =
   | "exclusion-not-admitted"
   /** The id was used before for other work, which no figure covers. */
   | "task-id-reused"
+  | "inventory-conflict"
+  | "first-acceptance-unknown"
   | "attempt-not-observed"
   | "attempt-not-listed"
   /** The accepted head is none of those submitted. */
@@ -38,6 +40,7 @@ interface Difference {
   kind: Kind;
   /** The task as this install reports it. */
   task: string;
+  field?: string;
   attempt?: number;
   /** A salted key of the revision. */
   revision?: string;
@@ -51,8 +54,9 @@ function revisionsOf(rows: ReadonlyArray<{ change?: string; revision?: string }>
   );
 }
 
-function acceptedHeads({ history }: QualityTask) {
-  if (history === undefined) return [];
+function acceptedHeads(task: QualityTask) {
+  const { history } = task;
+  if (history === undefined || verifiedAt(task) === null) return [];
   const accepted = history.timeline
     .filter((instant) => instant.state === "verified")
     .flatMap(({ heads }) => [...heads].map(([name, { head }]) => ({ name, head })));
@@ -68,6 +72,8 @@ function taskDifferences(task: QualityTask, refused: ReadonlySet<string>): Found
   else if (task.outcome.state === "missing") add("outcome-not-recorded");
   if (refused.has(task.key)) add("exclusion-not-admitted");
   if (task.reused) add("task-id-reused");
+  if (task.acceptance.state === "uncertain") add("first-acceptance-unknown");
+  for (const field of task.conflicts) found.push({ dimension: "task", kind: "inventory-conflict", field });
   return found;
 }
 
@@ -105,9 +111,9 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
     )
       add("accepted-revision-not-evaluated", head);
   }
-  if (task.merge?.uncertain) add("integrated-acceptance-unknown");
-  else if (task.merge?.mismatch === true) add("integrated-revision-not-accepted");
-  if (task.merge?.unrecorded === true) add("integrated-revision-not-recorded");
+  if (task.merge?.unrecorded) add("integrated-revision-not-recorded");
+  else if (task.merge?.state === "uncertain") add("integrated-acceptance-unknown");
+  else if (task.merge?.state === "unaccepted") add("integrated-revision-not-accepted");
   if (task.partly) add("partly-integrated");
   return found;
 }
@@ -115,11 +121,13 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
 const unknown = (reason: string) => ({ state: "unknown" as const, reason, through: null });
 
 /** Whether every eligible task of the window is known to be listed. */
-function completeness({ source }: Workspace, window: Span, unlisted: number) {
+function completeness({ source, tasks }: Workspace, window: Span, unlisted: number) {
   const covered = completenessOf(source.inventory, window.from, window.from);
   if (covered.state === "unknown") return unknown(covered.reason);
   const through = new Date(covered.through).toISOString();
   if (covered.through < window.to) return unknown(`inventory coverage ends ${through}, before the window does`);
+  if (tasks.some((task) => task.conflicts.length > 0 && concerns(task, window)))
+    return unknown("conflicting work inventory records");
   if (unlisted > 0) return unknown(`${unlisted} task(s) reported on that the work inventory does not list`);
   return { state: "known" as const, reason: null, through };
 }
@@ -166,7 +174,7 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
       evaluated: started.reduce((count, task) => count + revisionsOf(task.events.evaluations).size, 0),
       /** Verified tasks no submission names a revision for: nothing to hold the accepted head against. */
       tasks_without_submitted: started.filter(
-        (task) => task.verified !== null && revisionsOf(task.events.submissions).size === 0,
+        (task) => verifiedAt(task) !== null && revisionsOf(task.events.submissions).size === 0,
       ).length,
     },
     differences,

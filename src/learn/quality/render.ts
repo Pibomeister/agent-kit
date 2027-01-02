@@ -49,8 +49,8 @@ function reconciliationLines({ reconciliation, not_counted: apart }: QualityRepo
     `not counted: excluded ${counts(apart.excluded)}; ${apart.unlinked_sessions} session(s) with no task and ${apart.unplaced_tasks} task(s) only sessions name, over every workspace`,
     `differences: ${differences.length}`,
     ...differences.map(
-      ({ dimension, kind, task, attempt, revision }) =>
-        `  ${dimension} ${kind} ${task}${attempt === undefined ? "" : ` attempt ${attempt}`}${revision === undefined ? "" : ` revision ${revision}`}`,
+      ({ dimension, kind, task, attempt, revision, field }) =>
+        `  ${dimension} ${kind} ${task}${field === undefined ? "" : " " + field}${attempt === undefined ? "" : ` attempt ${attempt}`}${revision === undefined ? "" : ` revision ${revision}`}`,
     ),
   ];
 }

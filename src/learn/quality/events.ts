@@ -12,7 +12,7 @@ import eventSchema from "../../../schemas/quality-event.schema.json" with { type
 import type { LearnConfig } from "../core/config.ts";
 import { scrubSecrets } from "../core/secrets.ts";
 import { taskKey } from "../core/task.ts";
-import { joined, linesOf, outsideScope, type ReadState, workspaceOf } from "../sources/task-outcomes.ts";
+import { joined, linesOf, outsideScope, timestamp, type ReadState, workspaceOf } from "../sources/task-outcomes.ts";
 
 export const QUALITY_EVENTS_FILE = "quality-events.jsonl";
 
@@ -137,9 +137,8 @@ export interface QualityEvents {
 const isEvent = new Ajv2020({ strict: false }).compile<TaskRow | CoverageRow>(eventSchema);
 
 function dated(row: TaskRow | CoverageRow): boolean {
-  const times =
-    row.record === "coverage" ? [row.since, row.until] : row.record === "defect" ? [row.at, row.found_at] : [row.at];
-  return times.every((time) => !Number.isNaN(Date.parse(time)));
+  if (row.record === "coverage") return timestamp(row.since) < timestamp(row.until);
+  return Number.isFinite(timestamp(row.at)) && (row.record !== "defect" || Number.isFinite(timestamp(row.found_at)));
 }
 
 /** Whether every label the report would print is free of anything shaped like a credential. */
