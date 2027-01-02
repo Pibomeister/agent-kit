@@ -69954,6 +69954,12 @@ var EVENT_KEY = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
 var PRIORITY_QUESTION_MS = 600000;
 var HUMAN_REFUSAL = "no";
 var HUMAN_RETRY = "retry";
+function noGitReason(issues) {
+  return issues.find((issue) => issue.rule === "kb.git-unavailable")?.message;
+}
+function unavailableRecord(reason) {
+  return `the authoritative project record is unavailable; missing project cannot turn this run off${reason === undefined ? "" : `: ${reason}`}`;
+}
 function isJsonText(value) {
   return Object.prototype.toString.call(value) === "[object String]";
 }
@@ -70574,6 +70580,9 @@ class Runner {
     const none = [];
     const projectRoot = findKbProjectRoot(this.workerRoot, revision, gitFn);
     const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
+    const noGit = noGitReason(resolved.issues);
+    if (noGit !== undefined)
+      throw new Error(unavailableRecord(noGit));
     if (resolved.resolved === null)
       return { mode: "absent", project: false, ticket: false, required_checks: none };
     const published = lookupPublishedProject(resolved.resolved, projectId, { revision, git: gitFn });
@@ -70707,7 +70716,7 @@ class Runner {
       return;
     const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
     if (resolved.resolved === null || resolved.state !== "available")
-      throw new Error("the authoritative project record is unavailable; missing project cannot turn this run off");
+      throw new Error(unavailableRecord(noGitReason(resolved.issues)));
     const looked = expected === undefined ? lookupCommittedArtifact(resolved.resolved, ticketId, { schema: "ticket", revision, git: gitFn }) : lookupCommittedArtifact(resolved.resolved, ticketId, {
       schema: "ticket",
       hash: expected,
@@ -70740,10 +70749,10 @@ class Runner {
     }
     const resolved = resolveKnowledgebase(projectRoot, registryPath(), revision, gitFn);
     if (resolved.resolved === null || resolved.state !== "available")
-      return { lookup: "unavailable" };
+      return { lookup: "unavailable", reason: noGitReason(resolved.issues) };
     const published = lookupPublishedProject(resolved.resolved, projectId, { revision, git: gitFn });
     if (published.status === "unavailable")
-      return { lookup: "unavailable" };
+      return { lookup: "unavailable", reason: published.reason };
     if (published.status === "absent")
       return { lookup: "absent" };
     return {
@@ -70756,7 +70765,7 @@ class Runner {
     const raw = charter;
     const source2 = asJsonObject(raw) && asJsonObject(raw.work_source) ? raw.work_source : undefined;
     if (looked.lookup === "unavailable" && source2 !== undefined && source2.kind === "ticket")
-      throw new Error("the authoritative project record is unavailable; missing project cannot turn this run off");
+      throw new Error(unavailableRecord(looked.reason));
     let ticketResolution;
     if (work2 === undefined && source2 !== undefined && source2.kind === "ticket") {
       if (looked.lookup === "resolved" && reviewMode(looked.project) !== "off")
