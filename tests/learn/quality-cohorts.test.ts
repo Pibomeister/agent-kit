@@ -56,6 +56,14 @@ function load(ctx: TestContext, fixture: string, edit: Edit = (row) => [row]): T
 
 const loaded = (edit?: Edit) => load(install(), "control", edit);
 
+function coverageOfRecordedMerges(row: Line): Line[] {
+  return [
+    { ...row, since: "2026-11-02T15:00:00Z", until: "2026-11-02T22:00:00Z" },
+    { ...row, since: "2026-11-03T14:00:00Z", until: "2026-11-04T21:00:00Z" },
+    { ...row, since: "2026-11-11T14:00:00Z", until: "2026-11-11T17:00:00Z" },
+  ];
+}
+
 function append(ctx: TestContext, file: string, ...rows: Line[]): void {
   appendFileSync(join(ctx.config.runtimeDir, file), rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
 }
@@ -819,7 +827,10 @@ describe("quality evidence boundaries", () => {
   });
 
   test("missing merge coverage blocks both baseline and comparison even with three mature merges", () => {
-    const ctx = loaded((row) => (row.of === "integrations" || row.event_id === "e-23" ? [] : [row]));
+    const ctx = loaded((row) => {
+      if (row.of === "integrations") return coverageOfRecordedMerges(row);
+      return row.event_id === "e-23" ? [] : [row];
+    });
     const report = quality(ctx);
     expect(report.total.defect_incidence).toMatchObject({ denominator: 3, value: null, lower_bound: null });
     expect(snapshot(ctx, new Date(AS_OF).toISOString()).gaps).toContain(
@@ -843,13 +854,15 @@ describe("quality evidence boundaries", () => {
   });
 
   test("a retry cannot supply a missing first verdict and a sibling change cannot pass another head", () => {
+    const retry = quality(loaded((row) => (row.event_id === "e-19" ? [] : [row])));
+    expect(retry.total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2 });
     const report = quality(
       loaded((row) => {
         if (row.event_id === "e-19") return [];
         return row.event_id === "e-11" ? [{ ...row, change: "pr/1" }] : [row];
       }),
     );
-    expect(report.total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2 });
+    expect(report.total.first_pass).toMatchObject({ numerator: 3, denominator: 4, missing: 3 });
     expect(kinds(report)).toEqual(["accepted-revision-not-evaluated"]);
   });
 
@@ -1554,7 +1567,8 @@ describe("quality evidence at the reporting cutoff", () => {
       const report = quality(
         loaded((row) => {
           if (row.event_id === removed) return [];
-          if (row.of === "integrations") return removed === "e-23" ? [] : [{ ...row, until: "2026-11-30T06:00:00Z" }];
+          if (row.of === "integrations")
+            return removed === "e-23" ? coverageOfRecordedMerges(row) : [{ ...row, until: "2026-11-30T06:00:00Z" }];
           return [row];
         }),
       );
@@ -1773,5 +1787,157 @@ describe("quality source completeness and task lifetimes", () => {
       expect(report.total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2 });
       expect(kinds(report)).toContain("accepted-revision-not-evaluated");
     }
+  });
+
+  test("a covered listing without an outcome file cannot establish an empty backlog", () => {
+    const ctx = install();
+    append(
+      ctx,
+      WORK_INVENTORY_FILE,
+      { v: 1, record: "coverage", since: "2026-10-30T06:00:00Z", until: "2026-12-15T06:00:00Z" },
+      { v: 1, record: "task", task_id: Q(1), started_at: "2026-10-31T10:00:00Z", kind: "ship" },
+    );
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      ...["outcomes", "integrations"].map((of) => ({
+        v: 1,
+        record: "coverage",
+        workspace: "agent-os",
+        of,
+        since: "2026-10-30T06:00:00Z",
+        until: "2026-12-20T00:00:00Z",
+      })),
+    );
+    const report = quality(ctx);
+    expect(report.reconciliation.completeness.state).toBe("known");
+    expect(report.cohorts).toHaveLength(1);
+    for (const measures of [report.total, ...report.cohorts.map((group) => group.measures)])
+      expect(measures.backlog).toMatchObject({ tasks: null, median_hours: null, p95_hours: null, max_hours: null });
+  });
+
+  test("a possible October merge cannot guarantee November delivery or defect membership", () => {
+    const ctx = loaded((row, file) => {
+      if (row.of === "integrations") return [{ ...row, since: "2026-11-02T06:00:00Z" }];
+      if (row.task_id !== Q(3)) return [row];
+      if (row.record === "task") return [{ ...row, started_at: "2026-10-31T10:00:00Z", assigned_at: undefined }];
+      if (file === TASK_OUTCOMES_FILE) return row.state === "verified" ? [{ ...row, at: "2026-10-31T19:00:00Z" }] : [];
+      return [row];
+    });
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toMatchObject({
+      numerator: 3,
+      unresolved: 1,
+      missing: 1,
+      lower_bound: 0.1071,
+      value: null,
+    });
+    expect(report.total.defect_incidence).toMatchObject({ denominator: 3, missing: 1 });
+    expect(report.defects).toEqual([]);
+    expect(report.total.verified_volume.corrective).toBe(0);
+    expect(report.strata.reduce((sum, group) => sum + group.integrated, 0)).toBe(3);
+  });
+
+  test("without any integration history the three recorded merges have no established first date", () => {
+    const report = quality(loaded((row) => (row.of === "integrations" || row.event_id === "e-23" ? [] : [row])));
+    expect(report.total.integrated_volume).toMatchObject({ numerator: null, unresolved: 3, lower_bound: null });
+    expect(report.total.defect_incidence).toMatchObject({ denominator: 0, missing: 3 });
+    expect(report.agent_os.cohorts.reduce((sum, group) => sum + group.merged, 0)).toBe(0);
+  });
+
+  test("an outcome flag can be corrected after coverage ends while a corrective return stands", () => {
+    const ctx = loaded((row, file) => {
+      if (row.of === "outcomes") return [{ ...row, until: "2026-11-30T06:00:00Z" }];
+      return file === TASK_OUTCOMES_FILE && row.task_id === Q(1) ? [{ ...row, rework: true }] : [row];
+    });
+    expect(quality(ctx).total.rework).toMatchObject({ numerator: 1, missing: 6, value: null, lower_bound: 0.1428 });
+    append(ctx, QUALITY_EVENTS_FILE, {
+      v: 1,
+      record: "coverage",
+      workspace: "agent-os",
+      of: "outcomes",
+      since: "2026-11-30T06:00:00Z",
+      until: "2026-12-20T00:00:00Z",
+    });
+    expect(quality(ctx).total.rework.numerator).toBe(2);
+    append(ctx, TASK_OUTCOMES_FILE, {
+      v: 2,
+      task_id: Q(1),
+      state: "pending",
+      at: "2026-12-01T12:00:00Z",
+      rework: false,
+    });
+    expect(quality(ctx).total.rework.numerator).toBe(1);
+  });
+
+  test("Q-2 needs both first verdicts to pass, even when they finish hours apart", () => {
+    for (const failed of [true, false]) {
+      const ctx = loaded((row) => {
+        if (row.event_id !== "e-11") return [row];
+        return failed ? [{ ...row, verdict: "failed" }] : [];
+      });
+      const report = quality(ctx);
+      expect(report.total.first_pass).toMatchObject({
+        numerator: 3,
+        denominator: failed ? 6 : 5,
+        missing: failed ? 1 : 2,
+      });
+      expect(kinds(report)).toContain("accepted-revision-not-evaluated");
+    }
+  });
+
+  test("only the unscoped AK-10 reader inherits a foreign time for an undated v1 outcome", () => {
+    const ctx = install();
+    const at = "2026-11-03T10:00:00Z";
+    append(
+      ctx,
+      TASK_OUTCOMES_FILE,
+      { v: 2, task_id: Q(1), state: "pending", at },
+      { v: 2, task_id: "other:linear:Q-1", state: "pending", at: "2026-12-21T10:00:00Z" },
+      { v: 1, task_id: Q(2), status: "completed" },
+    );
+    const key = taskKey(ctx.config, Q(2)) ?? "";
+    expect(readTaskSource([ctx.config], AS_OF, "agent-os").outcomes.history.get(key)?.timeline[0]).toMatchObject({
+      time: Date.parse(at),
+      state: "claimed",
+    });
+    expect(readTaskSource([ctx.config], AS_OF).outcomes.history.has(key)).toBe(false);
+  });
+
+  test("correcting discovery cannot carry pre-start defect fields into Q-3", () => {
+    const ctx = loaded((row) => {
+      if (row.event_id === "e-24")
+        return [
+          {
+            ...row,
+            found_at: "2026-11-01T12:00:00Z",
+            attributable: true,
+            severity: "P0",
+            production: true,
+            corrective_task_ids: [Q(6)],
+          },
+        ];
+      if (row.event_id === "e-25")
+        return [
+          {
+            ...row,
+            attributable: undefined,
+            severity: undefined,
+            production: undefined,
+            corrective_task_ids: undefined,
+          },
+        ];
+      return [row];
+    });
+    const report = quality(ctx);
+    expect(kinds(report)).toContain("evidence-before-start");
+    expect(report.total.defect_incidence).toMatchObject({
+      numerator: 0,
+      missing: 1,
+      incidents: { production: null },
+      left_out: { unattributed: 1 },
+    });
+    expect(report.defects).toEqual([]);
+    expect(report.total.verified_volume.corrective).toBe(0);
   });
 });

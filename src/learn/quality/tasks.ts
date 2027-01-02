@@ -18,6 +18,7 @@ import {
 } from "../sources/task-outcomes.ts";
 import { DEFINITION } from "./definition.ts";
 import {
+  beforeStart,
   covers,
   MODEL_LABEL,
   noEvents,
@@ -120,9 +121,14 @@ function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents,
   };
 }
 
+function coveredFirst(events: QualityEvents, of: "outcomes" | "integrations", started: number, at: number) {
+  return covers(events, of, started, at + 1);
+}
+
 function firstAcceptance(history: TaskHistory | undefined, events: QualityEvents, started: number, asOf: number) {
   const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
-  if (!covers(events, "outcomes", started, at === null ? asOf : at + 1)) return { state: "uncertain" as const, at };
+  const known = at === null ? covers(events, "outcomes", started, asOf) : coveredFirst(events, "outcomes", started, at);
+  if (!known) return { state: "uncertain" as const, at };
   return at === null ? { state: "none" as const, at } : { state: "established" as const, at };
 }
 
@@ -181,11 +187,12 @@ function mergeOf(
       return {
         merge: {
           at,
-          state: done.some((row) => row.uncertain || row.unrecorded)
-            ? "uncertain"
-            : current?.state !== "verified" || done.some((row) => row.mismatch)
-              ? "unaccepted"
-              : "established",
+          state:
+            !coveredFirst(events, "integrations", started, at) || done.some((row) => row.uncertain || row.unrecorded)
+              ? "uncertain"
+              : current?.state !== "verified" || done.some((row) => row.mismatch)
+                ? "unaccepted"
+                : "established",
           unrecorded: done.some((row) => row.unrecorded),
         },
         partly: false,
@@ -193,20 +200,6 @@ function mergeOf(
     partly = done.length > 0;
   }
   return { merge: null, partly };
-}
-
-function sinceStart(events: TaskEvents, started: number): TaskEvents {
-  const own = <Row extends { time: number }>(rows: Row[]) => rows.filter((row) => row.time >= started);
-  return {
-    runs: own(events.runs),
-    submissions: own(events.submissions),
-    evaluations: own(events.evaluations),
-    returns: own(events.returns),
-    integrations: own(events.integrations),
-    attention: own(events.attention),
-    usage: own(events.usage),
-    defects: events.defects.filter((defect) => defect.found >= started),
-  };
 }
 
 function activity(
@@ -240,13 +233,14 @@ export function coversSessions(
   return [...required].every(([attempt, count]) => (recorded.get(attempt)?.length ?? 0) >= count);
 }
 
-function sessionsOf(configs: readonly LearnConfig[], asOf: number) {
+function sessionsOf(configs: readonly LearnConfig[], asOf: number, inventory: TaskSource["inventory"]) {
   const byTask = new Map<string, Map<string, number>>();
   for (const [install, config] of configs.entries())
     for (const { task, sid, ts } of exposuresOf(config)) {
       const at = timestamp(ts ?? "");
       if (Number.isNaN(at) || at > asOf) continue;
       const key = task ?? "";
+      if (beforeStart(inventory, key, at)) continue;
       const sessions = byTask.get(key) ?? new Map<string, number>();
       const session = `${install}:${sid ?? ts}`;
       sessions.set(session, Math.min(at, sessions.get(session) ?? at));
@@ -271,13 +265,13 @@ export function readWorkspace(
     else coverage.push(span);
   }
   source.inventory.coverage = coverage;
-  const read = readQualityEvents(configs, workspace, asOf);
+  const read = readQualityEvents(configs, workspace, asOf, source.inventory);
   // The statement about outcomes is of the other file, so it holds only while that one is whole.
   const events =
     source.outcomes.state === "read" && source.outcomes.malformed === 0
       ? read
       : { ...read, coverage: read.coverage.filter((span) => span.of !== "outcomes") };
-  const sessions = sessionsOf(configs, asOf);
+  const sessions = sessionsOf(configs, asOf, source.inventory);
   const { inventory, outcomes } = source;
   const found: Workspace = {
     name: workspace,
@@ -294,12 +288,7 @@ export function readWorkspace(
   const references = new Map(
     [...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]),
   );
-  for (const [origin, rows] of events.byTask) {
-    const listed = inventory.tasks.get(origin);
-    const own = listed ? sinceStart(rows, listed.started) : rows;
-    const profile = inventory.profiles.get(origin);
-    if (profile && listed && activity(rows, undefined).some((at) => at < listed.started)) profile.beforeStart = true;
-    events.byTask.set(origin, own);
+  for (const own of events.byTask.values()) {
     for (const defect of own.defects)
       defect.corrective = defect.corrective.filter((key) => {
         const target = inventory.tasks.get(key);
@@ -319,9 +308,7 @@ export function readWorkspace(
     }
     const history = outcomes.history.get(key);
     const own = events.byTask.get(key) ?? noEvents();
-    const starts = [...(sessions.get(key)?.values() ?? [])];
-    const sessionCount = starts.filter((at) => at >= listed.started).length;
-    if (starts.length !== sessionCount) profile.beforeStart = true;
+    const sessionCount = sessions.get(key)?.size ?? 0;
     const attempted =
       profile.attempts.length > 0 ||
       sessionCount > 0 ||

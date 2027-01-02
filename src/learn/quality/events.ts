@@ -12,7 +12,15 @@ import eventSchema from "../../../schemas/quality-event.schema.json" with { type
 import type { LearnConfig } from "../core/config.ts";
 import { scrubSecrets } from "../core/secrets.ts";
 import { taskKey } from "../core/task.ts";
-import { joined, linesOf, outsideScope, timestamp, type ReadState, workspaceOf } from "../sources/task-outcomes.ts";
+import {
+  joined,
+  linesOf,
+  outsideScope,
+  timestamp,
+  type ReadState,
+  type TaskSource,
+  workspaceOf,
+} from "../sources/task-outcomes.ts";
 
 export const QUALITY_EVENTS_FILE = "quality-events.jsonl";
 
@@ -206,8 +214,21 @@ function file(into: TaskEvents, row: Timed<Exclude<TaskRow, DefectRow>>): void {
   else into.usage.push(row);
 }
 
+export function beforeStart(inventory: TaskSource["inventory"], key: string, at: number) {
+  const task = inventory.tasks.get(key);
+  if (!task || at >= task.started) return false;
+  const profile = inventory.profiles.get(key);
+  if (profile) profile.beforeStart = true;
+  return true;
+}
+
 /** Every event of `workspace` written at or before `asOf`, each once, oldest first. */
-export function readQualityEvents(configs: readonly LearnConfig[], workspace: string, asOf: number): QualityEvents {
+export function readQualityEvents(
+  configs: readonly LearnConfig[],
+  workspace: string,
+  asOf: number,
+  inventory: TaskSource["inventory"],
+): QualityEvents {
   const found: QualityEvents = { state: "absent", malformed: 0, conflicting: 0, byTask: new Map(), coverage: [] };
   const states: ReadState[] = [];
   const events = new Map<string, { row: Timed<TaskRow>; config: LearnConfig; contents: Set<string> }>();
@@ -229,6 +250,7 @@ export function readQualityEvents(configs: readonly LearnConfig[], workspace: st
       const key = taskKey(config, row.task_id);
       const time = Date.parse(row.at);
       if (key === null || workspaceOf(row.task_id) !== workspace) continue;
+      if (beforeStart(inventory, key, row.record === "defect" ? Date.parse(row.found_at) : time)) continue;
       const known = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set() };
       known.contents.add(contentOf(row));
       events.set(row.event_id, known);

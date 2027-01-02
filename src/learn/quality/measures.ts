@@ -157,7 +157,8 @@ function inBacklog(task: QualityTask, window: Span) {
   return (
     (task.outcome.state === "verified" || task.outcome.state === "missing") &&
     (task.merge === null || task.merge.state === "uncertain") &&
-    (task.acceptance.at ?? window.to) < window.to
+    task.started < window.to &&
+    (task.acceptance.state === "uncertain" || (task.acceptance.at ?? window.to) < window.to)
   );
 }
 
@@ -181,7 +182,12 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
     }),
     new Set(unresolved.flatMap(({ merge }) => (merge ? [dayOf(merge.at)] : []))),
   );
-  const waiting = tasks.filter((task) => inBacklog(task, window));
+  const possible = tasks.filter((task) => inBacklog(task, window));
+  const waiting = possible.filter((task) => (task.acceptance.at ?? window.to) < window.to);
+  const complete = possible.every(
+    (task) =>
+      (task.acceptance.at ?? window.to) < window.to || covers(scope.events, "outcomes", task.started, window.to),
+  );
   const known = waiting.filter(
     (task) => task.outcome.state === "verified" && task.mergeKnown && verifiedAt(task) !== null,
   );
@@ -209,7 +215,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
     backlog: {
       ...ages(
         known.map((task) => asOf - (verifiedAt(task) ?? asOf)),
-        scope.listed && waiting.length === known.length,
+        scope.listed && complete && waiting.length === known.length,
       ),
       /** Verified, no merge recorded, and nobody says every merge was. */
       unknown: waiting.length - known.length,
@@ -308,9 +314,9 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
   };
 }
 
-function firstSubmission({ events, history }: QualityTask) {
+function firstSubmission({ events, history, outcome }: QualityTask) {
   const end = history?.timeline.find(
-    ({ state, rework }) => rework || ["claimed", "verified", "failed"].includes(state),
+    ({ state, rework }) => (outcome.rework && rework) || ["claimed", "verified", "failed"].includes(state),
   );
   const evidence = Math.min(
     events.evaluations[0]?.time ?? Infinity,
@@ -321,17 +327,25 @@ function firstSubmission({ events, history }: QualityTask) {
   return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
 }
 
-/** The verdict of the earliest completed evaluation; of several at that instant, a failure wins. */
 function firstVerdict({ events }: QualityTask): "passed" | "failed" | null {
   const firstAt = events.submissions[0]?.time;
   if (firstAt === undefined) return null;
+  const changes = new Set(events.submissions.filter((row) => row.time === firstAt).map((row) => row.change));
   const evaluations = events.evaluations.filter(
     (row) => evaluatedSubmission(events.submissions, row)?.time === firstAt,
   );
-  const [first] = evaluations;
-  if (first === undefined) return null;
-  return evaluations.some((row) => row.time === first.time && row.verdict === "failed") ? "failed" : "passed";
+  let missing = false;
+  for (const change of changes) {
+    const rows = evaluations.filter((row) => row.change === change);
+    const [earliest] = rows;
+    if (!earliest) missing = true;
+    else if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
+  }
+  return missing ? null : "passed";
 }
+
+const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
+  task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
 
 function submissions(tasks: readonly QualityTask[], scope: Scope) {
   const { window, events } = scope;
@@ -345,25 +359,21 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
   });
   const unrecorded = missing.length;
   const verdicts = submitted.flatMap((task) => firstVerdict(task) ?? []);
-  const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
-    task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
   const evidenced = missing.filter(
     (task) =>
       within(task.started, window) &&
       within(firstSubmission(task).time, window) &&
       (within(task.events.submissions[0]?.time, window) ||
         task.events.returns.length > 0 ||
-        task.history?.view.rework === true),
+        task.outcome.rework === true),
   );
   const recorded = [...submitted, ...evidenced];
-  const reworked = recorded.filter((task) => returned(task, "corrective") || task.history?.view.rework === true);
+  const reworked = recorded.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
   const unstated = new Set(
     submitted.filter((task) => !covers(events, "returns", firstSubmission(task).time, scope.asOf)),
   );
   const silent = submitted.filter(
-    (task) =>
-      !reworked.includes(task) &&
-      (unstated.has(task) || !covers(events, "outcomes", firstSubmission(task).time, scope.asOf)),
+    (task) => !reworked.includes(task) && (unstated.has(task) || !covers(events, "outcomes", task.started, scope.asOf)),
   ).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
   return {

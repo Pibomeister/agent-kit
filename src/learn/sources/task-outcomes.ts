@@ -851,7 +851,7 @@ export function readTaskSource(
     states.push(lines.state);
     malformed += lines.malformed;
     // A version 1 line need not say when it was written: it is no earlier than the line before it.
-    let time = 0;
+    const times = new Map<string | null, number>();
     for (const row of lines.rows) {
       const second = isOutcome(row);
       if (!second && !isFirstOutcome(row)) {
@@ -867,7 +867,9 @@ export function readTaskSource(
         malformed += 1;
         continue;
       }
-      if (!Number.isNaN(at)) time = at;
+      const owner = workspace === undefined ? null : workspaceOf(row.task_id);
+      const time = Number.isNaN(at) ? (times.get(owner) ?? 0) : at;
+      times.set(owner, time);
       valid += 1;
       byTask.set(key, [...(byTask.get(key) ?? []), { ...withoutBlanks(second ? row : upgraded(row)), time, install }]);
     }

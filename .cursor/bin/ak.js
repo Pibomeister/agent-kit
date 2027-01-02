@@ -41464,7 +41464,7 @@ function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY, workspace) {
     const lines = linesOf2(join49(config.runtimeDir, TASK_OUTCOMES_FILE));
     states.push(lines.state);
     malformed += lines.malformed;
-    let time = 0;
+    const times = new Map;
     for (const row of lines.rows) {
       const second = isOutcome(row);
       if (!second && !isFirstOutcome(row)) {
@@ -41482,8 +41482,9 @@ function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY, workspace) {
         malformed += 1;
         continue;
       }
-      if (!Number.isNaN(at))
-        time = at;
+      const owner = workspace === undefined ? null : workspaceOf(row.task_id);
+      const time = Number.isNaN(at) ? times.get(owner) ?? 0 : at;
+      times.set(owner, time);
       valid += 1;
       byTask.set(key, [...byTask.get(key) ?? [], { ...withoutBlanks(second ? row : upgraded(row)), time, install }]);
     }
@@ -42179,7 +42180,16 @@ function file(into, row) {
   else
     into.usage.push(row);
 }
-function readQualityEvents(configs, workspace, asOf) {
+function beforeStart(inventory, key, at) {
+  const task = inventory.tasks.get(key);
+  if (!task || at >= task.started)
+    return false;
+  const profile = inventory.profiles.get(key);
+  if (profile)
+    profile.beforeStart = true;
+  return true;
+}
+function readQualityEvents(configs, workspace, asOf, inventory) {
   const found = { state: "absent", malformed: 0, conflicting: 0, byTask: new Map, coverage: [] };
   const states = [];
   const events = new Map;
@@ -42202,6 +42212,8 @@ function readQualityEvents(configs, workspace, asOf) {
       const key = taskKey(config, row.task_id);
       const time = Date.parse(row.at);
       if (key === null || workspaceOf(row.task_id) !== workspace)
+        continue;
+      if (beforeStart(inventory, key, row.record === "defect" ? Date.parse(row.found_at) : time))
         continue;
       const known2 = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set };
       known2.contents.add(contentOf(row));
@@ -42278,9 +42290,13 @@ function labelsOf(config, profile, events, sessions) {
     [MODEL_LABEL]: oneOf(runs.map((run3) => run3[MODEL_LABEL]))
   };
 }
+function coveredFirst(events, of, started, at) {
+  return covers(events, of, started, at + 1);
+}
 function firstAcceptance(history, events, started, asOf) {
   const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
-  if (!covers(events, "outcomes", started, at === null ? asOf : at + 1))
+  const known2 = at === null ? covers(events, "outcomes", started, asOf) : coveredFirst(events, "outcomes", started, at);
+  if (!known2)
     return { state: "uncertain", at };
   return at === null ? { state: "none", at } : { state: "established", at };
 }
@@ -42322,7 +42338,7 @@ function mergeOf({ integrations }, history, events, started) {
       return {
         merge: {
           at,
-          state: done.some((row) => row.uncertain || row.unrecorded) ? "uncertain" : current?.state !== "verified" || done.some((row) => row.mismatch) ? "unaccepted" : "established",
+          state: !coveredFirst(events, "integrations", started, at) || done.some((row) => row.uncertain || row.unrecorded) ? "uncertain" : current?.state !== "verified" || done.some((row) => row.mismatch) ? "unaccepted" : "established",
           unrecorded: done.some((row) => row.unrecorded)
         },
         partly: false
@@ -42330,19 +42346,6 @@ function mergeOf({ integrations }, history, events, started) {
     partly = done.length > 0;
   }
   return { merge: null, partly };
-}
-function sinceStart(events, started) {
-  const own = (rows2) => rows2.filter((row) => row.time >= started);
-  return {
-    runs: own(events.runs),
-    submissions: own(events.submissions),
-    evaluations: own(events.evaluations),
-    returns: own(events.returns),
-    integrations: own(events.integrations),
-    attention: own(events.attention),
-    usage: own(events.usage),
-    defects: events.defects.filter((defect) => defect.found >= started)
-  };
 }
 function activity(events, history, references2 = []) {
   const { defects, ...rows2 } = events ?? noEvents();
@@ -42369,7 +42372,7 @@ function coversSessions(task, rows2) {
   const recorded = Map.groupBy(rows2, (row) => row.attempt);
   return [...required].every(([attempt, count2]) => (recorded.get(attempt)?.length ?? 0) >= count2);
 }
-function sessionsOf2(configs, asOf) {
+function sessionsOf2(configs, asOf, inventory) {
   const byTask = new Map;
   for (const [install, config] of configs.entries())
     for (const { task, sid, ts } of exposuresOf(config)) {
@@ -42377,6 +42380,8 @@ function sessionsOf2(configs, asOf) {
       if (Number.isNaN(at) || at > asOf)
         continue;
       const key = task ?? "";
+      if (beforeStart(inventory, key, at))
+        continue;
       const sessions = byTask.get(key) ?? new Map;
       const session2 = `${install}:${sid ?? ts}`;
       sessions.set(session2, Math.min(at, sessions.get(session2) ?? at));
@@ -42396,9 +42401,9 @@ function readWorkspace(config, others, workspace, asOf) {
       coverage.push(span2);
   }
   source.inventory.coverage = coverage;
-  const read2 = readQualityEvents(configs, workspace, asOf);
+  const read2 = readQualityEvents(configs, workspace, asOf, source.inventory);
   const events = source.outcomes.state === "read" && source.outcomes.malformed === 0 ? read2 : { ...read2, coverage: read2.coverage.filter((span2) => span2.of !== "outcomes") };
-  const sessions = sessionsOf2(configs, asOf);
+  const sessions = sessionsOf2(configs, asOf, source.inventory);
   const { inventory, outcomes } = source;
   const found = {
     name: workspace,
@@ -42413,13 +42418,7 @@ function readWorkspace(config, others, workspace, asOf) {
     unplaced: []
   };
   const references2 = new Map([...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]));
-  for (const [origin, rows2] of events.byTask) {
-    const listed = inventory.tasks.get(origin);
-    const own = listed ? sinceStart(rows2, listed.started) : rows2;
-    const profile = inventory.profiles.get(origin);
-    if (profile && listed && activity(rows2, undefined).some((at) => at < listed.started))
-      profile.beforeStart = true;
-    events.byTask.set(origin, own);
+  for (const own of events.byTask.values()) {
     for (const defect of own.defects)
       defect.corrective = defect.corrective.filter((key) => {
         const target = inventory.tasks.get(key);
@@ -42441,10 +42440,7 @@ function readWorkspace(config, others, workspace, asOf) {
     }
     const history = outcomes.history.get(key);
     const own = events.byTask.get(key) ?? noEvents();
-    const starts = [...sessions.get(key)?.values() ?? []];
-    const sessionCount = starts.filter((at) => at >= listed.started).length;
-    if (starts.length !== sessionCount)
-      profile.beforeStart = true;
+    const sessionCount = sessions.get(key)?.size ?? 0;
     const attempted = profile.attempts.length > 0 || sessionCount > 0 || [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some((rows2) => rows2.length > 0) || history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending");
     if (!disputed && reason !== undefined && Object.hasOwn(DEFINITION.exclusion_reasons, reason) && !(reason === "withdrawn" && attempted)) {
       found.excluded[reason] = (found.excluded[reason] ?? 0) + 1;
@@ -42557,7 +42553,7 @@ function ages(values, certain) {
   };
 }
 function inBacklog(task, window) {
-  return (task.outcome.state === "verified" || task.outcome.state === "missing") && (task.merge === null || task.merge.state === "uncertain") && (task.acceptance.at ?? window.to) < window.to;
+  return (task.outcome.state === "verified" || task.outcome.state === "missing") && (task.merge === null || task.merge.state === "uncertain") && task.started < window.to && (task.acceptance.state === "uncertain" || (task.acceptance.at ?? window.to) < window.to);
 }
 function volume(tasks, repairs, scope2) {
   const { window, asOf } = scope2;
@@ -42569,7 +42565,9 @@ function volume(tasks, repairs, scope2) {
     const at = integratedAt(task);
     return at !== null && within(at, window) ? [at] : [];
   }), new Set(unresolved.flatMap(({ merge }) => merge ? [dayOf(merge.at)] : [])));
-  const waiting = tasks.filter((task) => inBacklog(task, window));
+  const possible = tasks.filter((task) => inBacklog(task, window));
+  const waiting = possible.filter((task) => (task.acceptance.at ?? window.to) < window.to);
+  const complete = possible.every((task) => (task.acceptance.at ?? window.to) < window.to || covers(scope2.events, "outcomes", task.started, window.to));
   const known2 = waiting.filter((task) => task.outcome.state === "verified" && task.mergeKnown && verifiedAt(task) !== null);
   return {
     days: accepted.days.map(({ day, count: count2 }, index) => ({
@@ -42587,7 +42585,7 @@ function volume(tasks, repairs, scope2) {
       unaccepted: counted(tasks.filter((task) => within(task.merge?.at, window) && task.merge?.state === "unaccepted").length, integrated.figure.missing === 0)
     },
     backlog: {
-      ...ages(known2.map((task) => asOf - (verifiedAt(task) ?? asOf)), scope2.listed && waiting.length === known2.length),
+      ...ages(known2.map((task) => asOf - (verifiedAt(task) ?? asOf)), scope2.listed && complete && waiting.length === known2.length),
       unknown: waiting.length - known2.length
     }
   };
@@ -42653,8 +42651,8 @@ function defects(tasks, scope2, complete) {
     }
   };
 }
-function firstSubmission({ events, history }) {
-  const end = history?.timeline.find(({ state, rework }) => rework || ["claimed", "verified", "failed"].includes(state));
+function firstSubmission({ events, history, outcome }) {
+  const end = history?.timeline.find(({ state, rework }) => outcome.rework && rework || ["claimed", "verified", "failed"].includes(state));
   const evidence = Math.min(events.evaluations[0]?.time ?? Infinity, events.returns[0]?.time ?? Infinity, end?.time ?? Infinity);
   const submittedAt = events.submissions[0]?.time ?? Infinity;
   return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
@@ -42663,11 +42661,18 @@ function firstVerdict({ events }) {
   const firstAt = events.submissions[0]?.time;
   if (firstAt === undefined)
     return null;
+  const changes = new Set(events.submissions.filter((row) => row.time === firstAt).map((row) => row.change));
   const evaluations = events.evaluations.filter((row) => evaluatedSubmission(events.submissions, row)?.time === firstAt);
-  const [first] = evaluations;
-  if (first === undefined)
-    return null;
-  return evaluations.some((row) => row.time === first.time && row.verdict === "failed") ? "failed" : "passed";
+  let missing2 = false;
+  for (const change of changes) {
+    const rows2 = evaluations.filter((row) => row.change === change);
+    const [earliest] = rows2;
+    if (!earliest)
+      missing2 = true;
+    else if (rows2.some((row) => row.time === earliest.time && row.verdict === "failed"))
+      return "failed";
+  }
+  return missing2 ? null : "passed";
 }
 function submissions(tasks, scope2) {
   const { window, events } = scope2;
@@ -42681,12 +42686,11 @@ function submissions(tasks, scope2) {
   });
   const unrecorded = missing2.length;
   const verdicts = submitted.flatMap((task) => firstVerdict(task) ?? []);
-  const returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
-  const evidenced = missing2.filter((task) => within(task.started, window) && within(firstSubmission(task).time, window) && (within(task.events.submissions[0]?.time, window) || task.events.returns.length > 0 || task.history?.view.rework === true));
+  const evidenced = missing2.filter((task) => within(task.started, window) && within(firstSubmission(task).time, window) && (within(task.events.submissions[0]?.time, window) || task.events.returns.length > 0 || task.outcome.rework === true));
   const recorded = [...submitted, ...evidenced];
-  const reworked = recorded.filter((task) => returned(task, "corrective") || task.history?.view.rework === true);
+  const reworked = recorded.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
   const unstated = new Set(submitted.filter((task) => !covers(events, "returns", firstSubmission(task).time, scope2.asOf)));
-  const silent = submitted.filter((task) => !reworked.includes(task) && (unstated.has(task) || !covers(events, "outcomes", firstSubmission(task).time, scope2.asOf))).length;
+  const silent = submitted.filter((task) => !reworked.includes(task) && (unstated.has(task) || !covers(events, "outcomes", task.started, scope2.asOf))).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
   return {
     first_pass: {
@@ -42847,7 +42851,7 @@ function measure(tasks, repairs, scope2) {
 function concerns(task, window) {
   return within(task.started, window) || within(task.acceptance.at, window) || within(task.merge?.at, window) || within(firstSubmission(task).time, window) || task.started < window.to && outstanding(task) || inBacklog(task, window);
 }
-var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated";
+var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
 var init_measures = __esm(() => {
   init_definition();
   init_events2();
