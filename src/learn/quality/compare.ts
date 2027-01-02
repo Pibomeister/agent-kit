@@ -201,7 +201,7 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
   const refused = differences.filter(({ kind }) => kind === "exclusion-not-admitted").length;
   const unclassified = strata
     .filter(({ repository, work_class, risk }) => [repository, work_class, risk].includes("unknown"))
-    .reduce((sum, stratum) => sum + Math.max(stratum.listed, stratum.integrated), 0);
+    .reduce((sum, stratum) => sum + Math.max(stratum.listed, stratum.verified, stratum.integrated), 0);
   const { missing, immature, denominator } = total.defect_incidence;
   if (total.tasks === null || total.tasks === 0) add("no-tasks", "no eligible task started in the window");
   if (completeness.state !== "known" || tasks.not_listed > 0)

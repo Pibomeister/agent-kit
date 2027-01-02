@@ -52,7 +52,9 @@ function grouped(tasks: readonly QualityTask[], by: readonly Dimension[]) {
 }
 
 function strataOf(tasks: readonly QualityTask[], window: Span): Stratum[] {
-  const population = tasks.filter((task) => within(task.started, window) || within(integratedAt(task), window));
+  const population = tasks.filter(
+    (task) => within(task.started, window) || within(task.verified, window) || within(integratedAt(task), window),
+  );
   return grouped(population, ["repository", "work_class", "risk"]).flatMap((members) => {
     const [first] = members;
     if (first === undefined) return [];
@@ -67,7 +69,7 @@ function strataOf(tasks: readonly QualityTask[], window: Span): Stratum[] {
         risk,
         listed: started.length,
         integrated: members.filter((task) => within(integratedAt(task), window)).length,
-        verified: started.filter((task) => task.verified !== null).length,
+        verified: members.filter((task) => within(task.verified, window)).length,
         failed: ended("failed"),
         no_outcome: ended("missing"),
       },
@@ -213,7 +215,9 @@ function firstDay({ tasks, source }: Workspace, requested?: string): { day: stri
 
 function versionsIn(tasks: readonly QualityTask[], window: Span): string[] {
   const runs = tasks.flatMap((task) => task.events.runs).filter((run) => within(run.time, window));
-  return [...new Set(runs.map((run) => run.agentkit_version ?? UNKNOWN))].toSorted();
+  const versions = new Set(runs.map((run) => run.agentkit_version ?? UNKNOWN));
+  if (tasks.some((task) => concerns(task, window) && task.labels.agentkit_version === UNKNOWN)) versions.add(UNKNOWN);
+  return [...versions].toSorted();
 }
 
 /** What keeps the snapshot from serving as the baseline of an experiment, so far. */

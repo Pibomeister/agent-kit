@@ -213,6 +213,8 @@ it says was checked shows as `attested`, never `verified`. Without the flag the 
 tasks into quality cohorts, over whole America/Mexico_City days (default the last 28), and reconciles them
 with the work inventory. It also reads `quality-events.jsonl` (`schemas/quality-event.schema.json`) in the
 same directory. Until something writes that file, the figures that need it are `unknown`.
+Both quality and baseline reports read `projects.json` and each registered root's memory ledger
+`raw/outcomes.jsonl` for session starts.
 `ak learn stats baseline --workspace W` is the 28-day baseline snapshot: the first collected task starts
 it, and it starts no experiment. `ak learn stats quality-compare --control FILE --candidate FILE` takes two
 saved `--json` reports and exits 1 with the reasons when promotion is blocked; it never approves one.

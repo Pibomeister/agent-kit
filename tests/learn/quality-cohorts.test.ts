@@ -1087,3 +1087,117 @@ describe("evidence at the time of the work", () => {
     expect(baseline.report?.reconciliation.completeness.state).toBe("known");
   });
 });
+
+describe("quality populations and incomplete evidence", () => {
+  test("verified mix follows acceptance dates across both window boundaries", () => {
+    const ctx = loaded();
+    const control = parsed(quality(ctx));
+    const task_id = Q(9);
+    const head_sha = "9".repeat(40);
+    append(ctx, WORK_INVENTORY_FILE, {
+      v: 1,
+      record: "task",
+      task_id,
+      started_at: "2026-10-31T10:00:00Z",
+      repository: "example/app",
+      work_class: "feature",
+      risk: "critical",
+    });
+    append(
+      ctx,
+      TASK_OUTCOMES_FILE,
+      { v: 2, task_id, state: "verified", at: "2026-11-03T10:00:00Z", head_sha, evidence: check(head_sha) },
+      { v: 2, task_id: Q(7), state: "verified", at: "2026-12-03T10:00:00Z", head_sha, evidence: check(head_sha) },
+    );
+    const report = quality(ctx);
+    expect(report.strata.find((row) => row.risk === "critical")).toMatchObject({ listed: 0, verified: 1 });
+    expect(report.strata.find((row) => row.work_class === "feature" && row.risk === "low")?.verified).toBe(2);
+    expect(compareReports(control, parsed(report)).mix_distance).toMatchObject({
+      listed: 0,
+      verified: 0.1667,
+      integrated: 0,
+    });
+  });
+
+  test("a retry after an unrecorded submission cannot erase the corrective return or provide a first pass", () => {
+    const { total } = quality(loaded((row) => (row.event_id === "e-18" ? [] : [row])));
+    expect(total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2, submission_unrecorded: 1 });
+    expect(total.rework).toMatchObject({ numerator: 1, missing: 1, value: null, lower_bound: null });
+  });
+
+  test("an inventory attempt alone identifies unlisted work in its own workspace and window", () => {
+    const ctx = loaded((row) => (row.task_id === Q(4) && row.record !== "attempt" ? [] : [row]));
+    const attempt = { v: 1, record: "attempt", attempt: 1 };
+    append(
+      ctx,
+      WORK_INVENTORY_FILE,
+      { ...attempt, task_id: "other:linear:Q-10", started_at: "2026-11-05T10:00:00Z" },
+      { ...attempt, task_id: Q(11), started_at: "2026-10-05T10:00:00Z" },
+    );
+    const report = quality(ctx);
+    expect(report.reconciliation.differences).toEqual([
+      { dimension: "task", kind: "task-not-listed", task: reported(ctx, 4) },
+    ]);
+    expect(report.reconciliation.completeness.state).toBe("unknown");
+    expect(report.reconciliation.tasks.not_listed).toBe(1);
+  });
+
+  test("a missing retry run leaves its labels and baseline policy unknown", () => {
+    const ctx = loaded((row) => (row.event_id === "e-17" ? [] : [row]));
+    const baseline = snapshot(ctx, new Date(AS_OF).toISOString());
+    expect(baseline.report?.total.evidence_coverage).toMatchObject({
+      numerator: 6,
+      denominator: 7,
+      missing_fields: { agentkit_version: 1, runtime: 1, harness: 1, model: 1 },
+    });
+    expect(baseline.agentkit_versions).toContain("unknown");
+    expect(baseline.gaps).toContain("AgentKit version missing from a run");
+  });
+
+  test("without outcome coverage the last recorded failure cannot disprove acceptance at merge", () => {
+    const ctx = loaded((row) =>
+      row.of === "outcomes" || (row.task_id === Q(3) && row.state === "verified") ? [] : [row],
+    );
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, value: null, unaccepted: null });
+    expect(report.total.defect_incidence).toMatchObject({ value: null, lower_bound: null });
+    expect(kinds(report)).not.toContain("integrated-revision-not-accepted");
+    expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("control:integrations-not-vouched-for");
+  });
+
+  test("unlisted work can dilute rework or add a scope change", () => {
+    const { total } = quality(
+      loaded((row) => ((row.record === "task" && row.task_id === Q(1)) || row.event_id === "e-36" ? [] : [row])),
+    );
+    expect(total.rework).toMatchObject({
+      numerator: 1,
+      denominator: 6,
+      value: null,
+      lower_bound: null,
+      scope_changes: null,
+    });
+  });
+
+  test("fractions smaller than the display precision add up across tasks", () => {
+    const { total } = quality(
+      loaded((row) => {
+        if (row.record === "usage") return [{ ...row, cost_usd: 0.00004 }];
+        if (row.record === "attention") return [{ ...row, minutes: 0.00004, wait_minutes: 0.00004 }];
+        return [row];
+      }),
+    );
+    expect(total.efficiency.cost_usd).toMatchObject({ numerator: 0.0003, value: 0.0001 });
+    expect(total.attention).toMatchObject({ numerator: 0.0003, value: 0.0001, wait_minutes: 0.0003 });
+  });
+
+  test("both reporting commands reject a malformed existing salt before emitting a report", async () => {
+    const ctx = loaded();
+    writeFileSync(join(ctx.config.runtimeDir, ".salt"), "short");
+    for (const command of ["quality", "baseline"]) {
+      const result = await learn(ctx, ["stats", command, "--workspace", "agent-os", "--json"]);
+      expect(result.code).toBe(2);
+      expect(result.out).toBe("");
+      expect(result.err).toContain("salt");
+    }
+  });
+});

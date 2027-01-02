@@ -15,6 +15,7 @@ import { flag } from "./core/context.ts";
 import { cohortReport, renderCohort } from "./cohort.ts";
 import { judgeRows } from "./core/judge.ts";
 import { mainRepoRoot } from "./core/paths.ts";
+import { reportKey } from "./core/task.ts";
 import { hasSalt, projectKey, spanRows, type SpanRow } from "./core/trace.ts";
 import { unknownRepo } from "./memory/registry.ts";
 import { compareReports, parseReport } from "./quality/compare.ts";
@@ -471,10 +472,8 @@ function qualityScope(args: LearnArgs, ctx: LearnContext, own: readonly string[]
   if (day !== undefined) return { error: `--${day} wants a day as YYYY-MM-DD` };
   const others = otherInstalls(args, ctx);
   if ("error" in others) return others;
-  if ([ctx.config, ...others].some((config) => !hasSalt(config)))
-    return {
-      error: "this install has never run the learning runtime, so it has no records and no salt to name tasks by",
-    };
+  if ([ctx.config, ...others].some((config) => !hasSalt(config) || reportKey(config, "reporter") === null))
+    return { error: "an install salt is missing, unreadable or malformed, so report keys cannot be computed" };
   const installs: Installs = { config: ctx.config, others };
   return { workspace, asOf, installs };
 }

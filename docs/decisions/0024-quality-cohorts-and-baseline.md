@@ -32,6 +32,10 @@ failures were never reported, would look better under each of them.
 5. **A comparison can only be blocked here.** `quality-compare` names every reason against promotion, or
    says `evaluable`, which approves nothing. Experiments, arms, intervals and the decision are AK-12.
 
+Each install's `projects.json` registry identifies the roots whose memory ledgers supply session starts
+from `raw/outcomes.jsonl`. These starts affect session counts, whether a task was observed, whether it
+could have been withdrawn before work began, and the baseline start.
+
 ## Cohorts
 
 A cohort is the tasks that share the values of `--by`, by default all of repository, work class, risk,
@@ -87,7 +91,9 @@ as a baseline, including a change of AgentKit version during it.
 
 ## Reproducing a figure
 
-1. Keep the three files of every install read, its `.salt`, and the report's `as_of`.
+1. Record the report's `as_of`. For every install read, preserve `work-inventory.jsonl`, `task-outcomes.jsonl`,
+   `quality-events.jsonl`, `.salt` and `projects.json`. Keep each registered root's memory ledger
+   `raw/outcomes.jsonl` under the same root mapping.
 2. Run the same command with `--as-of` and the same days. The same files give the same report.
 3. To check the arithmetic, `tests/learn/fixtures/quality-cohorts/README.md` works every measure out by
    hand from frozen records, and `bun test tests/learn/quality-cohorts.test.ts` recomputes them.

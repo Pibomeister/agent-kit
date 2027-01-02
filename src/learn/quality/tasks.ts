@@ -16,7 +16,15 @@ import {
   type TaskSource,
 } from "../sources/task-outcomes.ts";
 import { DEFINITION } from "./definition.ts";
-import { MODEL_LABEL, noEvents, type QualityEvents, readQualityEvents, RUN_LABELS, type TaskEvents } from "./events.ts";
+import {
+  covers,
+  MODEL_LABEL,
+  noEvents,
+  type QualityEvents,
+  readQualityEvents,
+  RUN_LABELS,
+  type TaskEvents,
+} from "./events.ts";
 
 /** What tasks are grouped by. The first three are set when the work is listed, the rest by its sessions. */
 export const DIMENSIONS = ["repository", "work_class", "risk", ...RUN_LABELS] as const;
@@ -38,7 +46,7 @@ interface Merge {
   /** When the last change the task needs was first merged. */
   at: number;
   /** The merged heads are not the ones the evidence is for. */
-  mismatch: boolean;
+  mismatch: boolean | null;
   /** Some merge did not say which head it merged. */
   unrecorded: boolean;
 }
@@ -95,7 +103,8 @@ function safe(value: string | null): string {
   return value !== null && scrubSecrets(value).text === value ? value : UNKNOWN;
 }
 
-function labelsOf(config: LearnConfig, profile: TaskProfile, { runs }: TaskEvents): Labels {
+function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents): Labels {
+  const runs = coversAttempts({ attempts: profile.attempts, events }, events.runs) ? events.runs : [];
   const risk = profile.risk ?? "";
   return {
     repository:
@@ -113,7 +122,12 @@ function labelsOf(config: LearnConfig, profile: TaskProfile, { runs }: TaskEvent
  * When the task was merged: once every change its outcome lines name, and that was not abandoned, has a
  * merge. A merge that names no change is of the whole task. Merging one change twice moves nothing.
  */
-function mergeOf({ integrations }: TaskEvents, history: TaskHistory | undefined): Merged {
+function mergeOf(
+  { integrations }: TaskEvents,
+  history: TaskHistory | undefined,
+  events: QualityEvents,
+  started: number,
+): Merged {
   const named = history?.changes.filter((name) => name !== "") ?? [];
   const needed = named.length > 0 ? named : [""];
   const merges = needed.map((name) => {
@@ -131,10 +145,11 @@ function mergeOf({ integrations }: TaskEvents, history: TaskHistory | undefined)
   if (done.length < merges.length) return { merge: null, partly: done.length > 0 };
   const at = Math.max(...done.map((merge) => merge.at));
   const accepted = history?.timeline.findLast((instant) => instant.time <= at)?.state === "verified";
+  const mismatch = done.some((merge) => merge.mismatch) || !accepted;
   return {
     merge: {
       at,
-      mismatch: done.some((merge) => merge.mismatch) || !accepted,
+      mismatch: mismatch && !covers(events, "outcomes", started, at + 1) ? null : mismatch,
       unrecorded: done.some((merge) => merge.unrecorded),
     },
     partly: false,
@@ -171,9 +186,17 @@ function activity(
   ];
 }
 
-export function attemptsSeen({ events }: QualityTask): number[] {
+export function attemptsSeen({ events }: Pick<QualityTask, "events">): number[] {
   const rows = [...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
   return [...new Set(rows.flatMap((row) => row.attempt ?? []))].toSorted((a, b) => a - b);
+}
+
+export function coversAttempts(
+  task: Pick<QualityTask, "attempts" | "events">,
+  rows: readonly { attempt?: number }[],
+): boolean {
+  const recorded = new Set(rows.map((row) => row.attempt));
+  return [...task.attempts, ...attemptsSeen(task)].every((attempt) => recorded.has(attempt));
 }
 
 function sessionsOf(configs: readonly LearnConfig[], asOf: number) {
@@ -264,12 +287,14 @@ export function readWorkspace(
       outcome: history?.view ?? NO_OUTCOME,
       history,
       verified: history?.first_verified ?? null,
-      ...mergeOf(own, history),
+      ...mergeOf(own, history, events, listed.started),
       events: own,
       sessions: sessionCount,
     });
   }
-  const references = new Map<string, number[]>();
+  const references = new Map(
+    [...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]),
+  );
   for (const task of found.tasks)
     for (const defect of task.events.defects)
       defect.corrective = defect.corrective.filter((key) => {
@@ -303,7 +328,7 @@ export function observed(task: QualityTask): boolean {
 
 /** An accepted task whose merge is of the heads that were accepted. */
 export function integratedAt({ merge }: QualityTask): number | null {
-  return merge === null || merge.mismatch || merge.unrecorded ? null : merge.at;
+  return merge === null || merge.mismatch !== false || merge.unrecorded ? null : merge.at;
 }
 
 /** Still owed: started, and neither verified nor ended. */

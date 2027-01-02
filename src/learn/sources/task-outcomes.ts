@@ -113,6 +113,7 @@ interface Inventory {
   excluded: Map<string, string>;
   coverage: Array<{ since: number; until: number }>;
   profiles: Map<string, TaskProfile>;
+  orphanAttempts: Map<string, Array<{ attempt: number; at: number }>>;
 }
 
 export interface TaskSource {
@@ -291,10 +292,11 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     excluded: new Map(),
     coverage: [],
     profiles: new Map(),
+    orphanAttempts: new Map(),
   };
   const states: ReadState[] = [];
   const starts = new Map<string, Map<number, string | null>>();
-  const attempts = new Map<string, Array<{ attempt: number; at: number }>>();
+  const attempts = inventory.orphanAttempts;
   const listings = new Map<string, TaskListing[]>();
   for (const config of configs) {
     const lines = linesOf(join(config.runtimeDir, WORK_INVENTORY_FILE));
@@ -317,7 +319,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
       else if (row.record === "task") {
         starts.set(key, (starts.get(key) ?? new Map()).set(Date.parse(row.started_at), row.kind ?? null));
         listings.set(key, [...(listings.get(key) ?? []), row]);
-      } else
+      } else if (workspace === undefined || workspaceOf(row.task_id) === workspace)
         attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: Date.parse(row.started_at) }]);
     }
   }
@@ -325,6 +327,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     const started = Math.max(...kinds.keys());
     const after = kinds.size > 1 ? started : 0;
     const numbers = new Set((attempts.get(key) ?? []).filter((row) => row.at >= after).map((row) => row.attempt));
+    attempts.delete(key);
     inventory.tasks.set(key, {
       kind: kinds.get(started) ?? null,
       started,
