@@ -41400,6 +41400,7 @@ function together(before, installs) {
 }
 function folded(rows2, timeline) {
   let progress = { changes: new Map, metrics: {} };
+  const given = new Map;
   for (const [time, instant] of Map.groupBy(rows2, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1)
@@ -41411,21 +41412,34 @@ function folded(rows2, timeline) {
       continue;
     const { state } = viewOf(progress);
     const heads = new Map;
+    const checks = new Map;
     const changes = [];
     for (const [name, change] of progress.changes) {
+      const renewed = instant.some((row) => row.state === "verified" && !aboutTask(row) && (row.change ?? "") === name);
+      if (!change.checked)
+        given.delete(name);
+      else if (renewed || !given.has(name))
+        given.set(name, time);
       if (change.state === "abandoned")
         continue;
       if (name !== "")
         changes.push(name);
-      if (change.checked && change.head !== undefined && missingChecks(change).length === 0)
+      if (change.checked && change.head !== undefined && missingChecks(change).length === 0) {
         heads.set(name, change.head.toLowerCase());
+        checks.set(name, given.get(name) ?? time);
+      }
     }
     timeline.push({
       time,
       state,
       changes,
       heads,
-      stated: instant.flatMap((row) => row.head_sha === undefined ? [] : [{ state: row.state, change: row.change, revision: row.head_sha.toLowerCase() }]),
+      checks,
+      stated: instant.map((row) => ({
+        state: row.state,
+        change: row.change,
+        revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase()
+      })),
       abandoned: instant.some((row) => row.state === "abandoned"),
       rework: progress.metrics.rework
     });
@@ -43019,15 +43033,32 @@ function acceptedHeads(task) {
 }
 function evidenceFor({ events }, head, verdict, time) {
   const { submissions: submissions2, evaluations } = events;
-  const latest = submissions2.findLast((row) => row.time <= time && sameRevision(row, head));
-  const evaluated = evaluations.some((row) => row.time <= time && row.verdict === verdict && sameRevision(row, head) && (latest === undefined || establishedSubmission(submissions2, row)?.time === latest.time));
-  return { submitted: latest !== undefined, evaluated };
+  const own = submissions2.filter((row) => row.time <= time && sameRevision(row, head));
+  const latest = own.filter((row) => row.time === own.at(-1)?.time);
+  const evaluated = evaluations.some((row) => {
+    if (row.time > time || row.verdict !== verdict)
+      return false;
+    const of = establishedSubmission(submissions2, row);
+    return of !== undefined && latest.includes(of) && latest.every(({ attempt }) => attempt === of.attempt);
+  });
+  return { submitted: own.length > 0, evaluated };
 }
-function checkedAt({ history }, name, head, time) {
-  const before = history?.timeline.filter((instant) => instant.time <= time) ?? [];
-  const check2 = before.findLast(({ stated }) => stated.some((row) => row.state === "verified" && (row.change ?? "") === name && row.revision === head));
-  const since = before.findLastIndex(({ heads }) => heads.get(name) !== head) + 1;
-  return check2?.time ?? before[since]?.time ?? time;
+function checksOf({ history }) {
+  const rows2 = (history?.timeline ?? []).flatMap(({ heads, checks, time }) => [...heads].map(([name, revision]) => ({ change: name || undefined, revision, time: checks.get(name) ?? time })));
+  return [...new Map(rows2.map((row) => [JSON.stringify(row), row])).values()];
+}
+function failuresOf({ history }) {
+  return (history?.timeline ?? []).flatMap(({ time, stated }) => stated.flatMap(({ state, change, revision }) => state === "failed" ? [{ change, revision, time }] : []));
+}
+function failureEvidence(task, failure) {
+  if (failure.revision !== undefined)
+    return evidenceFor(task, failure, "failed", failure.time);
+  const before = task.events.submissions.filter((row) => row.time <= failure.time && (failure.change === undefined || row.change === failure.change));
+  const latest = [...Map.groupBy(before, (row) => row.change).values()].flatMap((rows2) => rows2.at(-1) ?? []);
+  return {
+    submitted: latest.length > 0,
+    evaluated: latest.some((row) => evidenceFor(task, row, "failed", failure.time).evaluated)
+  };
 }
 function lostEvidence(task, window) {
   const found = [];
@@ -43062,32 +43093,35 @@ function recordDifferences(task, named) {
   };
   const { history, events } = task;
   const { submissions: submissions2, evaluations, integrations } = events;
-  const stated = history?.timeline.flatMap(({ time, stated: rows2 }) => rows2.map((row) => ({ ...row, time }))) ?? [];
   for (const row of evaluations)
     if (establishedSubmission(submissions2, row) === undefined)
       add("evaluation-not-submitted", row);
-  const evaluated = evaluations.flatMap((row) => establishedSubmission(submissions2, row) ?? []);
+  const established = evaluations.flatMap((row) => establishedSubmission(submissions2, row) ?? []);
+  const evaluated = new Set(established.map(identity3));
+  const failures = failuresOf(task);
+  const judgments = [...failures, ...checksOf(task)];
   for (const row of submissions2) {
     const replaced = submissions2.some((one) => one.time > row.time && one.change === row.change);
-    if (!judged2(task, row.time) && !replaced)
-      continue;
-    if (!evaluated.some((one) => one.time === row.time && one.attempt === row.attempt && sameRevision(one, row)))
+    const { change, revision } = row;
+    const settled2 = judgments.some((one) => one.time >= row.time && compatible({ change: one.change }, { change }) && (compatible({ revision: one.revision }, { revision }) || !submissions2.some((other) => sameRevision(other, one))));
+    if ((settled2 || replaced) && !evaluated.has(identity3(row)))
       add("submission-not-evaluated", row);
   }
-  const failed2 = stated.filter(({ state }) => state === "failed");
-  for (const rows2 of Map.groupBy(failed2, (row) => JSON.stringify([row.change, row.revision])).values()) {
+  for (const rows2 of Map.groupBy(failures, (row) => JSON.stringify([row.change, row.revision])).values()) {
     const [head] = rows2;
-    const evidence = rows2.map((row) => evidenceFor(task, row, "failed", row.time));
+    const evidence = rows2.map((row) => failureEvidence(task, row));
     if (evidence.some(({ submitted }) => !submitted))
       add("failed-revision-not-submitted", { ...head });
-    if (evidence.some(({ evaluated: judgedSo }) => !judgedSo))
+    if (evidence.some((one) => !one.evaluated))
       add("failed-revision-not-evaluated", { ...head });
   }
+  const stated = history?.timeline.flatMap(({ time, stated: rows2 }) => rows2.map((row) => ({ ...row, time }))) ?? [];
   const known2 = [...submissions2, ...stated];
+  const names = new Set(history?.timeline.flatMap(({ changes }) => changes));
   for (const { change, head_sha: revision, time } of integrations) {
     const seen = known2.some((row) => row.time <= time && row.revision !== undefined && row.revision.toLowerCase() === revision?.toLowerCase() && (change === undefined || row.change === change));
     const unsaid = revision === undefined && task.merge?.unrecorded === true;
-    if (unnamed(history, change) || !seen && !unsaid)
+    if (change !== undefined && !names.has(change) || !seen && !unsaid)
       add("integration-not-matched", { revision });
   }
   return found;
@@ -43121,13 +43155,13 @@ function attemptDifferences(task) {
 function revisionDifferences(task, named) {
   const found = [];
   const add = (kind, revision) => found.push(revision === undefined ? { dimension: "revision", kind } : { dimension: "revision", kind, revision: named(revision) });
-  const accepted = task.history?.timeline.filter(({ state }) => state === "verified") ?? [];
-  for (const { name, head } of acceptedHeads(task)) {
-    const evidence = accepted.filter(({ heads }) => heads.get(name) === head).map(({ time }) => evidenceFor(task, { change: name, revision: head }, "passed", checkedAt(task, name, head, time)));
+  for (const rows2 of Map.groupBy(checksOf(task), (row) => JSON.stringify([row.change, row.revision])).values()) {
+    const [head] = rows2;
+    const evidence = rows2.map((row) => evidenceFor(task, row, "passed", row.time));
     if (evidence.some(({ submitted }) => !submitted))
-      add("accepted-revision-not-submitted", head);
+      add("accepted-revision-not-submitted", head?.revision);
     if (evidence.some(({ evaluated }) => !evaluated))
-      add("accepted-revision-not-evaluated", head);
+      add("accepted-revision-not-evaluated", head?.revision);
   }
   if (task.merge?.unrecorded)
     add("integrated-revision-not-recorded");
@@ -43160,8 +43194,13 @@ function reconcile(config, workspace, window) {
   const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
   const refused2 = new Set(workspace.refused);
   const named = (key) => reportKey(config, key) ?? "";
-  const relevant = workspace.tasks.filter((task) => concerns(task, window) || task.events.integrations.some(({ time }) => within(time, window)));
-  const keys = new Set(relevant.map((task) => task.key));
+  const measured = workspace.tasks.filter((task) => concerns(task, window));
+  const keys = new Set(measured.map((task) => task.key));
+  const relevant = workspace.tasks.filter(({ key, events, history }) => {
+    const { submissions: submissions2, evaluations, integrations } = events;
+    const records3 = [...submissions2, ...evaluations, ...integrations, ...history?.timeline ?? []];
+    return keys.has(key) || records3.some(({ time }) => within(time, window));
+  });
   const { inventory } = workspace.source;
   const conflicts = [...inventory.profiles].flatMap(([key, profile]) => profile.workspace === workspace.name && (keys.has(key) || within(inventory.tasks.get(key)?.started, window)) ? profile.conflicts.map((field3) => ({
     dimension: "task",
@@ -43207,7 +43246,7 @@ function reconcile(config, workspace, window) {
     differences
   };
 }
-var HIDING, sameRevision = (a, b) => a.revision !== undefined && a.revision.toLowerCase() === b.revision?.toLowerCase() && (a.change ?? "") === (b.change ?? ""), judged2 = ({ history }, from = 0) => history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true, unknown = (reason) => ({ state: "unknown", reason, through: null });
+var HIDING, sameRevision = (a, b) => a.revision !== undefined && a.revision.toLowerCase() === b.revision?.toLowerCase() && (a.change ?? "") === (b.change ?? ""), identity3 = (row) => JSON.stringify([row.time, row.attempt, row.change, row.revision?.toLowerCase()]), judged2 = ({ history }, from = 0) => history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true, unknown = (reason) => ({ state: "unknown", reason, through: null });
 var init_reconcile = __esm(() => {
   init_task();
   init_task_outcomes();
@@ -58865,10 +58904,10 @@ var DEFAULT_UNPUBLISHED_MAX_AGE_MINUTES = 30;
 function sha2(text4) {
   return createHash29("sha256").update(text4).digest("hex");
 }
-function laneKey(identity3) {
-  const slug = identity3.branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-  return `${slug === "" ? "lane" : slug}-${sha2(`${identity3.worktree}
-${identity3.branch}`).slice(0, 16)}`;
+function laneKey(identity4) {
+  const slug = identity4.branch.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return `${slug === "" ? "lane" : slug}-${sha2(`${identity4.worktree}
+${identity4.branch}`).slice(0, 16)}`;
 }
 function isNonArrayObject2(value) {
   return !Array.isArray(value) && Object(value) === value;
@@ -59101,7 +59140,7 @@ function laneStatus(dir, nowMs2, host = hostname2()) {
     }))
   };
 }
-function acquireLane(dir, identity3, options = {}) {
+function acquireLane(dir, identity4, options = {}) {
   const now = options.now ?? Date.now;
   const pid = options.pid ?? process.pid;
   const host = options.host ?? hostname2();
@@ -59109,7 +59148,7 @@ function acquireLane(dir, identity3, options = {}) {
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const timeoutMs = options.timeoutMs ?? 0;
   const started = now();
-  const key = laneKey(identity3);
+  const key = laneKey(identity4);
   const holderPath = join70(holdersDir(dir), `${key}.json`);
   const already = reenteredHolder(holderPath, key, options.inherited ?? process.env[LANE_HOLDER_ENV], host);
   if (already !== undefined)
@@ -59124,7 +59163,7 @@ function acquireLane(dir, identity3, options = {}) {
     if (registered)
       return;
     registered = true;
-    const waiter = { ...identity3, pid, host, enqueued_at: new Date(at).toISOString() };
+    const waiter = { ...identity4, pid, host, enqueued_at: new Date(at).toISOString() };
     if (options.label !== undefined)
       waiter.label = options.label;
     try {
@@ -59135,7 +59174,7 @@ function acquireLane(dir, identity3, options = {}) {
     for (;; ) {
       const at = now();
       const record = {
-        ...identity3,
+        ...identity4,
         pid,
         host,
         acquired_at: new Date(at).toISOString(),
@@ -59168,7 +59207,7 @@ function acquireLane(dir, identity3, options = {}) {
             };
           }
           const waited = at - started;
-          const reason = laneHolder !== undefined ? `lane ${identity3.lane} (${identity3.branch}) is held by pid ${laneHolder.pid} on ${laneHolder.host} since ${laneHolder.acquired_at}` : poolFull ? `gate pool is full (${holders.length}/${options.pool ?? 0} lanes holding)` : `lane ${identity3.lane} (${identity3.branch}) has an unreadable holder record at ${holderPath}`;
+          const reason = laneHolder !== undefined ? `lane ${identity4.lane} (${identity4.branch}) is held by pid ${laneHolder.pid} on ${laneHolder.host} since ${laneHolder.acquired_at}` : poolFull ? `gate pool is full (${holders.length}/${options.pool ?? 0} lanes holding)` : `lane ${identity4.lane} (${identity4.branch}) has an unreadable holder record at ${holderPath}`;
           if (waited >= timeoutMs) {
             const failure = { ok: false, reason, waited_ms: waited };
             if (laneHolder !== undefined)
@@ -59190,11 +59229,11 @@ function acquireLane(dir, identity3, options = {}) {
       rmSync23(waiterPath, { force: true });
   }
 }
-function releaseLane(dir, identity3, options = {}) {
-  const path = join70(holdersDir(dir), `${laneKey(identity3)}.json`);
+function releaseLane(dir, identity4, options = {}) {
+  const path = join70(holdersDir(dir), `${laneKey(identity4)}.json`);
   const current = readHolder(path);
   if (current === null)
-    return { ok: false, reason: `lane ${identity3.lane} (${identity3.branch}) holds no gate lock` };
+    return { ok: false, reason: `lane ${identity4.lane} (${identity4.branch}) holds no gate lock` };
   const pid = options.pid ?? process.pid;
   const host = options.host ?? hostname2();
   if (current.value.pid !== pid && current.value.host === host && alive2(current.value.pid))
@@ -59203,7 +59242,7 @@ function releaseLane(dir, identity3, options = {}) {
       reason: `lane is held by live pid ${current.value.pid} on ${current.value.host}; not released`
     };
   rmSync23(path, { force: true });
-  return { ok: true, reason: `released lane ${identity3.lane} (${identity3.branch})` };
+  return { ok: true, reason: `released lane ${identity4.lane} (${identity4.branch})` };
 }
 var runGit2 = (project, args) => {
   const result2 = spawnSync11("git", ["-C", project, ...args], { encoding: "utf8" });
@@ -68334,22 +68373,22 @@ function holdLane(io, sub, project, evidenceDir, lanesFlag, timeoutFlag, poolFla
     io.err(`${prefix}: ${error2 instanceof Error ? error2.message : String(error2)}`);
     return { ok: false, code: 2 };
   }
-  let identity3;
+  let identity4;
   try {
-    identity3 = laneIdentity(project, undefined);
+    identity4 = laneIdentity(project, undefined);
   } catch (error2) {
     io.err(`${prefix}: ${error2 instanceof Error ? error2.message : String(error2)}`);
     return { ok: false, code: 1 };
   }
   let announced = false;
-  const acquired = acquireLane(join72(evidenceDir, "gate-lanes"), identity3, {
+  const acquired = acquireLane(join72(evidenceDir, "gate-lanes"), identity4, {
     pool,
     timeoutMs,
     onWait: (reason, waitedMs) => {
       if (announced)
         return;
       announced = true;
-      io.err(`queued: lane ${identity3.lane} (${identity3.branch}) waiting: ${reason}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
+      io.err(`queued: lane ${identity4.lane} (${identity4.branch}) waiting: ${reason}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
     }
   });
   if (!acquired.ok) {
@@ -68357,7 +68396,7 @@ function holdLane(io, sub, project, evidenceDir, lanesFlag, timeoutFlag, poolFla
     return { ok: false, code: 1 };
   }
   if (acquired.waited_ms >= 1000)
-    io.err(`acquired: lane ${identity3.lane} (${identity3.branch}) after ${Math.floor(acquired.waited_ms / 1000)}s in queue`);
+    io.err(`acquired: lane ${identity4.lane} (${identity4.branch}) after ${Math.floor(acquired.waited_ms / 1000)}s in queue`);
   return { ok: true, release: acquired.release };
 }
 function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date) {
@@ -68482,17 +68521,17 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
       }
     }
     let dir2;
-    let identity3;
+    let identity4;
     try {
       const dirFlag = str4("dir");
       dir2 = join72(dirFlag !== undefined ? resolve27(cwd, dirFlag) : defaultEvidenceDir(project), "gate-lanes");
       if (sub !== "lanes status")
-        identity3 = laneIdentity(project, str4("lane"));
+        identity4 = laneIdentity(project, str4("lane"));
     } catch (error2) {
       io.err(`ak lifecycle ${sub}: ${error2 instanceof Error ? error2.message : String(error2)}`);
       return 1;
     }
-    if (identity3 === undefined) {
+    if (identity4 === undefined) {
       const status3 = laneStatus(dir2, Date.now());
       if (flags.has("json"))
         io.out(JSON.stringify(status3, null, 2));
@@ -68502,7 +68541,7 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
       return 0;
     }
     if (sub === "lanes release") {
-      const released = releaseLane(dir2, identity3);
+      const released = releaseLane(dir2, identity4);
       io[released.ok ? "out" : "err"](released.reason);
       return released.ok ? 0 : 1;
     }
@@ -68532,18 +68571,18 @@ function main(argv, io, cwd = process.cwd(), bypassLedger, now = () => new Date)
         if (announced)
           return;
         announced = true;
-        io.err(`queued: lane ${identity3.lane} (${identity3.branch}) waiting: ${reason}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
+        io.err(`queued: lane ${identity4.lane} (${identity4.branch}) waiting: ${reason}; waited ${Math.floor(waitedMs / 1000)}s so far (see: ak lifecycle lanes status)`);
       }
     };
     if (label !== undefined)
       acquireOptions.label = label;
-    const acquired = acquireLane(dir2, identity3, acquireOptions);
+    const acquired = acquireLane(dir2, identity4, acquireOptions);
     if (!acquired.ok) {
       io.err(`ak lifecycle lanes run: refused: ${acquired.reason}; waited ${Math.floor(acquired.waited_ms / 1000)}s`);
       return 1;
     }
     if (acquired.waited_ms >= 1000)
-      io.err(`acquired: lane ${identity3.lane} (${identity3.branch}) after ${Math.floor(acquired.waited_ms / 1000)}s in queue`);
+      io.err(`acquired: lane ${identity4.lane} (${identity4.branch}) after ${Math.floor(acquired.waited_ms / 1000)}s in queue`);
     try {
       const evidenceDir = dirname32(dir2);
       if (isolatedEvidenceStore(evidenceDir)) {

@@ -476,6 +476,7 @@ describe("reconciliation reports every difference", () => {
     expect(report.reconciliation.differences.map(({ kind, task, attempt }) => [kind, task, attempt])).toEqual([
       ["first-verdict-unknown", named(1), undefined],
       ["accepted-revision-not-submitted", named(1), undefined],
+      ["accepted-revision-not-evaluated", named(1), undefined],
       ["evaluation-not-submitted", named(1), 1],
       ["submission-not-evaluated", named(1), 1],
       ["attempt-not-listed", named(3), 2],
@@ -2774,6 +2775,26 @@ const both = (report: QualityReport, label: string) => [
   ...report.cohorts.flatMap(({ labels, measures }) => (labels.work_class === label ? [measures] : [])),
 ];
 
+const headlessFailure =
+  (verdict: string): Edit =>
+  (row) => [
+    row.task_id === Q(4) && row.state === "failed"
+      ? { ...row, head_sha: undefined }
+      : row.event_id === "e-31"
+        ? { ...row, verdict }
+        : row,
+  ];
+const judgedLater =
+  (verdict: string): Edit =>
+  (row) => [
+    row.event_id === "e-31"
+      ? { ...row, at: "2026-11-11T15:00:00Z", verdict }
+      : row.task_id === Q(4) && row.state === "failed"
+        ? { ...row, at: "2026-11-11T15:00:00Z" }
+        : row,
+  ];
+const evaluatedLate = (row: Line) => (row.event_id === "e-3" ? { ...row, at: "2026-11-02T19:30:00Z" } : row);
+
 describe("evidence has to be established, and named when it is not", () => {
   const ctx = loaded();
   const control = quality(ctx);
@@ -3020,11 +3041,6 @@ describe("evidence has to be established, and named when it is not", () => {
     const report = edited({ "e-10": { at: "2026-11-03T17:00:00Z" } });
     expect(kinds(report)).toEqual(["accepted-revision-not-evaluated"]);
     expect(reasons(compared(report))).toEqual(blocked);
-    // Checked again after its evaluation, and before the task was accepted, the change is supported.
-    const sha = "b1".repeat(20);
-    const again = { v: 2, task_id: Q(2), change: "pr/1", state: "verified", head_sha: sha, evidence: check(sha) };
-    append(ctx, TASK_OUTCOMES_FILE, { ...again, at: "2026-11-03T17:30:00Z" });
-    expect(kinds(quality(ctx))).toEqual([]);
   });
 
   test("R99: work carried into the window has its failures reconciled too", () => {
@@ -3079,5 +3095,123 @@ describe("evidence has to be established, and named when it is not", () => {
     for (const row of comparison.strata)
       expect(row).toMatchObject({ control: { no_outcome: 0 }, candidate: { no_outcome: null } });
     expect(renderComparison(comparison).join("\n")).toContain("unknown silent");
+  });
+
+  const failure = { v: 2, state: "failed" };
+  const evaluation = { v: 1, record: "evaluation", evaluator: "seat-1" };
+  const submission = { v: 1, record: "submission" };
+
+  test("R103: a failure that names no revision still has to be evaluated", () => {
+    const report = quality(load(ctx, "control", headlessFailure("passed")));
+    expect(kinds(report)).toEqual(["failed-revision-not-evaluated"]);
+    expect(reasons(compared(report))).toEqual(blocked);
+    expect(gaps()).toContain("failed-revision-not-evaluated 1");
+    expect(kinds(quality(load(ctx, "control", headlessFailure("failed"))))).toEqual([]);
+  });
+
+  test("R104: one change is judged by its own outcome, never by that of a sibling", () => {
+    const open: Edit = (row) =>
+      row.task_id === Q(2) && (row.record === "integration" || row.state === "verified") ? [] : [row];
+    load(ctx, "control", (row, file) => (row.event_id === "e-11" ? [] : open(row, file)));
+    const at = "2026-11-03T16:00:00Z";
+    const sha = "b1".repeat(20);
+    const base = quality(ctx);
+    expect(kinds(base)).toEqual([]);
+    load(ctx, "control", (row, file) =>
+      row.event_id === "e-11" ? [] : row.event_id === "e-10" ? [{ ...row, verdict: "failed" }] : open(row, file),
+    );
+    append(ctx, TASK_OUTCOMES_FILE, { ...failure, task_id: Q(2), change: "pr/1", head_sha: sha, at });
+    expect(kinds(quality(ctx))).toEqual([]);
+    expect(reasons(compared(quality(ctx)))).not.toContain("candidate:evidence-not-reconciled");
+    load(ctx, "control", (row, file) => (row.event_id === "e-10" || row.event_id === "e-11" ? [] : open(row, file)));
+    const accepted = {
+      v: 2,
+      task_id: Q(2),
+      change: "pr/1",
+      state: "verified",
+      head_sha: sha,
+      at,
+      evidence: check(sha),
+    };
+    append(ctx, TASK_OUTCOMES_FILE, accepted);
+    const report = quality(ctx);
+    expect(kinds(report)).toEqual(["accepted-revision-not-evaluated", "submission-not-evaluated"]);
+    expect(reasons(compared(report))).toContain("candidate:evidence-not-reconciled");
+  });
+
+  test("R105: a check is dated by its own line, not by a later claim or an earlier check", () => {
+    const sha = "a1".repeat(20);
+    load(ctx, "control", (row) => [
+      row.task_id === Q(1) && row.state === "verified" ? { ...row, head_sha: undefined } : evaluatedLate(row),
+    ]);
+    const line = { v: 2, task_id: Q(1) };
+    append(ctx, TASK_OUTCOMES_FILE, { ...line, state: "claimed", head_sha: sha, at: "2026-11-02T20:00:00Z" });
+    expect(kinds(quality(ctx))).toContain("accepted-revision-not-evaluated");
+    // Reopened and checked again without a head: the second check needs the second attempt's evaluation.
+    load(ctx, "control");
+    append(
+      ctx,
+      TASK_OUTCOMES_FILE,
+      { ...line, state: "pending", at: "2026-11-03T10:00:00Z" },
+      { ...line, state: "verified", at: "2026-11-03T12:00:00Z", evidence: check(sha) },
+    );
+    const again = { task_id: Q(1), attempt: 2, revision: sha };
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...submission, ...again, event_id: "s2", at: "2026-11-03T11:00:00Z" },
+      { ...evaluation, ...again, event_id: "v2", at: "2026-11-03T11:30:00Z", verdict: "failed" },
+    );
+    expect(kinds(quality(ctx))).toContain("accepted-revision-not-evaluated");
+  });
+
+  test("R106: a judgment inside the window is reconciled though no figure is about its task", () => {
+    const before = quality(load(ctx, "control", judgedLater("failed")), { from: "2026-11-11" });
+    expect(kinds(before)).toEqual([]);
+    const report = quality(load(ctx, "control", judgedLater("passed")), { from: "2026-11-11" });
+    expect(kinds(report)).toEqual(["failed-revision-not-evaluated"]);
+    expect([report.total, report.cohorts, report.strata]).toEqual([before.total, before.cohorts, before.strata]);
+    expect(reasons(compareReports(parsed(before), parsed(report)))).toContain("candidate:evidence-not-reconciled");
+  });
+
+  test("R107: submitted and evaluated, a change no outcome names is still unmatched once merged", () => {
+    load(ctx, "control");
+    const sha = "9".repeat(40);
+    const row = { task_id: Q(1), change: "pr/unrelated" };
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...submission, ...row, attempt: 1, revision: sha, event_id: "s", at: "2026-11-03T10:00:00Z" },
+      {
+        ...evaluation,
+        ...row,
+        attempt: 1,
+        revision: sha,
+        event_id: "v",
+        at: "2026-11-03T11:00:00Z",
+        verdict: "passed",
+      },
+      { v: 1, record: "integration", ...row, head_sha: sha, event_id: "m", at: "2026-11-03T12:00:00Z" },
+    );
+    const report = quality(ctx);
+    expect(report.total.integrated_volume).toEqual(control.total.integrated_volume);
+    expect(report.reconciliation.differences).toContainEqual({
+      dimension: "revision",
+      kind: "integration-not-matched",
+      task: reported(ctx, 1),
+      revision: revisionKey(sha),
+    });
+    expect(reasons(compared(report))).toContain("candidate:evidence-not-reconciled");
+  });
+
+  test("R108: an evaluation with no submission, or of another attempt, is no evidence", () => {
+    const report = quality(load(ctx, "control", dropping("e-30")));
+    expect(kinds(report)).toEqual(
+      expect.arrayContaining(["failed-revision-not-submitted", "failed-revision-not-evaluated"]),
+    );
+    load(ctx, "control");
+    const twin = { ...submission, task_id: Q(4), attempt: 2, revision: "d1".repeat(20), event_id: "twin" };
+    append(ctx, QUALITY_EVENTS_FILE, { ...twin, at: "2026-11-10T14:00:00Z" });
+    expect(kinds(quality(ctx))).toContain("failed-revision-not-evaluated");
   });
 });

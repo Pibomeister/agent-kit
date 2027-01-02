@@ -224,7 +224,7 @@ function mergeOf(
 }
 
 /** Whether the outcomes name the changes of the task, and never this one. */
-export function unnamed(history: TaskHistory | undefined, change: string | undefined): boolean {
+function unnamed(history: TaskHistory | undefined, change: string | undefined): boolean {
   const names = new Set(history?.timeline.flatMap(({ changes }) => changes));
   return change !== undefined && names.size > 0 && !names.has(change);
 }

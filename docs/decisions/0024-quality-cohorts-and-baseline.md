@@ -159,7 +159,8 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 - `evaluation-not-submitted`: no earlier submission is established to be the one evaluated.
 - `accepted-revision-not-submitted`, `accepted-revision-not-evaluated`, `failed-revision-not-submitted`,
   `failed-revision-not-evaluated`: when the outcome was given for that change, its head had no submission, or the latest
-  submission of that head had no evaluation with that verdict.
+  submission of that head had no evaluation with that verdict. Each change is judged by its own outcome. A
+  failure that names no revision is held to the latest submission of its change.
 - `integration-not-matched`: the merge, even one after the task was integrated or on a day no figure is about, names a change no outcome
   names, or a head nobody had submitted or stated for that change, or no head.
 

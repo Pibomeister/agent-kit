@@ -109,8 +109,10 @@ export interface TaskHistory {
     changes: string[];
     abandoned: boolean;
     heads: Map<string, string>;
-    /** The heads the lines of this instant name, and what each line says of its own. */
-    stated: Array<{ state: OutcomeState; change?: string; revision: string }>;
+    /** When the check under each of `heads` was given, by change. */
+    checks: Map<string, number>;
+    /** What each line of this instant says, and the head it says it of. A failure may name only what was tested. */
+    stated: Array<{ state: OutcomeState; change?: string; revision?: string }>;
     rework?: boolean;
   }>;
 }
@@ -790,6 +792,7 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
 
 function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): OutcomeView {
   let progress: Progress = { changes: new Map(), metrics: {} };
+  const given = new Map<string, number>();
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
@@ -797,23 +800,30 @@ function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): 
     if (!timeline) continue;
     const { state } = viewOf(progress);
     const heads = new Map<string, string>();
+    const checks = new Map<string, number>();
     const changes: string[] = [];
     for (const [name, change] of progress.changes) {
+      const renewed = instant.some((row) => row.state === "verified" && !aboutTask(row) && (row.change ?? "") === name);
+      if (!change.checked) given.delete(name);
+      else if (renewed || !given.has(name)) given.set(name, time);
       if (change.state === "abandoned") continue;
       if (name !== "") changes.push(name);
-      if (change.checked && change.head !== undefined && missingChecks(change).length === 0)
+      if (change.checked && change.head !== undefined && missingChecks(change).length === 0) {
         heads.set(name, change.head.toLowerCase());
+        checks.set(name, given.get(name) ?? time);
+      }
     }
     timeline.push({
       time,
       state,
       changes,
       heads,
-      stated: instant.flatMap((row) =>
-        row.head_sha === undefined
-          ? []
-          : [{ state: row.state, change: row.change, revision: row.head_sha.toLowerCase() }],
-      ),
+      checks,
+      stated: instant.map((row) => ({
+        state: row.state,
+        change: row.change,
+        revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase(),
+      })),
       abandoned: instant.some((row) => row.state === "abandoned"),
       rework: progress.metrics.rework,
     });
