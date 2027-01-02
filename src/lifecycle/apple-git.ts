@@ -260,7 +260,7 @@ export function behindLauncher(
     }
   }
   throw new Error(
-    `${binary} is Apple's launcher and no trusted git was found behind it (${reasons.join("; ")}); ${remedy(host)}`,
+    `${binary} is Apple's launcher and no trusted git was found behind it (${[...new Set(reasons)].join("; ")}); ${remedy(host)}`,
   );
 }
 
