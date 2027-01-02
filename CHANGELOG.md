@@ -7,6 +7,17 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.217
+
+On macOS the lifecycle gate, the runner and the knowledgebase reads no longer start `/usr/bin/git`,
+which is Apple's launcher and has started python3 in its place under load. They find the git behind
+it in the directory `xcode-select` recorded, the Command Line Tools or Xcode, and call that file. They
+read no environment variable to find it. The file, and every directory and link leading to it, must belong
+to root and be writable by root alone. **With no such git the gate refuses and says why**; installing the
+Command Line Tools (`xcode-select --install`) provides one. An Xcode in `/Applications` does not
+qualify while administrators can write that directory. Linux, Windows, and a Mac whose `PATH` finds
+another git first are unchanged.
+
 ## 0.1.215
 
 `AK_LEARN_TASK_ID`, in the form `<workspace>:<source>:<native task id>`, now identifies a task on

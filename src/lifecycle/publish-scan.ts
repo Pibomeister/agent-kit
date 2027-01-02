@@ -44,6 +44,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
+import { pathGit } from "./apple-git.ts";
+
 /** Consecutive words that count as copied instruction text. */
 export const INSTRUCTION_WORDS = 8;
 
@@ -183,8 +185,14 @@ export function scanText(markers: PublishMarkers, texts: readonly PublishText[])
 export function commitMessages(project: string, range: string): { texts: PublishText[] } | { error: string } {
   if (range === "" || range.startsWith("-"))
     return { error: `--commits ${JSON.stringify(range)} is not a revision range` };
+  let program: string;
+  try {
+    program = pathGit(process.env, project);
+  } catch (cause) {
+    return { error: `cannot run git in ${project}: ${cause instanceof Error ? cause.message : String(cause)}` };
+  }
   const proc = spawnSync(
-    "git",
+    program,
     ["log", "-z", "--no-show-signature", "--format=%H%n%B", "--end-of-options", range, "--"],
     { cwd: project, encoding: "utf8" },
   );

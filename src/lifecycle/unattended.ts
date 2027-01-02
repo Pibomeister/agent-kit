@@ -9,10 +9,12 @@
  * with and the attestation final ship takes. It reads no forge and spawns nothing but local git. The gate
  * (`gate.ts`) holds containment, readability, head ancestry and the ship sequence.
  *
- * Bundled into `bin/ak-gate.mjs` with `gate.ts`, so it imports only `node:` built-ins.
+ * Bundled into `bin/ak-gate.mjs` with `gate.ts`, so it imports only `node:` built-ins and modules that do the same.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+
+import { pathGit } from "./apple-git.ts";
 
 export const POLICY_ENV = "AK_LIFECYCLE_POLICY";
 export const SUPERVISOR_ENV = "AK_LIFECYCLE_SUPERVISOR";
@@ -103,15 +105,22 @@ export function resolvePolicy(
       return { ok: false, reason: `${POLICY_ENV} accepts only '${UNATTENDED}', not '${value}'` };
     return { ok: true, policy: stamp("environment") };
   }
+  // A missing git is not a missing policy: reading it as the legacy policy would drop the opt-in silently.
+  let program: string;
+  try {
+    program = pathGit(gitEnv, project);
+  } catch (cause) {
+    return { ok: false, reason: cause instanceof Error ? cause.message : String(cause) };
+  }
   const rev = exec(
-    "git",
+    program,
     [...gitOptions, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"],
     project,
     gitEnv,
   );
   const revision = rev.out.trim();
   if (rev.code !== 0 || revision === "") return { ok: true };
-  const file = exec("git", [...gitOptions, "show", `${revision}:${CONFIG_FILE}`], project, gitEnv);
+  const file = exec(program, [...gitOptions, "show", `${revision}:${CONFIG_FILE}`], project, gitEnv);
   if (file.code !== 0 || field(parseJson(file.out), "policy") !== UNATTENDED) return { ok: true };
   return { ok: true, policy: stamp(`default-branch:${revision}`) };
 }

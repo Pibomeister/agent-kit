@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 
+import { pathGit } from "../lifecycle/apple-git.ts";
+
 interface GitRun {
   status: number;
   stdout: string;
@@ -18,7 +20,13 @@ function gitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 }
 
 function runGit(root: string, args: readonly string[], env: NodeJS.ProcessEnv, input?: string): GitRun {
-  const run = spawnSync("git", ["--literal-pathspecs", "-C", root, ...args], {
+  let program: string;
+  try {
+    program = pathGit(env);
+  } catch (cause) {
+    return { status: 1, stdout: "", stderr: cause instanceof Error ? cause.message : String(cause) };
+  }
+  const run = spawnSync(program, ["--literal-pathspecs", "-C", root, ...args], {
     encoding: "utf8",
     env,
     input,

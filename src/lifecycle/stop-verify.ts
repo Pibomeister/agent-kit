@@ -18,6 +18,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
+import { pathGit } from "./apple-git.ts";
+
 /** A branch, and the full commit it pointed at when the stop was ordered. */
 interface ExpectedHead {
   /** The ref as the remote names it: `refs/heads/<branch>` for a bare branch name. */
@@ -142,7 +144,13 @@ interface RemoteRead {
 }
 
 function remoteHeads(project: string, remote: string, refs: readonly string[]): ReadonlyMap<string, string> | Error {
-  const result = spawnSync("git", ["-C", project, "ls-remote", remote, ...refs], {
+  let program: string;
+  try {
+    program = pathGit();
+  } catch (cause) {
+    return cause instanceof Error ? cause : new Error(String(cause));
+  }
+  const result = spawnSync(program, ["-C", project, "ls-remote", remote, ...refs], {
     encoding: "utf8",
     timeout: 60_000,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
