@@ -59,9 +59,14 @@ event times, so a later write with an earlier timestamp can change a past report
 | First-pass acceptance | First submitted in the window | Passed over completed first evaluations. Missing evaluations are counted apart |
 | Rework | First submitted in the window | Sent back to be corrected after submission, over submitted. An outcome line's `rework: true` counts too. Scope changes are counted apart |
 | Evidence coverage | Eligible and started in the window | Tasks with every required field, over all of them. No value while completeness is `unknown` |
-| Attention | Started in the window | Active human minutes of all of them, failures included, over those verified. Decisions and waiting are totals apart, each with its own `sample_size` and `missing` tasks: `value` only when every task states it, otherwise `lower_bound` |
+| Attention | Started in the window | Active human minutes of all of them, failures included, over those verified. Decisions and waiting are separate totals, each with its own `sample_size` and `missing` task count |
 | Efficiency | Started in the window | Tokens, judge calls and measured cost of all of them, retries and failures included, over those verified |
 | Latency | First accepted in the window | Nearest-rank median and p95 from assignment to acceptance. Work still owed shows with its age |
+
+For decisions and waiting time, a task enters the sample if any attention record states the field.
+It also counts as missing if any record omits it. A task with no attention records counts only as missing.
+With known inventory completeness and at least one measurement, the report gives the sum as `value`
+when nothing is missing and as `lower_bound` otherwise. Without either prerequisite, both are `null`.
 
 Spend comes only from a measured `cost_usd`. The schema has no member for a share of a quota, and a line
 that adds one is refused. Tokens come from dated `usage` events. Current session totals cannot establish usage at the reporting cutoff.
@@ -114,8 +119,9 @@ A discovery (`found_at`) on day 12 still qualifies when first recorded or confir
 A confirmed attributable defect settles whether a task was affected. Missing updates can still change
 incident counts, severities, production status or repair links. Without coverage through the cutoff the
 report withholds those totals and links for uncovered work, and cannot establish corrective volume.
-Missing merge evidence withholds the severity, production, immature and left-out counts too, and corrective
-volume with them, because an integration nobody can place may have defects and repairs.
+Missing merge evidence withholds severity, production and left-out counts and corrective volume.
+The report still shows observed positive counts of immature integrations and affected immature tasks,
+but cannot establish zero for either.
 Incomplete incidents block baseline use and comparison even when every task's incidence is known.
 
 ## Reconciliation
@@ -139,7 +145,9 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
   or retried, and its first submission or verdict is not established. Submitted work still awaiting its first
   verdict is only counted as missing.
 - `return-not-recorded`: work was resubmitted after a failed evaluation, and nothing says it was sent back.
-- `attention-not-recorded`, `usage-not-recorded`: a finished task has no attention record, or a run has no usage.
+- `attention-not-recorded`, `usage-not-recorded`: a task started in the window lacks attention records
+  or usage covering its runs, sessions and attempts. This check applies after verification, failure or
+  abandonment of attempted work.
 - `evaluation-not-submitted`, `integration-not-matched`: the record names a change or revision that no
   submission, or no outcome, of the task accounts for.
 
