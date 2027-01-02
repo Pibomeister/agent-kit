@@ -95,6 +95,8 @@ export interface Workspace {
   unlinked: number[];
   /** Tasks only sessions name: no record says which workspace they belong to. */
   unplaced: Array<{ at: number }>;
+  /** When each listed task whose id names no workspace was first listed; -Infinity where its lines give no time. */
+  unassignable: number[];
 }
 
 /** The one value all of `values` agree on. */
@@ -309,6 +311,7 @@ export function readWorkspace(
     unlisted: [],
     unlinked: [...(sessions.get("")?.values() ?? [])],
     unplaced: [],
+    unassignable: [...inventory.unassignable.values()],
   };
   const references = new Map(
     [...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]),

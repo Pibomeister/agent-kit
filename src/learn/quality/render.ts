@@ -52,7 +52,7 @@ function reconciliationLines({ reconciliation, not_counted: apart }: QualityRepo
     `tasks: ${tasks.listed} listed, ${tasks.observed} observed, ${tasks.with_outcome} with an outcome, ${tasks.with_every_field} with every field; ${tasks.not_listed} reported on and not listed (${tasks.not_listed_verified} verified)`,
     `attempts: ${attempts.listed} listed, ${attempts.observed} observed, ${attempts.matched} in both; ${attempts.tasks_without_listed} task(s) list none`,
     `revisions: ${revisions.accepted} accepted, ${revisions.submitted} submitted, ${revisions.evaluated} evaluated; ${revisions.tasks_without_submitted} verified task(s) name no submitted revision`,
-    `not counted: excluded ${counts(apart.excluded)}; ${apart.unlinked_sessions} session(s) with no task and ${apart.unplaced_tasks} task(s) only sessions name, over every workspace`,
+    `not counted: excluded ${counts(apart.excluded)}; ${apart.unlinked_sessions} session(s) with no task and ${apart.unplaced_tasks} task(s) only sessions name, over every workspace; ${apart.unassignable_tasks} listed task(s) whose id names no workspace`,
     `differences: ${differences.length}`,
     ...differences.map(
       ({ dimension, kind, task, attempt, revision, field }) =>

@@ -41053,7 +41053,8 @@ function readInventory(configs, asOf, workspace) {
     excluded: new Map,
     coverage: [],
     profiles: new Map,
-    orphanAttempts: new Map
+    orphanAttempts: new Map,
+    unassignable: new Map
   };
   const states = [];
   const futureListings = new Set;
@@ -41080,6 +41081,10 @@ function readInventory(configs, asOf, workspace) {
         if (workspace !== undefined && row.record === "task" && key !== null)
           futureListings.add(key);
         continue;
+      }
+      if (workspace !== undefined && key !== null && workspaceOf(row.task_id) === null) {
+        const at = row.record === "exclusion" ? -Infinity : Date.parse(row.started_at);
+        inventory.unassignable.set(key, Math.min(at, inventory.unassignable.get(key) ?? Infinity));
       }
       if (key === null)
         inventory.malformed += 1;
@@ -42120,6 +42125,12 @@ function evaluatedSubmission(submissions, evaluation) {
   const matches = submissions.filter((submission) => evaluation.time >= submission.time && evaluation.attempt === submission.attempt && evaluation.change === submission.change && evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase());
   return matches[0]?.time === matches.at(-1)?.time ? matches[0] : undefined;
 }
+function establishedSubmission(submissions, evaluation) {
+  if (evaluation.revision === undefined)
+    return;
+  const possible = submissions.filter((one) => one.revision !== undefined && one.time <= evaluation.time && compatible(one, evaluation));
+  return possible.every((one) => one.attempt === evaluation.attempt && one.change === evaluation.change) ? evaluatedSubmission(submissions, evaluation) : undefined;
+}
 function compatible(a, b) {
   return (a.attempt === undefined || b.attempt === undefined || a.attempt === b.attempt) && (a.change === undefined || b.change === undefined || a.change === b.change) && (a.revision === undefined || b.revision === undefined || a.revision.toLowerCase() === b.revision.toLowerCase());
 }
@@ -42477,7 +42488,8 @@ function readWorkspace(config, others, workspace, asOf) {
     refused: [],
     unlisted: [],
     unlinked: [...sessions.get("")?.values() ?? []],
-    unplaced: []
+    unplaced: [],
+    unassignable: [...inventory.unassignable.values()]
   };
   const references2 = new Map([...inventory.orphanAttempts].map(([key, attempts]) => [key, attempts.map(({ at }) => at)]));
   for (const own of events.byTask.values()) {
@@ -42646,7 +42658,7 @@ function volume(tasks, repairs, scope2) {
     })),
     verified: {
       ...accepted.figure,
-      corrective: repairs === null ? null : verified.filter((task) => repairs.has(task.key)).length
+      corrective: repairs === null || !scope2.listed ? null : verified.filter((task) => repairs.has(task.key)).length
     },
     mergesWatched: integrated.watched,
     integrated: {
@@ -42765,12 +42777,12 @@ function firstVerdict(task) {
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
   const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
-  const submitted = new Set(events.submissions.flatMap((row) => row.revision?.toLowerCase() ?? []));
+  const accounted = (row) => initial.some((one) => one.time <= row.time && one.revision !== undefined && one.revision.toLowerCase() === row.revision?.toLowerCase() && compatible(one, row));
   const settled2 = (rows2, of, from = 0) => {
     const [earliest] = rows2;
     if (!earliest || !of)
       return null;
-    const rivals = loose.filter((row) => !rows2.includes(row) && within(row.time, { from, to: earliest.time + 1 }) && compatible(of, submitted.has(row.revision?.toLowerCase() ?? "") ? row : { ...row, revision: undefined }));
+    const rivals = loose.filter((row) => !rows2.includes(row) && within(row.time, { from, to: earliest.time + 1 }) && compatible(of, accounted(row) ? row : { ...row, revision: undefined }));
     const failed2 = rows2.some((row) => row.time === earliest.time && row.verdict === "failed");
     if (failed2 && rivals.every((row) => row.time === earliest.time || row.verdict === "failed"))
       return "failed";
@@ -42792,6 +42804,10 @@ function firstVerdict(task) {
 function submissionConcerns(task, window, first = firstSubmission(task)) {
   return within(first.time, window) || first.missing && (within(task.started, window) || within(first.attemptAt, window));
 }
+function returnLost({ events, history, outcome }) {
+  const failure = Math.min(events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity, history?.timeline.find(({ state }) => state === "failed")?.time ?? Infinity);
+  return outcome.rework !== true && events.submissions.some(({ time }) => time > failure) && !events.returns.some(({ reason }) => reason === "corrective");
+}
 function submissions(tasks, scope2) {
   const { window, events } = scope2;
   const submitted = tasks.filter((task) => {
@@ -42808,7 +42824,7 @@ function submissions(tasks, scope2) {
   const recorded = [...submitted, ...evidenced];
   const reworked = recorded.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
   const unstated = new Set(submitted.filter((task) => !covers(events, "returns", firstSubmission(task).time, scope2.asOf)));
-  const silent = submitted.filter((task) => !reworked.includes(task) && (unstated.has(task) || !covers(events, "outcomes", task.started, scope2.asOf))).length;
+  const silent = submitted.filter((task) => !reworked.includes(task) && (unstated.has(task) || returnLost(task) || !covers(events, "outcomes", task.started, scope2.asOf))).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
   return {
     first_pass: {
@@ -42896,10 +42912,10 @@ function recordedSum(started, scope2, member) {
   const amounts = started.map((task) => total(task.events.attention, (row) => row[member]));
   const measured = amounts.flatMap((one) => one ?? []);
   const missing2 = amounts.filter((one) => one?.whole !== true).length;
-  const all = scope2.listed && measured.length > 0 ? rounded(sum(measured.map(({ amount }) => amount))) : null;
+  const all = scope2.listed && measured.length > 0 ? sum(measured.map(({ amount }) => amount)) : null;
   return {
-    value: missing2 === 0 ? all : null,
-    lower_bound: missing2 === 0 ? null : all,
+    value: missing2 === 0 && all !== null ? rounded(all) : null,
+    lower_bound: missing2 === 0 || all === null ? null : roundedDown(all),
     sample_size: measured.length,
     missing: missing2
   };
@@ -42962,7 +42978,7 @@ function measure(tasks, repairs, scope2) {
   const { days, verified, integrated, mergesWatched, backlog } = volume(tasks, repairs, scope2);
   return {
     tasks: counted(started.length, scope2.listed),
-    outcomes: outcomes(started),
+    outcomes: scope2.listed ? outcomes(started) : null,
     verified_volume: verified,
     integrated_volume: integrated,
     backlog,
@@ -42977,7 +42993,7 @@ function measure(tasks, repairs, scope2) {
 function concerns(task, window) {
   return within(task.started, window) || within(task.acceptance.at, window) || within(task.merge?.at, window) || task.unresolved.some((at) => within(at, window)) || submissionConcerns(task, window) || task.started < window.to && outstanding(task) || inBacklog(task, window);
 }
-var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", mayCredit = (found) => found.some((one) => one.corrective.length > 0 && one.status !== "dismissed" && one.attributable !== false), returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
+var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, roundedDown = (value) => rounded(value) <= value ? rounded(value) : Math.max(0, rounded(value - 0.0001)), ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", mayCredit = (found) => found.some((one) => one.corrective.length > 0 && one.status !== "dismissed" && one.attributable !== false), returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
 var init_measures = __esm(() => {
   init_definition();
   init_events2();
@@ -43001,6 +43017,12 @@ function acceptedHeads(task) {
   const accepted = history.timeline.filter((instant) => instant.state === "verified").flatMap(({ heads }) => [...heads].map(([name, head]) => ({ name, head })));
   return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
 }
+function evidenceFor({ events }, head, verdict, time) {
+  const { submissions: submissions2, evaluations } = events;
+  const latest = submissions2.findLast((row) => row.time <= time && sameRevision(row, head));
+  const evaluated = evaluations.some((row) => row.time <= time && row.verdict === verdict && sameRevision(row, head) && (latest === undefined || establishedSubmission(submissions2, row)?.time === latest.time));
+  return { submitted: latest !== undefined, evaluated };
+}
 function lostEvidence(task, window) {
   const found = [];
   const add = (kind) => found.push({ dimension: "task", kind });
@@ -43012,8 +43034,7 @@ function lostEvidence(task, window) {
     else if (firstVerdict(task) === null)
       add("first-verdict-unknown");
   }
-  const failure = events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity;
-  if (submissionConcerns(task, window, first) && events.submissions.some(({ time }) => time > failure) && outcome.rework !== true && !events.returns.some(({ reason }) => reason === "corrective"))
+  if (submissionConcerns(task, window, first) && returnLost(task))
     add("return-not-recorded");
   if (within(task.started, window) && (judged2(task) || outcome.state === "abandoned" && task.attempted)) {
     if (events.attention.length === 0)
@@ -43035,30 +43056,35 @@ function recordDifferences(task, window, named) {
   };
   const { history, events } = task;
   const { submissions: submissions2, evaluations, integrations } = events;
-  const stated = history?.timeline.flatMap((instant) => instant.stated) ?? [];
-  const failed2 = stated.filter(({ state }) => state === "failed");
+  const stated = history?.timeline.flatMap(({ time, stated: rows2 }) => rows2.map((row) => ({ ...row, time }))) ?? [];
   if (within(task.started, window) || submissionConcerns(task, window)) {
     for (const row of evaluations)
-      if (!submissions2.some((one) => one.time <= row.time && compatible(one, row)))
+      if (establishedSubmission(submissions2, row) === undefined)
         add("evaluation-not-submitted", row);
+    const evaluated = evaluations.flatMap((row) => establishedSubmission(submissions2, row) ?? []);
     for (const row of submissions2) {
       const replaced = submissions2.some((one) => one.time > row.time && one.change === row.change);
       if (!judged2(task, row.time) && !replaced)
         continue;
-      if (!evaluations.some((one) => one.time >= row.time && compatible(one, row)))
+      if (!evaluated.some((one) => one.time === row.time && one.attempt === row.attempt && sameRevision(one, row)))
         add("submission-not-evaluated", row);
     }
-    for (const row of new Map(failed2.map((one) => [JSON.stringify(one), one])).values()) {
-      if (!submissions2.some((one) => compatible(one, row)))
-        add("failed-revision-not-submitted", row);
-      if (!evaluations.some((one) => one.verdict === "failed" && compatible(one, row)))
-        add("failed-revision-not-evaluated", row);
+    const failed2 = stated.filter(({ state }) => state === "failed");
+    for (const rows2 of Map.groupBy(failed2, (row) => JSON.stringify([row.change, row.revision])).values()) {
+      const [head] = rows2;
+      const evidence = rows2.map((row) => evidenceFor(task, row, "failed", row.time));
+      if (evidence.some(({ submitted }) => !submitted))
+        add("failed-revision-not-submitted", { ...head });
+      if (evidence.some(({ evaluated: judgedSo }) => !judgedSo))
+        add("failed-revision-not-evaluated", { ...head });
     }
   }
-  const known2 = new Set([...submissions2, ...stated].flatMap((row) => row.revision?.toLowerCase() ?? []));
-  for (const { change, head_sha: revision } of integrations) {
-    const unseen2 = revision !== undefined && known2.size > 0 && !known2.has(revision.toLowerCase());
-    if (unnamed(history, change) || unseen2)
+  const known2 = [...submissions2, ...stated];
+  const single = known2.every(({ change }) => change === undefined);
+  for (const { change, head_sha: revision, time } of integrations) {
+    const seen = known2.some((row) => row.time <= time && row.revision !== undefined && row.revision.toLowerCase() === revision?.toLowerCase() && (change === undefined || single || row.change === change));
+    const unsaid = revision === undefined && task.merge?.unrecorded === true;
+    if (unnamed(history, change) || !seen && !unsaid)
       add("integration-not-matched", { revision });
   }
   return found;
@@ -43092,13 +43118,12 @@ function attemptDifferences(task) {
 function revisionDifferences(task, named) {
   const found = [];
   const add = (kind, revision) => found.push(revision === undefined ? { dimension: "revision", kind } : { dimension: "revision", kind, revision: named(revision) });
-  const { submissions: submissions2, evaluations } = task.events;
+  const accepted = task.history?.timeline.filter(({ state }) => state === "verified") ?? [];
   for (const { name, head } of acceptedHeads(task)) {
-    const matches = (row) => (row.change ?? "") === name && row.revision?.toLowerCase() === head;
-    const submitted = submissions2.filter(matches);
-    if (submitted.length === 0)
+    const evidence = accepted.filter(({ heads }) => heads.get(name) === head).map(({ time }) => evidenceFor(task, { change: name, revision: head }, "passed", time));
+    if (evidence.some(({ submitted }) => !submitted))
       add("accepted-revision-not-submitted", head);
-    if (!evaluations.some((row) => matches(row) && row.verdict === "passed" && (submitted.length === 0 || evaluatedSubmission(submissions2, row) !== undefined)))
+    if (evidence.some(({ evaluated }) => !evaluated))
       add("accepted-revision-not-evaluated", head);
   }
   if (task.merge?.unrecorded)
@@ -43111,7 +43136,7 @@ function revisionDifferences(task, named) {
     add("partly-integrated");
   return found;
 }
-function completeness({ source }, window, unlisted, disputed) {
+function completeness({ source, unassignable }, window, unlisted, disputed) {
   const covered = completenessOf(source.inventory, window.from, window.from);
   if (covered.state === "unknown")
     return unknown(covered.reason);
@@ -43120,6 +43145,9 @@ function completeness({ source }, window, unlisted, disputed) {
     return unknown(`inventory coverage ends ${through}, before the window does`);
   if (disputed)
     return unknown("conflicting work inventory records");
+  const unscoped = unassignable.filter((at) => at < window.to).length;
+  if (unscoped > 0)
+    return unknown(`${unscoped} task(s) in the work inventory whose id names no workspace`);
   if (unlisted > 0)
     return unknown(`${unlisted} task(s) reported on that the work inventory does not list`);
   return { state: "known", reason: null, through };
@@ -43176,7 +43204,7 @@ function reconcile(config, workspace, window) {
     differences
   };
 }
-var HIDING, judged2 = ({ history }, from = 0) => history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true, unknown = (reason) => ({ state: "unknown", reason, through: null });
+var HIDING, sameRevision = (a, b) => a.revision !== undefined && a.revision.toLowerCase() === b.revision?.toLowerCase() && (a.change ?? "") === (b.change ?? ""), judged2 = ({ history }, from = 0) => history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true, unknown = (reason) => ({ state: "unknown", reason, through: null });
 var init_reconcile = __esm(() => {
   init_task();
   init_task_outcomes();
@@ -43189,7 +43217,12 @@ var init_reconcile = __esm(() => {
     "return-not-recorded",
     "attention-not-recorded",
     "usage-not-recorded",
+    "submission-not-evaluated",
     "evaluation-not-submitted",
+    "accepted-revision-not-submitted",
+    "accepted-revision-not-evaluated",
+    "failed-revision-not-submitted",
+    "failed-revision-not-evaluated",
     "integration-not-matched"
   ]);
 });
@@ -43440,7 +43473,7 @@ function reconciliationLines({ reconciliation, not_counted: apart }) {
     `tasks: ${tasks.listed} listed, ${tasks.observed} observed, ${tasks.with_outcome} with an outcome, ${tasks.with_every_field} with every field; ${tasks.not_listed} reported on and not listed (${tasks.not_listed_verified} verified)`,
     `attempts: ${attempts.listed} listed, ${attempts.observed} observed, ${attempts.matched} in both; ${attempts.tasks_without_listed} task(s) list none`,
     `revisions: ${revisions.accepted} accepted, ${revisions.submitted} submitted, ${revisions.evaluated} evaluated; ${revisions.tasks_without_submitted} verified task(s) name no submitted revision`,
-    `not counted: excluded ${counts(apart.excluded)}; ${apart.unlinked_sessions} session(s) with no task and ${apart.unplaced_tasks} task(s) only sessions name, over every workspace`,
+    `not counted: excluded ${counts(apart.excluded)}; ${apart.unlinked_sessions} session(s) with no task and ${apart.unplaced_tasks} task(s) only sessions name, over every workspace; ${apart.unassignable_tasks} listed task(s) whose id names no workspace`,
     `differences: ${differences.length}`,
     ...differences.map(({ dimension, kind, task, attempt, revision, field: field3 }) => `  ${dimension} ${kind} ${task}${field3 === undefined ? "" : " " + field3}${attempt === undefined ? "" : ` attempt ${attempt}`}${revision === undefined ? "" : ` revision ${revision}`}`)
   ];
@@ -43589,7 +43622,8 @@ function report({ config, others }, workspace, window, by) {
     not_counted: {
       excluded,
       unlinked_sessions: unlinked,
-      unplaced_tasks: workspace.unplaced.filter(({ at }) => within(at, window)).length
+      unplaced_tasks: workspace.unplaced.filter(({ at }) => within(at, window)).length,
+      unassignable_tasks: workspace.unassignable.filter((at) => at < window.to).length
     },
     total: measure(tasks, repairs, scope2),
     grouped_by: [...by],
@@ -45000,10 +45034,10 @@ function replay(args, ctx) {
 function otherInstalls(args, ctx) {
   const named = (flag(args, "installs") ?? "").split(",").flatMap((dir) => dir.trim() || []);
   const found = new Map;
-  for (const dir of named) {
+  for (const [index, dir] of named.entries()) {
     const config = loadConfig({ CLAUDE_CONFIG_DIR: resolve20(ctx.cwd, dir) });
     if (!hasSalt(config))
-      return { error: `--installs: ${dir} holds no learning runtime` };
+      return { error: `--installs: directory ${index + 1} holds no learning runtime` };
     const real3 = realpathSync16(config.runtimeDir);
     if (real3 !== ownRuntime(ctx.config))
       found.set(real3, config);
@@ -45085,6 +45119,8 @@ function exportReplay(args, ctx) {
 }
 function qualityScope(args, ctx, own) {
   const valued = ["workspace", "as-of", "installs", ...own];
+  if (args.positional.length > 0)
+    return { error: "an argument belongs to no flag" };
   const bad = badFlags(args, [...valued, "json"], valued);
   if (bad !== null)
     return { error: bad };

@@ -1040,14 +1040,21 @@ describe("evidence at the time of the work", () => {
       evidence: check(head_sha),
       at: "2026-10-31T13:00:00Z",
     });
-    append(ctx, QUALITY_EVENTS_FILE, {
-      v: 1,
-      record: "integration",
-      event_id: "backlog",
-      task_id,
-      head_sha,
-      at: "2026-11-03T12:00:00Z",
-    });
+    const event = { v: 1, task_id, attempt: 1, revision: head_sha };
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...event, record: "submission", event_id: "sent", at: "2026-10-31T12:00:00Z" },
+      {
+        ...event,
+        record: "evaluation",
+        event_id: "passed",
+        at: "2026-10-31T13:00:00Z",
+        evaluator: "seat-1",
+        verdict: "passed",
+      },
+      { v: 1, record: "integration", event_id: "backlog", task_id, head_sha, at: "2026-11-03T12:00:00Z" },
+    );
     const comparison = compareReports(control, parsed(quality(ctx)));
     expect(comparison.mix_distance).toMatchObject({ listed: 0, verified: 0, integrated: 0.2 });
     expect(reasons(comparison)).toEqual(["both:integrated-mix-differs"]);
@@ -1116,7 +1123,7 @@ describe("evidence at the time of the work", () => {
     const ctx = loaded();
     append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "exclusion", task_id: Q(4), reason: "withdrawn" });
     const report = quality(ctx);
-    expect(report.total.outcomes.failed).toBe(1);
+    expect(report.total.outcomes?.failed).toBe(1);
     expect(report.reconciliation.attempts.listed).toBe(8);
     expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("candidate:exclusion-not-admitted");
   });
@@ -1367,6 +1374,13 @@ describe("historical integration and incomplete evidence", () => {
           : []),
         { dimension: "revision", kind: "accepted-revision-not-submitted", task: reported(ctx, 1), revision },
         { dimension: "revision", kind: "accepted-revision-not-evaluated", task: reported(ctx, 1), revision },
+        // Two records that both leave the revision out do not vouch for each other.
+        ...(omit ? [] : (["evaluation-not-submitted", "submission-not-evaluated"] as const)).map((kind) => ({
+          dimension: "revision" as const,
+          kind,
+          task: reported(ctx, 1),
+          attempt: 1,
+        })),
       ]);
     }
   });
@@ -2749,5 +2763,246 @@ describe("evidence that is lost, unmatched or contested", () => {
       expect(kinds(report).includes("exclusion-not-admitted")).toBe(tasks === 7);
       expect(against(report).includes("candidate:exclusion-not-admitted")).toBe(tasks === 7);
     }
+  });
+});
+
+const both = (report: QualityReport, label: string) => [
+  report.total,
+  ...report.cohorts.flatMap(({ labels, measures }) => (labels.work_class === label ? [measures] : [])),
+];
+
+describe("evidence has to be established, and named when it is not", () => {
+  const ctx = loaded();
+  const control = quality(ctx);
+  const compared = (report: QualityReport) => compareReports(parsed(control), parsed(report));
+  const blocked = ["candidate:evidence-not-reconciled"];
+  const gaps = () => snapshot(ctx, new Date(AS_OF).toISOString()).gaps.join();
+  const revisionKey = (sha: string) => reportKey(ctx.config, `revision:${sha}`) ?? "";
+  const edited = (edits: Record<string, Line>) => {
+    const byId = new Map<JsonValue | undefined, Line>(Object.entries(edits));
+    return quality(load(ctx, "control", (row) => [{ ...row, ...byId.get(row.event_id) }]));
+  };
+
+  test("R91: an unmatched failed, accepted or replaced revision blocks, and pending work does not", () => {
+    const flipped = edited({ "e-31": { verdict: "passed" } });
+    expect(firstPass(flipped)).toEqual([5, 6, 1]);
+    expect(kinds(flipped)).toEqual(["failed-revision-not-evaluated"]);
+    expect(reasons(compared(flipped))).toEqual(blocked);
+    expect(gaps()).toContain("failed-revision-not-evaluated 1");
+    for (const [lost, ...found] of [
+      [["e-22"], "accepted-revision-not-evaluated", "submission-not-evaluated"],
+      [["e-21", "e-22"], "accepted-revision-not-submitted", "accepted-revision-not-evaluated"],
+    ] as const) {
+      const report = quality(load(ctx, "control", dropping(...lost)));
+      expect(kinds(report)).toEqual([...found]);
+      expect(reasons(compared(report))).toEqual(blocked);
+      expect(gaps()).toContain(found[0]);
+    }
+    const unnamed = quality(load(ctx, "control", dropping("e-30")));
+    expect(kinds(unnamed)).toContain("failed-revision-not-submitted");
+    expect(kinds(quality(load(ctx, "control")))).toEqual([]);
+    expect(compared(quality(ctx)).promotion).toBe("evaluable");
+  });
+
+  test("R92: a later merge is held to its own change and revision together", () => {
+    const merge = { v: 1, record: "integration", event_id: "later", task_id: Q(2), at: "2026-11-05T20:00:00Z" };
+    for (const [change, head, matched] of [
+      ["pr/1", "b2", false],
+      ["pr/2", "b1", false],
+      ["pr/1", "b1", true],
+      ["pr/2", "B2", true],
+      [undefined, "b9", false],
+      [undefined, undefined, false],
+    ] as const) {
+      load(ctx, "control");
+      const head_sha = head?.repeat(20);
+      append(ctx, QUALITY_EVENTS_FILE, { ...merge, change, head_sha });
+      const report = quality(ctx);
+      expect(report.total.integrated_volume).toEqual(control.total.integrated_volume);
+      const found = { dimension: "revision", kind: "integration-not-matched", task: reported(ctx, 2) };
+      const named = head_sha === undefined ? found : { ...found, revision: revisionKey(head_sha) };
+      expect(JSON.parse(JSON.stringify(report.reconciliation.differences))).toEqual(matched ? [] : [named]);
+      expect(reasons(compared(report))).toEqual(matched ? [] : blocked);
+      if (!matched) expect(gaps()).toContain("integration-not-matched 1");
+      if (head_sha !== undefined) expect(JSON.stringify(report)).not.toContain(head_sha);
+    }
+  });
+
+  test("R93: a record that leaves out its revision or attempt, or comes too late, is no evidence", () => {
+    const failed = ["failed-revision-not-submitted", "failed-revision-not-evaluated"] as const;
+    const late = { at: "2026-11-11T14:00:00Z" };
+    const cases: Array<[Record<string, Line>, string, ...string[]]> = [
+      [{ "e-30": { revision: undefined }, "e-31": { revision: undefined } }, ...failed],
+      [{ "e-31": { revision: undefined } }, "evaluation-not-submitted", "failed-revision-not-evaluated"],
+      [{ "e-31": { attempt: undefined } }, "evaluation-not-submitted", "failed-revision-not-evaluated"],
+      [{ "e-30": { attempt: undefined } }, "evaluation-not-submitted", "failed-revision-not-evaluated"],
+      [{ "e-31": { change: "pr/9" } }, "evaluation-not-submitted", "failed-revision-not-evaluated"],
+      [{ "e-30": late, "e-31": { at: "2026-11-11T15:00:00Z" } }, ...failed],
+      [{ "e-31": late }, "failed-revision-not-evaluated"],
+      [{ "e-21": late, "e-22": late }, "accepted-revision-not-submitted", "accepted-revision-not-evaluated"],
+    ];
+    for (const [edits, first, ...rest] of cases) {
+      const report = edited(edits);
+      expect(kinds(report)).toEqual(expect.arrayContaining([first, ...rest]));
+      expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+      expect(gaps()).toContain(first);
+    }
+  });
+
+  test("R93: the failure of an earlier attempt is no evidence for a later one at the same head", () => {
+    load(ctx, "control");
+    const row = { v: 1, task_id: Q(4), attempt: 2, revision: "d1".repeat(20) };
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...row, record: "submission", event_id: "again", at: "2026-11-11T14:00:00Z" },
+      { ...row, record: "evaluation", event_id: "ok", at: "2026-11-11T15:00:00Z", evaluator: "s", verdict: "passed" },
+    );
+    append(ctx, TASK_OUTCOMES_FILE, {
+      v: 2,
+      task_id: Q(4),
+      state: "failed",
+      at: "2026-11-11T16:00:00Z",
+      head_sha: row.revision,
+    });
+    expect(kinds(quality(ctx))).toContain("failed-revision-not-evaluated");
+  });
+
+  test("R94: a return known to be missing leaves rework unknown in the total and in its cohort", () => {
+    const report = quality(load(ctx, "control", dropping("e-20")));
+    const [total, bugfix] = both(report, "bugfix").map(({ rework }) => parts(rework));
+    const open = { numerator: 0, value: null, lower_bound: 0, missing: 1 };
+    expect(total).toEqual({ ...open, denominator: 7, sample_size: 6 });
+    expect(bugfix).toEqual({ ...open, denominator: 3, sample_size: 2 });
+    const [, feature] = both(report, "feature").map(({ rework }) => parts(rework));
+    expect(feature).toEqual(whole(0, 4, 0));
+    const unjudged = quality(load(ctx, "control", dropping("e-19", "e-20")));
+    expect(unjudged.total.rework).toMatchObject({ denominator: 7, value: null, missing: 1 });
+  });
+
+  test("R95: a later submission cannot explain away an earlier verdict", () => {
+    const lost = "9".repeat(40);
+    for (const retry of [
+      [],
+      [{ record: "submission", attempt: 2, at: "2026-11-03T10:00:00Z" }],
+      [{ record: "submission", attempt: 1, at: "2026-11-02T18:45:00Z" }],
+    ]) {
+      load(ctx, "control");
+      const row = { v: 1, task_id: Q(1), revision: lost };
+      append(
+        ctx,
+        QUALITY_EVENTS_FILE,
+        {
+          ...row,
+          record: "evaluation",
+          event_id: "rival",
+          at: "2026-11-02T18:30:00Z",
+          attempt: 1,
+          evaluator: "seat-1",
+          verdict: "failed",
+        },
+        ...retry.map((one) => ({ ...row, ...one, event_id: "retry" })),
+      );
+      expect(firstPass(quality(ctx))).toEqual([3, 5, 2]);
+    }
+    load(ctx, "control");
+    append(ctx, QUALITY_EVENTS_FILE, {
+      v: 1,
+      record: "evaluation",
+      event_id: "sibling",
+      task_id: Q(2),
+      at: "2026-11-03T15:30:00Z",
+      attempt: 1,
+      change: "pr/1",
+      revision: "b2".repeat(20),
+      evaluator: "seat-1",
+      verdict: "failed",
+    });
+    expect(firstPass(quality(ctx))).toEqual([3, 5, 2]);
+  });
+
+  test("R96: a partial wait is never rounded above what was recorded", () => {
+    for (const [wait_minutes, bound] of [
+      [0.00006, 0],
+      [10 / 60, 0.1666],
+      [1.005, 1.005],
+      [5, 5],
+    ] as const)
+      expect(edited({ "e-5": { wait_minutes } }).total.attention.wait_minutes).toEqual({
+        value: null,
+        lower_bound: bound,
+        sample_size: 1,
+        missing: 6,
+      });
+    const every = quality(
+      load(ctx, "control", (row) => [row.record === "attention" ? { ...row, wait_minutes: 0.00006 } : row]),
+    );
+    expect(every.total.attention.wait_minutes).toMatchObject({ value: 0.0004, lower_bound: null, missing: 0 });
+  });
+
+  test("an install that cannot be read is named by its position, never by its path", async () => {
+    const good = install();
+    const absent = join(scratch(), "private-install");
+    for (const command of ["quality", "baseline"])
+      for (const [dirs, position] of [
+        [[absent], 1],
+        [[good.config.configDir, absent], 2],
+      ] as const) {
+        const argv = ["stats", command, "--workspace", "agent-os", "--installs", dirs.join(","), "--json"];
+        const { code, out, err } = await learn(ctx, argv);
+        expect({ code, out }).toEqual({ code: 2, out: "" });
+        expect(err).toContain(`ak learn stats ${command}: --installs: directory ${position} holds no learning runtime`);
+        for (const dir of dirs) expect(err).not.toContain(dir);
+        const spaced = await learn(ctx, [...argv.slice(0, 5), good.config.configDir, absent]);
+        expect(spaced.code).toBe(2);
+        expect(spaced.err).not.toContain(absent);
+      }
+  });
+
+  test("without a whole inventory no corrective volume and no outcome claims a zero", async () => {
+    const argv = ["stats", "quality", "--workspace", "agent-os", "--from", DAYS.from, "--to", DAYS.to];
+    for (const gone of [[1, 2, 3, 4, 5, 6, 7], [3, 6], [6]]) {
+      const report = quality(
+        load(ctx, "control", (row, file) =>
+          file === WORK_INVENTORY_FILE && gone.some((n) => row.task_id === Q(n)) ? [] : [row],
+        ),
+      );
+      for (const measures of [report.total, ...report.cohorts.map((group) => group.measures)]) {
+        expect(measures.outcomes).toBeNull();
+        expect(measures.verified_volume.corrective).toBeNull();
+      }
+      const text = (await learn(ctx, [...argv, "--as-of", new Date(AS_OF).toISOString()])).out;
+      expect(text).toContain("outcomes: unknown");
+      expect(text).toContain("unknown of them corrective");
+      expect(text).not.toContain("outcomes: none");
+    }
+  });
+
+  test("a listing whose id names no workspace is counted apart and leaves completeness unknown", async () => {
+    const broken = "agent-os:Q-4";
+    load(ctx, "control", (row) => [row.task_id === Q(4) ? { ...row, task_id: broken } : row]);
+    const report = quality(ctx);
+    expect(report.sources.work_inventory.malformed).toBe(0);
+    expect(report.not_counted.unassignable_tasks).toBe(1);
+    expect(report.reconciliation.completeness).toEqual({
+      state: "unknown",
+      reason: "1 task(s) in the work inventory whose id names no workspace",
+      through: null,
+    });
+    expect(report.agent_os.completeness).toBe("unknown");
+    expect(report.total.evidence_coverage.value).toBeNull();
+    expect(reasons(compared(report))).toContain("candidate:incomplete-inventory");
+    expect(gaps()).toContain("completeness unknown");
+    const argv = ["stats", "quality", "--workspace", "agent-os", "--from", DAYS.from, "--to", DAYS.to];
+    const text = (await learn(ctx, [...argv, "--as-of", new Date(AS_OF).toISOString()])).out;
+    expect(text).toContain("1 listed task(s) whose id names no workspace");
+    for (const shown of [text, JSON.stringify(report)]) expect(shown).not.toContain(broken);
+    // Listed only after the window, or under another workspace's id, it is no business of this report.
+    const late = { v: 1, record: "task", started_at: "2026-12-05T12:00:00Z" };
+    load(ctx, "control");
+    append(ctx, WORK_INVENTORY_FILE, { ...late, task_id: broken }, { ...late, task_id: "other:linear:Q-4" });
+    expect(quality(ctx).reconciliation.completeness.state).toBe("known");
+    append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "exclusion", task_id: "agent-os:Q-5", reason: "duplicate" });
+    expect(quality(ctx).reconciliation.completeness.state).toBe("unknown");
   });
 });

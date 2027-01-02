@@ -352,13 +352,14 @@ function replay(args: LearnArgs, ctx: LearnContext): number {
 /**
  * The other installs `--installs DIR[,DIR]` names, each by its config directory (`CLAUDE_CONFIG_DIR`).
  * They are read in place; one that has never run the learning runtime is an error, not an empty install.
+ * The error gives its position in the list, because a path may say who or what it is about.
  */
 function otherInstalls(args: LearnArgs, ctx: LearnContext): LearnConfig[] | { error: string } {
   const named = (flag(args, "installs") ?? "").split(",").flatMap((dir) => dir.trim() || []);
   const found = new Map<string, LearnConfig>();
-  for (const dir of named) {
+  for (const [index, dir] of named.entries()) {
     const config = loadConfig({ CLAUDE_CONFIG_DIR: resolve(ctx.cwd, dir) });
-    if (!hasSalt(config)) return { error: `--installs: ${dir} holds no learning runtime` };
+    if (!hasSalt(config)) return { error: `--installs: directory ${index + 1} holds no learning runtime` };
     const real = realpathSync(config.runtimeDir);
     if (real !== ownRuntime(ctx.config)) found.set(real, config);
   }
@@ -460,6 +461,8 @@ const COMPARE_USAGE =
 /** The arguments `stats quality` and `stats baseline` share, or what is wrong with them. */
 function qualityScope(args: LearnArgs, ctx: LearnContext, own: readonly string[]) {
   const valued = ["workspace", "as-of", "installs", ...own];
+  // A space after a comma of `--installs` leaves a directory here, so what it says is not repeated.
+  if (args.positional.length > 0) return { error: "an argument belongs to no flag" };
   const bad = badFlags(args, [...valued, "json"], valued);
   if (bad !== null) return { error: bad };
   const workspace = flag(args, "workspace") ?? "";

@@ -124,6 +124,8 @@ interface Inventory {
   coverage: Array<{ since: number; until: number }>;
   profiles: Map<string, TaskProfile>;
   orphanAttempts: Map<string, Array<{ attempt: number; at: number }>>;
+  /** Tasks whose id names no workspace, each at its first time; only filled when one workspace is read. */
+  unassignable: Map<string, number>;
 }
 
 export interface TaskSource {
@@ -330,6 +332,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     coverage: [],
     profiles: new Map(),
     orphanAttempts: new Map(),
+    unassignable: new Map(),
   };
   const states: ReadState[] = [];
   const futureListings = new Set<string>();
@@ -354,6 +357,10 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
       if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf) {
         if (workspace !== undefined && row.record === "task" && key !== null) futureListings.add(key);
         continue;
+      }
+      if (workspace !== undefined && key !== null && workspaceOf(row.task_id) === null) {
+        const at = row.record === "exclusion" ? -Infinity : Date.parse(row.started_at);
+        inventory.unassignable.set(key, Math.min(at, inventory.unassignable.get(key) ?? Infinity));
       }
       if (key === null) inventory.malformed += 1;
       else if (row.record === "exclusion") {

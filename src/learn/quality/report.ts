@@ -170,6 +170,8 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
       unlinked_sessions: unlinked,
       /** Tasks only sessions name, in any workspace. */
       unplaced_tasks: workspace.unplaced.filter(({ at }) => within(at, window)).length,
+      /** Tasks listed before the window ends under an id that names no workspace: any of them may belong here. */
+      unassignable_tasks: workspace.unassignable.filter((at) => at < window.to).length,
     },
     total: measure(tasks, repairs, scope),
     grouped_by: [...by],

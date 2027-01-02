@@ -15,8 +15,8 @@ failures were never reported, would look better under each of them.
 ## Decision
 
 1. **The unit is the task**, by its stable id, in one workspace. `--workspace` is required. Nothing of
-   another workspace enters a figure or a count, save the two counts of sessions that name no known task,
-   which name no workspace either.
+   another workspace enters a figure or a count, save the two counts of sessions that name no known task
+   and the count of listed tasks whose id names no workspace.
 2. **The denominator is the work inventory.** The inventory also says what a task is compared with: its
    repository, work class and risk, set before anyone knows how it ends. Outcomes and events never
    decide that a task exists. An unlisted task with activity in the window
@@ -66,7 +66,7 @@ event times, so a later write with an earlier timestamp can change a past report
 For decisions and waiting time, a task enters the sample if any attention record states the field.
 It also counts as missing if any record omits it. A task with no attention records counts only as missing.
 With known inventory completeness and at least one measurement, the report gives the sum as `value`
-when nothing is missing and as `lower_bound` otherwise. Without either prerequisite, both are `null`.
+when nothing is missing and as `lower_bound`, rounded down, otherwise. Without either prerequisite, both are `null`.
 
 Spend comes only from a measured `cost_usd`. The schema has no member for a share of a quota, and a line
 that adds one is refused. Tokens come from dated `usage` events. Current session totals cannot establish usage at the reporting cutoff.
@@ -132,6 +132,11 @@ the task start makes the inventory malformed. The task stays listed.
 An undated exclusion against a reused id cannot identify which listing it describes, even when one
 listing starts after the cutoff. The report keeps the in-scope work eligible and records a conflict on
 the exclusion reason. Exclusion totals by kind and reason count only listings started in the window.
+A listed task whose id names no workspace, such as one with a part missing, may belong to any of them. When
+it was listed before the window ends, it is counted apart (`unassignable_tasks`) and completeness is `unknown`.
+The report never guesses its workspace or prints its id. This holds for listed `FM_TASK_ID` ids too.
+While completeness is `unknown`, outcome counts and corrective volume are withheld.
+
 The report counts
 tasks, attempts and revisions on each side and lists every difference by kind (`src/learn/quality/reconcile.ts`).
 An exclusion for a reason the definition does not admit is one of them, and the task stays in. Work with a
@@ -144,12 +149,23 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 - `first-submission-unknown`, `first-verdict-unknown`: the work was verified, failed, sent back for correction
   or retried, and its first submission or verdict is not established. Submitted work still awaiting its first
   verdict is only counted as missing.
-- `return-not-recorded`: work was resubmitted after a failed evaluation, and nothing says it was sent back.
+- `return-not-recorded`: work was resubmitted after it failed, and nothing says it was sent back. The task
+  counts as missing from rework, which then has no certain rate.
 - `attention-not-recorded`, `usage-not-recorded`: a task started in the window lacks attention records
   or usage covering its runs, sessions and attempts. This check applies after verification, failure or
   abandonment of attempted work.
-- `evaluation-not-submitted`, `integration-not-matched`: the record names a change or revision that no
-  submission, or no outcome, of the task accounts for.
+- `submission-not-evaluated`: the submission was judged or replaced, and no evaluation is established to be
+  of it. Work awaiting its verdict is exempt.
+- `evaluation-not-submitted`: no earlier submission is established to be the one evaluated.
+- `accepted-revision-not-submitted`, `accepted-revision-not-evaluated`, `failed-revision-not-submitted`,
+  `failed-revision-not-evaluated`: when the outcome was given, its head had no submission, or the latest
+  submission of that head had no evaluation with that verdict.
+- `integration-not-matched`: the merge, even one after the task was integrated, names a change no outcome
+  names, or a head nobody had submitted or stated for that change, or no head.
+
+A match is established when both records name the same revision, on the same change and attempt, in order
+of time. An identifier both leave out is accepted only while no other submission of that revision could be
+meant. A record that only could match shows ambiguity and never supplies evidence.
 
 ## Baseline
 

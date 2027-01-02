@@ -140,6 +140,23 @@ export function evaluatedSubmission(
   return matches[0]?.time === matches.at(-1)?.time ? matches[0] : undefined;
 }
 
+/**
+ * The submission an evaluation is known to be of. Both name one revision, on one change and attempt, and
+ * no other submission could be meant where a record leaves one out. `compatible` only says it might be.
+ */
+export function establishedSubmission(
+  submissions: TaskEvents["submissions"],
+  evaluation: TaskEvents["evaluations"][number],
+) {
+  if (evaluation.revision === undefined) return undefined;
+  const possible = submissions.filter(
+    (one) => one.revision !== undefined && one.time <= evaluation.time && compatible(one, evaluation),
+  );
+  return possible.every((one) => one.attempt === evaluation.attempt && one.change === evaluation.change)
+    ? evaluatedSubmission(submissions, evaluation)
+    : undefined;
+}
+
 /** Whether two records can be of one revision: what either leaves out contradicts nothing. */
 export function compatible(a: Identified, b: Identified): boolean {
   return (
