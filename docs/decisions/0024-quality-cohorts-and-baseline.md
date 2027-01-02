@@ -19,8 +19,8 @@ failures were never reported, would look better under each of them.
    which name no workspace either.
 2. **The denominator is the work inventory.** The inventory also says what a task is compared with: its
    repository, work class and risk, set before anyone knows how it ends. Outcomes and events never
-   decide that a task exists. A task they mention that is not listed is a difference, is in no figure,
-   and makes completeness `unknown`.
+   decide that a task exists. An unlisted task with activity in the window
+   appears as a difference, contributes to no measure and makes completeness `unknown`.
 3. **Silence is zero only when somebody says so.** A `coverage` line of `quality-events.jsonl` states that
    every outcome, merge, defect or return of a stretch of time was written. Without it, or while the
    inventory is incomplete, an empty day is `null`. A rate has a `lower_bound` only when the denominator
@@ -40,15 +40,15 @@ could have been withdrawn before work began, and the baseline start.
 ## Cohorts
 
 A cohort is the tasks that share the values of `--by`, by default all of repository, work class, risk,
-AgentKit version, runtime, harness and model. The last four come from `run` events: with none the value
-is `unknown`, and with sessions that differ it is `mixed`. A task is in one cohort only. A risk class
-outside the definition is `unknown`.
+AgentKit version, runtime, harness and model. The last four come from `run` events. Incomplete run coverage
+leaves all four `unknown`. A label missing from any run is `unknown`. Different known values give `mixed`.
+A task is in one cohort only. A risk class outside the definition is `unknown`.
 
 ## Measures
 
 "In the window" means from the start of the first day up to the start of the day after the last, in
-America/Mexico_City. Records hold UTC. Days that are not over at `--as-of` are not counted, and records
-written after it are not read.
+America/Mexico_City. Records hold UTC. Only days over at `--as-of` count. The cutoff applies to recorded
+event times, so a later write with an earlier timestamp can change a past report.
 
 | Measure | Tasks it is about | Calculation |
 |---|---|---|
@@ -66,14 +66,15 @@ written after it are not read.
 Spend comes only from a measured `cost_usd`. The schema has no member for a share of a quota, and a line
 that adds one is refused. Tokens come from dated `usage` events. Current session totals cannot establish usage at the reporting cutoff.
 
-Every figure has `numerator`, `denominator`, `value`, `lower_bound`, `unit`, `window`, `source`,
+The report describes rates and latency with `numerator`, `denominator`, `value`, `lower_bound`, `unit`, `window`, `source`,
 `sample_size` and `missing`.
 
 ### Evidence intervals
 
-Coverage spans include their start and exclude their end. Adjacent spans combine. A span that
-establishes a first event must include the instant of that event. Current state uses the report
-cutoff (`as_of`), even when the last day counted ended earlier.
+Coverage spans include their start and exclude their end. Adjacent spans for the same kind of quality
+event combine. One inventory span must cover the entire window. Coverage establishing a first event
+must include its instant. Current state uses the report cutoff (`as_of`), even when the last day counted
+ended earlier.
 
 | Measure | Required evidence |
 |---|---|
@@ -116,9 +117,9 @@ Incomplete incidents block baseline use and comparison even when every task's in
 
 ## Reconciliation
 
-Completeness is `known` when the inventory is readable and has no malformed line, its coverage reaches
-from the first day to the end of the window, no relevant listings conflict, and nothing reported on is
-unlisted. An assignment later than the task start makes the inventory malformed. The task stays listed.
+Completeness is `known` when the inventory is readable and has no malformed line, it covers the window,
+no relevant listings conflict, and no unlisted task has activity in the window. An assignment later than
+the task start makes the inventory malformed. The task stays listed.
 An undated exclusion against a reused id cannot identify which listing it describes, even when one
 listing starts after the cutoff. The report keeps the in-scope work eligible and records a conflict on
 the exclusion reason. Exclusion totals by kind and reason count only listings started in the window.
@@ -130,8 +131,14 @@ An exclusion for a reason the definition does not admit is one of them, and the 
 
 `ak learn stats baseline` derives its start: the first day on which an eligible task started and something
 reported on it, and that the inventory covers from its beginning. No record means no start. `--start` can
-only move it later. Save the `--json` output to keep a snapshot. `gaps` lists what keeps it from serving
-as a baseline, including a change of AgentKit version during it.
+select only a day that itself meets those conditions. Save the `--json` output to keep a snapshot.
+`gaps` lists what keeps it from serving as a baseline, including a change of AgentKit version during it.
+
+A baseline can be compared only after the window and its defect horizon have ended and `gaps` is empty.
+For both reports, `quality-compare` checks the mix of listed, verified and integrated work separately,
+regardless of `--by`. Each distance is half the sum of absolute differences in task shares across
+repository, work class and risk combinations. The comparison uses the unrounded distances and evidence
+coverage against the limits in the [frozen definition](../../src/learn/quality/baseline-v1.json).
 
 ## Reproducing a figure
 
@@ -141,8 +148,6 @@ as a baseline, including a change of AgentKit version during it.
 2. Run the same command with `--as-of` and the same days. The same files give the same report.
 3. To check the arithmetic, `tests/learn/fixtures/quality-cohorts/README.md` works every measure out by
    hand from frozen records, and `bun test tests/learn/quality-cohorts.test.ts` recomputes them.
-
-A record added later with an earlier time changes a past report, which is how a late defect reaches it.
 
 ## Consequences
 

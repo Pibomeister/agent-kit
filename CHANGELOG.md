@@ -11,13 +11,10 @@ child. Existing evidence requires replay under the new boundary.
 
 `ak learn stats quality` reports one workspace's tasks as quality cohorts over America/Mexico_City days:
 verified and integrated volume, defect incidence within 14 days of merge, first-pass acceptance, rework,
-evidence coverage, attention, efficiency and latency. Every figure carries its numerator, denominator,
-window, sources, sample and what is missing. The denominators are reconciled with the work inventory by
-task, attempt and revision, and every difference is listed.
-`ak learn stats baseline` takes the 28-day baseline snapshot under a frozen definition and starts no
-experiment. `ak learn stats quality-compare` blocks a promotion when the task mix differs or evidence is
-missing, and never approves one. All three are read only. See
-[ADR-0024](docs/decisions/0024-quality-cohorts-and-baseline.md).
+evidence coverage, attention, efficiency and latency. The report lists differences against the work
+inventory by task, attempt and revision. `ak learn stats baseline` takes a snapshot and
+`ak learn stats quality-compare` checks whether two saved reports can be compared. All three commands
+are read only. See [ADR-0024](docs/decisions/0024-quality-cohorts-and-baseline.md).
 
 A third local file feeds them, `quality-events.jsonl` (`schemas/quality-event.schema.json`), which nothing
 in this package writes. A task line of `work-inventory.jsonl` may now state `assigned_at`, `repository`,

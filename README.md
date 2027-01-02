@@ -210,16 +210,22 @@ Firstmate's fleet ledger instead (PATH, else `AK_LEARN_FLEET_LEDGER`). It is rea
 it says was checked shows as `attested`, never `verified`. Without the flag the variable is ignored.
 
 `ak learn stats quality --workspace W [--from DAY] [--to DAY] [--by NAME[,NAME]]` groups one workspace's
-tasks into quality cohorts, over whole America/Mexico_City days (default the last 28), and reconciles them
-with the work inventory. It also reads `quality-events.jsonl` (`schemas/quality-event.schema.json`) in the
-same directory. Until something writes that file, the figures that need it are `unknown`.
-Both quality and baseline reports read `projects.json` and each registered root's memory ledger
-`raw/outcomes.jsonl` for session starts.
-`ak learn stats baseline --workspace W` is the 28-day baseline snapshot: the first collected task starts
-it, and it starts no experiment. `ak learn stats quality-compare --control FILE --candidate FILE` takes two
-saved `--json` reports and exits 1 with the reasons when promotion is blocked; it never approves one.
-[ADR-0024](docs/decisions/0024-quality-cohorts-and-baseline.md) defines each measure and the way to
-reproduce it.
+tasks into cohorts and reconciles them with the inventory. Use the workspace prefix of the task id and
+`YYYY-MM-DD` dates. The range includes `--from` and excludes `--to`, and defaults to the last 28 complete
+America/Mexico_City days. `ak learn stats baseline --workspace W [--start DAY]` reports a 28-day snapshot
+without starting an experiment.
+
+Both commands accept `--installs DIR[,DIR]`, `--as-of ISO` (a timestamp with an offset or `Z`) and `--json`.
+They also read `quality-events.jsonl` (`schemas/quality-event.schema.json`) beside the inventory and
+session starts from the memory ledgers registered through `projects.json`. Without event coverage,
+an empty day cannot establish zero activity.
+[ADR-0024](docs/decisions/0024-quality-cohorts-and-baseline.md) explains the inputs, measures and how to
+reproduce a report.
+
+`ak learn stats quality-compare --control FILE --candidate FILE` takes saved JSON from either command.
+A baseline snapshot must contain a report. Exit 0 means the comparison is evaluable and grants no
+approval. Exit 1 lists the reasons promotion is blocked. The command exits 2 if it cannot parse the
+arguments or load either report.
 
 A row of `stats tasks` is complete when its arm, shown ids, corrections, tokens and outcome are all known. A field is
 filled only when every session of the task has its evidence. C1 counts from the prompt hook;
