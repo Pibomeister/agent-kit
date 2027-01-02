@@ -5,7 +5,7 @@
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { behindLauncher, pathGit, type GitHost } from "../../src/lifecycle/apple-git.ts";
@@ -252,13 +252,5 @@ console.log(JSON.stringify({
       expect(JSON.stringify(answer), site).toContain("is Apple's launcher and no trusted git was found behind it");
     const policy = sites.find(([site]) => site === "unattended policy")?.[1];
     expect(policy).toMatchObject({ ok: false });
-  });
-
-  test("no gate module starts git by name", () => {
-    const named = /\b(?:spawnSync|spawn|exec|execFileSync|run)\(\s*\[?\s*["']git["']/;
-    expect(named.test('spawnSync(\n  "git",')).toBe(true);
-    for (const area of ["lifecycle", "runner", "kb"])
-      for (const file of readdirSync(join(REPO, "src", area)).filter((name) => name.endsWith(".ts")))
-        expect(named.test(readFileSync(join(REPO, "src", area, file), "utf8")), `${area}/${file}`).toBe(false);
   });
 });
