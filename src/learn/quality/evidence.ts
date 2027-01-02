@@ -51,7 +51,10 @@ const statedBy = (history: TaskHistory | undefined, at: number) =>
  * The changes `merge` is of: its own, or else every one the outcomes then required. While they require
  * none, it is of those submitted that no outcome spoke of, and otherwise of the task itself.
  */
-function changesOf({ events, history }: Recorded, { change, time }: Merge): Array<string | undefined> {
+function changesOf(
+  { events, history }: Pick<Recorded, "events" | "history">,
+  { change, time }: Merge,
+): Array<string | undefined> {
   if (change !== undefined) return [change];
   const required = standingAt(history, time)?.changes ?? [];
   if (required.length > 0) return required;
@@ -62,7 +65,7 @@ function changesOf({ events, history }: Recorded, { change, time }: Merge): Arra
 }
 
 /** Whether, when it was made, each change `merge` is of was the task's and had been given the merged head. */
-export function mergeMatched(task: Recorded, merge: Merge) {
+export function mergeMatched(task: Pick<Recorded, "events" | "history">, merge: Merge) {
   const { events, history } = task;
   const revision = merge.head_sha?.toLowerCase();
   const covered = changesOf(task, merge);
@@ -208,23 +211,47 @@ export function unevaluated(task: Recorded): Submission[] {
   });
 }
 
+/** The submissions a failure is of: the one it is established to be of, or else the latest of each change it could be of. */
+function failedBy(submissions: readonly Submission[], failure: Judgment & { of?: Submission }): Submission[] {
+  if (failure.of) return [failure.of];
+  const before = submissions.filter((row) => row.time <= failure.time && compatible({ change: failure.change }, row));
+  return [...Map.groupBy(before, (row) => row.change).values()].flatMap(
+    (rows) => rows.findLast((row) => sameRevision(row, failure)) ?? rows.at(-1) ?? [],
+  );
+}
+
 /**
  * Work submitted again after it failed, and nothing says it was sent back: the return is missing, not
- * absent. Only a return made between the submission that failed and the next one is of that failure.
+ * absent. Work is submitted again by the next submission of the change that failed, or of a later attempt.
+ * Only a return made between the submission that failed and that one is of the failure.
  */
-export function returnLost(task: Recorded): boolean {
-  const { events, outcome } = task;
+export function returnLost({ events, history, outcome }: Recorded): boolean {
   if (outcome.rework === true) return false;
+  const { submissions, evaluations, returns } = events;
   const failures = [
-    ...events.evaluations.flatMap(({ verdict, time }) => (verdict === "failed" ? [time] : [])),
-    ...failuresOf(task).map(({ time }) => time),
+    ...evaluations.flatMap((row) => {
+      const { verdict, time, change, revision } = row;
+      return verdict === "failed" ? [{ time, change, revision, of: establishedSubmission(submissions, row) }] : [];
+    }),
+    ...failuresOf({ history }),
   ];
-  return failures.some((at) => {
-    const next = events.submissions.find(({ time }) => time > at);
-    const since = events.submissions.findLast(({ time }) => time <= at)?.time ?? at;
-    return (
-      next !== undefined &&
-      !events.returns.some(({ reason, time }) => reason === "corrective" && time >= since && time <= next.time)
+  const lost = (since: number, next: Submission | undefined) =>
+    next !== undefined &&
+    !returns.some(({ reason, time }) => reason === "corrective" && time >= since && time <= next.time);
+  return failures.some((failure) => {
+    const later = submissions.filter(({ time }) => time > failure.time);
+    const failed = failedBy(submissions, failure);
+    // The submission that failed was never recorded, so the next one it could be of is the first after it.
+    if (failed.length === 0)
+      return lost(
+        failure.time,
+        later.find((row) => compatible({ change: failure.change }, { change: row.change })),
+      );
+    return failed.some(({ time, change, attempt = 1 }) =>
+      lost(
+        time,
+        later.find((row) => compatible({ change: row.change }, { change }) || (row.attempt ?? 1) > attempt),
+      ),
     );
   });
 }

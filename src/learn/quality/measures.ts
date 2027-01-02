@@ -388,13 +388,36 @@ export function firstSubmission({ events, history, outcome, attempted, attemptSt
   };
 }
 
+/** Which records of the very instant that closed the first attempt are taken to have come before it. */
+interface Tie {
+  sent: boolean;
+  judged: boolean;
+  named: boolean;
+}
+const EITHER = [false, true];
+const TIES: Tie[] = EITHER.flatMap((sent) =>
+  EITHER.flatMap((judged) => EITHER.map((named) => ({ sent, judged, named }))),
+);
+
+/** The first verdict, when it is the same whatever came first at the instant that closed the first attempt. */
 export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
+  const [result = null, ...others] = new Set(TIES.map((tie) => verdictWith(task, tie)));
+  return others.length > 0 ? null : result;
+}
+
+function verdictWith(task: QualityTask, tie: Tie): "passed" | "failed" | null {
   const { events, history } = task;
   const { boundary: end } = firstSubmission(task);
-  const initial = events.submissions.filter((row) => row.time < end);
+  const feedback = events.evaluations[0]?.time ?? Infinity;
+  const early = (at: number, tied: boolean) => at < end || (tied && at === end);
+  /** One numbered as a later attempt, or sent after a verdict was given, is a retry whatever came first. */
+  const mayBeFirst = (row: TaskEvents["submissions"][number]) => (row.attempt ?? 1) === 1 && row.time <= feedback;
+  const initial = events.submissions.filter((row) => early(row.time, tie.sent && mayBeFirst(row)));
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => establishedSubmission(events.submissions, row));
-  const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
+  const loose = (verdicts.get(undefined) ?? []).filter((row) =>
+    early(row.time, tie.judged && (row.attempt ?? 1) === 1),
+  );
   /** Whether a submission of the first attempt, made by then, already accounts for `row`. */
   const accounted = (row: TaskEvents["evaluations"][number]) =>
     initial.some(
@@ -445,7 +468,14 @@ export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
     ),
   ];
   if (first.includes("failed")) return "failed";
-  const unsubmitted = history?.timeline.some((row) => row.time < end && row.changes.some((name) => !changes.has(name)));
+  const retried = new Set(
+    events.submissions.flatMap((row) => (row.time === end && !mayBeFirst(row) ? [row.change] : [])),
+  );
+  const unsubmitted = history?.timeline.some(
+    (row) =>
+      early(row.time, tie.named) &&
+      row.changes.some((name) => !changes.has(name) && !(row.time === end && retried.has(name))),
+  );
   return initial.length === 0 || unsubmitted || first.includes(null) ? null : "passed";
 }
 

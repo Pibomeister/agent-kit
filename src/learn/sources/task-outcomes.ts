@@ -12,7 +12,8 @@
  * it. Lines of one install are ordered by time, then by place in the file. Across installs only time
  * orders them: what several say at one instant is reconciled change by change, and where they disagree
  * nothing counts as verified until a later check. Neither the order the installs are read in nor the
- * order of a line's members changes an outcome. Nothing is inferred from a file that is absent: an
+ * order of a line's members changes an outcome. A read of one workspace orders nothing by place in the file:
+ * the lines one install wrote at one instant are reconciled as those of several are. Nothing is inferred from a file that is absent: an
  * unreported task is `missing`, and with no inventory completeness is unknown.
  */
 import Ajv2020 from "ajv/dist/2020.js";
@@ -113,6 +114,8 @@ export interface TaskHistory {
     checks: Map<string, number>;
     /** Every head a line of this instant left standing on a check, also where a later line replaced it. */
     checked: Array<{ change?: string; revision: string }>;
+    /** Some order of the lines of one instant leaves the task verified, and nothing says it was that one. */
+    contested: boolean;
     /** What each line of this instant says, and the head it says it of. A failure may name only what was tested. */
     stated: Array<{ state: OutcomeState; change?: string; revision?: string }>;
     rework?: boolean;
@@ -822,15 +825,45 @@ function checksAmong(before: Progress, lines: readonly TimedRow[]): Array<{ chan
   });
 }
 
+/** Every order of a few lines; of more, one that ends with each of them. */
+function ordersOf(lines: readonly TimedRow[]): TimedRow[][] {
+  if (lines.length < 2) return [[...lines]];
+  return lines.flatMap((row, index) => {
+    const others = lines.toSpliced(index, 1);
+    return (lines.length > 5 ? [others] : ordersOf(others)).map((before) => [...before, row]);
+  });
+}
+
+/** What the task may have come to, for each order `lines` may have had after each of `before`. */
+function possible(before: readonly Progress[], lines: readonly TimedRow[]): Progress[] {
+  const found = new Map<string, Progress>();
+  for (const from of before)
+    for (const order of ordersOf(lines)) {
+      const changes = new Map([...from.changes].map(([name, change]) => [name, { ...change }]));
+      const progress: Progress = { ...from, changes, metrics: {} };
+      for (const row of order) advance(progress, row);
+      const named = [...changes].toSorted(([a], [b]) => (a < b ? -1 : 1));
+      found.set(JSON.stringify([named, progress.whole, progress.acceptance]), progress);
+    }
+  return [...found.values()].slice(0, 64);
+}
+
 function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): OutcomeView {
   let progress: Progress = { changes: new Map(), metrics: {} };
   const given = new Map<string, number>();
+  /** What the task may have come to while the order of some instant still matters. */
+  let open: Progress[] = [];
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
-    const installs = [...Map.groupBy(instant, (row) => row.install).values()];
+    // A place in the file orders the lines of one instant only for the unscoped reader.
+    const installs = timeline ? instant.map((row) => [row]) : [...Map.groupBy(instant, (row) => row.install).values()];
     const checked = timeline ? installs.flatMap((lines) => checksAmong(progress, lines)) : [];
+    // While every order comes to one thing, that is what the lines add up to.
+    const may =
+      timeline && (instant.length > 1 || open.length > 1) ? possible(open.length > 1 ? open : [progress], instant) : [];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
     if (!timeline) continue;
+    open = may.length > 1 ? may : [];
     const { state } = viewOf(progress);
     const heads = new Map<string, string>();
     const checks = new Map<string, number>();
@@ -853,6 +886,7 @@ function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): 
       heads,
       checks,
       checked,
+      contested: state !== "verified" && may.some((one) => viewOf(one).state === "verified"),
       stated: instant.map((row) => ({
         state: row.state,
         change: row.change,

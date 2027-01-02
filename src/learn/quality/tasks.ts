@@ -28,7 +28,7 @@ import {
   RUN_LABELS,
   type TaskEvents,
 } from "./events.ts";
-import { namedBy, standingAt } from "./evidence.ts";
+import { mergeMatched, namedBy, standingAt } from "./evidence.ts";
 
 /** What tasks are grouped by. The first three are set when the work is listed, the rest by its sessions. */
 export const DIMENSIONS = ["repository", "work_class", "risk", ...RUN_LABELS] as const;
@@ -129,7 +129,9 @@ function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents,
 }
 
 function firstAcceptance(history: TaskHistory | undefined, events: QualityEvents, started: number, asOf: number) {
-  const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
+  const first = history?.timeline.find((row) => row.state === "verified" || row.contested);
+  const at = first?.time ?? null;
+  if (first?.contested) return { state: "uncertain" as const, at };
   const known =
     at === null ? covers(events, "outcomes", started, asOf) : coversThrough(events, "outcomes", started, at);
   if (!known) return { state: "uncertain" as const, at };
@@ -157,12 +159,8 @@ export function verifiedAt({ acceptance }: QualityTask) {
  * When the task was merged: once every change its outcome lines name, and that was not abandoned, has a
  * merge. A merge that names no change is of the whole task. Merging one change twice moves nothing.
  */
-function mergeOf(
-  { integrations }: TaskEvents,
-  history: TaskHistory | undefined,
-  events: QualityEvents,
-  started: number,
-): Merged {
+function mergeOf(own: TaskEvents, history: TaskHistory | undefined, events: QualityEvents, started: number): Merged {
+  const { integrations } = own;
   const timeline = history?.timeline ?? [];
   let partly = false;
   let merge: Merge | null = null;
@@ -172,23 +170,28 @@ function mergeOf(
     const current = standingAt(history, at);
     const needed = current?.changes.length ? current.changes : [""];
     const done = needed.flatMap((name) => {
-      const own = integrations.filter(
+      const merges = integrations.filter(
         (row) => row.time <= at && (name === "" || row.change === undefined || row.change === name),
       );
-      const [first] = own;
+      const [first] = merges;
       if (!first) return [];
       // Nothing orders the merges of one instant, so they decide together or not at all.
-      const mismatches = own
+      const mismatches = merges
         .filter((row) => row.time === first.time && row.head_sha !== undefined)
         .map((row) => {
           const key = row.change ?? name;
           const head = row.head_sha?.toLowerCase();
+          // One that is of several changes counts for none of them unless it matches them all.
+          const matched = mergeMatched({ events: own, history }, row);
+          if (!matched.named || !matched.head) return true;
           return standingAt(history, row.time)?.heads.get(key) !== head || current?.heads.get(key) !== head;
         });
       return [
         {
           mismatch: mismatches.includes(true),
-          contested: mismatches.includes(true) && mismatches.includes(false),
+          contested:
+            (mismatches.includes(true) && mismatches.includes(false)) ||
+            standingAt(history, first.time)?.contested === true,
           unrecorded: mismatches.length === 0,
         },
       ];
@@ -199,7 +202,7 @@ function mergeOf(
     const outcomesCovered = coversThrough(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
     const contested = done.some((row) => row.contested);
-    if (!mergesCovered || !outcomesCovered || (complete && (unrecorded || contested))) {
+    if (!mergesCovered || !outcomesCovered || (complete && (unrecorded || contested || current?.contested))) {
       if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
         merge ??= { at, state: "uncertain", unrecorded };

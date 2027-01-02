@@ -2779,6 +2779,8 @@ describe("evidence that is lost, unmatched or contested", () => {
   });
 });
 
+const hourOf = (hour: number) => `2026-11-03T${hour}:00:00Z`;
+
 const revisionsNamed = (report: QualityReport) =>
   report.reconciliation.differences.map(({ kind, attempt, revision }) => [kind, attempt, revision]);
 
@@ -3289,10 +3291,20 @@ describe("evidence has to be established, and named when it is not", () => {
       row.task_id === Q(1) && row.state === "verified" ? [{ ...row, head_sha: sha, evidence: check(sha) }, row] : [row],
     );
     const report = quality(ctx);
-    expect(report.total).toEqual(control.total);
-    expect(kinds(report)).toEqual(["accepted-revision-not-submitted", "accepted-revision-not-evaluated"]);
-    expect(report.reconciliation.differences[0]?.revision).toBe(revisionKey(sha));
-    expect(reasons(compared(report))).toEqual(blocked);
+    expect(kinds(report)).toEqual([
+      "first-acceptance-unknown",
+      "accepted-revision-not-submitted",
+      "accepted-revision-not-evaluated",
+      "integrated-acceptance-unknown",
+    ]);
+    const unsubmitted = report.reconciliation.differences.find(
+      ({ kind }) => kind === "accepted-revision-not-submitted",
+    );
+    expect(unsubmitted?.revision).toBe(revisionKey(sha));
+    expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+    // Nothing says which check came last, so neither the day it was accepted nor the day it was merged is known.
+    expect(report.total.verified_volume).toMatchObject({ numerator: 4, value: null, missing: 1 });
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, value: null, missing: 1 });
   });
 
   const merge = { v: 1, record: "integration" };
@@ -3499,5 +3511,133 @@ describe("evidence has to be established, and named when it is not", () => {
     });
     const { inventory } = readTaskSource([ctx.config, other.config], AS_OF);
     expect(inventory.profiles.get(taskKey(ctx.config, Q(1)) ?? "")?.conflicts).toEqual([]);
+  });
+
+  test("R121: a merge of the whole task that fails one change establishes none of them", () => {
+    const report = edited({ "e-13": { change: undefined } });
+    expect(kinds(report)).toEqual(["integrated-revision-not-accepted", "integration-not-matched"]);
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unaccepted: 1 });
+    expect(report.total.defect_incidence.denominator).toBe(3);
+    expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+  });
+
+  test("R122: the lines of one instant say the same whatever their places in the file", () => {
+    const at = "2026-11-02T19:00:00Z";
+    for (const state of ["pending", "failed", "claimed"]) {
+      const found = [true, false].map((before) => {
+        load(ctx, "control", (row) => {
+          const line = { v: 2, task_id: Q(1), state, at };
+          if (row.task_id !== Q(1) || row.state !== "verified") return [row];
+          return before ? [line, row] : [row, line];
+        });
+        return quality(ctx);
+      });
+      expect(found[0]).toEqual(found[1]);
+      if (state === "claimed") expect(found[0]?.total).toEqual(control.total);
+      else expect(found[0]?.total.verified_volume).toMatchObject({ numerator: 4, value: null, missing: 1 });
+    }
+  });
+
+  test("R122: what one instant leaves open stays open until a later line settles it", () => {
+    const line = { v: 2, task_id: Q(1) };
+    const sha = "a1".repeat(20);
+    load(ctx, "control");
+    append(
+      ctx,
+      TASK_OUTCOMES_FILE,
+      { ...line, state: "pending", at: "2026-11-02T19:00:00Z" },
+      { ...line, state: "claimed", at: "2026-11-02T20:00:00Z" },
+    );
+    const open = quality(ctx).total;
+    expect(open.integrated_volume).toMatchObject({ numerator: 3, missing: 1, unresolved: 1 });
+    expect(open.verified_volume).toMatchObject({ numerator: 4, missing: 1 });
+    append(ctx, TASK_OUTCOMES_FILE, {
+      ...line,
+      state: "verified",
+      head_sha: sha,
+      evidence: check(sha),
+      at: "2026-11-02T20:30:00Z",
+    });
+    const settled = quality(ctx).total;
+    expect(settled.integrated_volume).toEqual(control.total.integrated_volume);
+    expect(settled.verified_volume).toMatchObject({ numerator: 4, missing: 1 });
+  });
+
+  test("R123: a change submitted at the instant of the first verdict leaves the first pass unknown", () => {
+    const at = "2026-11-03T16:00:00Z";
+    load(ctx, "control", (row) => {
+      if (row.event_id === "e-9" || (row.change === "pr/2" && row.state === "claimed")) return [{ ...row, at }];
+      return [row.event_id === "e-11" ? { ...row, verdict: "failed" } : row];
+    });
+    const report = quality(ctx);
+    expect(firstPass(report)).toEqual([3, 5, 2]);
+    expect(kinds(report)).toContain("first-verdict-unknown");
+  });
+
+  test("R124: a return is of the change that failed, whatever its siblings did meanwhile", () => {
+    const sent = { ...submission, task_id: Q(2), attempt: 1 };
+    const [a, b] = ["b1", "b2"].map((sha) => sha.repeat(20));
+    const failed = { ...evaluation, task_id: Q(2), attempt: 1, change: "pr/1", revision: a, verdict: "failed" };
+    const returned = { ...sentBack, task_id: Q(2) };
+    const again = { ...sent, attempt: 2, change: "pr/1", revision: "b3".repeat(20), event_id: "again" };
+    const sibling = { ...sent, change: "pr/2", revision: b, event_id: "b" };
+    const opening = { ...sent, change: "pr/1", revision: a, event_id: "a", at: hourOf(15) };
+    for (const [records, lost] of [
+      [
+        [
+          { ...returned, at: hourOf(16) },
+          { ...sibling, at: hourOf(17) },
+          { ...failed, event_id: "f", at: hourOf(18) },
+          { ...again, at: hourOf(19) },
+        ],
+        false,
+      ],
+      [
+        [
+          { ...failed, event_id: "f", at: hourOf(16) },
+          { ...sibling, at: hourOf(17) },
+        ],
+        false,
+      ],
+      [
+        [
+          { ...failed, event_id: "f", at: hourOf(16) },
+          { ...sibling, at: hourOf(17) },
+          { ...again, at: hourOf(18) },
+        ],
+        true,
+      ],
+      [
+        [
+          { ...failed, event_id: "f", at: hourOf(16) },
+          { ...sibling, attempt: 2, at: hourOf(17) },
+        ],
+        true,
+      ],
+    ] as const) {
+      load(ctx, "control", (row) =>
+        row.task_id === Q(2) && row.record !== "task" && row.record !== "attempt" ? [] : [row],
+      );
+      append(ctx, QUALITY_EVENTS_FILE, opening, ...records);
+      expect(kinds(quality(ctx)).includes("return-not-recorded")).toBe(lost);
+    }
+  });
+
+  test("R125: a return lost by a retry inside the window is named when the first submission was before it", () => {
+    const report = quality(load(ctx, "control", dropping("e-20")), { from: "2026-11-06" });
+    expect(kinds(report)).toEqual(["return-not-recorded"]);
+    const before = quality(load(ctx, "control"), { from: "2026-11-06" });
+    expect(kinds(before)).toEqual([]);
+    expect(reasons(compareReports(parsed(before), parsed(report)))).toEqual(expect.arrayContaining(blocked));
+  });
+
+  test("R126: a merge without a head blocks also when its own day is outside the window", () => {
+    load(ctx, "control");
+    append(ctx, QUALITY_EVENTS_FILE, { ...merge, event_id: "headless", task_id: Q(5), at: "2026-12-01T12:00:00Z" });
+    const report = quality(ctx);
+    expect(kinds(report)).toContain("integrated-revision-not-recorded");
+    expect(report.total.integrated_volume).toEqual(control.total.integrated_volume);
+    expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+    expect(gaps()).toContain("integrated-revision-not-recorded 1");
   });
 });

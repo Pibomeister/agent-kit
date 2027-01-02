@@ -85,6 +85,7 @@ const HIDING: ReadonlySet<string> = new Set<Kind>([
   "failed-revision-not-submitted",
   "failed-revision-not-evaluated",
   "integration-not-matched",
+  "integrated-revision-not-recorded",
 ]);
 
 /** What of `differences` keeps a report from being compared, in words; null when nothing does. */
@@ -140,7 +141,7 @@ function lostEvidence(task: QualityTask, window: Span): Found[] {
     if (first.missing) add("first-submission-unknown");
     else if (firstVerdict(task) === null) add("first-verdict-unknown");
   }
-  if (submissionConcerns(task, window, first) && returnLost(task)) add("return-not-recorded");
+  if (returnLost(task)) add("return-not-recorded");
   if (within(task.started, window) && (judged(task) || (outcome.state === "abandoned" && task.attempted))) {
     if (events.attention.length === 0) add("attention-not-recorded");
     if (events.usage.length === 0 || !coversSessions(task, events.usage)) add("usage-not-recorded");

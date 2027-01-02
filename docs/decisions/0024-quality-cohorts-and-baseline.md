@@ -149,8 +149,8 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 - `first-submission-unknown`, `first-verdict-unknown`: the work was verified, failed, sent back for correction
   or retried, and its first submission or verdict is not established. Submitted work still awaiting its first
   verdict is only counted as missing.
-- `return-not-recorded`: work was resubmitted after it failed, and no return was made between the submission that
-  failed and the next one. A task with no return at all counts as missing from rework, which then has no certain rate.
+- `return-not-recorded`: a change was resubmitted, or a later attempt submitted, after it failed, and no return was
+  made between the submission that failed and that one. A task with no return at all counts as missing from rework, which then has no certain rate.
 - `attention-not-recorded`, `usage-not-recorded`: a task started in the window lacks attention records
   or usage covering its runs, sessions and attempts. This check applies after verification, failure or
   abandonment of attempted work.
@@ -163,6 +163,7 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
   `failed-revision-not-evaluated`: when the outcome was given for that change, its head had no submission, or the latest
   submission of that head had no evaluation with that verdict. Each change is judged by its own outcome. A
   failure that names no revision is held to the latest submission of its change.
+- `integrated-revision-not-recorded`: a merge the integration rests on names no head, on whatever day it was made.
 - `integration-not-matched`: the merge, even one after the task was integrated or on a day no figure is about,
   names a change no outcome had named by then, or a head nobody had by then submitted or stated for that change,
   or no head. A merge that names no change is of every change the outcomes then required, and each must have
@@ -176,9 +177,10 @@ Reconciliation, baseline gaps, comparison, rework and volume read these rules fr
 2. A record that names a change is of that change alone. Each change needs its own evidence.
 3. Whatever ends the wait for a verdict, at any attempt, leaves an evaluation or a difference.
 4. Ambiguity is never evidence. Nothing orders the records of one instant, neither their ids nor their places
-   in a file.
+   in a file. Where their possible orders disagree on acceptance or on the first verdict, it is unknown. A record
+   still counts as known at its own instant (rule 1).
 5. Order holds to the microsecond, at boundaries too, and a printed time reads back as the same time.
-6. A difference moves no volume, and no volume rests on a merge that is not matched to the changes outcomes name.
+6. A difference moves no volume, and no volume rests on a merge that is not matched to every change it is of.
 
 `tests/learn/quality-orderings.test.ts` checks them over every order of retries, returns, merges and outcomes.
 

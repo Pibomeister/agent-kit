@@ -71,6 +71,7 @@
   "src/held-out/evidence.ts": ["TEMPLATE_REL"],
   "src/held-out/types.ts": ["GateVerdict", "T4Adjudication", "T4Corpus"],
   "src/learn/cli.ts": ["RunLearnOptions", "learnUsage"],
+  "src/learn/core/context.ts": ["LEARN_VALUE_FLAGS"],
   "src/learn/core/distill.ts": ["DistillOutcome", "DistillTraceSummary"],
   "src/learn/core/judge.ts": ["CommandJudgeOptions", "JudgeStatsRow", "JudgeTraceSummary", "subscriptionCommand"],
   "src/learn/core/pages.ts": ["PageValue"],
