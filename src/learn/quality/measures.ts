@@ -177,13 +177,15 @@ function inBacklog(task: QualityTask, window: Span) {
 function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | null, scope: Scope) {
   const { window, asOf } = scope;
   const verified = tasks.filter((task) => within(verifiedAt(task), window));
-  const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
+  const uncertain = tasks.filter(
+    ({ acceptance }) => acceptance.state === "uncertain" && acceptance.possible.some((at) => within(at, window)),
+  );
   const unresolved = tasks.filter((task) => task.unresolved.some((at) => within(at, window)));
   const accepted = perDay(
     scope,
     "outcomes",
     verified.flatMap((task) => verifiedAt(task) ?? []),
-    new Set(uncertain.flatMap(({ acceptance }) => (acceptance.at === null ? [] : [dayOf(acceptance.at)]))),
+    new Set(uncertain.flatMap(({ acceptance }) => acceptance.possible.map(dayOf))),
   );
   const integrated = perDay(
     scope,
@@ -439,7 +441,10 @@ function verdictWith(task: QualityTask, tie: Tie): "passed" | "failed" | null {
         // The submission of a revision nobody submitted is lost, and may have been the first.
         compatible(of, accounted(row) ? row : { ...row, revision: undefined }),
     );
-    const failed = rows.some((row) => row.time === earliest.time && row.verdict === "failed");
+    const given = new Set(rows.flatMap((row) => (row.time === earliest.time ? [row.verdict] : [])));
+    // Either of two verdicts of one instant may have been the first.
+    if (given.size > 1) return null;
+    const failed = given.has("failed");
     if (failed && rivals.every((row) => row.time === earliest.time || row.verdict === "failed")) return "failed";
     return rivals.length > 0 || failed ? null : "passed";
   };
@@ -661,7 +666,7 @@ function resources(started: readonly QualityTask[], scope: Scope) {
 function latency(tasks: readonly QualityTask[], scope: Scope) {
   const verified = tasks.filter((task) => within(verifiedAt(task), scope.window));
   const uncertain = tasks.filter(
-    (task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, scope.window),
+    ({ acceptance }) => acceptance.state === "uncertain" && acceptance.possible.some((at) => within(at, scope.window)),
   ).length;
   const waits = verified.flatMap((task) => {
     const at = verifiedAt(task);
@@ -733,7 +738,7 @@ export type Measures = ReturnType<typeof measure>;
 export function concerns(task: QualityTask, window: Span): boolean {
   return (
     within(task.started, window) ||
-    within(task.acceptance.at, window) ||
+    task.acceptance.possible.some((at) => within(at, window)) ||
     within(task.merge?.at, window) ||
     task.unresolved.some((at) => within(at, window)) ||
     submissionConcerns(task, window) ||

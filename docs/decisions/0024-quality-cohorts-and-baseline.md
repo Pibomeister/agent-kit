@@ -178,7 +178,8 @@ Reconciliation, baseline gaps, comparison, rework and volume read these rules fr
 3. Whatever ends the wait for a verdict, at any attempt, leaves an evaluation or a difference.
 4. Ambiguity is never evidence. Nothing orders the records of one instant, neither their ids nor their places
    in a file. Where their possible orders disagree on acceptance or on the first verdict, it is unknown. A record
-   still counts as known at its own instant (rule 1).
+   still counts as known at its own instant (rule 1). Every day it may have happened on is then unknown. Inventory
+   lines do not say when they were written, so there a later line of one file corrects an earlier one.
 5. Order holds to the microsecond, at boundaries too, and a printed time reads back as the same time.
 6. A difference moves no volume, and no volume rests on a merge that is not matched to every change it is of.
 

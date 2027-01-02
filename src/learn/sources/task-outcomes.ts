@@ -13,7 +13,8 @@
  * orders them: what several say at one instant is reconciled change by change, and where they disagree
  * nothing counts as verified until a later check. Neither the order the installs are read in nor the
  * order of a line's members changes an outcome. A read of one workspace orders nothing by place in the file:
- * the lines one install wrote at one instant are reconciled as those of several are. Nothing is inferred from a file that is absent: an
+ * the outcome lines one install wrote at one instant are reconciled as those of several are. Inventory lines
+ * do not say when they were written, so there a later line of one file still corrects an earlier one. Nothing is inferred from a file that is absent: an
  * unreported task is `missing`, and with no inventory completeness is unknown.
  */
 import Ajv2020 from "ajv/dist/2020.js";
@@ -104,6 +105,10 @@ export interface TaskProfile {
 export interface TaskHistory {
   workspace: string | null;
   view: OutcomeView;
+  /** What the timeline may have been instead, for each order the lines of one instant may have had. */
+  alternatives: Array<TaskHistory["timeline"]>;
+  /** From when on there are too many orders to follow, so that the alternatives are not all of them. */
+  unfollowed: number | null;
   timeline: Array<{
     time: number;
     state: OutcomeState;
@@ -114,8 +119,6 @@ export interface TaskHistory {
     checks: Map<string, number>;
     /** Every head a line of this instant left standing on a check, also where a later line replaced it. */
     checked: Array<{ change?: string; revision: string }>;
-    /** Some order of the lines of one instant leaves the task verified, and nothing says it was that one. */
-    contested: boolean;
     /** What each line of this instant says, and the head it says it of. A failure may name only what was tested. */
     stated: Array<{ state: OutcomeState; change?: string; revision?: string }>;
     rework?: boolean;
@@ -825,76 +828,139 @@ function checksAmong(before: Progress, lines: readonly TimedRow[]): Array<{ chan
   });
 }
 
-/** Every order of a few lines; of more, one that ends with each of them. */
-function ordersOf(lines: readonly TimedRow[]): TimedRow[][] {
-  if (lines.length < 2) return [[...lines]];
-  return lines.flatMap((row, index) => {
-    const others = lines.toSpliced(index, 1);
-    return (lines.length > 5 ? [others] : ordersOf(others)).map((before) => [...before, row]);
-  });
+type Timeline = TaskHistory["timeline"];
+
+/** One course the task may have taken. */
+interface Course {
+  progress: Progress;
+  given: Map<string, number>;
+  timeline: Timeline;
 }
 
-/** What the task may have come to, for each order `lines` may have had after each of `before`. */
-function possible(before: readonly Progress[], lines: readonly TimedRow[]): Progress[] {
-  const found = new Map<string, Progress>();
-  for (const from of before)
-    for (const order of ordersOf(lines)) {
-      const changes = new Map([...from.changes].map(([name, change]) => [name, { ...change }]));
-      const progress: Progress = { ...from, changes, metrics: {} };
-      for (const row of order) advance(progress, row);
-      const named = [...changes].toSorted(([a], [b]) => (a < b ? -1 : 1));
-      found.set(JSON.stringify([named, progress.whole, progress.acceptance]), progress);
+/** More states or courses than this are not followed, and what depends on them is unknown. */
+const MAX_STATES = 5000;
+const MAX_COURSES = 256;
+
+const copyOf = (from: Progress): Progress => ({
+  ...from,
+  changes: new Map([...from.changes].map(([name, change]) => [name, { ...change }])),
+  metrics: { ...from.metrics },
+});
+
+const stateKey = ({ changes, whole, acceptance }: Progress) =>
+  JSON.stringify([[...changes].toSorted(([a], [b]) => (a < b ? -1 : 1)), whole, acceptance]);
+
+/** Everything the lines of one instant can leave of `before`, over all their orders; null when that is too much to follow. */
+function everyOrder(before: Progress, lines: readonly TimedRow[]): Progress[] | null {
+  // Orders that have placed the same lines and come to the same state go on alike, so they are followed once.
+  let reached = new Map([["", { left: [...lines.keys()], progress: copyOf(before) }]]);
+  for (let states = 0, step = 0; step < lines.length; step += 1) {
+    const next: typeof reached = new Map();
+    for (const { left, progress } of reached.values())
+      for (const index of left) {
+        const row = lines[index];
+        if (row === undefined) continue;
+        const one = { left: left.filter((other) => other !== index), progress: copyOf(progress) };
+        advance(one.progress, row);
+        next.set(JSON.stringify([one.left, stateKey(one.progress)]), one);
+        states += 1;
+        if (states > MAX_STATES) return null;
+      }
+    reached = next;
+  }
+  return [...reached.values()].map(({ progress }) => progress);
+}
+
+/** The instant `time` as `progress` leaves it. `given` keeps when each standing check was given. */
+function momentOf(
+  progress: Progress,
+  given: Map<string, number>,
+  time: number,
+  instant: readonly TimedRow[],
+  checked: Timeline[number]["checked"],
+): Timeline[number] {
+  const heads = new Map<string, string>();
+  const checks = new Map<string, number>();
+  const changes: string[] = [];
+  for (const [name, change] of progress.changes) {
+    const renewed = instant.some((row) => row.state === "verified" && !aboutTask(row) && (row.change ?? "") === name);
+    if (!change.checked) given.delete(name);
+    else if (renewed || !given.has(name)) given.set(name, time);
+    if (change.state === "abandoned") continue;
+    if (name !== "") changes.push(name);
+    if (change.checked && change.head !== undefined && missingChecks(change).length === 0) {
+      heads.set(name, change.head.toLowerCase());
+      checks.set(name, given.get(name) ?? time);
     }
-  return [...found.values()].slice(0, 64);
+  }
+  return {
+    time,
+    state: viewOf(progress).state,
+    changes,
+    heads,
+    checks,
+    checked,
+    stated: instant.map((row) => ({
+      state: row.state,
+      change: row.change,
+      revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase(),
+    })),
+    abandoned: instant.some((row) => row.state === "abandoned"),
+    rework: progress.metrics.rework,
+  };
 }
 
-function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): OutcomeView {
+/** `courses` after one more instant; null when they are too many to follow. */
+function followed(
+  courses: readonly Course[],
+  time: number,
+  instant: readonly TimedRow[],
+  checked: Timeline[number]["checked"],
+): Course[] | null {
+  const found = new Map<string, Course>();
+  for (const course of courses) {
+    const ends = everyOrder(course.progress, instant);
+    if (ends === null) return null;
+    for (const progress of ends) {
+      const given = new Map(course.given);
+      const timeline = [...course.timeline, momentOf(progress, given, time, instant, checked)];
+      const path = timeline.map(({ state, changes, heads, checks }) => [state, changes, [...heads], [...checks]]);
+      found.set(JSON.stringify([stateKey(progress), path]), { progress, given, timeline });
+      if (found.size > MAX_COURSES) return null;
+    }
+  }
+  return [...found.values()];
+}
+
+/** The lines of one workspace's task, of which only their times give an order. */
+function historyOf(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
   let progress: Progress = { changes: new Map(), metrics: {} };
+  let courses: Course[] = [];
+  let unfollowed: number | null = null;
   const given = new Map<string, number>();
-  /** What the task may have come to while the order of some instant still matters. */
-  let open: Progress[] = [];
+  const timeline: Timeline = [];
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
-    // A place in the file orders the lines of one instant only for the unscoped reader.
-    const installs = timeline ? instant.map((row) => [row]) : [...Map.groupBy(instant, (row) => row.install).values()];
-    const checked = timeline ? installs.flatMap((lines) => checksAmong(progress, lines)) : [];
-    // While every order comes to one thing, that is what the lines add up to.
-    const may =
-      timeline && (instant.length > 1 || open.length > 1) ? possible(open.length > 1 ? open : [progress], instant) : [];
+    const lines = instant.map((row) => [row]);
+    const checked = lines.flatMap((line) => checksAmong(progress, line));
+    if (unfollowed === null && (instant.length > 1 || courses.length > 0)) {
+      const from = courses.length > 0 ? courses : [{ progress, given: new Map(given), timeline: [...timeline] }];
+      const next = followed(from, time, instant, checked);
+      courses = next ?? [];
+      if (next === null) unfollowed = time;
+    }
+    if (lines.length > 1) progress = together(progress, lines);
+    else for (const row of instant) advance(progress, row);
+    timeline.push(momentOf(progress, given, time, instant, checked));
+  }
+  return { view: viewOf(progress), timeline, alternatives: courses.map((course) => course.timeline), unfollowed };
+}
+
+function folded(rows: readonly TimedRow[]): OutcomeView {
+  let progress: Progress = { changes: new Map(), metrics: {} };
+  for (const instant of Map.groupBy(rows, (row) => row.time).values()) {
+    const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
     else for (const row of instant) advance(progress, row);
-    if (!timeline) continue;
-    open = may.length > 1 ? may : [];
-    const { state } = viewOf(progress);
-    const heads = new Map<string, string>();
-    const checks = new Map<string, number>();
-    const changes: string[] = [];
-    for (const [name, change] of progress.changes) {
-      const renewed = instant.some((row) => row.state === "verified" && !aboutTask(row) && (row.change ?? "") === name);
-      if (!change.checked) given.delete(name);
-      else if (renewed || !given.has(name)) given.set(name, time);
-      if (change.state === "abandoned") continue;
-      if (name !== "") changes.push(name);
-      if (change.checked && change.head !== undefined && missingChecks(change).length === 0) {
-        heads.set(name, change.head.toLowerCase());
-        checks.set(name, given.get(name) ?? time);
-      }
-    }
-    timeline.push({
-      time,
-      state,
-      changes,
-      heads,
-      checks,
-      checked,
-      contested: state !== "verified" && may.some((one) => viewOf(one).state === "verified"),
-      stated: instant.map((row) => ({
-        state: row.state,
-        change: row.change,
-        revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase(),
-      })),
-      abandoned: instant.some((row) => row.state === "abandoned"),
-      rework: progress.metrics.rework,
-    });
   }
   return viewOf(progress);
 }
@@ -982,9 +1048,9 @@ export function readTaskSource(
     const own = rows.filter((row) => row.time >= after && row.time <= asOf).toSorted((a, b) => a.time - b.time);
     const [first] = own;
     if (first === undefined) continue;
-    const timeline: TaskHistory["timeline"] | undefined = workspace === undefined ? undefined : [];
-    const view = folded(own, timeline);
-    if (timeline) history.set(key, { workspace: workspaceOf(first.task_id), view, timeline });
+    const scoped = workspace === undefined ? undefined : historyOf(own);
+    if (scoped) history.set(key, { workspace: workspaceOf(first.task_id), ...scoped });
+    const view = scoped?.view ?? folded(own);
     outcomes.set(key, view);
   }
   return { inventory, outcomes: { state: joined(states), valid, malformed, byTask: outcomes, history } };

@@ -41416,78 +41416,112 @@ function checksAmong(before, lines) {
     return missingChecks(change).length === 0 ? [{ change: row.change, revision: change.head.toLowerCase() }] : [];
   });
 }
-function ordersOf(lines) {
-  if (lines.length < 2)
-    return [[...lines]];
-  return lines.flatMap((row, index) => {
-    const others = lines.toSpliced(index, 1);
-    return (lines.length > 5 ? [others] : ordersOf(others)).map((before) => [...before, row]);
-  });
+function everyOrder(before, lines) {
+  let reached = new Map([["", { left: [...lines.keys()], progress: copyOf(before) }]]);
+  for (let states = 0, step = 0;step < lines.length; step += 1) {
+    const next = new Map;
+    for (const { left, progress } of reached.values())
+      for (const index of left) {
+        const row = lines[index];
+        if (row === undefined)
+          continue;
+        const one = { left: left.filter((other) => other !== index), progress: copyOf(progress) };
+        advance(one.progress, row);
+        next.set(JSON.stringify([one.left, stateKey(one.progress)]), one);
+        states += 1;
+        if (states > MAX_STATES)
+          return null;
+      }
+    reached = next;
+  }
+  return [...reached.values()].map(({ progress }) => progress);
 }
-function possible(before, lines) {
-  const found = new Map;
-  for (const from of before)
-    for (const order of ordersOf(lines)) {
-      const changes = new Map([...from.changes].map(([name, change]) => [name, { ...change }]));
-      const progress = { ...from, changes, metrics: {} };
-      for (const row of order)
-        advance(progress, row);
-      const named = [...changes].toSorted(([a], [b]) => a < b ? -1 : 1);
-      found.set(JSON.stringify([named, progress.whole, progress.acceptance]), progress);
+function momentOf(progress, given, time, instant, checked) {
+  const heads = new Map;
+  const checks = new Map;
+  const changes = [];
+  for (const [name, change] of progress.changes) {
+    const renewed = instant.some((row) => row.state === "verified" && !aboutTask(row) && (row.change ?? "") === name);
+    if (!change.checked)
+      given.delete(name);
+    else if (renewed || !given.has(name))
+      given.set(name, time);
+    if (change.state === "abandoned")
+      continue;
+    if (name !== "")
+      changes.push(name);
+    if (change.checked && change.head !== undefined && missingChecks(change).length === 0) {
+      heads.set(name, change.head.toLowerCase());
+      checks.set(name, given.get(name) ?? time);
     }
-  return [...found.values()].slice(0, 64);
+  }
+  return {
+    time,
+    state: viewOf(progress).state,
+    changes,
+    heads,
+    checks,
+    checked,
+    stated: instant.map((row) => ({
+      state: row.state,
+      change: row.change,
+      revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase()
+    })),
+    abandoned: instant.some((row) => row.state === "abandoned"),
+    rework: progress.metrics.rework
+  };
 }
-function folded(rows2, timeline) {
+function followed(courses, time, instant, checked) {
+  const found = new Map;
+  for (const course of courses) {
+    const ends = everyOrder(course.progress, instant);
+    if (ends === null)
+      return null;
+    for (const progress of ends) {
+      const given = new Map(course.given);
+      const timeline = [...course.timeline, momentOf(progress, given, time, instant, checked)];
+      const path = timeline.map(({ state, changes, heads, checks }) => [state, changes, [...heads], [...checks]]);
+      found.set(JSON.stringify([stateKey(progress), path]), { progress, given, timeline });
+      if (found.size > MAX_COURSES)
+        return null;
+    }
+  }
+  return [...found.values()];
+}
+function historyOf(rows2) {
   let progress = { changes: new Map, metrics: {} };
+  let courses = [];
+  let unfollowed = null;
   const given = new Map;
-  let open = [];
+  const timeline = [];
   for (const [time, instant] of Map.groupBy(rows2, (row) => row.time)) {
-    const installs = timeline ? instant.map((row) => [row]) : [...Map.groupBy(instant, (row) => row.install).values()];
-    const checked = timeline ? installs.flatMap((lines) => checksAmong(progress, lines)) : [];
-    const may = timeline && (instant.length > 1 || open.length > 1) ? possible(open.length > 1 ? open : [progress], instant) : [];
+    const lines = instant.map((row) => [row]);
+    const checked = lines.flatMap((line) => checksAmong(progress, line));
+    if (unfollowed === null && (instant.length > 1 || courses.length > 0)) {
+      const from = courses.length > 0 ? courses : [{ progress, given: new Map(given), timeline: [...timeline] }];
+      const next = followed(from, time, instant, checked);
+      courses = next ?? [];
+      if (next === null)
+        unfollowed = time;
+    }
+    if (lines.length > 1)
+      progress = together(progress, lines);
+    else
+      for (const row of instant)
+        advance(progress, row);
+    timeline.push(momentOf(progress, given, time, instant, checked));
+  }
+  return { view: viewOf(progress), timeline, alternatives: courses.map((course) => course.timeline), unfollowed };
+}
+function folded(rows2) {
+  let progress = { changes: new Map, metrics: {} };
+  for (const instant of Map.groupBy(rows2, (row) => row.time).values()) {
+    const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1)
       progress = together(progress, installs);
     else
       for (const row of instant)
         advance(progress, row);
-    if (!timeline)
-      continue;
-    open = may.length > 1 ? may : [];
-    const { state } = viewOf(progress);
-    const heads = new Map;
-    const checks = new Map;
-    const changes = [];
-    for (const [name, change] of progress.changes) {
-      const renewed = instant.some((row) => row.state === "verified" && !aboutTask(row) && (row.change ?? "") === name);
-      if (!change.checked)
-        given.delete(name);
-      else if (renewed || !given.has(name))
-        given.set(name, time);
-      if (change.state === "abandoned")
-        continue;
-      if (name !== "")
-        changes.push(name);
-      if (change.checked && change.head !== undefined && missingChecks(change).length === 0) {
-        heads.set(name, change.head.toLowerCase());
-        checks.set(name, given.get(name) ?? time);
-      }
-    }
-    timeline.push({
-      time,
-      state,
-      changes,
-      heads,
-      checks,
-      checked,
-      contested: state !== "verified" && may.some((one) => viewOf(one).state === "verified"),
-      stated: instant.map((row) => ({
-        state: row.state,
-        change: row.change,
-        revision: (row.head_sha ?? (row.state === "failed" ? row.evidence?.tested_sha : undefined))?.toLowerCase()
-      })),
-      abandoned: instant.some((row) => row.state === "abandoned"),
-      rework: progress.metrics.rework
-    });
   }
   return viewOf(progress);
 }
@@ -41570,10 +41604,10 @@ function readTaskSource(configs, asOf = Number.POSITIVE_INFINITY, workspace) {
     const [first] = own;
     if (first === undefined)
       continue;
-    const timeline = workspace === undefined ? undefined : [];
-    const view = folded(own, timeline);
-    if (timeline)
-      history.set(key, { workspace: workspaceOf(first.task_id), view, timeline });
+    const scoped = workspace === undefined ? undefined : historyOf(own);
+    if (scoped)
+      history.set(key, { workspace: workspaceOf(first.task_id), ...scoped });
+    const view = scoped?.view ?? folded(own);
     outcomes.set(key, view);
   }
   return { inventory, outcomes: { state: joined3(states), valid, malformed, byTask: outcomes, history } };
@@ -41597,7 +41631,11 @@ function completenessOf(inventory, since, last) {
 function percentOf(part, whole) {
   return whole === 0 ? null : Math.floor(part / whole * 1000) / 10;
 }
-var import__202011, TASK_OUTCOMES_FILE = "task-outcomes.jsonl", WORK_INVENTORY_FILE = "work-inventory.jsonl", CHECK_ORDER, NO_OUTCOME, ajv11, isOutcome, isInventoryRow, isFirstOutcome, isObjectRow, isText4, FULL_SHA, said = (value) => value !== undefined && value.trim() !== "";
+var import__202011, TASK_OUTCOMES_FILE = "task-outcomes.jsonl", WORK_INVENTORY_FILE = "work-inventory.jsonl", CHECK_ORDER, NO_OUTCOME, ajv11, isOutcome, isInventoryRow, isFirstOutcome, isObjectRow, isText4, FULL_SHA, said = (value) => value !== undefined && value.trim() !== "", MAX_STATES = 5000, MAX_COURSES = 256, copyOf = (from) => ({
+  ...from,
+  changes: new Map([...from.changes].map(([name, change]) => [name, { ...change }])),
+  metrics: { ...from.metrics }
+}), stateKey = ({ changes, whole, acceptance }) => JSON.stringify([[...changes].toSorted(([a], [b]) => a < b ? -1 : 1), whole, acceptance]);
 var init_task_outcomes = __esm(() => {
   init_work_inventory_schema();
   init_task_outcome_schema();
@@ -42187,8 +42225,8 @@ function evaluatedSubmission(submissions, evaluation) {
 function establishedSubmission(submissions, evaluation) {
   if (evaluation.revision === undefined)
     return;
-  const possible2 = submissions.filter((one) => one.time <= evaluation.time && compatible(one, evaluation));
-  return possible2.every((one) => one.revision !== undefined && one.attempt === evaluation.attempt && one.change === evaluation.change) ? evaluatedSubmission(submissions, evaluation) : undefined;
+  const possible = submissions.filter((one) => one.time <= evaluation.time && compatible(one, evaluation));
+  return possible.every((one) => one.revision !== undefined && one.attempt === evaluation.attempt && one.change === evaluation.change) ? evaluatedSubmission(submissions, evaluation) : undefined;
 }
 function compatible(a, b) {
   return (a.attempt === undefined || b.attempt === undefined || a.attempt === b.attempt) && (a.change === undefined || b.change === undefined || a.change === b.change) && (a.revision === undefined || b.revision === undefined || a.revision.toLowerCase() === b.revision.toLowerCase());
@@ -42488,7 +42526,11 @@ function failedBy(submissions, failure) {
   if (failure.of)
     return [failure.of];
   const before = submissions.filter((row) => row.time <= failure.time && compatible({ change: failure.change }, row));
-  return [...Map.groupBy(before, (row) => row.change).values()].flatMap((rows2) => rows2.findLast((row) => sameRevision(row, failure)) ?? rows2.at(-1) ?? []);
+  return [...Map.groupBy(before, (row) => row.change).values()].flatMap((rows2) => {
+    const own = rows2.filter((row) => sameRevision(row, failure));
+    const of = own.length > 0 ? own : rows2;
+    return of.filter((row) => row.time === of.at(-1)?.time);
+  });
 }
 function returnLost({ events, history, outcome }) {
   if (outcome.rework === true)
@@ -42540,15 +42582,24 @@ function labelsOf(config, profile, events, sessions) {
     [MODEL_LABEL]: oneOf(runs.map((run3) => run3[MODEL_LABEL]))
   };
 }
+function coursesOf(history) {
+  return [history, ...history.alternatives.map((timeline) => ({ ...history, timeline }))];
+}
 function firstAcceptance(history, events, started, asOf) {
-  const first = history?.timeline.find((row) => row.state === "verified" || row.contested);
-  const at = first?.time ?? null;
-  if (first?.contested)
-    return { state: "uncertain", at };
+  const dates = new Set(history ? coursesOf(history).map(({ timeline }) => timeline.find((row) => row.state === "verified")?.time ?? null) : [null]);
+  const [at = null] = dates;
+  const since = history?.unfollowed ?? Infinity;
+  const open = since < Infinity && (at ?? Infinity) >= since;
+  if (dates.size > 1 || open) {
+    const later = open ? history?.timeline.flatMap(({ time }) => time >= since ? [time] : []) ?? [] : [];
+    const possible2 = [...new Set([...[...dates].flatMap((date) => date ?? []), ...later])].toSorted((a, b) => a - b);
+    return { state: "uncertain", at: possible2[0] ?? null, possible: possible2 };
+  }
+  const possible = at === null ? [] : [at];
   const known2 = at === null ? covers(events, "outcomes", started, asOf) : coversThrough(events, "outcomes", started, at);
   if (!known2)
-    return { state: "uncertain", at };
-  return at === null ? { state: "none", at } : { state: "established", at };
+    return { state: "uncertain", at, possible };
+  return at === null ? { state: "none", at, possible } : { state: "established", at, possible };
 }
 function atCutoff(history, merge, events, started, asOf) {
   return {
@@ -42560,6 +42611,30 @@ function verifiedAt({ acceptance }) {
   return acceptance.state === "established" ? acceptance.at : null;
 }
 function mergeOf(own, history, events, started) {
+  const courses = history ? coursesOf(history) : [undefined];
+  const found = new Map(courses.map((course) => mergeIn(own, course, events, started)).map((one) => [JSON.stringify(one), one]));
+  const [merged = { merge: null, partly: false, unresolved: [] }, ...others] = found.values();
+  const since = history?.unfollowed ?? Infinity;
+  const ends = history?.timeline.filter((row) => row.abandoned) ?? [];
+  const open = own.integrations.length > 0 && since < Infinity && (merged.merge?.at ?? Infinity) >= since ? [...own.integrations, ...ends].flatMap(({ time }) => time >= since ? [time] : []) : [];
+  if (others.length === 0 && open.length === 0)
+    return merged;
+  const all = [merged, ...others];
+  const dates = new Set([
+    ...open,
+    ...all.flatMap(({ merge, unresolved: unresolved2 }) => [...unresolved2, ...merge ? [merge.at] : []])
+  ]);
+  const unresolved = [...dates].toSorted((a, b) => a - b);
+  const [at] = unresolved;
+  if (at === undefined)
+    return { merge: null, partly: all.every(({ partly }) => partly), unresolved };
+  return {
+    merge: { at, state: "uncertain", unrecorded: all.some(({ merge }) => merge?.unrecorded === true) },
+    partly: false,
+    unresolved
+  };
+}
+function mergeIn(own, history, events, started) {
   const { integrations } = own;
   const timeline = history?.timeline ?? [];
   let partly = false;
@@ -42585,7 +42660,7 @@ function mergeOf(own, history, events, started) {
       return [
         {
           mismatch: mismatches.includes(true),
-          contested: mismatches.includes(true) && mismatches.includes(false) || standingAt(history, first.time)?.contested === true,
+          contested: mismatches.includes(true) && mismatches.includes(false),
           unrecorded: mismatches.length === 0
         }
       ];
@@ -42596,7 +42671,7 @@ function mergeOf(own, history, events, started) {
     const outcomesCovered = coversThrough(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
     const contested = done.some((row) => row.contested);
-    if (!mergesCovered || !outcomesCovered || complete && (unrecorded || contested || current?.contested)) {
+    if (!mergesCovered || !outcomesCovered || complete && (unrecorded || contested)) {
       if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
         merge ??= { at, state: "uncertain", unrecorded };
@@ -42840,16 +42915,16 @@ function inBacklog(task, window) {
 function volume(tasks, repairs, scope2) {
   const { window, asOf } = scope2;
   const verified = tasks.filter((task) => within(verifiedAt(task), window));
-  const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
+  const uncertain = tasks.filter(({ acceptance }) => acceptance.state === "uncertain" && acceptance.possible.some((at) => within(at, window)));
   const unresolved = tasks.filter((task) => task.unresolved.some((at) => within(at, window)));
-  const accepted = perDay(scope2, "outcomes", verified.flatMap((task) => verifiedAt(task) ?? []), new Set(uncertain.flatMap(({ acceptance }) => acceptance.at === null ? [] : [dayOf(acceptance.at)])));
+  const accepted = perDay(scope2, "outcomes", verified.flatMap((task) => verifiedAt(task) ?? []), new Set(uncertain.flatMap(({ acceptance }) => acceptance.possible.map(dayOf))));
   const integrated = perDay(scope2, "integrations", tasks.flatMap((task) => {
     const at = integratedAt(task);
     return at !== null && within(at, window) ? [at] : [];
   }), new Set(unresolved.flatMap((task) => task.unresolved.map(dayOf))));
-  const possible2 = tasks.filter((task) => inBacklog(task, window));
-  const waiting = possible2.filter((task) => (task.acceptance.at ?? window.to) < window.to);
-  const complete = possible2.every((task) => (task.acceptance.at ?? window.to) < window.to || covers(scope2.events, "outcomes", task.started, window.to));
+  const possible = tasks.filter((task) => inBacklog(task, window));
+  const waiting = possible.filter((task) => (task.acceptance.at ?? window.to) < window.to);
+  const complete = possible.every((task) => (task.acceptance.at ?? window.to) < window.to || covers(scope2.events, "outcomes", task.started, window.to));
   const known2 = waiting.filter((task) => task.outcome.state === "verified" && task.mergeKnown && verifiedAt(task) !== null);
   return {
     days: accepted.days.map(({ day, count: count2 }, index) => ({
@@ -42917,7 +42992,7 @@ function defects(tasks, scope2, watched) {
   const silent = incomplete.filter(({ task }) => escaped(task).length === 0);
   const incidents = mature.flatMap(({ task }) => escaped(task));
   const certain = complete && incomplete.length === 0;
-  const followed = watched && (scope2.listed || merged.length > 0) && merged.every(({ task }) => defectsCovered(task, scope2));
+  const followed2 = watched && (scope2.listed || merged.length > 0) && merged.every(({ task }) => defectsCovered(task, scope2));
   const breakdown = (values) => !watched || incomplete.length > 0 || values.length === 0 && !certain ? null : bySeverity(values);
   const production = incidents.filter((defect) => defect.production).length;
   const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
@@ -42942,9 +43017,9 @@ function defects(tasks, scope2, watched) {
     },
     immature: {
       tasks: counted(merged.length - mature.length, complete),
-      affected: counted(merged.filter(({ task, at }) => !matureAt(at, scope2.asOf) && escaped(task).length > 0).length, followed)
+      affected: counted(merged.filter(({ task, at }) => !matureAt(at, scope2.asOf) && escaped(task).length > 0).length, followed2)
     },
-    left_out: followed ? {
+    left_out: followed2 ? {
       unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
       dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
       unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
@@ -42991,7 +43066,10 @@ function verdictWith(task, tie) {
     if (!earliest || !of)
       return null;
     const rivals = loose.filter((row) => !rows2.includes(row) && row.time >= from && row.time <= earliest.time && compatible(of, accounted(row) ? row : { ...row, revision: undefined }));
-    const failed2 = rows2.some((row) => row.time === earliest.time && row.verdict === "failed");
+    const given = new Set(rows2.flatMap((row) => row.time === earliest.time ? [row.verdict] : []));
+    if (given.size > 1)
+      return null;
+    const failed2 = given.has("failed");
     if (failed2 && rivals.every((row) => row.time === earliest.time || row.verdict === "failed"))
       return "failed";
     return rivals.length > 0 || failed2 ? null : "passed";
@@ -43148,7 +43226,7 @@ function resources(started, scope2) {
 }
 function latency(tasks, scope2) {
   const verified = tasks.filter((task) => within(verifiedAt(task), scope2.window));
-  const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, scope2.window)).length;
+  const uncertain = tasks.filter(({ acceptance }) => acceptance.state === "uncertain" && acceptance.possible.some((at) => within(at, scope2.window))).length;
   const waits = verified.flatMap((task) => {
     const at = verifiedAt(task);
     return task.assigned === null || at === null || at < task.assigned ? [] : [at - task.assigned];
@@ -43202,7 +43280,7 @@ function measure(tasks, repairs, scope2) {
   };
 }
 function concerns(task, window) {
-  return within(task.started, window) || within(task.acceptance.at, window) || within(task.merge?.at, window) || task.unresolved.some((at) => within(at, window)) || submissionConcerns(task, window) || task.started < window.to && outstanding(task) || inBacklog(task, window);
+  return within(task.started, window) || task.acceptance.possible.some((at) => within(at, window)) || within(task.merge?.at, window) || task.unresolved.some((at) => within(at, window)) || submissionConcerns(task, window) || task.started < window.to && outstanding(task) || inBacklog(task, window);
 }
 var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, rounded = (value) => Math.round(value * 1e4) / 1e4, roundedDown = (value) => rounded(value) <= value ? rounded(value) : Math.max(0, rounded(value - 0.0001)), ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", mayCredit = (found) => found.some((one) => one.corrective.length > 0 && one.status !== "dismissed" && one.attributable !== false), EITHER, TIES, returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
 var init_measures = __esm(() => {

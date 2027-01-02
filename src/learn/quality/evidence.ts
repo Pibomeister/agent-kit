@@ -215,9 +215,12 @@ export function unevaluated(task: Recorded): Submission[] {
 function failedBy(submissions: readonly Submission[], failure: Judgment & { of?: Submission }): Submission[] {
   if (failure.of) return [failure.of];
   const before = submissions.filter((row) => row.time <= failure.time && compatible({ change: failure.change }, row));
-  return [...Map.groupBy(before, (row) => row.change).values()].flatMap(
-    (rows) => rows.findLast((row) => sameRevision(row, failure)) ?? rows.at(-1) ?? [],
-  );
+  return [...Map.groupBy(before, (row) => row.change).values()].flatMap((rows) => {
+    const own = rows.filter((row) => sameRevision(row, failure));
+    const of = own.length > 0 ? own : rows;
+    // Nothing orders the submissions of one instant, so the failure may be of any of the latest.
+    return of.filter((row) => row.time === of.at(-1)?.time);
+  });
 }
 
 /**
