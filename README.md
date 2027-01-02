@@ -191,8 +191,11 @@ the tasks appends to, under `<config dir>/agent-kit/learn/`:
   abandonment beside a check, leave a pull request unverified until a later check, even where each
   order of the lines would have verified the task. So does an incomplete check beside a complete one,
   whatever is claimed after it, and a claim whose evidence names another revision or version than the
-  check. An install that states no head speaks of the revision its new evidence tested; a claim that
-  names neither disputes no head. A failure counts unless the installs name different revisions.
+  check. An install that states no head speaks of the revision its new evidence last tested, even if an
+  incomplete check follows; a claim that names neither disputes no head. A failure counts unless its own
+  install takes it back, or another names a different revision that none leaves failed. A claim that
+  names no revision never takes back another install's failure. If no order of the lines takes back the
+  failures of several pull requests together, each that is left stays failed until a later line about it.
   Disputed versions also need a later line that states one. `failed`, `abandoned`, `pending` and
   `missing` are counted apart.
 - `work-inventory.jsonl` (`schemas/work-inventory.schema.json`) lists the work, its attempts and its

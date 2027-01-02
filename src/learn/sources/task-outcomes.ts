@@ -374,10 +374,19 @@ interface Account {
   /** The last head and acceptance version stated. A revision that was only tested is not a stated head. */
   head?: string;
   acceptance?: string;
+  /** The last revision any evidence names as tested, whatever an incomplete check after it leaves out. */
+  tested?: string;
+  /** The lines about this change since its last failure here that name a revision. */
+  answers: TimedRow[];
+}
+
+/** The revisions a line names: the head it states, and the one its evidence tested. */
+function revisionsIn({ head_sha: head, evidence }: TimedRow): string[] {
+  return distinct([head?.toLowerCase(), evidence?.tested_sha?.toLowerCase()]);
 }
 
 function accountOf(lines: readonly TimedRow[], name: string, left: Change): Account {
-  const account: Account = { left, touched: false, spoke: false, voided: false, claims: [] };
+  const account: Account = { left, touched: false, spoke: false, voided: false, claims: [], answers: [] };
   for (const row of lines) {
     const whole = aboutTask(row);
     const own = !whole && (row.change ?? "") === name;
@@ -388,6 +397,9 @@ function accountOf(lines: readonly TimedRow[], name: string, left: Change): Acco
     if (!own) continue;
     account.spoke = true;
     account.head = row.head_sha?.toLowerCase() ?? account.head;
+    if (said(row.evidence?.tested_sha)) account.tested = row.evidence?.tested_sha?.toLowerCase();
+    if (row.state === "failed") account.answers = [];
+    else if (revisionsIn(row).length > 0) account.answers.push(row);
     if (row.evidence === undefined) continue;
     if (row.state !== "verified") {
       account.claims.push(row.evidence);
@@ -432,9 +444,8 @@ function shared(all: readonly Evidence[]): Evidence | undefined {
  * The revision an install spoke of at this instant: the head it stated, or else the last one its
  * evidence names as tested. An earlier check its claims leave standing says nothing new of the head.
  */
-function revisionOf({ head, check, claims }: Account): string | undefined {
-  const tested = [check, ...claims].map((one) => one?.tested_sha?.toLowerCase());
-  return head ?? tested.findLast(said);
+function revisionOf({ head, tested }: Account): string | undefined {
+  return head ?? tested;
 }
 
 /** Whether a line of this account brought evidence. */
@@ -462,14 +473,73 @@ function checkedBy(accounts: readonly Account[], contested: boolean): Pick<Chang
   return { checked: stands && !disputed, evidence };
 }
 
+/** The accounts that decide a change's state: those with a line about it, or else about the whole task. */
+function deciding(accounts: readonly Account[]): Account[] {
+  const touched = accounts.filter((account) => account.touched);
+  const spoken = touched.filter((account) => account.spoke);
+  return spoken.length > 0 ? spoken : touched;
+}
+
+/**
+ * The lines that could take back the failures other installs report of one change at the same instant:
+ * each names the revision its install speaks of, and no install leaves that revision failed. A failure
+ * that names no revision is of whichever is current, so nothing said at that instant takes it back.
+ */
+function answersTo(accounts: readonly Account[]): TimedRow[] {
+  const failed = deciding(accounts).filter((account) => account.left.state === "failed");
+  const revisions = failed.map(revisionOf);
+  if (!revisions.every(said)) return [];
+  return accounts.flatMap((account) => {
+    const revision = revisionOf(account);
+    if (revision === undefined || revisions.includes(revision)) return [];
+    return account.answers.findLast((row) => revisionsIn(row).includes(revision)) ?? [];
+  });
+}
+
+/**
+ * The changes left failed by an instant of several installs. It looks for one order of the lines, each
+ * install's own kept, in which every failure is followed by a line that could take it back. Going from
+ * the last line to the first, a line is placed unless it is a failure nothing placed so far answers.
+ * Placing one never rules out another, so the failures left at the end stand in every order. Looking at
+ * all changes at once matters: two failures can each be answerable, but not both in the same order.
+ */
+function failedIn(installs: readonly TimedRow[][], accounts: ReadonlyMap<string, readonly Account[]>): Set<string> {
+  const open = new Set<string>();
+  const answers = new Map<TimedRow, string>();
+  for (const [name, all] of accounts) {
+    if (!deciding(all).some((account) => account.left.state === "failed")) continue;
+    open.add(name);
+    for (const row of answersTo(all)) answers.set(row, name);
+  }
+  const left = installs.map((lines) => [...lines]);
+  const blocked = (row: TimedRow, install: number) => {
+    const name = row.change ?? "";
+    return (
+      row.state === "failed" &&
+      !aboutTask(row) &&
+      open.has(name) &&
+      accounts.get(name)?.[install]?.left.state === "failed"
+    );
+  };
+  for (let placed = true; placed;) {
+    placed = false;
+    for (const [install, lines] of left.entries())
+      for (let row = lines.at(-1); row !== undefined && !blocked(row, install); row = lines.at(-1)) {
+        lines.pop();
+        placed = true;
+        const answered = answers.get(row);
+        if (answered !== undefined) open.delete(answered);
+      }
+  }
+  return open;
+}
+
 /** The state several installs leave at one instant: no end that only some of them report counts as success. */
-function stateOf(accounts: readonly Account[], headDisputed: boolean): Change["state"] {
-  const spoken = accounts.filter((account) => account.spoke);
-  const states = new Set((spoken.length > 0 ? spoken : accounts).map((account) => account.left.state));
+function stateOf(accounts: readonly Account[], failed: boolean): Change["state"] {
+  if (failed) return "failed";
+  const states = new Set(deciding(accounts).map((account) => account.left.state));
   const [only] = states;
   if (only !== undefined && states.size === 1) return only;
-  // Only a failure of a revision that may not be current settles nothing. Disputed criteria do not excuse one.
-  if (states.has("failed") && !headDisputed) return "failed";
   return states.has("pending") ? "pending" : "claimed";
 }
 
@@ -477,7 +547,7 @@ function stateOf(accounts: readonly Account[], headDisputed: boolean): Change["s
  * One change after an instant at which several installs wrote. Nothing says whose line came last, so
  * different heads leave none, and different acceptance versions leave none, until a later line states it.
  */
-function reconciled(before: Change, all: readonly Account[]): Change {
+function reconciled(before: Change, all: readonly Account[], failed: boolean): Change {
   const versions = distinct(all.map((account) => account.acceptance));
   const accounts = all.filter((account) => account.touched);
   const acceptance = versions.length > 1 ? null : (versions[0] ?? before.acceptance);
@@ -486,7 +556,7 @@ function reconciled(before: Change, all: readonly Account[]): Change {
   const stated = distinct(accounts.map((account) => account.head));
   const heads = distinct(accounts.map(revisionOf)).length > 1;
   return {
-    state: stateOf(accounts, heads),
+    state: stateOf(accounts, failed),
     head: heads ? undefined : (stated[0] ?? before.head),
     acceptance,
     ...checkedBy(accounts, heads || versions.length > 1),
@@ -522,14 +592,15 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
     for (const row of lines) advance(progress, row);
     return { lines, progress };
   });
-  const changes = new Map(
+  const accounts = new Map(
     [...known].map(([name, change]) => [
       name,
-      reconciled(
-        change,
-        alone.map(({ lines, progress }) => accountOf(lines, name, progress.changes.get(name) ?? change)),
-      ),
+      alone.map(({ lines, progress }) => accountOf(lines, name, progress.changes.get(name) ?? change)),
     ]),
+  );
+  const failed = failedIn(installs, accounts);
+  const changes = new Map(
+    [...known].map(([name, change]) => [name, reconciled(change, accounts.get(name) ?? [], failed.has(name))]),
   );
   const versions = distinct(
     installs.map(

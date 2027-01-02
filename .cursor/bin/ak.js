@@ -40851,7 +40851,7 @@ var init_task_outcome_schema = __esm(() => {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "https://agent-kit.local/schemas/task-outcome.schema.json",
     title: "Task outcome",
-    description: "One line of '<runtimeDir>/task-outcomes.jsonl', version 2: one state change of one task, or of one change (pull request) of it, appended by whatever runs the task. The learning runtime reads the file and never writes it. `ak learn stats tasks` and `ak learn stats cohort` fold the lines in time order. A task counts as verified only when every change of it that was not abandoned has a 'verified' line whose evidence names a verifier, the exact revision tested, an acceptance version and a receipt, and the tested revision is the change's latest known head. Evidence counts only from the 'verified' line that carries it, or while that check stands: a later 'pending', 'failed' or 'abandoned' line voids it, for every change when the line names none. Lines in one file with one time keep their order. Files of several installs have only 'at' between them, so different heads or acceptance versions at one time, or a 'failed', 'pending' or 'abandoned' line beside a 'verified' one, leave the change unverified until a later 'verified' line. That holds even where every order of the lines would verify the task, as with two complete checks of different heads, or an abandoned change beside a verified one. So does an incomplete 'verified' line beside a complete one, whatever its file goes on to claim at that time, and a claim whose evidence names another revision or acceptance version than the check beside it. A file that states no 'head_sha' at that time speaks of the last 'tested_sha' it gives then, never of an earlier check's; a claim that gives neither disputes no head. A 'failed' line beside other states counts as the failure unless the files speak of different revisions. Disputed acceptance versions stay unresolved until a later line states 'acceptance_version'. A blank 'head_sha' or 'acceptance_version' states nothing. Anything less stays 'claimed', and the report names the missing check. Evidence members are therefore optional here: an incomplete line is read and reported, not dropped. What work exists, what is excluded and when attempts began belong in work-inventory.schema.json, never here. Version 1 lines ('status' in place of 'state') are still read, for the fields version 1 had and no others; their 'completed' carried no evidence and reads as 'claimed'.",
+    description: "One line of '<runtimeDir>/task-outcomes.jsonl', version 2: one state change of one task, or of one change (pull request) of it, appended by whatever runs the task. The learning runtime reads the file and never writes it. `ak learn stats tasks` and `ak learn stats cohort` fold the lines in time order. A task counts as verified only when every change of it that was not abandoned has a 'verified' line whose evidence names a verifier, the exact revision tested, an acceptance version and a receipt, and the tested revision is the change's latest known head. Evidence counts only from the 'verified' line that carries it, or while that check stands: a later 'pending', 'failed' or 'abandoned' line voids it, for every change when the line names none. Lines in one file with one time keep their order. Files of several installs have only 'at' between them, so different heads or acceptance versions at one time, or a 'failed', 'pending' or 'abandoned' line beside a 'verified' one, leave the change unverified until a later 'verified' line. That holds even where every order of the lines would verify the task, as with two complete checks of different heads, or an abandoned change beside a verified one. So does an incomplete 'verified' line beside a complete one, whatever its file goes on to claim at that time, and a claim whose evidence names another revision or acceptance version than the check beside it. A file that states no 'head_sha' at that time speaks of the last 'tested_sha' it gives then, even if an incomplete check follows it, and never of an earlier check's; a claim that gives neither disputes no head. A 'failed' line its own file does not take back counts as the failure, whatever other files say at that time, with one exception: after any failure of its own, another file names the revision it speaks of, and no file leaves that revision failed. So a claim that names no revision takes back no other file's failure, and nothing said at that time takes back another file's failure that names none. Where failures of several changes cannot all be taken back in one order of the lines, each that is left stays failed until a later line about that change. Disputed acceptance versions stay unresolved until a later line states 'acceptance_version'. A blank 'head_sha' or 'acceptance_version' states nothing. Anything less stays 'claimed', and the report names the missing check. Evidence members are therefore optional here: an incomplete line is read and reported, not dropped. What work exists, what is excluded and when attempts began belong in work-inventory.schema.json, never here. Version 1 lines ('status' in place of 'state') are still read, for the fields version 1 had and no others; their 'completed' carried no evidence and reads as 'claimed'.",
     type: "object",
     additionalProperties: false,
     required: ["v", "task_id", "state", "at"],
@@ -41082,8 +41082,11 @@ function advance(progress, row) {
       change.state = state;
   }
 }
+function revisionsIn({ head_sha: head, evidence }) {
+  return distinct([head?.toLowerCase(), evidence?.tested_sha?.toLowerCase()]);
+}
 function accountOf(lines, name, left) {
-  const account = { left, touched: false, spoke: false, voided: false, claims: [] };
+  const account = { left, touched: false, spoke: false, voided: false, claims: [], answers: [] };
   for (const row of lines) {
     const whole = aboutTask(row);
     const own = !whole && (row.change ?? "") === name;
@@ -41098,6 +41101,12 @@ function accountOf(lines, name, left) {
       continue;
     account.spoke = true;
     account.head = row.head_sha?.toLowerCase() ?? account.head;
+    if (said(row.evidence?.tested_sha))
+      account.tested = row.evidence?.tested_sha?.toLowerCase();
+    if (row.state === "failed")
+      account.answers = [];
+    else if (revisionsIn(row).length > 0)
+      account.answers.push(row);
     if (row.evidence === undefined)
       continue;
     if (row.state !== "verified") {
@@ -41130,9 +41139,8 @@ function shared(all) {
     receipt_ref: supplied(all.map((one) => one.receipt_ref))[0]
   };
 }
-function revisionOf({ head, check: check2, claims }) {
-  const tested = [check2, ...claims].map((one) => one?.tested_sha?.toLowerCase());
-  return head ?? tested.findLast(said);
+function revisionOf({ head, tested }) {
+  return head ?? tested;
 }
 function offers(account) {
   return account.check !== undefined || account.claims.length > 0;
@@ -41146,17 +41154,61 @@ function checkedBy(accounts, contested) {
   const stands = checks.length > 0 || accounts.every((account) => account.left.checked);
   return { checked: stands && !disputed, evidence };
 }
-function stateOf(accounts, headDisputed) {
-  const spoken = accounts.filter((account) => account.spoke);
-  const states = new Set((spoken.length > 0 ? spoken : accounts).map((account) => account.left.state));
+function deciding(accounts) {
+  const touched = accounts.filter((account) => account.touched);
+  const spoken = touched.filter((account) => account.spoke);
+  return spoken.length > 0 ? spoken : touched;
+}
+function answersTo(accounts) {
+  const failed2 = deciding(accounts).filter((account) => account.left.state === "failed");
+  const revisions = failed2.map(revisionOf);
+  if (!revisions.every(said))
+    return [];
+  return accounts.flatMap((account) => {
+    const revision = revisionOf(account);
+    if (revision === undefined || revisions.includes(revision))
+      return [];
+    return account.answers.findLast((row) => revisionsIn(row).includes(revision)) ?? [];
+  });
+}
+function failedIn(installs, accounts) {
+  const open = new Set;
+  const answers = new Map;
+  for (const [name, all] of accounts) {
+    if (!deciding(all).some((account) => account.left.state === "failed"))
+      continue;
+    open.add(name);
+    for (const row of answersTo(all))
+      answers.set(row, name);
+  }
+  const left = installs.map((lines) => [...lines]);
+  const blocked = (row, install) => {
+    const name = row.change ?? "";
+    return row.state === "failed" && !aboutTask(row) && open.has(name) && accounts.get(name)?.[install]?.left.state === "failed";
+  };
+  for (let placed = true;placed; ) {
+    placed = false;
+    for (const [install, lines] of left.entries())
+      for (let row = lines.at(-1);row !== undefined && !blocked(row, install); row = lines.at(-1)) {
+        lines.pop();
+        placed = true;
+        const answered = answers.get(row);
+        if (answered !== undefined)
+          open.delete(answered);
+      }
+  }
+  return open;
+}
+function stateOf(accounts, failed2) {
+  if (failed2)
+    return "failed";
+  const states = new Set(deciding(accounts).map((account) => account.left.state));
   const [only] = states;
   if (only !== undefined && states.size === 1)
     return only;
-  if (states.has("failed") && !headDisputed)
-    return "failed";
   return states.has("pending") ? "pending" : "claimed";
 }
-function reconciled(before, all) {
+function reconciled(before, all, failed2) {
   const versions = distinct(all.map((account) => account.acceptance));
   const accounts = all.filter((account) => account.touched);
   const acceptance = versions.length > 1 ? null : versions[0] ?? before.acceptance;
@@ -41165,7 +41217,7 @@ function reconciled(before, all) {
   const stated = distinct(accounts.map((account) => account.head));
   const heads = distinct(accounts.map(revisionOf)).length > 1;
   return {
-    state: stateOf(accounts, heads),
+    state: stateOf(accounts, failed2),
     head: heads ? undefined : stated[0] ?? before.head,
     acceptance,
     ...checkedBy(accounts, heads || versions.length > 1)
@@ -41200,10 +41252,12 @@ function together(before, installs) {
       advance(progress, row);
     return { lines, progress };
   });
-  const changes = new Map([...known2].map(([name, change]) => [
+  const accounts = new Map([...known2].map(([name, change]) => [
     name,
-    reconciled(change, alone.map(({ lines, progress }) => accountOf(lines, name, progress.changes.get(name) ?? change)))
+    alone.map(({ lines, progress }) => accountOf(lines, name, progress.changes.get(name) ?? change))
   ]));
+  const failed2 = failedIn(installs, accounts);
+  const changes = new Map([...known2].map(([name, change]) => [name, reconciled(change, accounts.get(name) ?? [], failed2.has(name))]));
   const versions = distinct(installs.map((lines) => lines.findLast((row) => row.change === undefined && row.acceptance_version)?.acceptance_version));
   return {
     changes,

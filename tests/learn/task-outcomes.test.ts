@@ -599,6 +599,8 @@ describe("T08: a claim is not a verified task", () => {
     const line = (state: string, extra: OutcomeMembers = {}) => outcome(state, { ...extra, at });
     const check = (head: string, extra: OutcomeMembers = {}) =>
       line("verified", { head_sha: head, acceptance_version: "1", evidence: evidence(head), ...extra });
+    const stating = (state: string) => (change: OutcomeMembers, head_sha: string) =>
+      line(state, { ...change, head_sha });
     const contestedHead: OutcomeView = { state: "claimed", missing_checks: ["verification", "head-revision"] };
     const contestedCriteria: OutcomeView = {
       state: "claimed",
@@ -796,6 +798,84 @@ describe("T08: a claim is not a verified task", () => {
       }
     });
 
+    test("a failure every order of the lines preserves stands, though no one change is sure to have it", () => {
+      const [one, two] = [{ change: "pr-1" }, { change: "pr-2" }];
+      const failure: OutcomeView = { state: "failed", missing_checks: [] };
+      const failed = stating("failed");
+      for (const say of [
+        stating("claimed"),
+        stating("pending"),
+        (change: OutcomeMembers, head: string) => check(head, change),
+      ]) {
+        const x = [say(one, OLD), failed(two, OLD)];
+        const y = [say(two, NEW), failed(one, NEW)];
+        for (const lines of interleaved([x, y])) expect(inAnyOrder(lines)).toEqual(failure);
+        expect(inAnyOrder(x, y)).toEqual(failure);
+        // Nor does a claim that names no revision take either back, from a third install or from one of these.
+        for (const bare of [line("claimed", one), line("claimed", { ...two, evidence: {} }), line("claimed")])
+          expect(inAnyOrder(x, y, [bare])).toEqual(failure);
+        expect(inAnyOrder([...x, line("claimed", one)], y)).toEqual(failure);
+        // Each pull request stays failed until something later is said of it.
+        expect(inAnyOrder([...x, laterCheck(one)], y)).toEqual(failure);
+        expect(inAnyOrder([...x, laterCheck(one), laterCheck(two)], y)).toEqual({
+          state: "verified",
+          missing_checks: [],
+        });
+        // With the failures first, both can be taken back in one order.
+        expect(inAnyOrder(x.toReversed(), y.toReversed())?.state).not.toBe("failed");
+      }
+    });
+
+    test("a claim that names no revision does not take back a failure at each head reported", () => {
+      const one = { change: "pr-1" };
+      const versioned = { ...one, acceptance_version: "1" };
+      const [x, y] = [OLD, NEW].map((head) => line("failed", { ...versioned, head_sha: head }));
+      if (x === undefined || y === undefined) throw new Error("two failures");
+      const failure: OutcomeView = { state: "failed", missing_checks: [] };
+      expect(inAnyOrder([x], [y])).toEqual(failure);
+      for (const offered of [undefined, {}, { receipt_ref: "run/2" }, { tested_sha: " " }]) {
+        const bare = line("claimed", { ...one, evidence: offered });
+        expect(inAnyOrder([x], [y], [bare])).toEqual(failure);
+        // Taking back one's own failure does not vouch for that revision against a failure of another.
+        expect(inAnyOrder([x, bare], [y])).toEqual(failure);
+        // Written later, in a known order, it does reopen the change.
+        const later = outcome("claimed", { ...one, evidence: offered });
+        expect(inAnyOrder([x, later], [y])?.state).toBe("claimed");
+      }
+      // A claim of one of the failed revisions does not either; one of a third revision does.
+      const claimed = stating("claimed");
+      expect(inAnyOrder([x], [y], [claimed(one, OLD)])).toEqual(failure);
+      expect(inAnyOrder([x], [y], [claimed(one, "c".repeat(40))])?.state).toBe("claimed");
+      // A failure that names no revision is of the current one, whichever that is.
+      expect(inAnyOrder([line("failed", one)], [claimed(one, OLD)], [claimed(one, NEW)])).toEqual(failure);
+      // The head is still unknown: a later check has to state it.
+      const headless = outcome("verified", { ...one, evidence: full });
+      expect(inAnyOrder([x, headless], [y])).toEqual({ state: "claimed", missing_checks: ["head-revision"] });
+      expect(inAnyOrder([x, laterCheck(one)], [y])?.state).toBe("verified");
+    });
+
+    test("an incomplete check does not withdraw the revision its install tested before it", () => {
+      const one = { change: "pr-1" };
+      const versioned = { ...one, acceptance_version: "1" };
+      const tested = line("verified", { ...versioned, evidence: evidence(OLD) });
+      const claimed = line("claimed", { ...versioned, evidence: evidence(OLD) });
+      const other = check(NEW, one);
+      const headless = outcome("verified", { ...versioned, evidence: evidence(NEW) });
+      const unstated: OutcomeView = { state: "claimed", missing_checks: ["head-revision"] };
+      expect(inAnyOrder([tested, headless], [other])).toEqual(unstated);
+      for (const offered of [{}, { receipt_ref: "run/2" }, { tested_sha: " " }, { verifier: "ci" }])
+        for (const before of [tested, claimed]) {
+          const x = [before, line("verified", { ...versioned, evidence: offered })];
+          expect(inAnyOrder(x, [other])?.missing_checks).toContain("verification");
+          expect(inAnyOrder(x, [other, headless])).toEqual(unstated);
+          expect(inAnyOrder(x, [other], [headless])).toEqual(unstated);
+          expect(inAnyOrder(x, [other, laterCheck(versioned)])?.state).toBe("verified");
+        }
+      // A complete check of the other revision does replace it: that install now speaks of the same one.
+      const moved = line("verified", { ...versioned, evidence: evidence(NEW) });
+      expect(inAnyOrder([tested, moved], [other])?.state).toBe("verified");
+    });
+
     test("checks that each verify alone are unresolved when their revisions or criteria differ", () => {
       const second = check(OLD, { acceptance_version: "2", evidence: { ...evidence(OLD), acceptance_version: "2" } });
       for (const other of [check(NEW), second]) expect(inAnyOrder([check(OLD)], [other])?.state).toBe("claimed");
@@ -817,7 +897,7 @@ describe("T08: a claim is not a verified task", () => {
       expect(inAnyOrder([figures(3, false)], [figures(1, true)])).toMatchObject({ review_rounds: 3, rework: true });
     });
 
-    test("no short history of two or three installs depends on order, or is verified unless every sequence of its lines is", () => {
+    test("no short history of two or three installs depends on order, is verified unless every sequence of its lines is, or hides a failure they all end in", () => {
       const one = { change: "pr-1" };
       const palette = [
         check(OLD, one),
@@ -841,16 +921,23 @@ describe("T08: a claim is not a verified task", () => {
       const files = [...singles, ...palette.flatMap((first) => palette.map((second) => [first, second]))];
       const hosts = [install(), install(), install()];
       let verified = 0;
+      let certain = 0;
+      const hidden: Line[][][] = [];
       const agreeAfter = (past: Line[], ...instant: Line[][]) => {
         const group = instant.map((lines, index) => (index === 0 ? [...past, ...lines] : lines));
         const found = outcomeOf(hosts, group);
         expect(outcomeOf(hosts, group.toReversed())).toEqual(found);
         expect(outcomeOf(hosts, group.map(reversed))).toEqual(found);
-        if (found?.state !== "verified") return;
-        verified += 1;
         // Any of these could be what happened, so success must not depend on which one did.
-        for (const lines of interleaved(instant))
-          expect(outcomeOf(hosts, [[...past, ...lines]])?.state).toBe("verified");
+        const serial = interleaved(instant).map((lines) => outcomeOf(hosts, [[...past, ...lines]])?.state);
+        if (found?.state === "verified") {
+          verified += 1;
+          expect(new Set(serial)).toEqual(new Set(["verified"]));
+        }
+        // A failure that all of them end in did happen.
+        if (!serial.every((state) => state === "failed")) return;
+        certain += 1;
+        if (found?.state !== "failed") hidden.push(group);
       };
       const agree = (...instant: Line[][]) => {
         agreeAfter([], ...instant);
@@ -858,7 +945,16 @@ describe("T08: a claim is not a verified task", () => {
       };
       for (const lines of files) for (const other of singles) agree(lines, other);
       for (const a of singles) for (const b of singles) for (const c of singles) agree(a, b, c);
+      // Two lines each on two pull requests, where one order cannot take back both failures.
+      const crossed = ["pr-1", "pr-2"].flatMap((change) =>
+        [OLD, NEW].flatMap((head_sha) => ["claimed", "failed"].map((state) => line(state, { change, head_sha }))),
+      );
+      const pairs = crossed.flatMap((first) => crossed.map((second) => [first, second]));
+      for (const [index, lines] of pairs.entries())
+        for (const other of pairs.slice(index)) agreeAfter([], lines, other);
       expect(verified).toBeGreaterThan(0);
+      expect(certain).toBeGreaterThan(0);
+      expect(hidden).toEqual([]);
     });
   });
 

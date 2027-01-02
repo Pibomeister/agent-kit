@@ -32,8 +32,8 @@ The holdout experiment compares tasks. Three things kept it from doing so.
    one instant is reconciled per pull request, and never by the order they are read in: different
    heads, different acceptance versions, or a failure or an incomplete check beside a check leave it
    unverified until a later check, and disputed versions also need a later line that states one.
-   A claim that names no revision disputes no head, and a failure counts unless the installs name
-   different revisions.
+   A claim that names no revision disputes no head and takes back no other install's failure. A failure
+   every order of the lines preserves always counts, even when which pull request failed is uncertain.
    Acceptance versions reach every pull request they bind, whether or not a line was about it. Of
    different figures at one instant the highest counts, each on its own.
 5. **Work is listed apart from outcomes.** Without an inventory that covers the window up to the latest
