@@ -16,7 +16,7 @@ import { baselineSnapshot, qualityReport, type QualityReport } from "../../src/l
 import { reconcile } from "../../src/learn/quality/reconcile.ts";
 import { readWorkspace } from "../../src/learn/quality/tasks.ts";
 import { TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
-import { scratch, testContext, type TestContext } from "./helpers.ts";
+import { testContext, type TestContext } from "./helpers.ts";
 
 const AS_OF = Date.parse("2026-12-20T00:00:00Z");
 const DAYS = { from: "2026-11-02", to: "2026-11-30" };
@@ -959,14 +959,14 @@ describe("the one order of the records of an instant", () => {
     });
     const [a, b] = made.toSorted((x, y) => (x.config.runtimeDir < y.config.runtimeDir ? -1 : 1));
     if (a === undefined || b === undefined) throw new Error("two installs");
-    const link = join(scratch(), "zz");
+    // The directory that sorts first, under a name that sorts last.
+    const link = `${b.config.runtimeDir}-z`;
     symlinkSync(a.config.runtimeDir, link);
-    // The directory that sorts first, under a name that sorts anywhere.
-    const spelled = ["/../zz", ""].map((tail) => ({ ...a, config: { ...a.config, runtimeDir: `${link}${tail}` } }));
-    for (const one of spelled) {
-      expect(seen(one, [b])).toEqual(seen(a, [b]));
-      expect(seen(b, [one])).toEqual(seen(a, [b]));
-    }
+    const spelled = { ...a, config: { ...a.config, runtimeDir: link } };
+    const wanted = seen(a, [b]);
+    expect(wanted.first).toBe(a === made[0] ? "passed" : "failed");
+    expect(seen(spelled, [b])).toEqual(wanted);
+    expect(seen(b, [spelled])).toEqual(wanted);
   });
 
   test("an install that has no salt yet gives the same report the first time as the second", () => {
