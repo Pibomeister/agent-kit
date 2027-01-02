@@ -128,6 +128,15 @@ In a delta, a regression found in a caller the fix never touched is still report
 affected behavior: the novelty evidence is the fix that reached it, and scope discipline is not a
 reason to drop it (ruling `delta-scope-affected-behavior`).
 
+## The findings
+
+The review emits its findings ([`schemas/finding.schema.json`](../../../references/shared/schemas/finding.schema.json)), each with its evidence quoting the
+line it is about, its fingerprint — rule-or-cause plus location-or-symbol plus evidence, never the
+line number — and its action class. A finding has a single dispatch. For a `smell`, the review
+records which of sharpening, diagnosis or escalation it chose and never issues a fixer ticket.
+Which action classes a seat may emit, and how an inbound `safe_auto` is remapped, is under
+"Synthesis" below.
+
 ## Evidence
 
 Before a finding is anchored at 75 or 100, its first evidence item is the verbatim line or lines,
@@ -181,7 +190,9 @@ lane result; drop a finding because of its action class; let one seat's `block` 
 verdict, which `ak review decide` reads from the ledger rows alone.
 
 An inbound `safe_auto` from a peer lane is remapped to `gated_auto` and kept. No code-review seat
-emits `safe_auto` itself (ruling `safe-auto-restricted-per-seat`).
+emits `safe_auto` itself (ruling `safe-auto-restricted-per-seat`). At review time a code edit has
+no single mechanically correct answer, so classification is a proposal and applying it is the
+caller's decision under its own authorization.
 
 Canonical severities are P0, P1, P2 and P3. Critical, Nit and FYI are presentation and disposition
 labels, not a replacement for severity.
