@@ -478,6 +478,14 @@ describe("every gate path that runs git, on a Mac", () => {
     expect(JSON.stringify(unprotected)).toContain("/bin/ls is not protected");
   });
 
+  onLinux("gives root the same answers as an ordinary account about what others may change", () => {
+    const acl = `${TOOLS_GIT}\tuser:deploy allow write\n`;
+    const refused = onMac(mac({ acl }), policyOf(project()), { AK_TEST_ROOT: "1" });
+    expect(refused).toMatchObject({ ok: false });
+    expect(JSON.stringify(refused)).toContain(`${TOOLS_GIT} has an access list that allows user:deploy write`);
+    expect(onMac(mac(), policyOf(project()), { AK_TEST_ROOT: "1" })).toMatchObject({ ok: true });
+  });
+
   onLinux("refuses a git only root may run, and never reads it as no policy", () => {
     const at = mac({ mode: 0o700 });
     const sites = onMac(at, everySite(project(), probes));

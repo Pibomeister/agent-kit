@@ -1,7 +1,8 @@
 /**
  * A preload that gives one child process a Mac: `process.platform` is darwin, and the system paths
  * below are read from the tree `AK_TEST_MAC` names, as files of root's. `/bin/ls` answers for that
- * tree, a program is found on PATH as the system finds it, and the process is an ordinary account.
+ * tree, a program is found on PATH as the system finds it, and the process is an ordinary account, or
+ * root when `AK_TEST_ROOT` is set: root may execute what anyone may, and every check of a right passes.
  * It runs before any product module, so their `node:fs` and `node:child_process` imports get it.
  * It stands for the rules of a Mac, not for one: nothing here is proof about real macOS.
  *
@@ -17,6 +18,7 @@ const fs = process.getBuiltinModule("node:fs");
 const childProcess = process.getBuiltinModule("node:child_process");
 const real = { ...fs };
 const spawn = childProcess.spawnSync;
+const asRoot = process.env.AK_TEST_ROOT !== undefined;
 const SYSTEM = /^\/$|^\/(?:bin|Applications|Library|usr\/bin|var\/db)(?:\/|$)/;
 
 const accessLists = new Map<string, string[]>();
@@ -33,10 +35,11 @@ function rootOwned<Facts extends object | undefined>(path: string, found: Facts,
   return found;
 }
 
-/** Whether an ordinary account may execute the file: for a file of root's, the last bit decides. */
+/** Whether this account may execute the file: of a file of root's, the last bit decides for an ordinary one. */
 function executable(path: string): boolean {
   const file = real.statSync(at(path), { throwIfNoEntry: false });
-  return file?.isFile() === true && (file.mode & (SYSTEM.test(path) ? 0o001 : 0o100)) !== 0;
+  const bits = asRoot ? 0o111 : SYSTEM.test(path) ? 0o001 : 0o100;
+  return file?.isFile() === true && (file.mode & bits) !== 0;
 }
 
 function access(path: string, mode?: number): void {
@@ -76,6 +79,7 @@ function start(program: string, args: readonly string[], options: SpawnSyncOptio
 }
 
 Object.defineProperty(process, "platform", { value: "darwin" });
+if (asRoot) for (const name of ["getuid", "geteuid"]) Reflect.set(process, name, () => 0);
 Reflect.set(fs, "lstatSync", (path: string, options?: StatSyncOptions) =>
   rootOwned(path, real.lstatSync(at(path), options), options),
 );
