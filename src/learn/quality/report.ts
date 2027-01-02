@@ -5,6 +5,7 @@
  */
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
+import { utc } from "../sources/task-outcomes.ts";
 import { addDays, dayOf, DEFINITION, DEFINITION_REF, MATURITY_MS, startOfDay } from "./definition.ts";
 import {
   concerns,
@@ -54,8 +55,6 @@ interface Stratum {
   failed: number | null;
   no_outcome: number | null;
 }
-
-const iso = (at: number) => new Date(at).toISOString();
 
 function grouped(tasks: readonly QualityTask[], by: readonly Dimension[]) {
   const groups = Map.groupBy(tasks, (task) => JSON.stringify(by.map((name) => task.labels[name])));
@@ -113,8 +112,8 @@ function defectLinks(config: LearnConfig, tasks: readonly QualityTask[], window:
  */
 function agentOsCohorts(started: readonly QualityTask[], window: Span, unlinkedSessions: number, known: boolean) {
   return {
-    from: iso(window.from),
-    to: iso(window.to),
+    from: utc(window.from),
+    to: utc(window.to),
     completeness:
       known && !started.some((task) => !task.mergeKnown || task.outcome.state === "missing") ? "complete" : "unknown",
     unlinkedSessions,
@@ -147,10 +146,10 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
     reporter: reportKey(config, "reporter") ?? "",
     workspace: reportKey(config, `workspace:${workspace.name}`) ?? "",
     installs: 1 + others.length,
-    as_of: iso(asOf),
+    as_of: utc(asOf),
     window: {
-      from: iso(window.from),
-      to: iso(window.to),
+      from: utc(window.from),
+      to: utc(window.to),
       first_day: dayOf(window.from),
       /** The day after the last one counted. */
       end_day: dayOf(window.to),
@@ -296,7 +295,7 @@ export function baselineSnapshot(
   const empty = {
     schema: "agent-kit.quality-baseline/v1" as const,
     definition: DEFINITION_REF,
-    as_of: iso(asOf),
+    as_of: utc(asOf),
     days_wanted: DEFINITION.window_days,
   };
   if (start !== undefined && first === null)
@@ -323,10 +322,10 @@ export function baselineSnapshot(
   const versions = versionsIn(workspace.tasks, { from, to: closes });
   return {
     ...empty,
-    started_at: iso(first.task),
+    started_at: utc(first.task),
     first_day: day,
     end_day: end,
-    matures_at: iso(closes + MATURITY_MS),
+    matures_at: utc(closes + MATURITY_MS),
     period: asOf < closes ? "collecting" : asOf < closes + MATURITY_MS ? "maturing" : "ended",
     days_counted: found === null ? 0 : found.total.days.length,
     agentkit_versions: versions,

@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_JUDGE, JUDGE_SYSTEM_PROMPT, loadConfig, splitCommand } from "../../src/learn/core/config.ts";
-import { parseLearnArgs } from "../../src/learn/core/context.ts";
+import { LEARN_VALUE_FLAGS, parseLearnArgs } from "../../src/learn/core/context.ts";
 import {
   commandJudge,
   declaredUnavailable,
@@ -686,6 +686,15 @@ describe("prompt assembly", () => {
 });
 
 describe("args", () => {
+  test("each value flag is listed once, and every one of them takes its value", () => {
+    // The set hides a repeated entry once it is built, so the list is read as written.
+    const source = readFileSync(join(import.meta.dir, "../../src/learn/core/context.ts"), "utf8");
+    const list = /LEARN_VALUE_FLAGS = new Set\(\[([^\]]*)\]/.exec(source)?.[1] ?? "";
+    const names = [...list.matchAll(/"([^"]+)"/g)].map(([, name = ""]) => name);
+    expect(names.length).toBe(LEARN_VALUE_FLAGS.size);
+    for (const name of names) expect(parseLearnArgs([`--${name}`, "value"]).flags.get(name)).toBe("value");
+  });
+
   test("value flags take the next token; booleans stay booleans", () => {
     const args = parseLearnArgs(["run", "--repo", "/x", "--force", "--job=all"]);
     expect(args.positional).toEqual(["run"]);

@@ -346,11 +346,20 @@ export function readQualityEvents(
   return { ...found, state, coverage: whole ? found.coverage : [] };
 }
 
-/** Whether statements about `of` together reach from `since` to `until` without a gap. */
-export function covers(events: QualityEvents, of: Covered, since: number, until: number): boolean {
-  if (until < since) return false;
+/** How far statements about `of` reach from `since` on without a gap. */
+function reach(events: QualityEvents, of: Covered, since: number): number {
   let reached = since;
   for (const span of events.coverage.filter((one) => one.of === of).toSorted((a, b) => a.since - b.since))
     if (span.since <= reached) reached = Math.max(reached, span.until);
-  return reached >= until;
+  return reached;
+}
+
+/** Whether statements about `of` together reach from `since` up to and not including `until`. */
+export function covers(events: QualityEvents, of: Covered, since: number, until: number): boolean {
+  return until >= since && reach(events, of, since) >= until;
+}
+
+/** As `covers`, up to and including the instant `at`. */
+export function coversThrough(events: QualityEvents, of: Covered, since: number, at: number): boolean {
+  return at >= since && reach(events, of, since) > at;
 }

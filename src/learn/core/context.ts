@@ -83,7 +83,6 @@ export const LEARN_VALUE_FLAGS = new Set([
   "legacy-fleet-ledger",
   "workspace",
   "from",
-  "to",
   "by",
   "as-of",
   "start",

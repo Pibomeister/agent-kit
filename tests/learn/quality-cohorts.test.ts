@@ -24,7 +24,13 @@ import type { Figure } from "../../src/learn/quality/measures.ts";
 import { renderComparison } from "../../src/learn/quality/render.ts";
 import { baselineSnapshot, qualityReport, type QualityReport } from "../../src/learn/quality/report.ts";
 import type { Dimension } from "../../src/learn/quality/tasks.ts";
-import { readTaskSource, TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
+import {
+  readTaskSource,
+  TASK_OUTCOMES_FILE,
+  timestamp,
+  utc,
+  WORK_INVENTORY_FILE,
+} from "../../src/learn/sources/task-outcomes.ts";
 import { gitRepo, scratch, testContext, type TestContext } from "./helpers.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "quality-cohorts");
@@ -1974,7 +1980,10 @@ describe("quality source completeness and task lifetimes", () => {
       time: Date.parse(at),
       state: "claimed",
     });
-    expect(readTaskSource([ctx.config], AS_OF).outcomes.history.has(key)).toBe(false);
+    // Unscoped, the line takes the time of the other workspace's line before it, which is after the cutoff.
+    expect(readTaskSource([ctx.config], AS_OF).outcomes.byTask.has(key)).toBe(false);
+    const inherited = Date.parse("2026-12-21T10:00:00Z");
+    expect(readTaskSource([ctx.config], inherited).outcomes.byTask.get(key)?.state).toBe("claimed");
   });
 
   test("correcting discovery cannot carry pre-start defect fields into Q-3", () => {
@@ -2770,6 +2779,9 @@ describe("evidence that is lost, unmatched or contested", () => {
   });
 });
 
+const revisionsNamed = (report: QualityReport) =>
+  report.reconciliation.differences.map(({ kind, attempt, revision }) => [kind, attempt, revision]);
+
 const both = (report: QualityReport, label: string) => [
   report.total,
   ...report.cohorts.flatMap(({ labels, measures }) => (labels.work_class === label ? [measures] : [])),
@@ -3281,5 +3293,211 @@ describe("evidence has to be established, and named when it is not", () => {
     expect(kinds(report)).toEqual(["accepted-revision-not-submitted", "accepted-revision-not-evaluated"]);
     expect(report.reconciliation.differences[0]?.revision).toBe(revisionKey(sha));
     expect(reasons(compared(report))).toEqual(blocked);
+  });
+
+  const merge = { v: 1, record: "integration" };
+  const sentBack = { v: 1, record: "return", reason: "corrective", event_id: "back", task_id: Q(3) };
+  /** Q-3 with its retry submitted, claimed and not evaluated, and never merged. */
+  const retried: Edit = (row) => {
+    if (row.event_id === "e-22" || row.event_id === "e-23") return [];
+    return [row.task_id === Q(3) && row.state === "verified" ? { ...row, state: "claimed", evidence: undefined } : row];
+  };
+
+  test("R115: a corrective return judges the retry it follows, and awaits nothing before it", () => {
+    const lost = [["submission-not-evaluated", 2, revisionKey("c2".repeat(20))]];
+    expect(kinds(quality(load(ctx, "control", retried)))).toEqual([]);
+    append(ctx, QUALITY_EVENTS_FILE, { ...sentBack, at: "2026-11-06T17:00:00Z" });
+    expect(revisionsNamed(quality(ctx))).toEqual(lost);
+    expect(reasons(compared(quality(ctx)))).toContain("candidate:evidence-not-reconciled");
+    expect(gaps()).toContain("submission-not-evaluated 1");
+    // On a day no figure is about, the return alone brings the task in.
+    load(ctx, "control", (row, file) =>
+      retried(row, file).flatMap((one) => (one.task_id === Q(3) && one.state === "claimed" ? [] : [one])),
+    );
+    append(ctx, TASK_OUTCOMES_FILE, { ...failure, state: "abandoned", task_id: Q(3), at: "2026-11-06T20:00:00Z" });
+    expect(kinds(quality(ctx, { from: "2026-11-09" }))).toEqual([]);
+    append(ctx, QUALITY_EVENTS_FILE, { ...sentBack, at: "2026-11-10T17:00:00Z" });
+    expect(revisionsNamed(quality(ctx, { from: "2026-11-09" }))).toEqual(lost);
+    // A change of scope judges nothing, and the return of the first attempt says nothing of the second.
+    load(ctx, "control", retried);
+    append(ctx, QUALITY_EVENTS_FILE, { ...sentBack, reason: "scope-change", at: "2026-11-06T17:00:00Z" });
+    expect(kinds(quality(ctx))).toEqual([]);
+  });
+
+  test("R115: going on to a third attempt, or saying the work was redone, judges what was outstanding", () => {
+    load(ctx, "control", retried);
+    const run = { v: 1, record: "run", event_id: "third", task_id: Q(3), attempt: 3, at: "2026-11-07T12:00:00Z" };
+    append(ctx, QUALITY_EVENTS_FILE, run);
+    expect(kinds(quality(ctx))).toContain("submission-not-evaluated");
+    const claim = { v: 2, task_id: Q(7), state: "claimed", at: "2026-11-20T12:00:00Z" };
+    for (const [rework, found] of [
+      [true, ["submission-not-evaluated"]],
+      [false, []],
+    ] as const) {
+      load(ctx, "control");
+      append(ctx, TASK_OUTCOMES_FILE, { ...claim, rework });
+      expect(kinds(quality(ctx))).toEqual([...found]);
+    }
+  });
+
+  test("R115: a failed sibling accounts for a return, and the other change still awaits its verdict", () => {
+    const open: Edit = (row) => {
+      if (row.task_id !== Q(2)) return [row];
+      if (row.record === "integration" || row.state === "verified" || row.event_id === "e-11") return [];
+      return [row.event_id === "e-10" ? { ...row, verdict: "failed" } : row];
+    };
+    load(ctx, "control", open);
+    append(ctx, QUALITY_EVENTS_FILE, { ...sentBack, task_id: Q(2), at: "2026-11-03T17:00:00Z" });
+    expect(kinds(quality(ctx))).toEqual([]);
+    load(ctx, "control", (row, file) => (row.event_id === "e-10" ? [] : open(row, file)));
+    append(ctx, QUALITY_EVENTS_FILE, { ...sentBack, task_id: Q(2), at: "2026-11-03T17:00:00Z" });
+    expect(kinds(quality(ctx)).filter((kind) => kind === "submission-not-evaluated")).toHaveLength(2);
+  });
+
+  test("a return is of the failure it follows, never of a later or an earlier one", () => {
+    for (const [at, found] of [
+      ["2026-11-05T14:00:00Z", ["first-submission-unknown", "return-not-recorded"]],
+      ["2026-11-05T15:30:00Z", []],
+      ["2026-11-06T15:00:00Z", []],
+      ["2026-11-06T15:30:00Z", ["return-not-recorded"]],
+    ] as const)
+      expect(kinds(edited({ "e-20": { at } }))).toEqual([...found]);
+  });
+
+  test("R116: a merge that names no change has to be of every change then required", () => {
+    const ofAll = { ...merge, event_id: "whole", task_id: Q(2), at: "2026-11-05T20:00:00Z" };
+    for (const sha of ["b1", "b2"]) {
+      load(ctx, "control");
+      append(ctx, QUALITY_EVENTS_FILE, { ...ofAll, head_sha: sha.repeat(20) });
+      const report = quality(ctx);
+      expect(report.total).toEqual(control.total);
+      expect(report.reconciliation.differences).toEqual([
+        {
+          dimension: "revision",
+          kind: "integration-not-matched",
+          task: reported(ctx, 2),
+          revision: revisionKey(sha.repeat(20)),
+        },
+      ]);
+      expect(reasons(compared(report))).toEqual(blocked);
+      expect(gaps()).toContain("integration-not-matched 1");
+      expect(JSON.stringify(report)).not.toContain(sha.repeat(20));
+    }
+    // Once the sibling is abandoned, the merge is of the one change left.
+    load(ctx, "control");
+    const at = "2026-11-05T19:00:00Z";
+    append(ctx, TASK_OUTCOMES_FILE, { ...failure, state: "abandoned", task_id: Q(2), change: "pr/2", at });
+    append(ctx, QUALITY_EVENTS_FILE, { ...ofAll, head_sha: "b1".repeat(20) });
+    expect(kinds(quality(ctx))).toEqual([]);
+  });
+
+  test("R117: an outcome that names a change after its merge does not match the merge", () => {
+    const sha = "9".repeat(40);
+    const row = { task_id: Q(1), change: "pr/new" };
+    const names = { v: 2, ...row, state: "verified", head_sha: sha, evidence: check(sha) };
+    for (const [at, found] of [
+      ["2026-11-03T12:00:00.000001Z", ["integration-not-matched"]],
+      ["2026-11-04T12:00:00Z", ["integration-not-matched"]],
+      ["2026-11-03T12:00:00Z", []],
+    ] as const) {
+      load(ctx, "control");
+      const sent = { ...row, attempt: 1, revision: sha };
+      append(
+        ctx,
+        QUALITY_EVENTS_FILE,
+        { ...submission, ...sent, event_id: "s", at: "2026-11-03T10:00:00Z" },
+        { ...evaluation, ...sent, event_id: "v", at: "2026-11-03T11:00:00Z", verdict: "passed" },
+        { ...merge, ...row, head_sha: sha, event_id: "m", at: "2026-11-03T12:00:00Z" },
+      );
+      append(ctx, TASK_OUTCOMES_FILE, { ...names, at });
+      const report = quality(ctx);
+      expect(kinds(report)).toEqual([...found]);
+      expect(report.total.integrated_volume).toEqual(control.total.integrated_volume);
+      expect(reasons(compared(report))).toEqual(found.length > 0 ? blocked : []);
+      expect(gaps().includes("integration-not-matched 1")).toBe(found.length > 0);
+    }
+  });
+
+  test("R118: a verdict or a coverage gap half a millisecond later is later", () => {
+    const rival = { ...evaluation, event_id: "rival", task_id: Q(1), verdict: "failed" };
+    for (const [at, found] of [
+      ["2026-11-02T19:00:00.000500Z", [4, 6, 1]],
+      ["2026-11-02T19:00:00Z", [3, 5, 2]],
+      ["2026-11-02T18:59:59.999500Z", [3, 5, 2]],
+    ] as const) {
+      load(ctx, "control");
+      append(ctx, QUALITY_EVENTS_FILE, { ...rival, at });
+      expect(firstPass(quality(ctx))).toEqual([...found]);
+    }
+    // Q-1 is accepted at 19:00 and merged at 21:00. Coverage has to include the instant, and no more.
+    for (const [of, verified, figure] of [
+      ["outcomes", "2026-11-02T19:00:00", "verified_volume"],
+      ["integrations", "2026-11-02T21:00:00", "integrated_volume"],
+    ] as const)
+      for (const [until, known] of [
+        [`${verified}.000500Z`, 1],
+        [`${verified}Z`, 0],
+      ] as const) {
+        const short = quality(
+          load(ctx, "control", (row) => {
+            if (row.record !== "coverage" || row.of !== of) return [row];
+            return [
+              { ...row, until },
+              { ...row, since: "2026-11-02T23:00:00Z" },
+            ];
+          }),
+          { to: "2026-11-03" },
+        );
+        expect(short.total[figure].numerator ?? 0).toBe(known);
+      }
+  });
+
+  test("R119: the cutoff a report prints reads back as the cutoff it was made at", () => {
+    const at = "2026-12-19T12:00:00.000900Z";
+    load(ctx, "control");
+    const update = {
+      v: 1,
+      record: "defect",
+      event_id: "update",
+      task_id: Q(3),
+      at: "2026-12-19T12:00:00.000500Z",
+      defect_id: "D-1",
+      found_at: "2026-11-10T12:00:00Z",
+      status: "dismissed",
+    };
+    append(ctx, QUALITY_EVENTS_FILE, update);
+    append(ctx, WORK_INVENTORY_FILE, {
+      v: 1,
+      record: "coverage",
+      since: "2026-10-30T06:00:00Z",
+      until: "2026-12-16T06:00:00.000250Z",
+    });
+    const report = quality(ctx, { asOf: timestamp(at) });
+    expect(report.as_of).toBe(at);
+    expect(report.defects).toEqual([]);
+    expect(quality(ctx, { asOf: timestamp(report.as_of) })).toEqual(report);
+    expect(quality(ctx, { asOf: Math.floor(timestamp(at)) }).defects).toHaveLength(1);
+    expect(report.reconciliation.completeness.through).toBe("2026-12-16T06:00:00.000250Z");
+    const installs = { config: ctx.config, others: [] };
+    const saved = baselineSnapshot(installs, { workspace: "agent-os", asOf: timestamp(at) });
+    expect("error" in saved ? saved.error : saved.as_of).toBe(at);
+    for (const text of ["2026-12-19T12:00:00.000001Z", "2026-12-19T12:00:00.999999Z", "2026-12-19T12:00:00.500Z"])
+      expect(utc(timestamp(text))).toBe(text);
+  });
+
+  test("R119: assignments within one millisecond that differ are a conflict, and not for the unscoped reader", () => {
+    const other = loaded((row, file) => {
+      if (file !== WORK_INVENTORY_FILE) return [];
+      return [row.task_id === Q(1) && row.assigned_at ? { ...row, assigned_at: "2026-11-02T15:00:00.000400Z" } : row];
+    });
+    load(ctx, "control");
+    expect(quality(ctx, { others: [other] }).reconciliation.differences).toContainEqual({
+      dimension: "task",
+      kind: "inventory-conflict",
+      field: "assigned_at",
+      task: reported(ctx, 1),
+    });
+    const { inventory } = readTaskSource([ctx.config, other.config], AS_OF);
+    expect(inventory.profiles.get(taskKey(ctx.config, Q(1)) ?? "")?.conflicts).toEqual([]);
   });
 });

@@ -20,6 +20,7 @@ import { DEFINITION } from "./definition.ts";
 import {
   beforeStart,
   covers,
+  coversThrough,
   MODEL_LABEL,
   noEvents,
   type QualityEvents,
@@ -27,6 +28,7 @@ import {
   RUN_LABELS,
   type TaskEvents,
 } from "./events.ts";
+import { namedBy, standingAt } from "./evidence.ts";
 
 /** What tasks are grouped by. The first three are set when the work is listed, the rest by its sessions. */
 export const DIMENSIONS = ["repository", "work_class", "risk", ...RUN_LABELS] as const;
@@ -126,13 +128,10 @@ function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents,
   };
 }
 
-function coveredFirst(events: QualityEvents, of: "outcomes" | "integrations", started: number, at: number) {
-  return covers(events, of, started, at + 1);
-}
-
 function firstAcceptance(history: TaskHistory | undefined, events: QualityEvents, started: number, asOf: number) {
   const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
-  const known = at === null ? covers(events, "outcomes", started, asOf) : coveredFirst(events, "outcomes", started, at);
+  const known =
+    at === null ? covers(events, "outcomes", started, asOf) : coversThrough(events, "outcomes", started, at);
   if (!known) return { state: "uncertain" as const, at };
   return at === null ? { state: "none" as const, at } : { state: "established" as const, at };
 }
@@ -165,13 +164,12 @@ function mergeOf(
   started: number,
 ): Merged {
   const timeline = history?.timeline ?? [];
-  const standing = (at: number) => timeline.findLast(({ time }) => time <= at);
   let partly = false;
   let merge: Merge | null = null;
   const unresolved: number[] = [];
   const instants = new Set([...integrations, ...timeline.filter((row) => row.abandoned)].map((row) => row.time));
   for (const at of [...instants].toSorted((a, b) => a - b)) {
-    const current = standing(at);
+    const current = standingAt(history, at);
     const needed = current?.changes.length ? current.changes : [""];
     const done = needed.flatMap((name) => {
       const own = integrations.filter(
@@ -185,7 +183,7 @@ function mergeOf(
         .map((row) => {
           const key = row.change ?? name;
           const head = row.head_sha?.toLowerCase();
-          return standing(row.time)?.heads.get(key) !== head || current?.heads.get(key) !== head;
+          return standingAt(history, row.time)?.heads.get(key) !== head || current?.heads.get(key) !== head;
         });
       return [
         {
@@ -197,8 +195,8 @@ function mergeOf(
     });
     const complete = done.length === needed.length;
     partly = done.length > 0 && !complete;
-    const mergesCovered = coveredFirst(events, "integrations", started, at);
-    const outcomesCovered = coveredFirst(events, "outcomes", started, at);
+    const mergesCovered = coversThrough(events, "integrations", started, at);
+    const outcomesCovered = coversThrough(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
     const contested = done.some((row) => row.contested);
     if (!mergesCovered || !outcomesCovered || (complete && (unrecorded || contested))) {
@@ -215,7 +213,7 @@ function mergeOf(
     }
   }
   // A merge under a name the outcomes never used may be of a change the task still seems to wait for.
-  const [stray, ...others] = merge === null ? integrations.filter((row) => unnamed(history, row.change)) : [];
+  const [stray, ...others] = merge === null ? integrations.filter((row) => unnamed(history, row)) : [];
   if (stray) {
     unresolved.push(stray.time, ...others.map((row) => row.time));
     merge = { at: stray.time, state: "uncertain", unrecorded: false };
@@ -223,9 +221,9 @@ function mergeOf(
   return { merge, partly: merge === null && partly, unresolved };
 }
 
-/** Whether the outcomes name the changes of the task, and never this one. */
-function unnamed(history: TaskHistory | undefined, change: string | undefined): boolean {
-  const names = new Set(history?.timeline.flatMap(({ changes }) => changes));
+/** Whether, when it was merged, the outcomes had named the changes of the task, and not this one. */
+function unnamed(history: TaskHistory | undefined, { change, time }: TaskEvents["integrations"][number]): boolean {
+  const names = namedBy(history, time);
   return change !== undefined && names.size > 0 && !names.has(change);
 }
 

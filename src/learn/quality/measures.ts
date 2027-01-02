@@ -6,6 +6,7 @@
  * verified that day) needs a `coverage` line that says such events were all written down. While something
  * that could raise a figure is missing, `value` is null and `lower_bound` says what is already certain.
  */
+import { utc } from "../sources/task-outcomes.ts";
 import { dayOf, daysBetween, DEFINITION, MATURITY_MS, percentileOf, startOfDay } from "./definition.ts";
 import {
   compatible,
@@ -18,6 +19,7 @@ import {
   type Severity,
   type TaskEvents,
 } from "./events.ts";
+import { returnLost } from "./evidence.ts";
 import {
   coversSessions,
   integratedAt,
@@ -62,7 +64,6 @@ interface Scope {
 /** A count of what was recorded; nothing recorded is zero only when it is certain that nothing was lost. */
 const counted = (count: number, certain: boolean) => (count === 0 && !certain ? null : count);
 
-const iso = (at: number) => new Date(at).toISOString();
 const rounded = (value: number) => Math.round(value * 10_000) / 10_000;
 /** As `rounded`, and never above `value`: a bound has to hold. */
 const roundedDown = (value: number) =>
@@ -96,7 +97,7 @@ function figure({ window, listed }: Scope, parts: Parts): Figure {
         ? null
         : Math.floor((numerator / denominator) * 10000) / 10000,
     unit,
-    window: { from: iso(window.from), to: iso(window.to) },
+    window: { from: utc(window.from), to: utc(window.to) },
     source,
     sample_size: sample,
     missing,
@@ -410,7 +411,8 @@ export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
     const rivals = loose.filter(
       (row) =>
         !rows.includes(row) &&
-        within(row.time, { from, to: earliest.time + 1 }) &&
+        row.time >= from &&
+        row.time <= earliest.time &&
         // The submission of a revision nobody submitted is lost, and may have been the first.
         compatible(of, accounted(row) ? row : { ...row, revision: undefined }),
     );
@@ -455,19 +457,6 @@ export function submissionConcerns(task: QualityTask, window: Span, first = firs
 
 const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
   task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
-
-/** Work submitted again after it failed, and nothing says it was sent back: the return is missing, not absent. */
-export function returnLost({ events, history, outcome }: QualityTask): boolean {
-  const failure = Math.min(
-    events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity,
-    history?.timeline.find(({ stated }) => stated.some(({ state }) => state === "failed"))?.time ?? Infinity,
-  );
-  return (
-    outcome.rework !== true &&
-    events.submissions.some(({ time }) => time > failure) &&
-    !events.returns.some(({ reason }) => reason === "corrective")
-  );
-}
 
 function submissions(tasks: readonly QualityTask[], scope: Scope) {
   const { window, events } = scope;

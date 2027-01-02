@@ -5,9 +5,18 @@
  */
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
-import { completenessOf } from "../sources/task-outcomes.ts";
-import { compatible, establishedSubmission } from "./events.ts";
-import { concerns, firstSubmission, firstVerdict, lacking, returnLost, submissionConcerns } from "./measures.ts";
+import { completenessOf, utc } from "../sources/task-outcomes.ts";
+import { establishedSubmission } from "./events.ts";
+import {
+  checksOf,
+  evidenceFor,
+  failureEvidence,
+  failuresOf,
+  mergeMatched,
+  returnLost,
+  unevaluated,
+} from "./evidence.ts";
+import { concerns, firstSubmission, firstVerdict, lacking, submissionConcerns } from "./measures.ts";
 import {
   attemptsSeen,
   coversSessions,
@@ -118,76 +127,6 @@ function acceptedHeads(task: QualityTask) {
 
 type Found = Omit<Difference, "task">;
 
-interface Identified {
-  change?: string;
-  revision?: string;
-}
-
-/** Whether both name one revision of one change; a task of a single change may name none. */
-const sameRevision = (a: Identified, b: Identified) =>
-  a.revision !== undefined &&
-  a.revision.toLowerCase() === b.revision?.toLowerCase() &&
-  (a.change ?? "") === (b.change ?? "");
-
-/** What an outcome that gave `head` its `verdict` at `time` rests on, of what was recorded up to then. */
-function evidenceFor({ events }: QualityTask, head: Identified, verdict: "passed" | "failed", time: number) {
-  const { submissions, evaluations } = events;
-  const own = submissions.filter((row) => row.time <= time && sameRevision(row, head));
-  const latest = own.filter((row) => row.time === own.at(-1)?.time);
-  const evaluated = evaluations.some((row) => {
-    if (row.time > time || row.verdict !== verdict) return false;
-    const of = establishedSubmission(submissions, row);
-    // Of two attempts submitted at one instant nothing says which was the later one.
-    return of !== undefined && latest.includes(of) && latest.every(({ attempt }) => attempt === of.attempt);
-  });
-  return { submitted: own.length > 0, evaluated };
-}
-
-interface Judgment extends Identified {
-  time: number;
-}
-
-const identity = (row: Judgment & { attempt?: number }) =>
-  JSON.stringify([row.time, row.attempt, row.change, row.revision?.toLowerCase()]);
-
-/** Every head that came to stand on a check, whatever became of its siblings, by when the check was given. */
-function checksOf({ history }: QualityTask): Array<Judgment & { revision: string }> {
-  const rows = (history?.timeline ?? []).flatMap(({ heads, checks, checked, time }) => [
-    ...checked.map(({ change, revision }) => ({ change, revision, time })),
-    ...[...heads].map(([name, revision]) => ({
-      change: name || undefined,
-      revision,
-      time: checks.get(name) ?? time,
-    })),
-  ]);
-  return [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
-}
-
-/** Every failure reported, of one change or, where it names none, of whatever the task had submitted. */
-function failuresOf({ history }: QualityTask): Judgment[] {
-  return (history?.timeline ?? []).flatMap(({ time, stated }) =>
-    stated.flatMap(({ state, change, revision }) => (state === "failed" ? [{ change, revision, time }] : [])),
-  );
-}
-
-/** As `evidenceFor`, where a failure that names no revision is of the latest submission of its change. */
-function failureEvidence(task: QualityTask, failure: Judgment) {
-  if (failure.revision !== undefined) return evidenceFor(task, failure, "failed", failure.time);
-  const before = task.events.submissions.filter(
-    (row) => row.time <= failure.time && (failure.change === undefined || row.change === failure.change),
-  );
-  const changes = [...Map.groupBy(before, (row) => row.change).values()];
-  return {
-    submitted: changes.length > 0,
-    // Nothing orders the submissions of one instant, so each of the latest has to have failed.
-    evaluated: changes.some((rows) =>
-      rows
-        .filter((row) => row.time === rows.at(-1)?.time)
-        .every((row) => evidenceFor(task, row, "failed", failure.time).evaluated),
-    ),
-  };
-}
-
 const judged = ({ history }: QualityTask, from = 0) =>
   history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true;
 
@@ -218,49 +157,21 @@ function recordDifferences(task: QualityTask, named: (revision: string) => strin
     if (revision !== undefined) one.revision = named(revision.toLowerCase());
     found.push(one);
   };
-  const { history, events } = task;
-  const { submissions, evaluations, integrations } = events;
+  const { submissions, evaluations, integrations } = task.events;
   for (const row of evaluations)
     if (establishedSubmission(submissions, row) === undefined) add("evaluation-not-submitted", row);
-  const established = evaluations.flatMap((row) => establishedSubmission(submissions, row) ?? []);
-  const evaluated = new Set(established.map(identity));
-  const failures = failuresOf(task);
-  const judgments = [...failures, ...checksOf(task)];
-  for (const row of submissions) {
-    const replaced = submissions.some((one) => one.time > row.time && one.change === row.change);
-    const { change, revision } = row;
-    // A verdict on a revision nobody submitted may have been on this one.
-    const settled = judgments.some(
-      (one) =>
-        one.time >= row.time &&
-        compatible({ change: one.change }, { change }) &&
-        (compatible({ revision: one.revision }, { revision }) ||
-          !submissions.some((other) => sameRevision(other, one))),
-    );
-    if ((settled || replaced) && !evaluated.has(identity(row))) add("submission-not-evaluated", row);
-  }
-  for (const rows of Map.groupBy(failures, (row) => JSON.stringify([row.change, row.revision])).values()) {
+  for (const row of unevaluated(task)) add("submission-not-evaluated", row);
+  for (const rows of Map.groupBy(failuresOf(task), (row) => JSON.stringify([row.change, row.revision])).values()) {
     const [head] = rows;
     const evidence = rows.map((row) => failureEvidence(task, row));
     if (evidence.some(({ submitted }) => !submitted)) add("failed-revision-not-submitted", { ...head });
     if (evidence.some((one) => !one.evaluated)) add("failed-revision-not-evaluated", { ...head });
   }
-  const stated = history?.timeline.flatMap(({ time, stated: rows }) => rows.map((row) => ({ ...row, time }))) ?? [];
-  const known = [...submissions, ...stated];
-  const names = new Set(history?.timeline.flatMap(({ changes }) => changes));
-  for (const { change, head_sha: revision, time } of integrations) {
-    // A merge that names no change is of the whole task.
-    const seen = known.some(
-      (row) =>
-        row.time <= time &&
-        row.revision !== undefined &&
-        row.revision.toLowerCase() === revision?.toLowerCase() &&
-        (change === undefined || row.change === change),
-    );
+  for (const merge of integrations) {
+    const matched = mergeMatched(task, merge);
     // `integrated-revision-not-recorded` already says so of a merge the integration itself rests on.
-    const unsaid = revision === undefined && task.merge?.unrecorded === true;
-    if ((change !== undefined && !names.has(change)) || (!seen && !unsaid))
-      add("integration-not-matched", { revision });
+    const said = merge.head_sha === undefined && task.merge?.unrecorded === true;
+    if (!matched.named || (!matched.head && !said)) add("integration-not-matched", { revision: merge.head_sha });
   }
   return found;
 }
@@ -314,7 +225,7 @@ const unknown = (reason: string) => ({ state: "unknown" as const, reason, throug
 function completeness({ source, unassignable }: Workspace, window: Span, unlisted: number, disputed: boolean) {
   const covered = completenessOf(source.inventory, window.from, window.from);
   if (covered.state === "unknown") return unknown(covered.reason);
-  const through = new Date(covered.through).toISOString();
+  const through = utc(covered.through);
   if (covered.through < window.to) return unknown(`inventory coverage ends ${through}, before the window does`);
   if (disputed) return unknown("conflicting work inventory records");
   const unscoped = unassignable.filter((at) => at < window.to).length;
@@ -331,9 +242,10 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
   const measured = workspace.tasks.filter((task) => concerns(task, window));
   const keys = new Set(measured.map((task) => task.key));
   // A record moves no figure by itself, so its day may be one the task is otherwise not about.
-  const relevant = workspace.tasks.filter(({ key, events, history }) => {
-    const { submissions, evaluations, integrations } = events;
-    const records = [...submissions, ...evaluations, ...integrations, ...(history?.timeline ?? [])];
+  const relevant = workspace.tasks.filter(({ key, events, history, attemptStarts }) => {
+    const { submissions, evaluations, integrations, returns, runs, usage } = events;
+    const work = [...attemptStarts, ...runs, ...usage, ...submissions, ...evaluations];
+    const records = [...work, ...returns, ...integrations, ...(history?.timeline ?? [])];
     return keys.has(key) || records.some(({ time }) => within(time, window));
   });
   const { inventory } = workspace.source;

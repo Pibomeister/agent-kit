@@ -258,6 +258,14 @@ export function timestamp(value: string): number {
   return Date.parse(value) + finer;
 }
 
+/** `at` as RFC 3339 in UTC, with its microseconds when it has any, so that `timestamp` reads back the same time. */
+export function utc(at: number): string {
+  const whole = Math.floor(at);
+  const micros = Math.round((at - whole) * 1000);
+  const text = new Date(whole).toISOString();
+  return micros === 0 ? text : text.replace("Z", `${String(micros).padStart(3, "0")}Z`);
+}
+
 function validInventoryRow(row: unknown, quality: boolean): row is InventoryRow {
   if (!isInventoryRow(row)) return false;
   if (row.record === "exclusion") return true;
@@ -280,7 +288,11 @@ export function workspaceOf(taskId: string): string | null {
 
 type TaskListing = Extract<InventoryRow, { record: "task" }>;
 
-function profileOf(rows: readonly (TaskListing & { install: number })[], attempts: ReadonlySet<number>) {
+function profileOf(
+  rows: readonly (TaskListing & { install: number })[],
+  attempts: ReadonlySet<number>,
+  parse: (value: string) => number,
+) {
   const conflicts: string[] = [];
   function agree<T>(field: string, values: Map<number, T>): T | null {
     const unique = new Set(values.values());
@@ -302,9 +314,7 @@ function profileOf(rows: readonly (TaskListing & { install: number })[], attempt
     assigned: agree(
       "assigned_at",
       new Map(
-        rows.flatMap((row) =>
-          row.assigned_at === undefined ? [] : [[row.install, Date.parse(row.assigned_at)] as const],
-        ),
+        rows.flatMap((row) => (row.assigned_at === undefined ? [] : [[row.install, parse(row.assigned_at)] as const])),
       ),
     ),
     repository: member("repository"),
@@ -403,7 +413,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     const active = listedAttempts.filter((row) => row.at >= boundary);
     const numbers = new Set(active.map((row) => row.attempt));
     attempts.delete(key);
-    const { profile, kind } = profileOf(current, numbers);
+    const { profile, kind } = profileOf(current, numbers, parse);
     if (workspace !== undefined) profile.attemptStarts = active.map(({ attempt, at }) => ({ attempt, time: at }));
     profile.beforeStart = listedAttempts.some((row) => row.at < boundary);
     inventory.tasks.set(key, {
@@ -963,7 +973,7 @@ export function completenessOf(inventory: Inventory, since: number, last: number
   if (last >= through)
     return {
       state: "unknown",
-      reason: `inventory coverage ends ${new Date(through).toISOString()}, before the latest known task started`,
+      reason: `inventory coverage ends ${utc(through)}, before the latest known task started`,
     };
   return { state: "known", since, through };
 }

@@ -149,20 +149,38 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 - `first-submission-unknown`, `first-verdict-unknown`: the work was verified, failed, sent back for correction
   or retried, and its first submission or verdict is not established. Submitted work still awaiting its first
   verdict is only counted as missing.
-- `return-not-recorded`: work was resubmitted after it failed, and nothing says it was sent back. The task
-  counts as missing from rework, which then has no certain rate.
+- `return-not-recorded`: work was resubmitted after it failed, and no return was made between the submission that
+  failed and the next one. A task with no return at all counts as missing from rework, which then has no certain rate.
 - `attention-not-recorded`, `usage-not-recorded`: a task started in the window lacks attention records
   or usage covering its runs, sessions and attempts. This check applies after verification, failure or
   abandonment of attempted work.
-- `submission-not-evaluated`: the submission was judged or replaced, and no evaluation is established to be
-  of it. Work awaiting its verdict is exempt.
+- `submission-not-evaluated`: the submission no longer awaits a verdict, and no evaluation is established to be
+  of it. A verdict on its change, a merge of it or a later submission of its change ends the wait. So does a
+  corrective return, a later attempt or a first `rework: true`, at any attempt, unless something then outstanding
+  had failed its evaluation: that accounts for it. Work awaiting its verdict is exempt.
 - `evaluation-not-submitted`: no earlier submission is established to be the one evaluated.
 - `accepted-revision-not-submitted`, `accepted-revision-not-evaluated`, `failed-revision-not-submitted`,
   `failed-revision-not-evaluated`: when the outcome was given for that change, its head had no submission, or the latest
   submission of that head had no evaluation with that verdict. Each change is judged by its own outcome. A
   failure that names no revision is held to the latest submission of its change.
-- `integration-not-matched`: the merge, even one after the task was integrated or on a day no figure is about, names a change no outcome
-  names, or a head nobody had submitted or stated for that change, or no head.
+- `integration-not-matched`: the merge, even one after the task was integrated or on a day no figure is about,
+  names a change no outcome had named by then, or a head nobody had by then submitted or stated for that change,
+  or no head. A merge that names no change is of every change the outcomes then required, and each must have
+  had that head. While they require none, it is of the submitted changes no outcome spoke of.
+
+Reconciliation, baseline gaps, comparison, rework and volume read these rules from one place
+(`src/learn/quality/evidence.ts`), and these hold for all of them:
+
+1. A record is held to what was known at its own instant, that instant included. A later record never supplies or
+   takes back what it rests on. An evaluation may still arrive after the work was sent back.
+2. A record that names a change is of that change alone. Each change needs its own evidence.
+3. Whatever ends the wait for a verdict, at any attempt, leaves an evaluation or a difference.
+4. Ambiguity is never evidence. Nothing orders the records of one instant, neither their ids nor their places
+   in a file.
+5. Order holds to the microsecond, at boundaries too, and a printed time reads back as the same time.
+6. A difference moves no volume, and no volume rests on a merge that is not matched to the changes outcomes name.
+
+`tests/learn/quality-orderings.test.ts` checks them over every order of retries, returns, merges and outcomes.
 
 A match is established when both records name the same revision, on the same change and attempt, in order
 of time. An identifier both leave out is accepted only while no other submission of that revision could be
