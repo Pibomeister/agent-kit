@@ -604,4 +604,21 @@ const answer = openRun(${JSON.stringify(asked)});`;
       reason: "PATH holds no git that this user can execute",
     });
   });
+
+  onLinux("when the runner compares committed records, rather than finding no project", () => {
+    const { dir, registry } = bound();
+    // The lookups start() makes, called by name: a charter would add nothing to what they are asked here.
+    const body = `import { Runner } from ${source("runner/core.ts")};
+const runner = new Runner(${JSON.stringify(makeTree({}, { provenance: false }))}, ${JSON.stringify(dir)}, ${JSON.stringify(REPO)});
+const head = ${JSON.stringify(run(dir, "rev-parse", "HEAD"))};
+const answer = {
+  records: attempt(() => runner.committedKbView("demo", "T-1", head, runner.kbGit())),
+  project: attempt(() => runner.projectLookup("demo", head, runner.kbGit())),
+};`;
+    const env = { AK_KB_REGISTRY: registry };
+    const refused = onMac(mac(), body, { ...env, PATH: "/nowhere" });
+    for (const [lookup, answer] of Object.entries(refused))
+      expect(JSON.stringify(answer), lookup).toContain("PATH holds no git that this user can execute");
+    expect(onMac(mac(), body, env)).toMatchObject({ records: { project: false }, project: { lookup: "absent" } });
+  });
 });
