@@ -9,14 +9,18 @@ child. Existing evidence requires replay under the new boundary.
 
 ## 0.1.217
 
-On macOS the lifecycle gate, the runner and the knowledgebase reads no longer start `/usr/bin/git`,
-which is Apple's launcher and has started python3 in its place under load. They find the git behind
-it in the directory `xcode-select` recorded, the Command Line Tools or Xcode, and call that file. They
-read no environment variable to find it. The file, and every directory and link leading to it, must belong
-to root and be writable by root alone. **With no such git the gate refuses and says why**; installing the
-Command Line Tools (`xcode-select --install`) provides one. An Xcode in `/Applications` does not
-qualify while administrators can write that directory. Linux, Windows, and a Mac whose `PATH` finds
-another git first are unchanged.
+On macOS the lifecycle gate, the runner and the knowledgebase reads no longer start Apple's launcher,
+the shared file at `/usr/bin/git` that has started python3 in its place under load. They find the git
+behind it in the directory `xcode-select` recorded, the Command Line Tools or Xcode, and call that file.
+No variable but `PATH` is read to find it. The file, and every directory and link leading to it, must
+belong to root, be closed to group and others, and carry no access list that lets an account change it;
+`/bin/ls` reads those lists. The git must also start for this user. **With no such git the gate refuses
+and says why**, and so does every `ak kb` command (`kb.git-unavailable`). Installing the Command Line
+Tools (`xcode-select --install`) provides one. An Xcode in `/Applications` does not qualify while
+administrators can write that directory. A Mac whose `PATH` finds another git first keeps that git.
+
+On every system, a git that cannot be started is now a refusal when the gate reads the lifecycle policy
+from the default branch. It was read as no policy before. Linux and Windows are otherwise unchanged.
 
 ## 0.1.215
 

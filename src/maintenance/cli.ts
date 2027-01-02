@@ -18,7 +18,14 @@ import {
   type TrackerBinding,
 } from "../tracker/binding.ts";
 import { delegationRunProblem, scoreDelegationRun, type DelegationRun } from "../delegation.ts";
-import { findKbProjectRoot, registryPath, resolveKnowledgebase } from "../kb/binding.ts";
+import {
+  findKbProjectRoot,
+  gitUnavailable,
+  registryPath,
+  resolveKnowledgebase,
+  type KbResolution,
+} from "../kb/binding.ts";
+import { withoutGit } from "../kb/git.ts";
 import { IN_REPO_MISSING_REMEDY } from "../kb/in-repo.ts";
 import { runActivation, runRollback } from "../activation/cli.ts";
 import { runCleanup } from "../cleanup/cli.ts";
@@ -379,7 +386,10 @@ export function parseBinding(root: string | null): BindingCheck {
  * knowledgebase reads return unavailable and publishes refuse.
  */
 export function checkKnowledgebase(cwd: string, registry: string = registryPath()): Finding {
-  const resolution = resolveKnowledgebase(findKbProjectRoot(cwd), registry);
+  const resolution = withoutGit(
+    () => resolveKnowledgebase(findKbProjectRoot(cwd), registry),
+    (reason): KbResolution => ({ resolved: null, state: "failed", issues: [gitUnavailable(reason)] }),
+  );
   if (resolution.resolved !== null) {
     const kb = resolution.resolved;
     return finding(
@@ -412,7 +422,9 @@ export function checkKnowledgebase(cwd: string, registry: string = registryPath(
     "FAIL",
     "knowledgebase binding",
     issue?.message ?? "the configured knowledgebase cannot be used",
-    "Repair the binding or the registration, then run ak kb check.",
+    issue?.rule === "kb.git-unavailable"
+      ? "Make a git this package may run available, then run ak kb check."
+      : "Repair the binding or the registration, then run ak kb check.",
   );
 }
 

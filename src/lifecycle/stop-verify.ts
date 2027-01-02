@@ -146,7 +146,7 @@ interface RemoteRead {
 function remoteHeads(project: string, remote: string, refs: readonly string[]): ReadonlyMap<string, string> | Error {
   let program: string;
   try {
-    program = pathGit();
+    program = pathGit(process.env);
   } catch (cause) {
     return cause instanceof Error ? cause : new Error(String(cause));
   }

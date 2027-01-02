@@ -9,7 +9,7 @@ import { closest } from "../util/suggest.ts";
 import { checkRunArtifact, type RunArtifact } from "./artifacts.ts";
 import type { IntentLookup } from "../validation/behavior-contract-intent.ts";
 import type { ResolvedKb } from "./binding.ts";
-import { git, type GitFn } from "./git.ts";
+import { git, withoutGit, type GitFn } from "./git.ts";
 import { markTrailAttempt } from "./trail-publish.ts";
 
 /**
@@ -626,10 +626,16 @@ function commitRecord(
         }${trailAttempt === undefined ? "" : " The attempt mark is retained; do not resend."}`,
       );
     }
-    const added = git(kb.root, ["add", "--", path]);
+    // The file is written by now, so a git that is gone is a failed commit: the record is restored below.
+    const write = (args: readonly string[]) =>
+      withoutGit(
+        () => git(kb.root, args),
+        (reason) => ({ status: 1, stdout: "", stderr: reason }),
+      );
+    const added = write(["add", "--", path]);
     const made =
       added.status === 0
-        ? git(kb.root, [
+        ? write([
             "commit",
             "-q",
             "-m",
@@ -748,7 +754,7 @@ export function publishDocument(kb: ResolvedKb, request: DocumentRequest): Publi
 /** Committed artifact this run-artifact publish cites, pinned to its source hash. */
 function committedIntentLookup(kb: ResolvedKb): IntentLookup {
   return (id, match) => {
-    const looked = lookupCommittedArtifact(kb, id, match);
+    const looked = findCommittedArtifact(kb, id, match);
     if (looked.status !== "found") return undefined;
     const doc = looked.artifact;
     const schema = isText(doc.schema) ? doc.schema : undefined;
@@ -869,6 +875,8 @@ interface ArtifactRead {
   git?: GitFn;
 }
 
+type ArtifactMatch = { schema?: string; hash?: string } & ArtifactRead;
+
 function lookupRevision(kb: ResolvedKb, at?: ArtifactRead): ArtifactRead | undefined {
   if (at === undefined) return undefined;
   if (kb.inRepo === undefined) return at.git === undefined ? undefined : { git: at.git };
@@ -892,7 +900,10 @@ export function lookupPublishedProject(
   projectId: string,
   at?: ArtifactRead,
 ): { status: "found"; project: JsonObject } | { status: "absent" } | { status: "unavailable"; reason: string } {
-  const file = lookupArtifactsFile(kb, at);
+  const file = withoutGit(
+    () => lookupArtifactsFile(kb, at),
+    (reason): ArtifactsFile => ({ status: "unavailable", reason }),
+  );
   if (file.status !== "found") return file;
   let found: JsonObject | undefined;
   for (const line of file.text.split("\n")) {
@@ -920,11 +931,14 @@ function humanApprovedAt(artifact: JsonObject, hash: string): boolean {
  * Latest committed run artifact whose envelope id is `id`, optionally pinned to
  * schema and hash. A pinned hash prefers a human-approved copy of that digest.
  */
-export function lookupCommittedArtifact(
-  kb: ResolvedKb,
-  id: string,
-  match?: { schema?: string; hash?: string } & ArtifactRead,
-): ArtifactLookup {
+export function lookupCommittedArtifact(kb: ResolvedKb, id: string, match?: ArtifactMatch): ArtifactLookup {
+  return withoutGit(
+    () => findCommittedArtifact(kb, id, match),
+    (reason) => ({ status: "unavailable", reason }),
+  );
+}
+
+function findCommittedArtifact(kb: ResolvedKb, id: string, match?: ArtifactMatch): ArtifactLookup {
   const file = lookupArtifactsFile(kb, match);
   if (file.status !== "found") return file;
   let found: JsonObject | undefined;
