@@ -106,14 +106,12 @@ function agentOsCohorts(started: readonly QualityTask[], window: Span, unlinkedS
     from: iso(window.from),
     to: iso(window.to),
     completeness:
-      known && !started.some((task) => task.merge?.state === "uncertain" || task.acceptance.state === "uncertain")
-        ? "complete"
-        : "unknown",
+      known && !started.some((task) => !task.mergeKnown || task.outcome.state === "missing") ? "complete" : "unknown",
     unlinkedSessions,
     cohorts: grouped(started, ["work_class"]).map((members) => ({
       workClass: members[0]?.labels.work_class ?? "",
       tasks: members.length,
-      verified: members.filter((task) => verifiedAt(task) !== null).length,
+      verified: members.filter((task) => task.outcome.state === "verified").length,
       merged: members.filter((task) => integratedAt(task) !== null).length,
     })),
   };

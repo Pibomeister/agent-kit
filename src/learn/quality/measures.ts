@@ -6,7 +6,6 @@
  * verified that day) needs a `coverage` line that says such events were all written down. While something
  * that could raise a figure is missing, `value` is null and `lower_bound` says what is already certain.
  */
-import { settled } from "../sources/task-outcomes.ts";
 import { dayOf, daysBetween, DEFINITION, MATURITY_MS, percentileOf, startOfDay } from "./definition.ts";
 import {
   type Covered,
@@ -147,8 +146,9 @@ interface Ages {
 }
 
 function ages(values: readonly number[], certain: boolean): Ages {
+  if (!certain) return { tasks: null, median_hours: null, p95_hours: null, max_hours: null };
   return {
-    tasks: counted(values.length, certain),
+    tasks: values.length,
     median_hours: hours(percentileOf(values, 50)),
     p95_hours: hours(percentileOf(values, 95)),
     max_hours: hours(percentileOf(values, 100)),
@@ -157,14 +157,14 @@ function ages(values: readonly number[], certain: boolean): Ages {
 
 function inBacklog(task: QualityTask, window: Span) {
   return (
-    task.outcome.state === "verified" &&
+    (task.outcome.state === "verified" || task.outcome.state === "missing") &&
     (task.merge === null || task.merge.state === "uncertain") &&
     (task.acceptance.at ?? window.to) < window.to
   );
 }
 
 function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, scope: Scope) {
-  const { window, asOf, events } = scope;
+  const { window, asOf } = scope;
   const verified = tasks.filter((task) => within(verifiedAt(task), window));
   const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
   const unresolved = tasks.filter(({ merge }) => merge?.state === "uncertain" && within(merge.at, window));
@@ -184,10 +184,9 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string>, sco
     new Set(unresolved.flatMap(({ merge }) => (merge ? [dayOf(merge.at)] : []))),
   );
   const waiting = tasks.filter((task) => inBacklog(task, window));
-  const known = waiting.filter((task) => {
-    const at = verifiedAt(task);
-    return at !== null && task.merge === null && covers(events, "integrations", at, asOf);
-  });
+  const known = waiting.filter(
+    (task) => task.outcome.state === "verified" && task.mergeKnown && verifiedAt(task) !== null,
+  );
   return {
     days: accepted.days.map(({ day, count }, index): Day => ({
       day,
@@ -355,10 +354,10 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
       within(since(task), window) &&
       (within(task.events.submissions[0]?.time, window) ||
         task.events.returns.length > 0 ||
-        task.outcome.rework === true),
+        task.history?.view.rework === true),
   );
   const recorded = [...submitted, ...evidenced];
-  const reworked = recorded.filter((task) => returned(task, "corrective") || task.outcome.rework === true);
+  const reworked = recorded.filter((task) => returned(task, "corrective") || task.history?.view.rework === true);
   const unstated = submitted.filter((task) => !covers(events, "returns", since(task), scope.asOf));
   const silent = unstated.filter((task) => !reworked.includes(task)).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
@@ -439,7 +438,7 @@ function perVerified(
   used: (task: QualityTask) => { amount: number; whole: boolean } | null,
 ): Figure {
   const amounts = started.map(used);
-  const unknown = started.map((task) => task.outcome.state === "missing" || task.acceptance.state === "uncertain");
+  const unknown = started.map((task) => task.history === undefined || task.acceptance.state === "uncertain");
   const measured = amounts.flatMap((one) => one ?? []);
   return figure(scope, {
     numerator: measured.length === 0 ? null : sum(measured.map((one) => one.amount)),
@@ -504,7 +503,7 @@ function latency(tasks: readonly QualityTask[], scope: Scope) {
     return task.assigned === null || at === null || at < task.assigned ? [] : [at - task.assigned];
   });
   const pending = tasks.filter((task) => task.started < scope.window.to && outstanding(task));
-  const open = pending.filter((task) => task.acceptance.state !== "uncertain");
+  const open = pending.filter((task) => task.outcome.state !== "missing");
   return {
     ...figure(scope, {
       numerator: waits.length,
@@ -533,14 +532,12 @@ function outcomes(started: readonly QualityTask[]) {
   const count = (state: QualityTask["outcome"]["state"]) =>
     started.filter((task) => task.outcome.state === state).length;
   return {
-    verified: started.filter((task) => task.outcome.state === "verified" && verifiedAt(task) !== null).length,
+    verified: count("verified"),
     claimed: count("claimed"),
     failed: count("failed"),
     abandoned: count("abandoned"),
     pending: count("pending"),
-    missing:
-      count("missing") +
-      started.filter((task) => task.outcome.state === "verified" && verifiedAt(task) === null).length,
+    missing: count("missing"),
   };
 }
 
@@ -573,7 +570,7 @@ export function concerns(task: QualityTask, window: Span): boolean {
     within(task.acceptance.at, window) ||
     within(task.merge?.at, window) ||
     within(firstSubmission(task).time, window) ||
-    (task.started < window.to && !settled(task.outcome)) ||
+    (task.started < window.to && outstanding(task)) ||
     inBacklog(task, window)
   );
 }

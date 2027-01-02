@@ -68,7 +68,7 @@ export interface QualityTask extends Merged {
   outcome: OutcomeView;
   history: TaskHistory | undefined;
   acceptance: ReturnType<typeof firstAcceptance>;
-  conflicts: string[];
+  mergeKnown: boolean;
   events: TaskEvents;
   sessions: number;
 }
@@ -123,6 +123,19 @@ function firstAcceptance(history: TaskHistory | undefined, events: QualityEvents
   const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
   if (!covers(events, "outcomes", started, at === null ? asOf : at + 1)) return { state: "uncertain" as const, at };
   return at === null ? { state: "none" as const, at } : { state: "established" as const, at };
+}
+
+function atCutoff(
+  history: TaskHistory | undefined,
+  merge: Merge | null,
+  events: QualityEvents,
+  started: number,
+  asOf: number,
+) {
+  return {
+    outcome: history && covers(events, "outcomes", started, asOf) ? history.view : NO_OUTCOME,
+    mergeKnown: merge === null ? covers(events, "integrations", started, asOf) : merge.state !== "uncertain",
+  };
 }
 
 export function verifiedAt({ acceptance }: QualityTask) {
@@ -283,7 +296,8 @@ export function readWorkspace(
     const listed = inventory.tasks.get(key);
     if (profile.workspace !== workspace || listed === undefined) continue;
     const reason = inventory.excluded.get(key);
-    if (profile.conflicts.length === 0 && DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
+    const disputed = profile.conflicts.some((field) => field === "kind" || field === "reason");
+    if (!disputed && DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
       found.excluded.kind = (found.excluded.kind ?? 0) + 1;
       continue;
     }
@@ -298,7 +312,7 @@ export function readWorkspace(
       ) ||
       history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending");
     if (
-      profile.conflicts.length === 0 &&
+      !disputed &&
       reason !== undefined &&
       Object.hasOwn(DEFINITION.exclusion_reasons, reason) &&
       !(reason === "withdrawn" && attempted)
@@ -307,6 +321,7 @@ export function readWorkspace(
       continue;
     }
     if (reason !== undefined) found.refused.push(key);
+    const merged = mergeOf(own, history, events, listed.started);
     found.tasks.push({
       key,
       started: listed.started,
@@ -314,11 +329,10 @@ export function readWorkspace(
       attempts: profile.attempts,
       reused: listed.after > 0,
       labels: labelsOf(config, profile, own, sessionCount),
-      conflicts: profile.conflicts,
-      outcome: history?.view ?? NO_OUTCOME,
+      ...atCutoff(history, merged.merge, events, listed.started, asOf),
       history,
       acceptance: firstAcceptance(history, events, listed.started, asOf),
-      ...mergeOf(own, history, events, listed.started),
+      ...merged,
       events: own,
       sessions: sessionCount,
     });
@@ -329,7 +343,8 @@ export function readWorkspace(
   for (const task of found.tasks)
     for (const defect of task.events.defects)
       defect.corrective = defect.corrective.filter((key) => {
-        if (inventory.profiles.has(key)) return true;
+        const target = inventory.tasks.get(key);
+        if (target) return defect.correctedAt >= target.after;
         references.set(key, [...(references.get(key) ?? []), defect.correctedAt]);
         return false;
       });

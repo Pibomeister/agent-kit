@@ -138,7 +138,8 @@ const isEvent = new Ajv2020({ strict: false }).compile<TaskRow | CoverageRow>(ev
 
 function dated(row: TaskRow | CoverageRow): boolean {
   if (row.record === "coverage") return timestamp(row.since) < timestamp(row.until);
-  return Number.isFinite(timestamp(row.at)) && (row.record !== "defect" || Number.isFinite(timestamp(row.found_at)));
+  const at = timestamp(row.at);
+  return Number.isFinite(at) && (row.record !== "defect" || timestamp(row.found_at) <= at);
 }
 
 /** Whether every label the report would print is free of anything shaped like a credential. */

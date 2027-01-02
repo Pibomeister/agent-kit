@@ -353,6 +353,15 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
       else if (row.record === "exclusion")
         exclusions.set(key, (exclusions.get(key) ?? new Map()).set(install, row.reason));
       else if (row.record === "task") {
+        if (
+          workspace !== undefined &&
+          workspaceOf(row.task_id) === workspace &&
+          row.assigned_at !== undefined &&
+          timestamp(row.assigned_at) > timestamp(row.started_at)
+        ) {
+          inventory.malformed += 1;
+          delete row.assigned_at;
+        }
         listings.set(key, [...(listings.get(key) ?? []), { ...row, install }]);
       } else if (workspace === undefined || workspaceOf(row.task_id) === workspace)
         attempts.set(key, [...(attempts.get(key) ?? []), { attempt: row.attempt, at: Date.parse(row.started_at) }]);
@@ -762,6 +771,7 @@ function together(before: Progress, installs: readonly TimedRow[][]): Progress {
 function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
   let progress: Progress = { changes: new Map(), metrics: {} };
   const timeline: TaskHistory["timeline"] = [];
+  const checkedAt = new Map<string, number>();
   for (const [time, instant] of Map.groupBy(rows, (row) => row.time)) {
     const installs = [...Map.groupBy(instant, (row) => row.install).values()];
     if (installs.length > 1) progress = together(progress, installs);
@@ -769,16 +779,15 @@ function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
     const { state } = viewOf(progress);
     const heads = new Map<string, { head: string; since: number }>();
     const changes: string[] = [];
+    for (const row of instant)
+      if (row.state === "verified" && row.evidence !== undefined) checkedAt.set(row.change ?? "", time);
     for (const [name, change] of progress.changes) {
+      if (!change.checked) checkedAt.delete(name);
       if (change.state === "abandoned") continue;
       if (name !== "") changes.push(name);
-      if (change.head === undefined || missingChecks(change).length !== 0) continue;
-      const head = change.head.toLowerCase();
-      const previous = timeline.at(-1)?.heads.get(name);
-      const fresh = instant.some(
-        (row) => (row.change ?? "") === name && row.state === "verified" && row.evidence !== undefined,
-      );
-      heads.set(name, previous?.head === head && !fresh ? previous : { head, since: time });
+      const since = checkedAt.get(name);
+      if (since !== undefined && change.head !== undefined && missingChecks(change).length === 0)
+        heads.set(name, { head: change.head.toLowerCase(), since });
     }
     timeline.push({ time, state, changes, heads, rework: progress.metrics.rework });
   }

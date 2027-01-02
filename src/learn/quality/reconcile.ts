@@ -69,11 +69,10 @@ function taskDifferences(task: QualityTask, refused: ReadonlySet<string>): Found
   const found: Found[] = [];
   const add = (kind: Kind) => found.push({ dimension: "task", kind });
   if (!observed(task)) add("task-not-observed");
-  else if (task.outcome.state === "missing") add("outcome-not-recorded");
+  else if (task.history === undefined) add("outcome-not-recorded");
   if (refused.has(task.key)) add("exclusion-not-admitted");
   if (task.reused) add("task-id-reused");
   if (task.acceptance.state === "uncertain") add("first-acceptance-unknown");
-  for (const field of task.conflicts) found.push({ dimension: "task", kind: "inventory-conflict", field });
   return found;
 }
 
@@ -114,20 +113,19 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
   if (task.merge?.unrecorded) add("integrated-revision-not-recorded");
   else if (task.merge?.state === "uncertain") add("integrated-acceptance-unknown");
   else if (task.merge?.state === "unaccepted") add("integrated-revision-not-accepted");
-  if (task.partly) add("partly-integrated");
+  if (task.partly && task.mergeKnown) add("partly-integrated");
   return found;
 }
 
 const unknown = (reason: string) => ({ state: "unknown" as const, reason, through: null });
 
 /** Whether every eligible task of the window is known to be listed. */
-function completeness({ source, tasks }: Workspace, window: Span, unlisted: number) {
+function completeness({ source }: Workspace, window: Span, unlisted: number, disputed: boolean) {
   const covered = completenessOf(source.inventory, window.from, window.from);
   if (covered.state === "unknown") return unknown(covered.reason);
   const through = new Date(covered.through).toISOString();
   if (covered.through < window.to) return unknown(`inventory coverage ends ${through}, before the window does`);
-  if (tasks.some((task) => task.conflicts.length > 0 && concerns(task, window)))
-    return unknown("conflicting work inventory records");
+  if (disputed) return unknown("conflicting work inventory records");
   if (unlisted > 0) return unknown(`${unlisted} task(s) reported on that the work inventory does not list`);
   return { state: "known" as const, reason: null, through };
 }
@@ -137,22 +135,34 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
   const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
   const refused = new Set(workspace.refused);
   const named = (key: string) => reportKey(config, key) ?? "";
+  const relevant = workspace.tasks.filter((task) => concerns(task, window));
+  const keys = new Set(relevant.map((task) => task.key));
+  const { inventory } = workspace.source;
+  const conflicts = [...inventory.profiles].flatMap(([key, profile]) =>
+    profile.workspace === workspace.name && (keys.has(key) || within(inventory.tasks.get(key)?.started, window))
+      ? profile.conflicts.map((field): Difference => ({
+          dimension: "task",
+          kind: "inventory-conflict",
+          field,
+          task: named(key),
+        }))
+      : [],
+  );
   const differences = [
-    ...workspace.tasks
-      .filter((task) => concerns(task, window))
-      .flatMap((task) =>
-        [
-          ...taskDifferences(task, refused),
-          ...attemptDifferences(task),
-          ...revisionDifferences(task, (revision) => named(`revision:${revision}`)),
-        ].map((found): Difference => ({ ...found, task: named(task.key) })),
-      ),
+    ...conflicts,
+    ...relevant.flatMap((task) =>
+      [
+        ...taskDifferences(task, refused),
+        ...attemptDifferences(task),
+        ...revisionDifferences(task, (revision) => named(`revision:${revision}`)),
+      ].map((found): Difference => ({ ...found, task: named(task.key) })),
+    ),
     ...unlisted.map(({ key }): Difference => ({ dimension: "task", kind: "task-not-listed", task: named(key) })),
   ];
   const attempts = started.map((task) => ({ listed: task.attempts, seen: attemptsSeen(task) }));
   const accepted = started.flatMap(acceptedHeads);
   return {
-    completeness: completeness(workspace, window, unlisted.length),
+    completeness: completeness(workspace, window, unlisted.length, conflicts.length > 0),
     tasks: {
       listed: started.length,
       observed: started.filter(observed).length,
