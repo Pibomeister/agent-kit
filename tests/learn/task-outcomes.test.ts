@@ -735,6 +735,76 @@ describe("T08: a claim is not a verified task", () => {
       expect(inAnyOrder([elsewhere, claim], [check(OLD, one)])?.missing_checks).toContain("verification");
     });
 
+    test("a claim that names no revision neither disputes a new head nor hides a failure of it", () => {
+      const ago = new Date(Date.parse(at) - 3_600_000).toISOString();
+      const one = { change: "pr-1" };
+      const before = { ...check(OLD, one), at: ago };
+      const failed = line("failed", { ...one, head_sha: NEW });
+      const failure: OutcomeView = { state: "failed", missing_checks: [] };
+      const success: OutcomeView = { state: "verified", missing_checks: [] };
+      const again = outcome("verified", { ...one, evidence: evidence(NEW) });
+      for (const offered of [
+        undefined,
+        {},
+        { receipt_ref: "https://ci.example/other" },
+        { verifier: "someone" },
+        { acceptance_version: "1" },
+        { tested_sha: " " },
+      ]) {
+        const claim = line("claimed", { ...one, evidence: offered });
+        for (const claims of [[claim], [claim, claim]]) {
+          // Whichever install recorded the earlier check.
+          for (const [x, y] of [
+            [[before, ...claims], [failed]],
+            [claims, [before, failed]],
+          ] as const) {
+            expect(inAnyOrder([...x], [...y])).toEqual(failure);
+            expect(inAnyOrder([...x], [...y], [claim])).toEqual(failure);
+          }
+          // The head the failure stated stands, so a later check of it need not state it again.
+          expect(inAnyOrder([before, ...claims, again], [failed])).toEqual(success);
+        }
+        // A blank revision is evidence about something else, as it would be one line after the check.
+        const disputes = offered?.tested_sha !== undefined;
+        expect(inAnyOrder([before, claim], [check(NEW, one)])).toEqual(
+          disputes ? { state: "claimed", missing_checks: ["verification"] } : success,
+        );
+        // With no new check, the earlier one is still there to go stale.
+        if (!disputes)
+          expect(inAnyOrder([before, claim], [line("claimed", { ...one, head_sha: NEW })])).toEqual({
+            state: "claimed",
+            missing_checks: ["tested-revision-current"],
+          });
+      }
+      // A claim whose evidence does name the older revision disputes the head, as a stated one does.
+      const older = line("claimed", { ...one, evidence: evidence(OLD) });
+      expect(inAnyOrder([before, older], [failed])).toEqual(contestedHead);
+    });
+
+    test("disputed criteria do not hide a failure", () => {
+      const one = { change: "pr-1" };
+      const failed = line("failed", { ...one, head_sha: NEW, acceptance_version: "1" });
+      for (const other of [
+        line("claimed", { ...one, acceptance_version: "2" }),
+        line("claimed", { acceptance_version: "2" }),
+      ]) {
+        expect(inAnyOrder([failed], [other])).toEqual({ state: "failed", missing_checks: [] });
+        // The criteria stay disputed until a later line states them.
+        const again = outcome("verified", { ...one, evidence: full });
+        expect(inAnyOrder([failed, again], [other])?.missing_checks).toEqual(["acceptance-version-current"]);
+        expect(inAnyOrder([failed, { ...again, acceptance_version: "1" }], [other])?.state).toBe("verified");
+      }
+    });
+
+    test("checks that each verify alone are unresolved when their revisions or criteria differ", () => {
+      const second = check(OLD, { acceptance_version: "2", evidence: { ...evidence(OLD), acceptance_version: "2" } });
+      for (const other of [check(NEW), second]) expect(inAnyOrder([check(OLD)], [other])?.state).toBe("claimed");
+      // So is an abandonment beside a check, though the rest of the task is verified either way.
+      const one = { change: "pr-1" };
+      const two = check(OLD, { change: "pr-2" });
+      expect(inAnyOrder([check(OLD, one), two], [line("abandoned", one)])?.missing_checks).toEqual(["verification"]);
+    });
+
     test("a claim whose evidence has a blank member contests a check beside it, as it would after it", () => {
       const vague = line("claimed", { head_sha: OLD, evidence: { ...evidence(OLD), acceptance_version: " " } });
       expect(inAnyOrder([vague], [check(OLD)])).toEqual({ state: "claimed", missing_checks: ["verification"] });
@@ -760,6 +830,8 @@ describe("T08: a claim is not a verified task", () => {
         check(OLD, { change: "pr-2" }),
         check(OLD, { ...one, evidence: { ...evidence(OLD), tested_sha: undefined } }),
         line("claimed", { ...one, head_sha: OLD, evidence: evidence(OLD) }),
+        line("claimed", { ...one, evidence: {} }),
+        line("failed", { ...one, head_sha: NEW }),
         check(OLD, { acceptance_version: "2", evidence: { ...evidence(OLD), acceptance_version: "2" } }),
       ];
       // Each history is read alone and after an earlier check of the first pull request.

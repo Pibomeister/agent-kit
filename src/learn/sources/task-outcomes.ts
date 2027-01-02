@@ -428,6 +428,15 @@ function shared(all: readonly Evidence[]): Evidence | undefined {
   };
 }
 
+/**
+ * The revision an install spoke of at this instant: the head it stated, or else the last one its
+ * evidence names as tested. An earlier check its claims leave standing says nothing new of the head.
+ */
+function revisionOf({ head, check, claims }: Account): string | undefined {
+  const tested = [check, ...claims].map((one) => one?.tested_sha?.toLowerCase());
+  return head ?? tested.findLast(said);
+}
+
 /** Whether a line of this account brought evidence. */
 function offers(account: Account): boolean {
   return account.check !== undefined || account.claims.length > 0;
@@ -454,13 +463,13 @@ function checkedBy(accounts: readonly Account[], contested: boolean): Pick<Chang
 }
 
 /** The state several installs leave at one instant: no end that only some of them report counts as success. */
-function stateOf(accounts: readonly Account[], contested: boolean): Change["state"] {
+function stateOf(accounts: readonly Account[], headDisputed: boolean): Change["state"] {
   const spoken = accounts.filter((account) => account.spoke);
   const states = new Set((spoken.length > 0 ? spoken : accounts).map((account) => account.left.state));
   const [only] = states;
   if (only !== undefined && states.size === 1) return only;
-  // A failure of a revision, or under criteria, that may not be current settles nothing.
-  if (states.has("failed") && !contested) return "failed";
+  // Only a failure of a revision that may not be current settles nothing. Disputed criteria do not excuse one.
+  if (states.has("failed") && !headDisputed) return "failed";
   return states.has("pending") ? "pending" : "claimed";
 }
 
@@ -475,17 +484,12 @@ function reconciled(before: Change, all: readonly Account[]): Change {
   // Criteria set for the whole task bind a change that no line of this instant was about.
   if (accounts.length === 0) return { ...before, acceptance, checked: before.checked && versions.length < 2 };
   const stated = distinct(accounts.map((account) => account.head));
-  // An install that states no head still speaks of the revision its evidence tested.
-  const implied = accounts.map((account) =>
-    account.head === undefined && offers(account) ? account.left.evidence?.tested_sha?.toLowerCase() : account.head,
-  );
-  const heads = distinct(implied).length > 1;
-  const contested = heads || versions.length > 1;
+  const heads = distinct(accounts.map(revisionOf)).length > 1;
   return {
-    state: stateOf(accounts, contested),
+    state: stateOf(accounts, heads),
     head: heads ? undefined : (stated[0] ?? before.head),
     acceptance,
-    ...checkedBy(accounts, contested),
+    ...checkedBy(accounts, heads || versions.length > 1),
   };
 }
 

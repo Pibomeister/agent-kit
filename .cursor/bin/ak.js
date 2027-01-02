@@ -40851,7 +40851,7 @@ var init_task_outcome_schema = __esm(() => {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "https://agent-kit.local/schemas/task-outcome.schema.json",
     title: "Task outcome",
-    description: "One line of '<runtimeDir>/task-outcomes.jsonl', version 2: one state change of one task, or of one change (pull request) of it, appended by whatever runs the task. The learning runtime reads the file and never writes it. `ak learn stats tasks` and `ak learn stats cohort` fold the lines in time order. A task counts as verified only when every change of it that was not abandoned has a 'verified' line whose evidence names a verifier, the exact revision tested, an acceptance version and a receipt, and the tested revision is the change's latest known head. Evidence counts only from the 'verified' line that carries it, or while that check stands: a later 'pending', 'failed' or 'abandoned' line voids it, for every change when the line names none. Lines in one file with one time keep their order. Files of several installs have only 'at' between them, so different heads or acceptance versions at one time, or a 'failed', 'pending' or 'abandoned' line beside a 'verified' one, leave the change unverified until a later 'verified' line. So does an incomplete 'verified' line beside a complete one, whatever its file goes on to claim at that time. Disputed acceptance versions stay unresolved until a later line states 'acceptance_version'. A blank 'head_sha' or 'acceptance_version' states nothing. Anything less stays 'claimed', and the report names the missing check. Evidence members are therefore optional here: an incomplete line is read and reported, not dropped. What work exists, what is excluded and when attempts began belong in work-inventory.schema.json, never here. Version 1 lines ('status' in place of 'state') are still read, for the fields version 1 had and no others; their 'completed' carried no evidence and reads as 'claimed'.",
+    description: "One line of '<runtimeDir>/task-outcomes.jsonl', version 2: one state change of one task, or of one change (pull request) of it, appended by whatever runs the task. The learning runtime reads the file and never writes it. `ak learn stats tasks` and `ak learn stats cohort` fold the lines in time order. A task counts as verified only when every change of it that was not abandoned has a 'verified' line whose evidence names a verifier, the exact revision tested, an acceptance version and a receipt, and the tested revision is the change's latest known head. Evidence counts only from the 'verified' line that carries it, or while that check stands: a later 'pending', 'failed' or 'abandoned' line voids it, for every change when the line names none. Lines in one file with one time keep their order. Files of several installs have only 'at' between them, so different heads or acceptance versions at one time, or a 'failed', 'pending' or 'abandoned' line beside a 'verified' one, leave the change unverified until a later 'verified' line. That holds even where every order of the lines would verify the task, as with two complete checks of different heads, or an abandoned change beside a verified one. So does an incomplete 'verified' line beside a complete one, whatever its file goes on to claim at that time, and a claim whose evidence names another revision or acceptance version than the check beside it. A file that states no 'head_sha' at that time speaks of the last 'tested_sha' it gives then, never of an earlier check's; a claim that gives neither disputes no head. A 'failed' line beside other states counts as the failure unless the files speak of different revisions. Disputed acceptance versions stay unresolved until a later line states 'acceptance_version'. A blank 'head_sha' or 'acceptance_version' states nothing. Anything less stays 'claimed', and the report names the missing check. Evidence members are therefore optional here: an incomplete line is read and reported, not dropped. What work exists, what is excluded and when attempts began belong in work-inventory.schema.json, never here. Version 1 lines ('status' in place of 'state') are still read, for the fields version 1 had and no others; their 'completed' carried no evidence and reads as 'claimed'.",
     type: "object",
     additionalProperties: false,
     required: ["v", "task_id", "state", "at"],
@@ -41130,6 +41130,10 @@ function shared(all) {
     receipt_ref: supplied(all.map((one) => one.receipt_ref))[0]
   };
 }
+function revisionOf({ head, check: check2, claims }) {
+  const tested = [check2, ...claims].map((one) => one?.tested_sha?.toLowerCase());
+  return head ?? tested.findLast(said);
+}
 function offers(account) {
   return account.check !== undefined || account.claims.length > 0;
 }
@@ -41142,13 +41146,13 @@ function checkedBy(accounts, contested) {
   const stands = checks.length > 0 || accounts.every((account) => account.left.checked);
   return { checked: stands && !disputed, evidence };
 }
-function stateOf(accounts, contested) {
+function stateOf(accounts, headDisputed) {
   const spoken = accounts.filter((account) => account.spoke);
   const states = new Set((spoken.length > 0 ? spoken : accounts).map((account) => account.left.state));
   const [only] = states;
   if (only !== undefined && states.size === 1)
     return only;
-  if (states.has("failed") && !contested)
+  if (states.has("failed") && !headDisputed)
     return "failed";
   return states.has("pending") ? "pending" : "claimed";
 }
@@ -41159,14 +41163,12 @@ function reconciled(before, all) {
   if (accounts.length === 0)
     return { ...before, acceptance, checked: before.checked && versions.length < 2 };
   const stated = distinct(accounts.map((account) => account.head));
-  const implied = accounts.map((account) => account.head === undefined && offers(account) ? account.left.evidence?.tested_sha?.toLowerCase() : account.head);
-  const heads = distinct(implied).length > 1;
-  const contested = heads || versions.length > 1;
+  const heads = distinct(accounts.map(revisionOf)).length > 1;
   return {
-    state: stateOf(accounts, contested),
+    state: stateOf(accounts, heads),
     head: heads ? undefined : stated[0] ?? before.head,
     acceptance,
-    ...checkedBy(accounts, contested)
+    ...checkedBy(accounts, heads || versions.length > 1)
   };
 }
 function wholeOf(words2) {
