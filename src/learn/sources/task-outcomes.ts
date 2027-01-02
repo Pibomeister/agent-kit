@@ -367,16 +367,17 @@ interface Account {
   spoke: boolean;
   /** A line failed, abandoned or reopened it, and no evidence of this install's own followed. */
   voided: boolean;
-  /** A line brought evidence, and a `verified` line did. */
-  offered: boolean;
-  verified: boolean;
+  /** What the last `verified` line with evidence brought, complete or not. No claim after it replaces it. */
+  check?: Evidence;
+  /** The evidence claims brought after that check, or without one. */
+  claims: Evidence[];
   /** The last head and acceptance version stated. A revision that was only tested is not a stated head. */
   head?: string;
   acceptance?: string;
 }
 
 function accountOf(lines: readonly TimedRow[], name: string, left: Change): Account {
-  const account: Account = { left, touched: false, spoke: false, voided: false, offered: false, verified: false };
+  const account: Account = { left, touched: false, spoke: false, voided: false, claims: [] };
   for (const row of lines) {
     const whole = aboutTask(row);
     const own = !whole && (row.change ?? "") === name;
@@ -388,9 +389,13 @@ function accountOf(lines: readonly TimedRow[], name: string, left: Change): Acco
     account.spoke = true;
     account.head = row.head_sha?.toLowerCase() ?? account.head;
     if (row.evidence === undefined) continue;
-    account.offered = true;
-    if (row.state !== "verified") continue;
-    account.verified = true;
+    if (row.state !== "verified") {
+      account.claims.push(row.evidence);
+      continue;
+    }
+    // This check answers for everything its install said before it, and for nothing said after.
+    account.check = row.evidence;
+    account.claims = [];
     account.voided = false;
   }
   return account;
@@ -423,21 +428,29 @@ function shared(all: readonly Evidence[]): Evidence | undefined {
   };
 }
 
-/** The check that stands after one instant of several installs, and the evidence under it. */
+/** Whether a line of this account brought evidence. */
+function offers(account: Account): boolean {
+  return account.check !== undefined || account.claims.length > 0;
+}
+
+/**
+ * The check that stands after one instant of several installs, and the evidence under it. Any install's
+ * last check may have been the last of all, so one that lacks a member leaves that member missing.
+ */
 function checkedBy(accounts: readonly Account[], contested: boolean): Pick<Change, "checked" | "evidence"> {
   const evidenceOf = (some: readonly Account[]) => some.flatMap(({ left }) => left.evidence ?? []);
-  const offered = accounts.filter((account) => account.offered);
-  const fresh = offered.filter((account) => account.verified && account.left.checked);
-  const subjects = evidenceOf(offered);
+  const checks = accounts.flatMap((account) => account.check ?? []);
+  const offering = accounts.filter(offers);
+  const evidence = shared(checks.length > 0 ? checks : evidenceOf(offering.length > 0 ? offering : accounts));
   const disputed =
     contested ||
     accounts.some((account) => account.voided) ||
-    distinct(subjects.map((one) => one.tested_sha?.toLowerCase())).length > 1 ||
-    distinct(subjects.map((one) => one.acceptance_version)).length > 1;
+    distinct(checks.map((one) => one.tested_sha?.toLowerCase())).length > 1 ||
+    distinct(checks.map((one) => one.acceptance_version)).length > 1 ||
+    accounts.some((account) => account.claims.some((claim) => !sameSubject(evidence ?? {}, claim)));
   // A new check stands beside a bare claim. With none, the earlier one stands only if every install leaves it.
-  const stands = fresh.length > 0 || accounts.every((account) => account.left.checked);
-  const source = [fresh, offered, accounts].find((some) => some.length > 0) ?? [];
-  return { checked: stands && !disputed, evidence: shared(evidenceOf(source)) };
+  const stands = checks.length > 0 || accounts.every((account) => account.left.checked);
+  return { checked: stands && !disputed, evidence };
 }
 
 /** The state several installs leave at one instant: no end that only some of them report counts as success. */
@@ -458,18 +471,20 @@ function stateOf(accounts: readonly Account[], contested: boolean): Change["stat
 function reconciled(before: Change, all: readonly Account[]): Change {
   const versions = distinct(all.map((account) => account.acceptance));
   const accounts = all.filter((account) => account.touched);
-  if (accounts.length === 0) return before;
+  const acceptance = versions.length > 1 ? null : (versions[0] ?? before.acceptance);
+  // Criteria set for the whole task bind a change that no line of this instant was about.
+  if (accounts.length === 0) return { ...before, acceptance, checked: before.checked && versions.length < 2 };
   const stated = distinct(accounts.map((account) => account.head));
   // An install that states no head still speaks of the revision its evidence tested.
-  const implied = accounts.map(({ head, offered, left }) =>
-    head === undefined && offered ? left.evidence?.tested_sha?.toLowerCase() : head,
+  const implied = accounts.map((account) =>
+    account.head === undefined && offers(account) ? account.left.evidence?.tested_sha?.toLowerCase() : account.head,
   );
   const heads = distinct(implied).length > 1;
   const contested = heads || versions.length > 1;
   return {
     state: stateOf(accounts, contested),
     head: heads ? undefined : (stated[0] ?? before.head),
-    acceptance: versions.length > 1 ? null : (versions[0] ?? before.acceptance),
+    acceptance,
     ...checkedBy(accounts, contested),
   };
 }
@@ -480,7 +495,7 @@ function wholeOf(words: ReadonlyArray<Progress["whole"]>): Progress["whole"] {
   return first ?? (words.every((word) => word === "abandoned") ? "abandoned" : undefined);
 }
 
-/** Of different figures at one instant, the highest. */
+/** Of different totals at one instant, the highest of each: they are not separate events to add up. */
 function metricsOf(all: readonly Metrics[]): Metrics {
   const rounds = all.flatMap((one) => one.review_rounds ?? []);
   const reworks = all.flatMap((one) => one.rework ?? []);

@@ -188,8 +188,9 @@ the tasks appends to, under `<config dir>/agent-kit/learn/`:
   `claimed`, and the report names the missing check. A claim cannot supply that evidence, and a failure
   or a reopening voids it. A blank head or acceptance version states nothing. At one instant,
   different heads or acceptance versions from different installs, or a failure, reopening or
-  abandonment beside a check, leave a pull request unverified until a later check. Disputed versions
-  also need a later line that states one. `failed`, `abandoned`, `pending` and `missing` are counted
+  abandonment beside a check, leave a pull request unverified until a later check. So does an incomplete
+  check beside a complete one, whatever is claimed after it. Disputed versions also need a later line
+  that states one. `failed`, `abandoned`, `pending` and `missing` are counted
   apart.
 - `work-inventory.jsonl` (`schemas/work-inventory.schema.json`) lists the work, its attempts and its
   exclusions. Completeness is `unknown` without it, when its coverage starts after the window does, or
