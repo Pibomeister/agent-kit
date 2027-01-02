@@ -2553,7 +2553,7 @@ describe("quality evidence boundaries", () => {
     expect(legacy.byTask.get(key)?.state).toBe("verified");
     expect(legacy.byTask.get(taskKey(ctx.config, Q(4)) ?? "")?.state).toBe("failed");
     expect(scoped.byTask).toEqual(legacy.byTask);
-    expect(scoped.history.get(key)?.timeline).toHaveLength(4);
+    expect(scoped.history.get(key)?.timeline).toHaveLength(5);
   });
 });
 
@@ -2561,6 +2561,13 @@ const firstPass = ({ total }: QualityReport) => {
   const { numerator, denominator, missing } = total.first_pass;
   return [numerator, denominator, missing];
 };
+/** `row` written next to the event `id`. */
+const beside =
+  (id: string, row: Line, place: "before" | "after"): Edit =>
+  (one) => {
+    if (one.event_id !== id) return [one];
+    return place === "before" ? [row, one] : [one, row];
+  };
 const dropping =
   (...ids: string[]): Edit =>
   (row) =>
@@ -2712,18 +2719,18 @@ describe("evidence that is lost, unmatched or contested", () => {
       }
   });
 
-  test("two heads merged at one instant decide nothing, whichever event id sorts first", () => {
-    const totals = ["a-first", "z-last"].map((event_id) => {
-      load(ctx, "control");
-      const at = "2026-11-02T21:00:00Z";
-      const head_sha = "9".repeat(40);
-      append(ctx, QUALITY_EVENTS_FILE, { v: 1, record: "integration", event_id, task_id: Q(1), at, head_sha });
-      const report = quality(ctx);
-      expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unresolved: 1, unaccepted: null });
-      expect(kinds(report)).toEqual(["integrated-acceptance-unknown", "integration-not-matched"]);
-      return report.total;
-    });
-    expect(totals[0]).toEqual(totals[1]);
+  test("of two heads merged at one instant the first written decides, whatever its event id", () => {
+    const at = "2026-11-02T21:00:00Z";
+    for (const event_id of ["a-first", "z-last"]) {
+      const other = { v: 1, record: "integration", event_id, task_id: Q(1), at, head_sha: "9".repeat(40) };
+      const last = quality(load(ctx, "control", beside("e-4", other, "after")));
+      expect(last.total).toEqual(control.total);
+      expect(kinds(last)).toEqual(["integration-not-matched"]);
+      const first = quality(load(ctx, "control", beside("e-4", other, "before")));
+      expect(first.total.integrated_volume).toMatchObject({ numerator: 3, unresolved: 0, unaccepted: 1 });
+      expect(kinds(first)).toEqual(["integrated-revision-not-accepted", "integration-not-matched"]);
+      for (const report of [first, last]) expect(against(report)).toContain("candidate:evidence-not-reconciled");
+    }
   });
 
   test("a matched failure stands beside an ambiguous verdict of the same instant, and not after an earlier pass", () => {
@@ -2778,6 +2785,17 @@ describe("evidence that is lost, unmatched or contested", () => {
     }
   });
 });
+
+/** No statement about outcomes reaches from `since` to `until`. */
+const gap =
+  (since: string, until: string): Edit =>
+  (row) => {
+    if (row.record !== "coverage" || row.of !== "outcomes") return [row];
+    return [
+      { ...row, until: since },
+      { ...row, since: until },
+    ];
+  };
 
 const hourOf = (hour: number) => `2026-11-03T${hour}:00:00Z`;
 
@@ -3245,27 +3263,25 @@ describe("evidence has to be established, and named when it is not", () => {
     expect(edited({ "e-2": { at: `${second}.000000000Z` } }).sources.quality_events.malformed).toBe(0);
   });
 
-  test("R110: submissions of one instant decide together, whichever event id sorts first", () => {
-    for (const event_id of ["a-first", "z-last"]) {
-      load(ctx, "control");
-      const twin = { ...first, revision: "9".repeat(40) };
-      append(
-        ctx,
-        QUALITY_EVENTS_FILE,
-        { ...submission, ...twin, event_id, at: "2026-11-02T18:00:00Z" },
-        { ...evaluation, ...twin, event_id: `v-${event_id}`, at: "2026-11-02T18:30:00Z", verdict: "failed" },
-      );
-      expect(firstPass(quality(ctx))).toEqual([3, 5, 2]);
-      load(ctx, "control", headlessFailure("failed"));
-      const other = { ...twin, task_id: Q(4) };
-      append(
-        ctx,
-        QUALITY_EVENTS_FILE,
-        { ...submission, ...other, event_id, at: "2026-11-10T14:00:00Z" },
-        { ...evaluation, ...other, event_id: `v-${event_id}`, at: "2026-11-10T14:30:00Z", verdict: "passed" },
-      );
-      expect(kinds(quality(ctx))).toContain("failed-revision-not-evaluated");
-    }
+  test("R110: of two submissions of one instant the first written is the first, and the last the latest", () => {
+    for (const event_id of ["a-first", "z-last"])
+      for (const [place, passes, failed] of [
+        ["after", [4, 6, 1], true],
+        ["before", [3, 6, 1], false],
+      ] as const) {
+        const twin = { ...first, revision: "9".repeat(40) };
+        load(ctx, "control", beside("e-2", { ...submission, ...twin, event_id, at: "2026-11-02T18:00:00Z" }, place));
+        const verdict = { ...evaluation, ...twin, event_id: `v-${event_id}`, verdict: "failed" };
+        append(ctx, QUALITY_EVENTS_FILE, { ...verdict, at: "2026-11-02T18:30:00Z" });
+        expect(firstPass(quality(ctx))).toEqual([...passes]);
+        const other = { ...twin, task_id: Q(4) };
+        const sent = { ...submission, ...other, event_id, at: "2026-11-10T14:00:00Z" };
+        load(ctx, "control", (row, file) =>
+          beside("e-30", sent, place)(row, file).flatMap((one) => headlessFailure("failed")(one, file)),
+        );
+        append(ctx, QUALITY_EVENTS_FILE, { ...verdict, ...other, at: "2026-11-10T14:30:00Z", verdict: "passed" });
+        expect(kinds(quality(ctx)).includes("failed-revision-not-evaluated")).toBe(failed);
+      }
   });
 
   test("R111: a submission without a revision makes the next evaluation ambiguous", () => {
@@ -3291,20 +3307,11 @@ describe("evidence has to be established, and named when it is not", () => {
       row.task_id === Q(1) && row.state === "verified" ? [{ ...row, head_sha: sha, evidence: check(sha) }, row] : [row],
     );
     const report = quality(ctx);
-    expect(kinds(report)).toEqual([
-      "first-acceptance-unknown",
-      "accepted-revision-not-submitted",
-      "accepted-revision-not-evaluated",
-      "integrated-acceptance-unknown",
-    ]);
-    const unsubmitted = report.reconciliation.differences.find(
-      ({ kind }) => kind === "accepted-revision-not-submitted",
-    );
-    expect(unsubmitted?.revision).toBe(revisionKey(sha));
-    expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
-    // Nothing says which check came last, so neither the day it was accepted nor the day it was merged is known.
-    expect(report.total.verified_volume).toMatchObject({ numerator: 4, value: null, missing: 1 });
-    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, value: null, missing: 1 });
+    // Each line has its place, so the last check stands and the first one is still held to its evidence.
+    expect(report.total).toEqual(control.total);
+    expect(kinds(report)).toEqual(["accepted-revision-not-submitted", "accepted-revision-not-evaluated"]);
+    expect(report.reconciliation.differences[0]?.revision).toBe(revisionKey(sha));
+    expect(reasons(compared(report))).toEqual(blocked);
   });
 
   const merge = { v: 1, record: "integration" };
@@ -3434,7 +3441,7 @@ describe("evidence has to be established, and named when it is not", () => {
     const rival = { ...evaluation, event_id: "rival", task_id: Q(1), verdict: "failed" };
     for (const [at, found] of [
       ["2026-11-02T19:00:00.000500Z", [4, 6, 1]],
-      ["2026-11-02T19:00:00Z", [3, 5, 2]],
+      ["2026-11-02T19:00:00Z", [4, 6, 1]],
       ["2026-11-02T18:59:59.999500Z", [3, 5, 2]],
     ] as const) {
       load(ctx, "control");
@@ -3521,24 +3528,29 @@ describe("evidence has to be established, and named when it is not", () => {
     expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
   });
 
-  test("R122: the lines of one instant say the same whatever their places in the file", () => {
-    const at = "2026-11-02T19:00:00Z";
-    for (const state of ["pending", "failed", "claimed"]) {
-      const found = [true, false].map((before) => {
+  test("R122: of the outcome lines of one instant the last written stands", () => {
+    const line = { v: 2, task_id: Q(1), at: "2026-11-02T19:00:00Z" };
+    for (const state of ["pending", "failed", "claimed"])
+      for (const place of ["before", "after"]) {
         load(ctx, "control", (row) => {
-          const line = { v: 2, task_id: Q(1), state, at };
           if (row.task_id !== Q(1) || row.state !== "verified") return [row];
-          return before ? [line, row] : [row, line];
+          return place === "before" ? [{ ...line, state }, row] : [row, { ...line, state }];
         });
-        return quality(ctx);
-      });
-      expect(found[0]).toEqual(found[1]);
-      if (state === "claimed") expect(found[0]?.total).toEqual(control.total);
-      else expect(found[0]?.total.verified_volume).toMatchObject({ numerator: 4, value: null, missing: 1 });
-    }
+        const { total } = quality(ctx);
+        const reopened = place === "after" && state !== "claimed";
+        expect(total.verified_volume).toEqual(control.total.verified_volume);
+        expect(total.integrated_volume).toMatchObject(
+          reopened ? { numerator: 3, unaccepted: 1, unresolved: 0 } : control.total.integrated_volume,
+        );
+        expect(total.outcomes).toEqual(
+          reopened && control.total.outcomes
+            ? { ...control.total.outcomes, verified: 4, [state]: (state === "failed" ? 1 : 0) + 1 }
+            : control.total.outcomes,
+        );
+      }
   });
 
-  test("R122: what one instant leaves open stays open until a later line settles it", () => {
+  test("R122: work reopened at the instant of its check is accepted again only by a new one", () => {
     const line = { v: 2, task_id: Q(1) };
     const sha = "a1".repeat(20);
     load(ctx, "control");
@@ -3548,30 +3560,27 @@ describe("evidence has to be established, and named when it is not", () => {
       { ...line, state: "pending", at: "2026-11-02T19:00:00Z" },
       { ...line, state: "claimed", at: "2026-11-02T20:00:00Z" },
     );
-    const open = quality(ctx).total;
-    expect(open.integrated_volume).toMatchObject({ numerator: 3, missing: 1, unresolved: 1 });
-    expect(open.verified_volume).toMatchObject({ numerator: 4, missing: 1 });
-    append(ctx, TASK_OUTCOMES_FILE, {
-      ...line,
-      state: "verified",
-      head_sha: sha,
-      evidence: check(sha),
-      at: "2026-11-02T20:30:00Z",
-    });
-    const settled = quality(ctx).total;
-    expect(settled.integrated_volume).toEqual(control.total.integrated_volume);
-    expect(settled.verified_volume).toMatchObject({ numerator: 4, missing: 1 });
+    expect(quality(ctx).total.integrated_volume).toMatchObject({ numerator: 3, unresolved: 0, unaccepted: 1 });
+    const again = { ...line, state: "verified", head_sha: sha, evidence: check(sha), at: "2026-11-02T20:30:00Z" };
+    append(ctx, TASK_OUTCOMES_FILE, again);
+    expect(quality(ctx).total).toEqual(control.total);
   });
 
-  test("R123: a change submitted at the instant of the first verdict leaves the first pass unknown", () => {
+  test("R123: a change submitted at the instant of the first verdict is of the first attempt when written before it", () => {
     const at = "2026-11-03T16:00:00Z";
-    load(ctx, "control", (row) => {
-      if (row.event_id === "e-9" || (row.change === "pr/2" && row.state === "claimed")) return [{ ...row, at }];
-      return [row.event_id === "e-11" ? { ...row, verdict: "failed" } : row];
-    });
-    const report = quality(ctx);
-    expect(firstPass(report)).toEqual([3, 5, 2]);
-    expect(kinds(report)).toContain("first-verdict-unknown");
+    for (const [place, found] of [
+      ["before", [3, 6, 1]],
+      ["after", [4, 6, 1]],
+    ] as const) {
+      const second = { ...submission, task_id: Q(2), attempt: 1, change: "pr/2", revision: "b2".repeat(20) };
+      load(ctx, "control", (row, file) => {
+        if (row.event_id === "e-9") return [];
+        if (row.change === "pr/2" && row.state === "claimed") return [{ ...row, at }];
+        if (row.event_id === "e-11") return [{ ...row, verdict: "failed" }];
+        return beside("e-10", { ...second, event_id: "e-9", at }, place)(row, file);
+      });
+      expect(firstPass(quality(ctx))).toEqual([...found]);
+    }
   });
 
   test("R124: a return is of the change that failed, whatever its siblings did meanwhile", () => {
@@ -3641,44 +3650,43 @@ describe("evidence has to be established, and named when it is not", () => {
     expect(gaps()).toContain("integrated-revision-not-recorded 1");
   });
 
-  test("R128: many lines of one instant keep every order possible, whatever their places", () => {
-    const shas = ["71", "72", "73"].map((sha) => sha.repeat(20));
+  test("R128: any number of lines of one instant are read in the order they were written", () => {
     const at = "2026-11-02T19:00:00Z";
-    for (const copies of [1, 4]) {
-      const lines = (state: string) =>
-        Array.from({ length: copies }).flatMap((_, copy) =>
-          shas.map((head_sha, n) => {
-            const evidence = state === "verified" ? check(head_sha) : undefined;
-            return { v: 2, task_id: Q(1), change: `pr/${copy}${n}`, state, at, head_sha, evidence };
-          }),
-        );
-      const found = [
+    for (const copies of [1, 40])
+      for (const states of [
         ["verified", "failed"],
         ["failed", "verified"],
-      ].map((states) => {
+      ]) {
         load(ctx, "control", (row) => (row.task_id === Q(1) && row.v === 2 ? [] : [row]));
-        append(ctx, TASK_OUTCOMES_FILE, ...states.flatMap(lines));
-        return quality(ctx);
-      });
-      expect(found[0]?.total).toEqual(found[1]?.total);
-      expect(found[0]?.total.verified_volume).toMatchObject({ numerator: 4, value: null, missing: 1 });
-    }
+        const lines = states.flatMap((state) =>
+          Array.from({ length: copies }, (_, n) => {
+            const head_sha = String(10 + n).repeat(20);
+            const evidence = state === "verified" ? check(head_sha) : undefined;
+            return { v: 2, task_id: Q(1), change: `pr/${n}`, state, at, head_sha, evidence };
+          }),
+        );
+        append(ctx, TASK_OUTCOMES_FILE, ...lines);
+        const { total } = quality(ctx);
+        expect(total.verified_volume).toEqual(control.total.verified_volume);
+        expect(total.outcomes?.failed).toBe(states[1] === "failed" ? 2 : 1);
+      }
   });
 
-  test("R129: two verdicts of one instant settle no first pass when they disagree", () => {
+  test("R129: of two verdicts of one instant the first written is the first", () => {
     const twin = { ...evaluation, ...first, event_id: "twin", at: "2026-11-02T19:00:00Z" };
-    for (const [verdict, found] of [
-      ["failed", [3, 5, 2]],
-      ["passed", [4, 6, 1]],
+    for (const [place, verdict, found] of [
+      ["after", "failed", [4, 6, 1]],
+      ["before", "failed", [3, 6, 1]],
+      ["before", "passed", [4, 6, 1]],
     ] as const) {
-      load(ctx, "control");
-      append(ctx, QUALITY_EVENTS_FILE, { ...twin, verdict });
+      load(ctx, "control", beside("e-3", { ...twin, verdict }, place));
       expect(firstPass(quality(ctx))).toEqual([...found]);
-      expect(kinds(quality(ctx)).includes("first-verdict-unknown")).toBe(verdict === "failed");
+      expect(kinds(quality(ctx))).toEqual([]);
     }
   });
 
-  test("R130: every day the first acceptance may have been on is unknown", () => {
+  test("R130, R144: work is first accepted once, whatever its instant or any later one also holds", () => {
+    const plain = loaded();
     const sha = "a1".repeat(20);
     const line = { v: 2, task_id: Q(1) };
     load(ctx, "control");
@@ -3687,64 +3695,72 @@ describe("evidence has to be established, and named when it is not", () => {
       TASK_OUTCOMES_FILE,
       { ...line, state: "pending", at: "2026-11-02T19:00:00Z" },
       { ...line, state: "verified", head_sha: sha, evidence: check(sha), at: "2026-11-03T19:00:00Z" },
+      ...Array.from({ length: 12 }, (_, n) => ({ ...line, change: `pr/${n}`, state: "pending", at: hourOf(20) })),
     );
-    for (const from of ["2026-11-02", "2026-11-03"]) {
-      const report = quality(ctx, { from, to: from === "2026-11-02" ? "2026-11-03" : "2026-11-04" });
-      expect(report.total.verified_volume.missing).toBe(1);
-      expect(report.total.days[0]?.verified).toBeNull();
-      expect(report.total.latency.value).toBeNull();
-      expect(kinds(report)).toContain("first-acceptance-unknown");
-      expect(report.cohorts.some(({ labels }) => labels.work_class === "feature")).toBe(true);
+    for (const [from, to] of [
+      ["2026-11-02", "2026-11-03"],
+      ["2026-11-03", "2026-11-04"],
+    ] as const) {
+      const { verified_volume: volume, latency } = quality(ctx, { from, to }).total;
+      const before = quality(plain, { from, to }).total;
+      expect(volume).toEqual(before.verified_volume);
+      expect(latency.value).toBe(before.latency.value);
     }
   });
 
-  test("R131: a change that may have been abandoned leaves the integration without it unknown", () => {
+  test("R131: a change abandoned at the instant it is reopened completes the merges of the others", () => {
     const at = "2026-11-04T20:00:00Z";
-    load(ctx, "control", dropping("e-13"));
-    expect(quality(ctx).total.integrated_volume).toMatchObject({ numerator: 3, missing: 0 });
-    for (const state of ["pending", "abandoned"])
-      append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(2), change: "pr/2", state, at });
-    const report = quality(ctx);
-    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, value: null, unresolved: 1 });
-    expect(report.total.days[2]?.integrated).toBeNull();
+    for (const states of [
+      ["pending", "abandoned"],
+      ["abandoned", "pending"],
+    ]) {
+      load(ctx, "control", dropping("e-13"));
+      expect(quality(ctx).total.integrated_volume).toMatchObject({ numerator: 3, missing: 0 });
+      for (const state of states) append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(2), change: "pr/2", state, at });
+      const report = quality(ctx);
+      expect(report.total.integrated_volume).toMatchObject({ numerator: 4, missing: 0, unresolved: 0 });
+      expect(report.total.days[2]?.integrated).toBe(1);
+    }
   });
 
-  test("R132: of two attempts submitted at one instant, either may be the one that failed", () => {
-    for (const [one, two] of [
+  test("R132: of two attempts submitted at one instant, the last written is the one that failed", () => {
+    for (const ids of [
       ["x-1", "x-2"],
       ["x-2", "x-1"],
-    ]) {
-      load(ctx, "control", (row) =>
-        row.task_id === Q(2) && row.record !== "task" && row.record !== "attempt" ? [] : [row],
-      );
-      const sent = { ...submission, task_id: Q(2), change: "pr/1", revision: "b1".repeat(20), at: hourOf(15) };
-      append(
-        ctx,
-        QUALITY_EVENTS_FILE,
-        { ...sent, attempt: 1, event_id: one },
-        { ...sent, attempt: 2, event_id: two },
-        { ...sent, attempt: 2, event_id: "b", change: "pr/2", at: hourOf(17) },
-      );
-      append(ctx, TASK_OUTCOMES_FILE, { ...failure, task_id: Q(2), change: "pr/1", at: hourOf(16) });
-      expect(kinds(quality(ctx))).toContain("return-not-recorded");
-    }
+    ])
+      for (const [attempts, lost] of [
+        [[1, 2], false],
+        [[2, 1], true],
+      ] as const) {
+        load(ctx, "control", (row) =>
+          row.task_id === Q(2) && row.record !== "task" && row.record !== "attempt" ? [] : [row],
+        );
+        const sent = { ...submission, task_id: Q(2), change: "pr/1", revision: "b1".repeat(20), at: hourOf(15) };
+        append(ctx, QUALITY_EVENTS_FILE, ...attempts.map((attempt, n) => ({ ...sent, attempt, event_id: ids[n] })), {
+          ...sent,
+          attempt: 2,
+          event_id: "b",
+          change: "pr/2",
+          at: hourOf(17),
+        });
+        append(ctx, TASK_OUTCOMES_FILE, { ...failure, task_id: Q(2), change: "pr/1", at: hourOf(16) });
+        expect(kinds(quality(ctx)).includes("return-not-recorded")).toBe(lost);
+      }
   });
 
-  test("R135: a status the order of one instant decides is unknown", () => {
+  test("R135: a task stands as the last line of its last instant leaves it", () => {
     load(ctx, "control");
     append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(5), state: "pending", at: "2026-11-12T04:30:00Z" });
-    const { total, strata: rows } = quality(ctx);
-    expect(total.outcomes).toMatchObject({ verified: 4, pending: 0, missing: 1 });
-    expect(total.backlog).toMatchObject({ tasks: null, unknown: 1 });
-    expect(total.latency.outstanding.tasks).toBeNull();
-    expect(rows.reduce((all, row) => all + (row.no_outcome ?? 0), 0)).toBe(1);
-    expect(reasons(compared(quality(ctx)))).toContain("candidate:outcomes-missing");
+    const { total } = quality(ctx);
+    expect(total.outcomes).toMatchObject({ verified: 4, pending: 1, missing: 0 });
+    expect(total.verified_volume).toEqual(control.total.verified_volume);
+    expect(total.backlog).toMatchObject({ tasks: 0, unknown: 0 });
   });
 
-  test("R136: a verdict given at the instant both changes were submitted leaves the first pass unknown", () => {
+  test("R136: both changes written before the first verdict of their instant are of the first attempt", () => {
     const report = edited({ "e-10": { at: hourOf(15) }, "e-11": { verdict: "failed" } });
-    expect(firstPass(report)).toEqual([3, 5, 2]);
-    expect(kinds(report)).toContain("first-verdict-unknown");
+    expect(firstPass(report)).toEqual([3, 6, 1]);
+    expect(kinds(report)).not.toContain("first-verdict-unknown");
   });
 
   test("R137: one failure accounts for one return", () => {
@@ -3794,40 +3810,126 @@ describe("evidence has to be established, and named when it is not", () => {
     }
   });
 
-  test("R139: a merge without a head at the instant of another leaves the integration unknown", () => {
-    load(ctx, "control");
-    append(ctx, QUALITY_EVENTS_FILE, { ...merge, event_id: "bare", task_id: Q(1), at: "2026-11-02T21:00:00Z" });
-    const report = quality(ctx);
-    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, value: null, unresolved: 1 });
-    expect(kinds(report)).toContain("integrated-revision-not-recorded");
-    expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+  test("R139: a merge without a head at the instant of another decides only when written first, and blocks anyway", () => {
+    const bare = { ...merge, event_id: "bare", task_id: Q(1), at: "2026-11-02T21:00:00Z" };
+    for (const [place, figure, kind] of [
+      ["before", { numerator: 3, value: null, unresolved: 1 }, "integrated-revision-not-recorded"],
+      ["after", control.total.integrated_volume, "integration-not-matched"],
+    ] as const) {
+      const report = quality(load(ctx, "control", beside("e-4", bare, place)));
+      expect(report.total.integrated_volume).toMatchObject(figure);
+      expect(kinds(report)).toEqual([kind]);
+      expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+    }
   });
 
-  test("R141: the courses of another workspace's tasks are not followed", () => {
+  test("R141: the history of another workspace's tasks is not kept", () => {
     load(ctx, "control");
     const line = { v: 2, task_id: "other:linear:Q-1", at: "2026-11-02T19:00:00Z" };
     append(ctx, TASK_OUTCOMES_FILE, { ...line, state: "pending" }, { ...line, state: "failed" });
     const { outcomes } = readTaskSource([ctx.config], AS_OF, "agent-os");
     const foreign = outcomes.history.get(taskKey(ctx.config, "other:linear:Q-1") ?? "");
-    expect(foreign).toMatchObject({ workspace: "other", timeline: [], alternatives: [] });
+    expect(foreign).toMatchObject({ workspace: "other", timeline: [] });
     expect(quality(ctx)).toEqual(control);
   });
 
-  test("rework that was stated stays known beside an unknown status, and is unknown where one instant says both", () => {
-    const line = { v: 2, task_id: Q(5), at: "2026-11-12T04:30:00Z" };
-    for (const [rows, found] of [
-      [[{ ...line, state: "pending", rework: true }], { numerator: 2, missing: 0 }],
-      [
-        [
-          { ...line, state: "claimed", rework: true },
-          { ...line, state: "claimed", rework: false },
-        ],
-        { numerator: 1, value: null, missing: 1 },
-      ],
+  test("of two lines of one instant that disagree on rework the last written stands", () => {
+    const line = { v: 2, task_id: Q(5), state: "claimed", at: "2026-11-12T04:30:00Z" };
+    for (const [said, numerator] of [
+      [[true], 2],
+      [[true, false], 1],
+      [[false, true], 2],
     ] as const) {
       load(ctx, "control");
-      append(ctx, TASK_OUTCOMES_FILE, ...rows);
-      expect(quality(ctx).total.rework).toMatchObject(found);
+      append(ctx, TASK_OUTCOMES_FILE, ...said.map((rework) => ({ ...line, rework })));
+      expect(quality(ctx).total.rework).toMatchObject({ numerator, missing: 0 });
     }
+  });
+
+  test("R143: work accepted between two lines of one instant was accepted, and in the other order never", () => {
+    const line = { v: 2, task_id: Q(2), at: "2026-11-03T18:00:00Z" };
+    for (const [place, accepted] of [
+      ["after", 1],
+      ["before", 0],
+    ] as const) {
+      load(ctx, "control", (row) => {
+        // pr/1 is reopened at the instant that verifies pr/2, and nothing verifies it again.
+        const reopened = { ...line, change: "pr/1", state: "pending" };
+        if (row.task_id !== Q(2) || row.state !== "verified" || row.at !== line.at) return [row];
+        return place === "before" ? [reopened, row] : [row, reopened];
+      });
+      const { total } = quality(ctx, { from: "2026-11-03", to: "2026-11-04" });
+      expect(total.verified_volume).toMatchObject({ numerator: accepted, missing: 0 });
+      expect(total.outcomes).toMatchObject({ verified: 0, pending: 1 });
+    }
+  });
+
+  test("R145: of two heads submitted at one instant the first written was replaced, and the other waits", () => {
+    const sent = { ...submission, task_id: Q(7), attempt: 1, revision: "9".repeat(40), at: "2026-11-20T10:00:00Z" };
+    for (const [place, sha] of [
+      ["before", "9".repeat(40)],
+      ["after", "a7".repeat(20)],
+    ] as const) {
+      const report = quality(load(ctx, "control", beside("e-47", { ...sent, event_id: "twin" }, place)));
+      expect(revisionsNamed(report)).toEqual([["submission-not-evaluated", 1, revisionKey(sha)]]);
+      expect(reasons(compared(report))).toEqual(blocked);
+    }
+    // The same submission under a second id replaces nothing, and is still awaiting its verdict.
+    const copy = { ...sent, revision: "A7".repeat(20), event_id: "copy" };
+    expect(quality(load(ctx, "control", beside("e-47", copy, "after")))).toEqual(control);
+  });
+
+  test("R146: one failure accounts for one of two returns of one instant", () => {
+    const sent = { ...submission, task_id: Q(2), attempt: 1, at: hourOf(15) };
+    const failing = { change: "pr/1", revision: "b1".repeat(20) };
+    const returned = { ...sentBack, task_id: Q(2), at: hourOf(17) };
+    load(ctx, "control", (row) =>
+      row.task_id === Q(2) && row.record !== "task" && row.record !== "attempt" ? [] : [row],
+    );
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...sent, ...failing, event_id: "a" },
+      { ...sent, change: "pr/2", revision: "b2".repeat(20), event_id: "b" },
+      { ...evaluation, task_id: Q(2), attempt: 1, ...failing, event_id: "f", verdict: "failed", at: hourOf(16) },
+      returned,
+    );
+    expect(kinds(quality(ctx))).not.toContain("submission-not-evaluated");
+    append(ctx, QUALITY_EVENTS_FILE, { ...returned, event_id: "again" });
+    expect(revisionsNamed(quality(ctx))).toContainEqual(["submission-not-evaluated", 1, revisionKey("b2".repeat(20))]);
+  });
+
+  test("R147: a repair whose first acceptance is not known leaves the corrective count unknown", () => {
+    expect(control.total.verified_volume.corrective).toBe(1);
+    // Q-6 repairs D-1. It started at 14:00 and was verified at 15:00 on November 11.
+    load(ctx, "control", gap("2026-11-11T14:20:00Z", "2026-11-11T14:40:00Z"));
+    const report = quality(ctx);
+    expect(report.defects[0]?.corrective_tasks).toHaveLength(1);
+    expect(both(report, "bugfix").map(({ verified_volume: { corrective } }) => corrective)).toEqual([null, null]);
+    // Once it is known to be accepted, or known not to be by the end of the window, the count is whole.
+    load(ctx, "control", gap("2026-11-11T15:30:00Z", "2026-11-11T15:40:00Z"));
+    expect(quality(ctx).total.verified_volume.corrective).toBe(1);
+    const early = { from: "2026-11-02", to: "2026-11-11" };
+    load(ctx, "control", gap("2026-11-11T14:20:00Z", "2026-11-11T14:40:00Z"));
+    expect(quality(ctx, early).total.verified_volume.corrective).toBe(0);
+  });
+
+  test("R148: many verdicts and retries of one instant are read at once", () => {
+    const row = { ...first, at: "2026-11-02T19:00:00Z" };
+    load(ctx, "control");
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      ...Array.from({ length: 200 }, (_, n) => ({ ...evaluation, ...row, event_id: `v-${n}`, verdict: "passed" })),
+      ...Array.from({ length: 200 }, (_, n) => ({
+        v: 1,
+        record: "run",
+        task_id: Q(1),
+        attempt: 2,
+        at: row.at,
+        event_id: `r-${n}`,
+      })),
+    );
+    expect(firstPass(quality(ctx))).toEqual([4, 6, 1]);
   });
 });

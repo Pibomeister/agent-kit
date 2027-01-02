@@ -85,7 +85,7 @@ ended earlier.
 |---|---|
 | Daily volume | Inventory for the entire window and outcomes for the whole day. Integrated volume also needs merges for the whole day. |
 | First acceptance and latency | Continuous outcomes from task start through first acceptance. Latency also needs a valid assignment. Later reopenings leave the first date unchanged. |
-| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Gaps in either history can hide a merge, a required change or an abandonment. Different heads merged at one instant settle it only when they agree on acceptance. A merge under a change name the outcomes never use leaves a task without an established merge unresolved. Mark every possible completion day unknown, even after an earlier uncertain completion. Count each unresolved task once per window. |
+| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Gaps in either history can hide a merge, a required change or an abandonment. Of two merges of one change the first in order decides. A merge under a change name the outcomes never use leaves a task without an established merge unresolved. Mark every possible completion day unknown, even after an earlier uncertain completion. Count each unresolved task once per window. |
 | Backlog and outstanding age | Outcomes from task start to the cutoff for present status. Backlog also needs a first acceptance before the window closes and merge coverage from task start to the cutoff to establish that work is still waiting. Outstanding work without an assignment ages from its start. |
 | First pass | The first return or first record of a later attempt closes the initial attempt, whichever comes first. A new submission after feedback indicates a retry. Only submissions, outcome names and evaluations before that boundary establish initial changes. A later verdict counts only when it matches an initial submission. Match verdicts by submission time, attempt, change and revision. Every change needs a submission and a passing first evaluation. A named change without a submission leaves the result unknown unless its first verdict failed. A failure settles the result unless an ambiguous verdict that did not fail came before it. Otherwise a missing or ambiguous verdict leaves it unknown. |
 | Rework and scope changes | A recorded return is evidence immediately. Absence needs returns from first submission to the cutoff. Rework also needs outcomes from task start to the cutoff because a later statement can correct the flag. |
@@ -123,6 +123,33 @@ Missing merge evidence withholds severity, production and left-out counts and co
 The report still shows observed positive counts of immature integrations and affected immature tasks,
 but cannot establish zero for either.
 Incomplete incidents block baseline use and comparison even when every task's incidence is known.
+
+## Order
+
+Every record of a task has one place in one order, and every rule here reads that order: submissions,
+evaluations, retries, returns, outcomes, merges, acceptance, integration, present status and the measures.
+It is `arrange` in `src/learn/quality/order.ts`. Records are ordered by:
+
+1. **Time**, to the microsecond.
+2. **Source**, at one instant: quality events other than merges, then task outcomes, then merges, then the
+   attempts the inventory lists. So an outcome follows the work it judges, a merge the outcome it rests on,
+   and a retry what led to it.
+3. **Install**, within one source: by the first four bytes, as a big-endian number, of the HMAC-SHA-256 of
+   `install:order` under the install's `.salt`. An install whose salt cannot be read comes first, and installs that share
+   one are ordered by their directories. Neither which install runs the report nor the order of `--installs` matters.
+4. **Place in the file**, within one install: the line written first is first.
+
+No record has a sequence number. Event ids order nothing. An event delivered more than once has the place
+of its first copy, and submissions of one instant with the same attempt, change and revision are one submission.
+A tie therefore reads as the same records a microsecond apart. Work verified and reopened at one instant was
+accepted, and stands as its last line says. An evaluation written before its submission is of nothing, and
+a return written after the resubmission does not explain it.
+
+The order settles which record came first. It supplies no missing record, and these stay unknown or block: two
+contents under one event id, disagreeing updates of one defect at one instant, listings that conflict, an
+identifier that could mean two submissions, a head nobody submitted, and any time no coverage reaches. Inventory
+lines do not say when they were written, so there a later line of one file corrects an earlier one, and installs
+that disagree conflict. `stats tasks` and `stats cohort` read no workspace and keep the rules of ADR-0023.
 
 ## Reconciliation
 
@@ -173,18 +200,15 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
 Reconciliation, baseline gaps, comparison, rework and volume read these rules from one place
 (`src/learn/quality/evidence.ts`), and these hold for all of them:
 
-1. A record is held to what was known at its own instant, that instant included. A later record never supplies or
+1. A record is held to what comes before it in the order above. A later record never supplies or
    takes back what it rests on. An evaluation may still arrive after the work was sent back.
 2. A record that names a change is of that change alone. Each change needs its own evidence.
 3. Whatever ends the wait for a verdict, at any attempt, leaves an evaluation or a difference.
-4. Ambiguity is never evidence. Nothing orders the records of one instant, neither their ids nor their places
-   in a file. Where their possible orders disagree on acceptance, integration, present status or the first verdict, it is unknown. A record
-   still counts as known at its own instant (rule 1). Every day it may have happened on is then unknown. Inventory
-   lines do not say when they were written, so there a later line of one file corrects an earlier one.
+4. Ambiguity is never evidence. What the order cannot settle is unknown.
 5. Order holds to the microsecond, at boundaries too, and a printed time reads back as the same time.
 6. A difference moves no volume, and no volume rests on a merge that is not matched to every change it is of.
 
-`tests/learn/quality-orderings.test.ts` checks them over every order of retries, returns, merges and outcomes.
+`tests/learn/quality-orderings.test.ts` checks them over every order of retries, returns, merges and outcomes, and checks each kind of tie by hand.
 
 A match is established when both records name the same revision, on the same change and attempt, in order
 of time. An identifier both leave out is accepted only while no other submission of that revision could be

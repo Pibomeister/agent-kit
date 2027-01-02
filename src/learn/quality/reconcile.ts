@@ -209,7 +209,7 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
     );
   for (const rows of Map.groupBy(checksOf(task), (row) => JSON.stringify([row.change, row.revision])).values()) {
     const [head] = rows;
-    const evidence = rows.map((row) => evidenceFor(task, row, "passed", row.time));
+    const evidence = rows.map((row) => evidenceFor(task, row, "passed", row.order));
     if (evidence.some(({ submitted }) => !submitted)) add("accepted-revision-not-submitted", head?.revision);
     if (evidence.some(({ evaluated }) => !evaluated)) add("accepted-revision-not-evaluated", head?.revision);
   }

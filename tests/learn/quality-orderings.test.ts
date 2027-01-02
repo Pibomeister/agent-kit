@@ -4,7 +4,8 @@
  * a sequence is worked out here from the rules as written, on whole steps and without the reader's code.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportKey, taskKey } from "../../src/learn/core/task.ts";
 import { sessionKey } from "../../src/learn/core/trace.ts";
@@ -209,31 +210,21 @@ function replay(steps: readonly Step[]) {
   return { kinds: [...found].toSorted(), loose };
 }
 
-/** Whether `step` rests on `of`, so that at one instant `of` comes first: what an instant holds is known at it. */
-function restsOn(step: Step, of: Step): boolean {
-  if (step.is === "evaluation") return of.is === "submission" && same(step, of);
-  if (step.is === "outcome") return (of.is === "submission" || of.is === "evaluation") && same(step, of);
-  return step.is === "merge" && (of.is === "submission" || of.is === "outcome");
-}
+/** Where the rule puts a step within its instant: the work, then how it ended, then its merge. */
+const sourceOf = ({ is }: Step) => ["outcome", "merge"].indexOf(is);
 
-/** Every order the instants of `sequence` may have had, each step with the instant it came from. */
-function courses(sequence: Sequence) {
-  return sequence.reduce<Array<Array<{ step: Step; at: number }>>>(
-    (before, instant, at) => {
-      const ways = orders(instant)
-        .map((order) => order.flat())
-        .filter((order) => order.every((step, n) => !order.slice(n + 1).some((of) => restsOn(step, of))));
-      return before.flatMap((one) => ways.map((way) => [...one, ...way.map((step) => ({ step, at }))]));
-    },
-    [[]],
+/** The steps of `sequence` in the one order the rule gives them, each with the instant it came from. */
+function course(sequence: Sequence): Array<{ step: Step; at: number }> {
+  return sequence.flatMap((instant, at) =>
+    [-1, 0, 1].flatMap((source) => instant.filter((step) => sourceOf(step) === source).map((step) => ({ step, at }))),
   );
 }
 
-const replays = (sequence: Sequence) => courses(sequence).map((course) => replay(course.map(({ step }) => step)));
+const replayed = (sequence: Sequence) => replay(course(sequence).map(({ step }) => step));
 
 /** `sequence` without the merges that match nothing. */
 function matchedOnly(sequence: Sequence): Sequence {
-  const loose = new Set(replays(sequence).flatMap((one) => [...one.loose]));
+  const { loose } = replayed(sequence);
   return sequence.map((instant) => instant.filter((step) => !loose.has(step)));
 }
 
@@ -253,7 +244,7 @@ const RULES: string[] = [...LASTING, "submission-not-evaluated", "return-not-rec
 interface Spacing {
   /** Microseconds from one instant to the next. */
   apart: number;
-  /** Gives ids, and places in the file, in the opposite order. */
+  /** Gives event ids in the opposite order. */
   reversed?: boolean;
 }
 
@@ -261,7 +252,7 @@ const sha = (revision: string) => revision.repeat(20);
 const task = (n: number) => `agent-os:linear:S-${n}`;
 
 /** One install with a task for each sequence. */
-function installed(sequences: readonly Sequence[], { apart, reversed = false }: Spacing): TestContext {
+function installed(sequences: readonly Sequence[], { apart, reversed = false }: Spacing, ids = "e"): TestContext {
   const ctx = testContext();
   mkdirSync(ctx.config.runtimeDir, { recursive: true });
   if (sessionKey(ctx.config, "probe") === null) throw new Error("the install has a salt");
@@ -291,7 +282,7 @@ function installed(sequences: readonly Sequence[], { apart, reversed = false }: 
         .replace("Z", `${String(micros % 1000).padStart(3, "0")}Z`);
       for (const { is, change, revision, ...rest } of instant) {
         const head = revision === undefined ? undefined : sha(revision);
-        const event = { v: 1, task_id, at, event_id: `e-${String(reversed ? 1e6 - id : id).padStart(7, "0")}` };
+        const event = { v: 1, task_id, at, event_id: `${ids}-${String(reversed ? 1e6 - id : id).padStart(7, "0")}` };
         id += 1;
         if (is === "outcome") {
           const evidence = { verifier: "ci", tested_sha: head, acceptance_version: "1", receipt_ref: "run/x" };
@@ -305,10 +296,6 @@ function installed(sequences: readonly Sequence[], { apart, reversed = false }: 
         }
       }
     }
-  }
-  if (reversed) {
-    events.reverse();
-    outcomes.reverse();
   }
   for (const of of ["outcomes", "integrations", "defects", "returns"])
     events.push({ v: 1, record: "coverage", workspace: "agent-os", of, ...span });
@@ -356,14 +343,13 @@ function read(sequences: readonly Sequence[], spacing: Spacing) {
     first: keys.map((key) => firsts.get(key)),
     acceptance: keys.map((key) => {
       const one = byKey.get(key)?.acceptance;
-      return (
-        one && { state: one.state, at: one.at === null ? null : slotOf(one.at), possible: one.possible.map(slotOf) }
-      );
+      return one && { state: one.state, at: one.at === null ? null : slotOf(one.at) };
     }),
     integration: keys.map((key) => {
       const one = byKey.get(key);
-      return one?.merge && { state: one.merge.state, at: slotOf(one.merge.at), possible: one.unresolved.map(slotOf) };
+      return one?.merge && { state: one.merge.state, at: slotOf(one.merge.at), unresolved: one.unresolved.map(slotOf) };
     }),
+    status: keys.map((key) => byKey.get(key)?.outcome.state),
   };
 }
 
@@ -552,23 +538,12 @@ describe("the reconciliation rules, over every order of the records", () => {
   test("each sequence is named for exactly what it lacks", () => {
     const found = every(MINUTES).named;
     expect(all.length).toBeGreaterThan(5000);
-    const each = all.map((sequence) => replays(sequence).map(({ kinds }) => kinds));
-    const brokenIn = (some: "every" | "some") =>
-      each.map((ways) => RULES.filter((rule) => ways[some]((kinds) => kinds.includes(rule))).toSorted());
-    const [required, allowed] = [brokenIn("every"), brokenIn("some")];
-    // What every order breaks is named, and what none breaks is not. Where there is one order, that is everything.
-    const [lacks, adds] = [required, allowed].map((rules, upper) =>
-      found.map((kinds, n) => kinds.filter((kind) => (rules[n]?.includes(kind) ?? false) || upper === 1)),
-    );
-    expect(unlike(lacks ?? [], required)).toEqual(none);
     expect(
       unlike(
-        (adds ?? []).map((kinds, n) => kinds.filter((kind) => !allowed[n]?.includes(kind))),
-        all.map(() => []),
+        found,
+        all.map((sequence) => replayed(sequence).kinds),
       ),
     ).toEqual(none);
-    const open = all.filter((_, n) => required[n]?.length !== allowed[n]?.length);
-    expect(open.every((sequence) => sequence.some((instant) => instant.length > 1))).toBe(true);
     // Every rule is both broken and kept somewhere, so none of them is tested by silence.
     for (const rule of RULES) expect(new Set(found.map((kinds) => kinds.includes(rule))).size).toBe(2);
   });
@@ -578,66 +553,47 @@ describe("the reconciliation rules, over every order of the records", () => {
     expect(unlike(every(MICROSECONDS).named, found)).toEqual(none);
   });
 
-  test("neither event ids nor places in the file decide anything", () => {
-    const found = every(MINUTES).named;
-    expect(unlike(read(all, { ...MINUTES, reversed: true }).named, found)).toEqual(none);
+  test("event ids decide nothing", () => {
+    expect(read(all, { ...MINUTES, reversed: true })).toEqual(every(MINUTES));
     expect(read(contested, { ...MINUTES, reversed: true })).toEqual(read(contested, MINUTES));
   });
 
-  test("acceptance and integration are certain only when every order of the outcomes gives them", () => {
-    const unsure = [...contested, ...doubles, ...renamed];
-    const given = read(unsure, MINUTES);
-    const cases = unsure.flatMap((sequence, n) => courses(sequence).map((course) => ({ n, course })));
-    const each = read(
-      cases.map(({ course }) => course.map(({ step }) => [step])),
+  test("records of one instant read as the same records one at a time, in the order the rule gives", () => {
+    const tied = [...all, ...contested, ...renamed].filter((one) => one.some((instant) => instant.length > 1));
+    expect(tied.length).toBeGreaterThan(2000);
+    const courses = tied.map(course);
+    const given = read(tied, MINUTES);
+    const apart = read(
+      courses.map((one) => one.map(({ step }) => [step])),
       MINUTES,
     );
-    const instantOf = (course: (typeof cases)[number]["course"], slot: number | null | undefined) =>
-      slot === null || slot === undefined ? null : course[slot]?.at;
-    const wrong = cases.filter(({ n, course }, i) => {
-      const [acceptance, one] = [given.acceptance[n], each.acceptance[i]];
-      const [merge, other] = [given.integration[n], each.integration[i]];
-      const sameDay = (slot: number | null | undefined, was: number | null | undefined) =>
-        (slot ?? null) === instantOf(course, was);
-      const first =
-        acceptance?.state === "uncertain"
-          ? one?.at === null || acceptance.possible.includes(instantOf(course, one?.at) ?? -1)
-          : acceptance?.state === one?.state && sameDay(acceptance?.at, one?.at);
-      const whole =
-        merge?.state === "uncertain"
-          ? !other || merge.possible.includes(instantOf(course, other.at) ?? -1)
-          : merge?.state === other?.state && sameDay(merge?.at, other?.at);
-      return !first || !whole;
+    expect(unlike(given.named, apart.named, tied)).toEqual(none);
+    const wrong = tied.filter((_, n) => {
+      const instantOf = (slot: number | null) => (slot === null ? null : courses[n]?.[slot]?.at);
+      const [first, whole] = [apart.acceptance[n], apart.integration[n]];
+      const wanted = {
+        first: apart.first[n],
+        status: apart.status[n],
+        acceptance: first && { state: first.state, at: instantOf(first.at) },
+        integration: whole && {
+          state: whole.state,
+          at: instantOf(whole.at),
+          unresolved: whole.unresolved.map(instantOf),
+        },
+      };
+      const is = {
+        first: given.first[n],
+        status: given.status[n],
+        acceptance: given.acceptance[n],
+        integration: given.integration[n],
+      };
+      return !Bun.deepEquals(is, wanted);
     });
-    expect(
-      wrong.map(({ n, course }) => `${told(unsure[n] ?? [])} | ${told(course.map(({ step }) => [step]))}`),
-    ).toEqual([]);
-    // Named work that leaves the unnamed head unmerged is never integrated for certain.
-    const left = renamed.filter((sequence) =>
-      sequence.flat().some((step) => step.is === "merge" && step.change === "pr/1" && step.revision === "b1"),
-    );
-    expect(new Set(read(left, MINUTES).merges)).not.toContain("established");
-    for (const states of [given.acceptance, given.integration])
-      expect(new Set(states.map((one) => one?.state)).has("uncertain")).toBe(true);
-  });
-
-  test("a first verdict is given only when every order of an instant gives it", () => {
-    const tied = openings.filter(
-      // A verdict before any submission leaves the first submission missing, and then there is no first pass to give.
-      (sequence) =>
-        sequence.some((instant) => instant.length > 1) && sequence[0]?.some(({ is }) => is === "submission"),
-    );
-    const given = read(tied, MINUTES).first;
-    const cases = tied.flatMap((sequence, n) =>
-      courses(sequence).map((course) => ({ n, one: course.map(({ step }) => [step]) })),
-    );
-    const each = read(
-      cases.map(({ one }) => one),
-      MINUTES,
-    ).first;
-    const wrong = cases.filter(({ n }, index) => given[n] !== null && given[n] !== each[index]);
-    expect(wrong.map(({ n, one }) => `${told(tied[n] ?? [])}: ${given[n]}, but ${told(one)}`)).toEqual([]);
-    expect(new Set(given)).toEqual(new Set(["passed", "failed", null]));
+    expect(wrong.map(told)).toEqual([]);
+    // The ties reach each answer, so none of them is compared by silence.
+    expect(new Set(given.first)).toEqual(new Set(["passed", "failed", null]));
+    expect(new Set(given.merges)).toEqual(new Set(["established", "uncertain", "unaccepted", undefined]));
+    expect(new Set(given.acceptance.map((one) => one?.state))).toEqual(new Set(["established", "none"]));
   });
 
   test("no later record takes back what was unmatched at its own time", () => {
@@ -722,5 +678,244 @@ describe("the reconciliation rules, over every order of the records", () => {
         expect(gap).not.toContain(rule);
       }
     }
+  });
+});
+
+/** What is written of one task at one instant, line by line. `start` comes before it, and `later` after. */
+interface Tie {
+  title: string;
+  start?: Sequence;
+  lines: Step[];
+  later?: Sequence;
+  /** What holds when the lines are written as given, and when they are written the other way round. */
+  given: Partial<Seen>;
+  reversed: Partial<Seen>;
+}
+interface Seen {
+  first: "passed" | "failed" | null;
+  accepted: boolean;
+  status: State | "missing";
+  merge: string | undefined;
+  named: string[];
+}
+
+const REPLACED = "submission-not-evaluated";
+const waitingOne: Sequence = [[sent(1, "a1")]];
+const both: Sequence = [[sent(1, "a1", "pr/1")], [sent(1, "b1", "pr/2")]];
+const oneFailed: Sequence = [...both, [judged(1, "a1", "failed", "pr/1")]];
+const passedOnce: Sequence = [[sent(1, "a1")], [judged(1, "a1", "passed")]];
+const acceptedOnce: Sequence = [...passedOnce, [ended("verified", "a1")]];
+const bothPassed: Sequence = [
+  ...both,
+  [judged(1, "a1", "passed", "pr/1")],
+  [judged(1, "b1", "passed", "pr/2")],
+  [ended("pending", "b1", "pr/2")],
+  [ended("verified", "a1", "pr/1")],
+];
+const always = (result: Partial<Seen>) => ({ given: result, reversed: result });
+
+/** Worked out by hand from the rule in ADR-0024, "Order". */
+const TIES: Tie[] = [
+  {
+    title: "two evaluations: the first written is the first verdict",
+    start: waitingOne,
+    lines: [judged(1, "a1", "passed"), judged(1, "a1", "failed")],
+    given: { first: "passed" },
+    reversed: { first: "failed" },
+  },
+  {
+    title: "a submission and its evaluation: one written before the submission is of nothing",
+    lines: [sent(1, "a1"), judged(1, "a1", "passed")],
+    given: { first: "passed", named: [] },
+    reversed: { first: null, named: ["evaluation-not-submitted"] },
+  },
+  {
+    title: "two submissions: the last written is the one that waits, and it replaced the other",
+    lines: [sent(1, "a1"), sent(1, "a2")],
+    later: [[judged(1, "a2", "passed")], [ended("verified", "a2")]],
+    given: { accepted: true, named: [REPLACED] },
+    // The head accepted is the one replaced, after its evaluation, and the other still waits for its own.
+    reversed: { accepted: true, named: [] },
+  },
+  {
+    title: "a return and the retry: only a return written before the retry explains it",
+    start: failedFirst,
+    lines: [sentBack, sent(2, "a2")],
+    given: { named: [] },
+    reversed: { named: ["return-not-recorded", REPLACED] },
+  },
+  {
+    title: "a failure and the return it led to: only a failure written before the return accounts for it",
+    start: both,
+    lines: [judged(1, "a1", "failed", "pr/1"), sentBack],
+    given: { named: [] },
+    reversed: { named: [REPLACED] },
+  },
+  {
+    title: "two returns: one failure accounts for the first of them",
+    start: oneFailed,
+    lines: [sentBack, sentBack],
+    ...always({ named: [REPLACED] }),
+  },
+  {
+    title: "a retry and the evaluation it follows: the other change waits only when the failure came first",
+    start: both,
+    lines: [judged(1, "a1", "failed", "pr/1"), sentBack, sent(2, "a2", "pr/1")],
+    given: { named: [] },
+    reversed: { named: [REPLACED] },
+  },
+  {
+    title: "two outcomes: accepted either way, and the last written is how the task stands",
+    start: passedOnce,
+    lines: [ended("verified", "a1"), ended("pending", "a1")],
+    given: { accepted: true, status: "pending" },
+    reversed: { accepted: true, status: "verified" },
+  },
+  {
+    title: "two changes that cross: accepted only if both were verified between the lines",
+    start: bothPassed,
+    lines: [ended("verified", "b1", "pr/2"), ended("pending", "a1", "pr/1")],
+    given: { accepted: true, status: "pending" },
+    reversed: { accepted: false, status: "pending" },
+  },
+  {
+    title: "two merges: the first written is the merge",
+    start: acceptedOnce,
+    lines: [merged("a1"), merged("a9")],
+    given: { merge: "established", named: ["integration-not-matched"] },
+    reversed: { merge: "unaccepted", named: ["integration-not-matched"] },
+  },
+  {
+    title: "across the files: an outcome follows the submission and evaluation of its instant",
+    lines: [sent(1, "a1"), judged(1, "a1", "passed"), ended("verified", "a1")],
+    later: [[merged("a1")]],
+    given: { accepted: true, merge: "established", named: [] },
+    reversed: {
+      accepted: true,
+      merge: "established",
+      named: ["accepted-revision-not-evaluated", "evaluation-not-submitted", REPLACED],
+    },
+  },
+  {
+    title: "across the files: a merge follows the outcome of its instant",
+    start: passedOnce,
+    lines: [merged("a1"), ended("verified", "a1")],
+    ...always({ accepted: true, merge: "established", named: [] }),
+  },
+  {
+    title: "across the files: a merge at the instant its work is reopened is not of accepted work",
+    start: acceptedOnce,
+    lines: [merged("a1"), ended("pending", "a1")],
+    ...always({ status: "pending", merge: "unaccepted", named: [] }),
+  },
+  {
+    title: "across the files: a merge follows a submission written after it",
+    start: acceptedOnce,
+    lines: [merged("a2"), sent(1, "a2")],
+    ...always({ merge: "unaccepted", named: [REPLACED] }),
+  },
+  {
+    title: "across the files: an abandoned change is not waited for by the merge of its instant",
+    start: [...acceptedNamed, [ended("pending", "b1", "pr/2")]],
+    lines: [merged("a1", "pr/1"), ended("abandoned", undefined, "pr/2")],
+    ...always({ accepted: true, merge: "established", named: [] }),
+  },
+];
+
+function seen(install: TestContext, others: readonly TestContext[] = []): Seen {
+  const configs = others.map(({ config }) => config);
+  const workspace = readWorkspace(install.config, configs, "agent-os", AS_OF);
+  const [one] = workspace.tasks;
+  if (one === undefined) throw new Error("the task is listed");
+  const { differences } = reconcile(install.config, workspace, WINDOW);
+  return {
+    first: firstVerdict(one),
+    accepted: one.acceptance.state === "established",
+    status: one.outcome.state === "attested" ? "missing" : one.outcome.state,
+    merge: one.merge?.state,
+    named: [...new Set(differences.map(({ kind }) => kind))].filter((kind) => RULES.includes(kind)).toSorted(),
+  };
+}
+
+const written = ({ start = [], later = [] }: Tie, lines: Step[]): Sequence => [...start, lines, ...later];
+
+/** The place of an install, worked out from its salt as the ADR says. */
+const drawOf = (salt: Buffer) => createHmac("sha256", salt).update("install:order").digest().readUInt32BE(0);
+
+/** What is named of `sequence` when the inventory lists a second attempt at the instant `slot`. */
+const listed = (sequence: Sequence, slot: number) => {
+  const ctx = installed([sequence], MINUTES);
+  const started_at = new Date(BASE + (slot + 1) * (MINUTES.apart / 1000)).toISOString();
+  const row = { v: 1, record: "attempt", task_id: task(0), attempt: 2, started_at };
+  appendFileSync(join(ctx.config.runtimeDir, WORK_INVENTORY_FILE), `${JSON.stringify(row)}\n`);
+  return seen(ctx).named;
+};
+
+describe("the one order of the records of an instant", () => {
+  for (const tie of TIES)
+    test(tie.title, () => {
+      expect(seen(installed([written(tie, tie.lines)], MINUTES))).toMatchObject(tie.given);
+      expect(seen(installed([written(tie, tie.lines.toReversed())], MINUTES))).toMatchObject(tie.reversed);
+    });
+
+  const [low = Buffer.alloc(32), high = Buffer.alloc(32)] = [1, 2]
+    .map((byte) => Buffer.alloc(32, byte))
+    .toSorted((a, b) => drawOf(a) - drawOf(b));
+
+  test("between installs the salt decides, whichever of them runs the report or is named first", () => {
+    const pairs = TIES.filter(({ lines }) => lines.length === 2);
+    expect(pairs.length).toBeGreaterThan(10);
+    for (const tie of pairs)
+      for (const [salts, wanted] of [
+        [[low, high], tie.given],
+        [[high, low], tie.reversed],
+      ] as const) {
+        const [one, two] = tie.lines;
+        if (one === undefined || two === undefined) throw new Error("a pair");
+        // Each install wrote one line of the tie; the first also wrote everything before and after it.
+        const halves = [written(tie, [one]), [...(tie.start ?? []).map(() => []), [two]]];
+        const [a, b] = halves.map((half, n) => {
+          const ctx = installed([half], MINUTES, `${n}`);
+          writeFileSync(join(ctx.config.runtimeDir, ".salt"), salts[n] ?? "");
+          return ctx;
+        });
+        if (a === undefined || b === undefined) throw new Error("two installs");
+        expect(seen(a, [b])).toMatchObject(wanted);
+        expect(seen(b, [a])).toEqual(seen(a, [b]));
+      }
+  });
+
+  test("an install that has no salt yet gives the same report the first time as the second", () => {
+    const [tie] = TIES;
+    const [one, two] = tie?.lines ?? [];
+    if (tie === undefined || one === undefined || two === undefined) throw new Error("a pair");
+    for (let round = 0; round < 8; round += 1) {
+      const a = installed([written(tie, [one])], MINUTES, "a");
+      const b = installed([[...(tie.start ?? []).map(() => []), [two]]], MINUTES, "b");
+      rmSync(join(a.config.runtimeDir, ".salt"));
+      expect(seen(a, [b])).toEqual(seen(a, [b]));
+    }
+  });
+
+  test("an attempt the inventory lists begins after everything else of its instant", () => {
+    // The failure of its instant explains the retry, so the other change still waits. One instant earlier it does not.
+    expect(listed(oneFailed, 2)).toEqual([]);
+    expect(listed(oneFailed, 1)).toEqual([REPLACED]);
+  });
+
+  test("what the order cannot settle stays unknown", () => {
+    const [ctx, other] = [0, 1].map((n) => installed([[...acceptedOnce, [merged("a1")]].slice(0, 4)], MINUTES, `${n}`));
+    if (ctx === undefined || other === undefined) throw new Error("two installs");
+    const before = seen(ctx);
+    expect(before).toMatchObject({ accepted: true, merge: "established", named: [] });
+    // Two contents under one event id: neither is right, and no silence can be read any more.
+    const path = join(ctx.config.runtimeDir, QUALITY_EVENTS_FILE);
+    const rows = readFileSync(path, "utf8");
+    const merge = rows.split("\n").find((line) => line.includes('"integration"')) ?? "";
+    appendFileSync(path, `${merge.replaceAll(sha("a1"), sha("a9"))}\n`);
+    expect(seen(ctx)).toMatchObject({ accepted: false, merge: undefined, status: "missing" });
+    // A later submission of the same head leaves it open which of them was evaluated.
+    const twice = installed([[[sent(1, "a1")], [sent(1, "a1")], [judged(1, "a1", "passed")]]], MINUTES);
+    expect(seen(twice)).toMatchObject({ first: null, named: ["evaluation-not-submitted", REPLACED] });
   });
 });

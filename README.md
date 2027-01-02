@@ -198,6 +198,8 @@ the tasks appends to, under `<config dir>/agent-kit/learn/`:
   failures of several pull requests together, each that is left stays failed until a later line about it.
   Disputed versions also need a later line that states one. `failed`, `abandoned`, `pending` and
   `missing` are counted apart.
+  `stats quality` and `stats baseline` instead give every record one place, also at one instant
+  (ADR-0024, "Order").
 - `work-inventory.jsonl` (`schemas/work-inventory.schema.json`) lists the work, its attempts and its
   exclusions. Completeness is `unknown` without it, when its coverage starts after the window does, or
   when a task is known to have started at or after the coverage ends. Otherwise the report prints when

@@ -20,6 +20,7 @@ import {
   type TaskEvents,
 } from "./events.ts";
 import { returnLost } from "./evidence.ts";
+import type { Placed } from "./order.ts";
 import {
   coversSessions,
   integratedAt,
@@ -177,15 +178,21 @@ function inBacklog(task: QualityTask, window: Span) {
 function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | null, scope: Scope) {
   const { window, asOf } = scope;
   const verified = tasks.filter((task) => within(verifiedAt(task), window));
-  const uncertain = tasks.filter(
-    ({ acceptance }) => acceptance.state === "uncertain" && acceptance.possible.some((at) => within(at, window)),
-  );
+  const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
   const unresolved = tasks.filter((task) => task.unresolved.some((at) => within(at, window)));
+  /** A repair may have been accepted in the window, and nothing says whether it was. */
+  const creditOpen = tasks.some(
+    ({ key, acceptance, started }) =>
+      repairs?.has(key) === true &&
+      acceptance.state === "uncertain" &&
+      started < window.to &&
+      ((acceptance.at ?? window.to) < window.to || !covers(scope.events, "outcomes", started, window.to)),
+  );
   const accepted = perDay(
     scope,
     "outcomes",
     verified.flatMap((task) => verifiedAt(task) ?? []),
-    new Set(uncertain.flatMap(({ acceptance }) => acceptance.possible.map(dayOf))),
+    new Set(uncertain.flatMap(({ acceptance }) => (acceptance.at === null ? [] : [dayOf(acceptance.at)]))),
   );
   const integrated = perDay(
     scope,
@@ -214,7 +221,10 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | nu
     verified: {
       ...accepted.figure,
       /** Verified tasks that repair a recorded defect: new work, and also the cost of old work. */
-      corrective: repairs === null || !scope.listed ? null : verified.filter((task) => repairs.has(task.key)).length,
+      corrective:
+        repairs === null || !scope.listed || creditOpen
+          ? null
+          : verified.filter((task) => repairs.has(task.key)).length,
     },
     mergesWatched: integrated.watched,
     integrated: {
@@ -362,25 +372,26 @@ function defects(tasks: readonly QualityTask[], scope: Scope, watched: boolean) 
   };
 }
 
+const orderOf = (row: Placed | undefined) => row?.order ?? Infinity;
+
 export function firstSubmission({ events, history, outcome, attempted, attemptStarts }: QualityTask) {
   const end = history?.timeline.find(
     ({ state, rework }) => (outcome.rework && rework) || ["claimed", "verified", "failed"].includes(state),
   );
-  const evidence = Math.min(
-    events.evaluations[0]?.time ?? Infinity,
-    events.returns[0]?.time ?? Infinity,
-    end?.time ?? Infinity,
-  );
-  const submittedAt = events.submissions[0]?.time ?? Infinity;
+  const submitted = events.submissions[0];
+  const [feedback, sentBack] = [events.evaluations[0], events.returns[0]];
+  const evidence = Math.min(...[feedback, sentBack, end].map(orderOf));
+  const submittedAt = orderOf(submitted);
   const records = [...attemptStarts, ...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
   // Attempts count from 1, so a higher number is a retry even when no record of the first has one.
-  const retry = Math.min(...records.flatMap((row) => ((row.attempt ?? 1) > 1 ? [row.time] : [])));
-  const feedback = events.evaluations[0]?.time ?? Infinity;
-  const resubmitted = events.submissions.find((row) => row.time > submittedAt && row.time >= feedback)?.time;
-  const boundary = Math.min(events.returns[0]?.time ?? Infinity, retry, resubmitted ?? Infinity);
+  const retry = Math.min(...records.flatMap((row) => ((row.attempt ?? 1) > 1 ? [row.order] : [])));
+  const resubmitted = events.submissions.find((row) => row.order > submittedAt && row.order > orderOf(feedback));
+  const boundary = Math.min(orderOf(sentBack), retry, orderOf(resubmitted));
   const lost = submittedAt === Infinity ? attempted && outcome.state === "missing" : submittedAt >= boundary;
+  const known = [submitted, feedback, sentBack, end].flatMap((row) => row ?? []);
   return {
-    time: Math.min(submittedAt, evidence),
+    time: Math.min(...known.map((row) => row.time)),
+    order: Math.min(submittedAt, evidence),
     missing: evidence < submittedAt || lost,
     boundary,
     attemptAt: Math.min(...records.flatMap((row) => ((row.attempt ?? 1) === 1 ? [row.time] : []))),
@@ -390,108 +401,19 @@ export function firstSubmission({ events, history, outcome, attempted, attemptSt
   };
 }
 
-/** More records of one instant than this are not put in every order, and a verdict that rests on them is unknown. */
-const MAX_TIED = 7;
-
-function ordersOf<Item>(items: readonly Item[], apt: (item: Item, after: readonly Item[]) => boolean): Item[][] {
-  if (items.length === 0) return [[]];
-  return items.flatMap((item, index) => {
-    const others = items.toSpliced(index, 1);
-    return apt(item, others) ? ordersOf(others, apt).map((rest) => [item, ...rest]) : [];
-  });
-}
-
-/**
- * `task` in each order its first feedback and what closed its first attempt may have had with the other
- * records of their instants. What an instant holds is known at it, so an evaluation follows its own
- * submission and an outcome those of its instant. Null when there are too many orders.
- */
-function firstOrders(task: QualityTask): QualityTask[] | null {
-  const { events, history, attemptStarts } = task;
-  const { evaluations, returns, runs } = events;
-  const timeline = history?.timeline ?? [];
-  const retried = [...attemptStarts, ...runs, ...events.usage].filter((row) => (row.attempt ?? 1) > 1);
-  const closing = new Set([evaluations[0]?.time, firstSubmission(task).boundary]);
-  let orders = [new Map<object, number>()];
-  const parting = new Set<object>([...events.submissions, ...returns, ...retried]);
-  // Verdicts that only an outcome, or nothing, stands between are still of one instant, and decide together.
-  const placedIn = (order: readonly object[], before: ReadonlyMap<object, number>) => {
-    const found = new Map(before);
-    let place = 1;
-    for (const item of order) {
-      if (parting.has(item)) place += 1;
-      found.set(item, place);
-      if (parting.has(item)) place += 1;
-    }
-    return found;
-  };
-  for (const at of closing) {
-    const of = (rows: ReadonlyArray<{ time: number }>) => rows.filter((row) => row.time === at);
-    const [sent, judged] = [
-      events.submissions.filter((row) => row.time === at),
-      evaluations.filter((row) => row.time === at),
-    ];
-    const spoken = of(timeline);
-    const items: object[] = [...sent, ...judged, ...of(returns), ...of(retried), ...spoken];
-    if (items.length < 2) continue;
-    if (items.length > MAX_TIED) return null;
-    const own = new Map<object, readonly object[]>([
-      ...judged.map((row) => [row, sent.filter((one) => compatible(one, row))] as const),
-      ...spoken.map((row) => [row, sent] as const),
-    ]);
-    // `own` come first, so nothing is placed while one of those it follows is still to come.
-    const tied = ordersOf(items, (item, later) => !own.get(item)?.some((one) => later.includes(one)));
-    orders = orders.flatMap((before) => tied.map((order) => placedIn(order, before)));
-  }
-  const times = [
-    ...events.submissions,
-    ...evaluations,
-    ...returns,
-    ...runs,
-    ...events.usage,
-    ...attemptStarts,
-    ...timeline,
-  ];
-  const ranks = new Map([...new Set(times.map(({ time }) => time))].toSorted((a, b) => a - b).map((at, n) => [at, n]));
-  return orders.map((order) => {
-    const placed = <Row extends { time: number }>(rows: readonly Row[]): Row[] =>
-      rows
-        .map((row) => ({ ...row, time: (ranks.get(row.time) ?? 0) * (2 * MAX_TIED + 2) + (order.get(row) ?? 0) }))
-        .toSorted((a, b) => a.time - b.time);
-    return {
-      ...task,
-      attemptStarts: placed(attemptStarts),
-      history: history && { ...history, timeline: placed(timeline) },
-      events: {
-        ...events,
-        submissions: placed(events.submissions),
-        evaluations: placed(evaluations),
-        returns: placed(returns),
-        runs: placed(runs),
-        usage: placed(events.usage),
-      },
-    };
-  });
-}
-
-/** The first verdict, when it is the same in every order the records of one instant may have had. */
+/** The verdict on the work as it was first submitted; null while it is not established. */
 export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
-  const [result = null, ...others] = new Set(firstOrders(task)?.map(verdictIn));
-  return others.length > 0 ? null : result;
-}
-
-function verdictIn(task: QualityTask): "passed" | "failed" | null {
   const { events, history } = task;
   const { boundary: end } = firstSubmission(task);
-  const initial = events.submissions.filter((row) => row.time < end);
+  const initial = events.submissions.filter((row) => row.order < end);
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => establishedSubmission(events.submissions, row));
-  const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
+  const loose = (verdicts.get(undefined) ?? []).filter((row) => row.order < end);
   /** Whether a submission of the first attempt, made by then, already accounts for `row`. */
   const accounted = (row: TaskEvents["evaluations"][number]) =>
     initial.some(
       (one) =>
-        one.time <= row.time &&
+        one.order < row.order &&
         one.revision !== undefined &&
         one.revision.toLowerCase() === row.revision?.toLowerCase() &&
         compatible(one, row),
@@ -503,36 +425,21 @@ function verdictIn(task: QualityTask): "passed" | "failed" | null {
     const rivals = loose.filter(
       (row) =>
         !rows.includes(row) &&
-        row.time >= from &&
-        row.time <= earliest.time &&
+        row.order >= from &&
+        row.order < earliest.order &&
         // The submission of a revision nobody submitted is lost, and may have been the first.
         compatible(of, accounted(row) ? row : { ...row, revision: undefined }),
     );
-    const given = new Set(rows.flatMap((row) => (row.time === earliest.time ? [row.verdict] : [])));
-    // Either of two verdicts of one instant may have been the first.
-    if (given.size > 1) return null;
-    const failed = given.has("failed");
-    if (failed && rivals.every((row) => row.time === earliest.time || row.verdict === "failed")) return "failed";
-    return rivals.length > 0 || failed ? null : "passed";
+    if (earliest.verdict === "failed") return rivals.every((row) => row.verdict === "failed") ? "failed" : null;
+    return rivals.length > 0 ? null : "passed";
   };
   const unmatched = loose.filter(
-    (row) => row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time,
+    (row) => row.change !== undefined && (changes.get(row.change)?.[0]?.order ?? Infinity) > row.order,
   );
   const first = [
-    ...[...changes.values()].map((sent) => {
-      // Nothing orders the submissions of one instant, so they settle the change only when they agree.
-      const tied = sent.filter((row) => row.time === sent[0]?.time);
-      const distinct = new Map(
-        tied.toReversed().map((row) => [JSON.stringify([row.attempt, row.revision?.toLowerCase()]), row]),
-      );
-      const results = new Set(
-        [...distinct.values()].map((submission) => {
-          const rows = verdicts.get(submission) ?? [];
-          return settled(rows, rows[0], submission.time);
-        }),
-      );
-      const [result = null] = results;
-      return results.size === 1 ? result : null;
+    ...[...changes.values()].map(([submission]) => {
+      const rows = (submission && verdicts.get(submission)) ?? [];
+      return settled(rows, rows[0], submission?.order);
     }),
     // A change nobody submitted can fail the task, and cannot pass it.
     ...[...Map.groupBy(unmatched, (row) => row.change).values()].map((rows) =>
@@ -540,7 +447,9 @@ function verdictIn(task: QualityTask): "passed" | "failed" | null {
     ),
   ];
   if (first.includes("failed")) return "failed";
-  const unsubmitted = history?.timeline.some((row) => row.time < end && row.changes.some((name) => !changes.has(name)));
+  const unsubmitted = history?.timeline.some(
+    (row) => row.order < end && row.changes.some((name) => !changes.has(name)),
+  );
   return initial.length === 0 || unsubmitted || first.includes(null) ? null : "passed";
 }
 
@@ -551,7 +460,7 @@ export function submissionConcerns(task: QualityTask, window: Span, first = firs
 }
 
 const returned = (task: QualityTask, reason: "corrective" | "scope-change") =>
-  task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
+  task.events.returns.some((row) => row.reason === reason && row.order >= firstSubmission(task).order);
 
 function submissions(tasks: readonly QualityTask[], scope: Scope) {
   const { window, events } = scope;
@@ -579,10 +488,7 @@ function submissions(tasks: readonly QualityTask[], scope: Scope) {
   const silent = submitted.filter(
     (task) =>
       !reworked.includes(task) &&
-      (unstated.has(task) ||
-        returnLost(task) ||
-        task.history?.reworkOpen === true ||
-        !covers(events, "outcomes", task.started, scope.asOf)),
+      (unstated.has(task) || returnLost(task) || !covers(events, "outcomes", task.started, scope.asOf)),
   ).length;
   const nothing = recorded.length === 0 && unrecorded > 0;
   return {
@@ -729,7 +635,7 @@ function resources(started: readonly QualityTask[], scope: Scope) {
 function latency(tasks: readonly QualityTask[], scope: Scope) {
   const verified = tasks.filter((task) => within(verifiedAt(task), scope.window));
   const uncertain = tasks.filter(
-    ({ acceptance }) => acceptance.state === "uncertain" && acceptance.possible.some((at) => within(at, scope.window)),
+    (task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, scope.window),
   ).length;
   const waits = verified.flatMap((task) => {
     const at = verifiedAt(task);
@@ -801,7 +707,7 @@ export type Measures = ReturnType<typeof measure>;
 export function concerns(task: QualityTask, window: Span): boolean {
   return (
     within(task.started, window) ||
-    task.acceptance.possible.some((at) => within(at, window)) ||
+    within(task.acceptance.at, window) ||
     within(task.merge?.at, window) ||
     task.unresolved.some((at) => within(at, window)) ||
     submissionConcerns(task, window) ||

@@ -21,6 +21,7 @@ import {
   type TaskSource,
   workspaceOf,
 } from "../sources/task-outcomes.ts";
+import type { Placed } from "./order.ts";
 
 export const QUALITY_EVENTS_FILE = "quality-events.jsonl";
 
@@ -96,7 +97,7 @@ interface Identified {
   revision?: string;
 }
 
-type Timed<Row> = Row & { key: string; time: number };
+type Timed<Row> = Row & Placed & { key: string };
 
 /** One defect as the lines so far leave it. */
 export interface Defect {
@@ -129,12 +130,12 @@ export interface TaskEvents {
 function evaluatedSubmission(submissions: TaskEvents["submissions"], evaluation: TaskEvents["evaluations"][number]) {
   const matches = submissions.filter(
     (submission) =>
-      evaluation.time >= submission.time &&
+      evaluation.order > submission.order &&
       evaluation.attempt === submission.attempt &&
       evaluation.change === submission.change &&
       evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase(),
   );
-  return matches[0]?.time === matches.at(-1)?.time ? matches[0] : undefined;
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /**
@@ -146,7 +147,7 @@ export function establishedSubmission(
   evaluation: TaskEvents["evaluations"][number],
 ) {
   if (evaluation.revision === undefined) return undefined;
-  const possible = submissions.filter((one) => one.time <= evaluation.time && compatible(one, evaluation));
+  const possible = submissions.filter((one) => one.order < evaluation.order && compatible(one, evaluation));
   return possible.every(
     (one) => one.revision !== undefined && one.attempt === evaluation.attempt && one.change === evaluation.change,
   )
@@ -314,15 +315,18 @@ export function readQualityEvents(
       const key = taskKey(config, row.task_id);
       const time = timestamp(row.at);
       if (key === null || workspaceOf(row.task_id) !== workspace) continue;
-      const known = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set() };
+      const known = events.get(row.event_id) ?? {
+        row: { ...row, key, time, order: events.size },
+        config,
+        contents: new Set(),
+      };
       known.contents.add(contentOf(row));
       events.set(row.event_id, known);
     }
   }
   const defects = new Map<string, { rows: Array<Timed<DefectRow>>; config: LearnConfig }>();
-  const ordered = [...events.values()].toSorted(
-    (a, b) => a.row.time - b.row.time || (a.row.event_id < b.row.event_id ? -1 : 1),
-  );
+  // An event delivered more than once has the place of its first copy.
+  const ordered = [...events.values()].toSorted((a, b) => a.row.time - b.row.time || a.row.order - b.row.order);
   const of = (key: string) => {
     const known = found.byTask.get(key) ?? noEvents();
     found.byTask.set(key, known);

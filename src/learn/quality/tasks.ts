@@ -29,6 +29,7 @@ import {
   type TaskEvents,
 } from "./events.ts";
 import { mergeMatched, namedBy, standingAt } from "./evidence.ts";
+import { arrange, installsInOrder, type Placed } from "./order.ts";
 
 /** What tasks are grouped by. The first three are set when the work is listed, the rest by its sessions. */
 export const DIMENSIONS = ["repository", "work_class", "risk", ...RUN_LABELS] as const;
@@ -67,7 +68,7 @@ export interface QualityTask extends Merged {
   assigned: number | null;
   attempts: number[];
   attempted: boolean;
-  attemptStarts: Array<{ attempt: number; time: number }>;
+  attemptStarts: Array<Placed & { attempt: number }>;
   /** The id was used before for other work, of which nothing here is counted. */
   reused: boolean;
   beforeStart: boolean;
@@ -128,30 +129,12 @@ function labelsOf(config: LearnConfig, profile: TaskProfile, events: TaskEvents,
   };
 }
 
-/** Every course the outcomes of the task may have taken, the one it is reported under first. */
-function coursesOf(history: TaskHistory): TaskHistory[] {
-  return [history, ...history.alternatives.map((timeline) => ({ ...history, timeline }))];
-}
-
 function firstAcceptance(history: TaskHistory | undefined, events: QualityEvents, started: number, asOf: number) {
-  const dates = new Set(
-    history
-      ? coursesOf(history).map(({ timeline }) => timeline.find((row) => row.state === "verified")?.time ?? null)
-      : [null],
-  );
-  const [at = null] = dates;
-  const since = history?.unfollowed ?? Infinity;
-  const open = since < Infinity && (at ?? Infinity) >= since;
-  if (dates.size > 1 || open) {
-    const later = open ? (history?.timeline.flatMap(({ time }) => (time >= since ? [time] : [])) ?? []) : [];
-    const possible = [...new Set([...[...dates].flatMap((date) => date ?? []), ...later])].toSorted((a, b) => a - b);
-    return { state: "uncertain" as const, at: possible[0] ?? null, possible };
-  }
-  const possible = at === null ? [] : [at];
+  const at = history?.timeline.find((row) => row.state === "verified")?.time ?? null;
   const known =
     at === null ? covers(events, "outcomes", started, asOf) : coversThrough(events, "outcomes", started, at);
-  if (!known) return { state: "uncertain" as const, at, possible };
-  return at === null ? { state: "none" as const, at, possible } : { state: "established" as const, at, possible };
+  if (!known) return { state: "uncertain" as const, at };
+  return at === null ? { state: "none" as const, at } : { state: "established" as const, at };
 }
 
 function atCutoff(
@@ -161,12 +144,8 @@ function atCutoff(
   started: number,
   asOf: number,
 ) {
-  // Where the possible orders leave different states, how the task stands is not known. What else was said is.
-  const said: OutcomeView = { ...(history?.view ?? NO_OUTCOME) };
-  if (history?.settled === false) Object.assign(said, NO_OUTCOME);
-  if (history?.reworkOpen) delete said.rework;
   return {
-    outcome: covers(events, "outcomes", started, asOf) ? said : NO_OUTCOME,
+    outcome: history && covers(events, "outcomes", started, asOf) ? history.view : NO_OUTCOME,
     mergeKnown: merge === null ? covers(events, "integrations", started, asOf) : merge.state !== "uncertain",
   };
 }
@@ -175,79 +154,36 @@ export function verifiedAt({ acceptance }: QualityTask) {
   return acceptance.state === "established" ? acceptance.at : null;
 }
 
-/** When the task was merged, if that is the same whatever course its outcomes took. */
-function mergeOf(own: TaskEvents, history: TaskHistory | undefined, events: QualityEvents, started: number): Merged {
-  const courses = history ? coursesOf(history) : [undefined];
-  const found = new Map(
-    courses.map((course) => mergeIn(own, course, events, started)).map((one) => [JSON.stringify(one), one]),
-  );
-  const [merged = { merge: null, partly: false, unresolved: [] }, ...others] = found.values();
-  const since = history?.unfollowed ?? Infinity;
-  const ends = history?.timeline.filter((row) => row.abandoned) ?? [];
-  // Orders that were not followed may complete the task at any later merge or abandonment.
-  const open =
-    own.integrations.length > 0 && since < Infinity && (merged.merge?.at ?? Infinity) >= since
-      ? [...own.integrations, ...ends].flatMap(({ time }) => (time >= since ? [time] : []))
-      : [];
-  if (others.length === 0 && open.length === 0) return merged;
-  const all = [merged, ...others];
-  const dates = new Set([
-    ...open,
-    ...all.flatMap(({ merge, unresolved }) => [...unresolved, ...(merge ? [merge.at] : [])]),
-  ]);
-  const unresolved = [...dates].toSorted((a, b) => a - b);
-  const [at] = unresolved;
-  // The courses differ only in whether some changes are merged, and none completes the task.
-  if (at === undefined) return { merge: null, partly: all.every(({ partly }) => partly), unresolved };
-  return {
-    merge: { at, state: "uncertain", unrecorded: all.some(({ merge }) => merge?.unrecorded === true) },
-    partly: false,
-    unresolved,
-  };
-}
-
 /**
- * When the task was merged, by one course of its outcomes: once every change its outcome lines name, and that was not abandoned, has a
+ * When the task was merged: once every change its outcome lines name, and that was not abandoned, has a
  * merge. A merge that names no change is of the whole task. Merging one change twice moves nothing.
  */
-function mergeIn(own: TaskEvents, history: TaskHistory | undefined, events: QualityEvents, started: number): Merged {
+function mergeOf(own: TaskEvents, history: TaskHistory | undefined, events: QualityEvents, started: number): Merged {
   const { integrations } = own;
-  const timeline = history?.timeline ?? [];
   let partly = false;
   let merge: Merge | null = null;
   const unresolved: number[] = [];
-  const instants = new Set([...integrations, ...timeline.filter((row) => row.abandoned)].map((row) => row.time));
-  for (const at of [...instants].toSorted((a, b) => a - b)) {
-    const current = standingAt(history, at);
+  const steps: Placed[] = [...integrations, ...(history?.timeline.filter((row) => row.abandoned) ?? [])];
+  for (const { time: at, order } of steps.toSorted((a, b) => a.order - b.order)) {
+    const current = standingAt(history, order);
     const apart = current?.apart === true;
     const needed = current?.changes.length ? [...current.changes, ...(apart ? [""] : [])] : [""];
     const done = needed.flatMap((name) => {
-      const merges = integrations.filter(
+      const first = integrations.find(
         (row) =>
-          row.time <= at &&
+          row.order <= order &&
           (row.change === undefined ||
             row.change === name ||
             (name === "" && (!apart || row.head_sha?.toLowerCase() === current?.heads.get("")))),
       );
-      const [first] = merges;
       if (!first) return [];
-      // Nothing orders the merges of one instant, so they decide together or not at all.
-      const mismatches = merges
-        .filter((row) => row.time === first.time && row.head_sha !== undefined)
-        .map((row) => {
-          const key = row.change ?? name;
-          const head = row.head_sha?.toLowerCase();
-          // One that is of several changes counts for none of them unless it matches them all.
-          const matched = mergeMatched({ events: own, history }, row);
-          if (!matched.named || !matched.head) return true;
-          return standingAt(history, row.time)?.heads.get(key) !== head || current?.heads.get(key) !== head;
-        });
+      const key = first.change ?? name;
+      const head = first.head_sha?.toLowerCase();
+      // One that is of several changes counts for none of them unless it matches them all.
+      const matched = mergeMatched({ events: own, history }, first);
+      const stood = [standingAt(history, first.order), current].every((row) => row?.heads.get(key) === head);
       return [
-        {
-          mismatch: mismatches.includes(true),
-          contested: mismatches.includes(true) && mismatches.includes(false),
-          unrecorded: merges.some((row) => row.time === first.time && row.head_sha === undefined),
-        },
+        { unrecorded: head === undefined, mismatch: head !== undefined && !(matched.named && matched.head && stood) },
       ];
     });
     const complete = done.length === needed.length;
@@ -255,11 +191,10 @@ function mergeIn(own: TaskEvents, history: TaskHistory | undefined, events: Qual
     const mergesCovered = coversThrough(events, "integrations", started, at);
     const outcomesCovered = coversThrough(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
-    const contested = done.some((row) => row.contested);
     // Work under no name may be one of the named changes or not, so without a merge of its own nothing is settled.
     const withheld = apart && !complete && done.length === needed.length - 1;
-    if (!mergesCovered || !outcomesCovered || withheld || (complete && (unrecorded || contested))) {
-      if (!mergesCovered || integrations.some((row) => row.time <= at)) {
+    if (!mergesCovered || !outcomesCovered || withheld || (complete && unrecorded)) {
+      if (!mergesCovered || integrations.some((row) => row.order <= order)) {
         unresolved.push(at);
         merge ??= { at, state: "uncertain", unrecorded };
       }
@@ -281,8 +216,8 @@ function mergeIn(own: TaskEvents, history: TaskHistory | undefined, events: Qual
 }
 
 /** Whether, when it was merged, the outcomes had named the changes of the task, and not this one. */
-function unnamed(history: TaskHistory | undefined, { change, time }: TaskEvents["integrations"][number]): boolean {
-  const names = namedBy(history, time);
+function unnamed(history: TaskHistory | undefined, { change, order }: TaskEvents["integrations"][number]): boolean {
+  const names = namedBy(history, order);
   return change !== undefined && names.size > 0 && !names.has(change);
 }
 
@@ -340,7 +275,7 @@ export function readWorkspace(
   workspace: string,
   asOf: number,
 ): Workspace {
-  const configs = [config, ...others];
+  const configs = installsInOrder(config, others);
   const source = readTaskSource(configs, asOf, workspace);
   const coverage: TaskSource["inventory"]["coverage"] = [];
   for (const span of source.inventory.coverage.toSorted((a, b) => a.since - b.since)) {
@@ -413,6 +348,8 @@ export function readWorkspace(
       continue;
     }
     if (reason !== undefined) found.refused.push(key);
+    const attemptStarts = (profile.attemptStarts ?? []).map((row) => ({ ...row, order: 0 }));
+    arrange(own, history, attemptStarts);
     const merged = mergeOf(own, history, events, listed.started);
     found.tasks.push({
       key,
@@ -420,7 +357,7 @@ export function readWorkspace(
       assigned: profile.assigned,
       attempts: profile.attempts,
       attempted,
-      attemptStarts: profile.attemptStarts ?? [],
+      attemptStarts,
       reused: listed.after > 0,
       beforeStart: profile.beforeStart,
       labels: labelsOf(config, profile, own, sessionCount),
