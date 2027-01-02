@@ -10,7 +10,7 @@ import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync,
 import { posix } from "node:path";
 
 /** The part of a file's `lstat` the trust check reads. */
-export type FileFacts = Pick<Stats, "uid" | "mode" | "isFile" | "isSymbolicLink">;
+type FileFacts = Pick<Stats, "uid" | "mode" | "isFile" | "isSymbolicLink">;
 
 /** What the lookup asks of the machine. Tests pass their own; every gate path uses `HOST`. */
 export interface GitHost {
