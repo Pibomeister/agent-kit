@@ -152,7 +152,7 @@ references:
 
 schemas:
   baseline: 14
-  catalog: 44
+  catalog: 45
   expansions:
     - ids: [case]
       reason: >-
