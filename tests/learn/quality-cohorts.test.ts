@@ -635,7 +635,23 @@ describe("T11: a candidate that looks better for what it leaves out", () => {
   });
 
   test("a failed task whose telemetry is lost is missed by the inventory's count, and blocks", () => {
-    const comparison = candidate("control", without(Q(4)));
+    const report = quality(load(ctx, "control", without(Q(4))));
+    const comparison = compareReports(control, parsed(report));
+    const { total } = report;
+    expect(total.outcomes).toMatchObject({ missing: 1, failed: 0 });
+    expect(total.first_pass).toMatchObject({ numerator: 4, denominator: 5, missing: 2, submission_unrecorded: 1 });
+    expect(total.rework).toMatchObject({
+      numerator: 1,
+      denominator: 6,
+      value: null,
+      lower_bound: null,
+      missing: 1,
+      scope_changes: 1,
+    });
+    expect(total.evidence_coverage).toMatchObject({ numerator: 6, denominator: 7, missing: 1 });
+    expect(total.latency.outstanding.tasks).toBeNull();
+    for (const figure of [total.attention, ...Object.values(total.efficiency)])
+      expect(figure).toMatchObject({ sample_size: 6, missing: 1, value: null, lower_bound: null });
     expect(comparison.promotion).toBe("blocked");
     expect(reasons(comparison)).toEqual(["candidate:incomplete-evidence", "candidate:outcomes-missing"]);
     const lost = comparison.strata.find(({ risk }) => risk === "high");
@@ -1986,6 +2002,7 @@ describe("quality evidence across attempts and reporting intervals", () => {
     ]) {
       const report = quality(
         loaded((row) => {
+          if (row.change === "pr/2" && row.state === "claimed") return [{ ...row, at }];
           if (row.event_id === "e-9") return [{ ...row, at, attempt }];
           if (row.event_id === "e-11") return [{ ...row, attempt, verdict: "failed" }];
           return [row];
@@ -1997,7 +2014,8 @@ describe("quality evidence across attempts and reporting intervals", () => {
 
   test("a return closes the initial submission even before a verdict arrives", () => {
     const ctx = loaded((row) => {
-      if (row.event_id === "e-9") return [{ ...row, at: "2026-11-03T15:30:00Z" }];
+      if (row.event_id === "e-9" || (row.change === "pr/2" && row.state === "claimed"))
+        return [{ ...row, at: "2026-11-03T15:30:00Z" }];
       if (row.event_id === "e-11") return [{ ...row, verdict: "failed" }];
       return [row];
     });
@@ -2260,5 +2278,115 @@ describe("quality evidence across listing and change boundaries", () => {
       duplicate: 1,
       kind: 1,
     });
+  });
+});
+
+describe("incomplete histories and first attempts", () => {
+  test("an October outcome gap can hide abandonment and leave every possible November completion unknown", () => {
+    for (const later of [false, true]) {
+      const ctx = loaded((row, file) => {
+        if (row.of === "outcomes") return [{ ...row, since: "2026-11-02T06:00:00Z" }];
+        if (row.task_id !== Q(2)) return [row];
+        if (file === WORK_INVENTORY_FILE)
+          return [{ ...row, started_at: "2026-10-31T10:00:00Z", assigned_at: undefined }];
+        if (file === TASK_OUTCOMES_FILE) return [{ ...row, at: "2026-10-31T18:00:00Z" }];
+        if (row.event_id === "e-12") return [];
+        return [row];
+      });
+      if (later)
+        append(ctx, QUALITY_EVENTS_FILE, {
+          v: 1,
+          record: "integration",
+          task_id: Q(2),
+          event_id: "later-change",
+          change: "pr/3",
+          head_sha: "c".repeat(40),
+          at: "2026-11-05T20:00:00Z",
+        });
+      const report = quality(ctx);
+      expect(report.total.days[2]?.integrated).toBeNull();
+      expect(report.total.days[3]?.integrated).toBe(later ? null : 0);
+      expect(report.total.integrated_volume).toMatchObject({ unresolved: 1, missing: later ? 2 : 1, value: null });
+      expect(report.total.defect_incidence).toMatchObject({ missing: 1, value: null, lower_bound: null });
+      expect(kinds(report)).toContain("integrated-acceptance-unknown");
+      expect(reasons(compareReports(parsed(report), parsed(report)))).toContain("control:integrations-not-vouched-for");
+    }
+  });
+
+  test("a possible earlier completion cannot erase a later merge in a different window", () => {
+    const ctx = loaded((row) => (row.of === "outcomes" ? [{ ...row, since: "2026-11-02T18:00:00Z" }] : [row]));
+    append(ctx, QUALITY_EVENTS_FILE, {
+      v: 1,
+      record: "integration",
+      task_id: Q(1),
+      event_id: "second-change",
+      change: "pr/other",
+      head_sha: "d".repeat(40),
+      at: "2026-11-05T20:00:00Z",
+    });
+    const report = quality(ctx, { from: "2026-11-05", to: "2026-11-06" });
+    expect(report.total.days[0]?.integrated).toBeNull();
+    expect(report.total.integrated_volume.unresolved).toBe(1);
+    expect(report.total.defect_incidence.unresolved_integrations).toBe(1);
+  });
+
+  test("only a verdict matched to the initial submission can cross a return or retry", () => {
+    for (const boundary of ["return", "run", "attempt"]) {
+      const ctx = loaded((row) => (row.event_id === "e-36" && boundary !== "return" ? [] : [row]));
+      const at = "2026-11-11T23:00:00Z";
+      if (boundary === "run")
+        append(ctx, QUALITY_EVENTS_FILE, { v: 1, record: "run", event_id: "retry", task_id: Q(5), at, attempt: 2 });
+      if (boundary === "attempt")
+        append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "attempt", task_id: Q(5), started_at: at, attempt: 2 });
+      append(ctx, QUALITY_EVENTS_FILE, {
+        v: 1,
+        record: "evaluation",
+        task_id: Q(5),
+        event_id: "retry-failure",
+        at: "2026-11-12T05:00:00Z",
+        change: "other",
+        evaluator: "seat",
+        verdict: "failed",
+      });
+      expect(quality(ctx).total.first_pass).toMatchObject({ numerator: 4, denominator: 6, missing: 1 });
+    }
+  });
+
+  test("a retry submission cannot fill an earlier claim for the missing second change", () => {
+    const ctx = loaded((row) =>
+      row.event_id === "e-9"
+        ? [{ ...row, attempt: 2, at: "2026-11-03T15:30:00Z" }]
+        : row.event_id === "e-11"
+          ? [{ ...row, attempt: 2 }]
+          : [row],
+    );
+    append(ctx, QUALITY_EVENTS_FILE, {
+      v: 1,
+      record: "return",
+      task_id: Q(2),
+      event_id: "retry-return",
+      at: "2026-11-03T15:15:00Z",
+      reason: "corrective",
+    });
+    expect(quality(ctx).total.first_pass).toMatchObject({ numerator: 3, denominator: 5, missing: 2 });
+  });
+
+  test("an observed run alone leaves submission unknown until covered outcomes establish no submission", () => {
+    const ctx = loaded((row) => {
+      if (row.event_id === "e-36") return [];
+      if (row.task_id === Q(4) && row.record !== "task" && row.record !== "run") return [];
+      return [row];
+    });
+    const { total } = quality(ctx);
+    expect(total.first_pass.submission_unrecorded).toBe(1);
+    expect(total.rework).toMatchObject({
+      denominator: 6,
+      missing: 1,
+      value: null,
+      lower_bound: null,
+      scope_changes: null,
+    });
+    append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(4), state: "abandoned", at: "2026-11-10T15:00:00Z" });
+    expect(quality(ctx).total.rework).toMatchObject({ denominator: 6, missing: 0, scope_changes: 0 });
   });
 });

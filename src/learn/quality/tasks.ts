@@ -64,6 +64,8 @@ export interface QualityTask extends Merged {
   started: number;
   assigned: number | null;
   attempts: number[];
+  attempted: boolean;
+  attemptStarts: Array<{ attempt: number; time: number }>;
   /** The id was used before for other work, of which nothing here is counted. */
   reused: boolean;
   beforeStart: boolean;
@@ -163,8 +165,9 @@ function mergeOf(
   const timeline = history?.timeline ?? [];
   const standing = (at: number) => timeline.findLast(({ time }) => time <= at);
   let partly = false;
+  let merge: Merge | null = null;
   const unresolved: number[] = [];
-  const instants = new Set([...integrations, ...timeline].map((row) => row.time));
+  const instants = new Set([...integrations, ...timeline.filter((row) => row.abandoned)].map((row) => row.time));
   for (const at of [...instants].toSorted((a, b) => a - b)) {
     const current = standing(at);
     const needed = current?.changes.length ? current.changes : [""];
@@ -178,32 +181,30 @@ function mergeOf(
       const head = first.head_sha?.toLowerCase();
       return [
         {
-          time: first.time,
           mismatch: head !== undefined && (check !== head || current?.heads.get(key) !== head),
           unrecorded: first.head_sha === undefined,
         },
       ];
     });
-    const covered = coveredFirst(events, "integrations", started, at);
-    if (done.length === needed.length) {
-      const unrecorded = done.some((row) => row.unrecorded);
-      const state =
-        !covered || !coveredFirst(events, "outcomes", started, at) || unrecorded
-          ? "uncertain"
-          : current?.state !== "verified" || done.some((row) => row.mismatch)
-            ? "unaccepted"
-            : "established";
-      if (state === "uncertain") unresolved.push(at);
-      return { merge: { at, state, unrecorded }, partly: false, unresolved };
-    }
-    if (!covered && current?.state === "verified" && !done.some((row) => row.mismatch)) {
-      const previous = standing(at - 1);
-      if (done.some((row) => row.time === at) || previous?.changes.some((name) => !needed.includes(name)))
+    const complete = done.length === needed.length;
+    partly = done.length > 0 && !complete;
+    const mergesCovered = coveredFirst(events, "integrations", started, at);
+    const outcomesCovered = coveredFirst(events, "outcomes", started, at);
+    const unrecorded = done.some((row) => row.unrecorded);
+    if (!mergesCovered || !outcomesCovered || (complete && unrecorded)) {
+      if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
+        merge ??= { at, state: "uncertain", unrecorded };
+      }
+      continue;
     }
-    partly = done.length > 0;
+    if (complete && merge === null) {
+      const accepted = current?.state === "verified" && done.every((row) => !row.mismatch);
+      merge = { at, state: accepted ? "established" : "unaccepted", unrecorded };
+      break;
+    }
   }
-  return { merge: null, partly, unresolved };
+  return { merge, partly: merge === null && partly, unresolved };
 }
 
 function activity(
@@ -319,7 +320,7 @@ export function readWorkspace(
       [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some(
         (rows) => rows.length > 0,
       ) ||
-      history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending");
+      history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending") === true;
     if (
       !disputed &&
       reason !== undefined &&
@@ -336,6 +337,8 @@ export function readWorkspace(
       started: listed.started,
       assigned: profile.assigned,
       attempts: profile.attempts,
+      attempted,
+      attemptStarts: profile.attemptStarts ?? [],
       reused: listed.after > 0,
       beforeStart: profile.beforeStart,
       labels: labelsOf(config, profile, own, sessionCount),

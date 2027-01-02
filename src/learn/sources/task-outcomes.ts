@@ -96,6 +96,7 @@ export interface TaskProfile {
   risk: string | null;
   /** The attempt numbers listed since the latest work under the id started. */
   attempts: number[];
+  attemptStarts?: Array<{ attempt: number; time: number }>;
 }
 
 /** How a task got to where it is. */
@@ -106,6 +107,7 @@ export interface TaskHistory {
     time: number;
     state: OutcomeState;
     changes: string[];
+    abandoned: boolean;
     heads: Map<string, string>;
     rework?: boolean;
   }>;
@@ -377,9 +379,11 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     const current = rows.filter((row) => Date.parse(row.started_at) === started);
     const listedAttempts = attempts.get(key) ?? [];
     const boundary = workspace === undefined ? after : started;
-    const numbers = new Set(listedAttempts.filter((row) => row.at >= boundary).map((row) => row.attempt));
+    const active = listedAttempts.filter((row) => row.at >= boundary);
+    const numbers = new Set(active.map((row) => row.attempt));
     attempts.delete(key);
     const { profile, kind } = profileOf(current, numbers);
+    if (workspace !== undefined) profile.attemptStarts = active.map(({ attempt, at }) => ({ attempt, time: at }));
     profile.beforeStart = listedAttempts.some((row) => row.at < boundary);
     inventory.tasks.set(key, {
       kind: workspace === undefined ? (current.at(-1)?.kind ?? null) : kind,
@@ -791,7 +795,14 @@ function folded(rows: readonly TimedRow[]): Omit<TaskHistory, "workspace"> {
       if (change.checked && change.head !== undefined && missingChecks(change).length === 0)
         heads.set(name, change.head.toLowerCase());
     }
-    timeline.push({ time, state, changes, heads, rework: progress.metrics.rework });
+    timeline.push({
+      time,
+      state,
+      changes,
+      heads,
+      abandoned: instant.some((row) => row.state === "abandoned"),
+      rework: progress.metrics.rework,
+    });
   }
   return {
     view: viewOf(progress),

@@ -41105,9 +41105,12 @@ function readInventory(configs, asOf, workspace) {
     const current = rows2.filter((row) => Date.parse(row.started_at) === started);
     const listedAttempts = attempts.get(key) ?? [];
     const boundary = workspace === undefined ? after : started;
-    const numbers = new Set(listedAttempts.filter((row) => row.at >= boundary).map((row) => row.attempt));
+    const active = listedAttempts.filter((row) => row.at >= boundary);
+    const numbers = new Set(active.map((row) => row.attempt));
     attempts.delete(key);
     const { profile, kind } = profileOf(current, numbers);
+    if (workspace !== undefined)
+      profile.attemptStarts = active.map(({ attempt, at }) => ({ attempt, time: at }));
     profile.beforeStart = listedAttempts.some((row) => row.at < boundary);
     inventory.tasks.set(key, {
       kind: workspace === undefined ? current.at(-1)?.kind ?? null : kind,
@@ -41411,7 +41414,14 @@ function folded(rows2) {
       if (change.checked && change.head !== undefined && missingChecks(change).length === 0)
         heads.set(name, change.head.toLowerCase());
     }
-    timeline.push({ time, state, changes, heads, rework: progress.metrics.rework });
+    timeline.push({
+      time,
+      state,
+      changes,
+      heads,
+      abandoned: instant.some((row) => row.state === "abandoned"),
+      rework: progress.metrics.rework
+    });
   }
   return {
     view: viewOf(progress),
@@ -42310,8 +42320,9 @@ function mergeOf({ integrations }, history, events, started) {
   const timeline = history?.timeline ?? [];
   const standing = (at) => timeline.findLast(({ time }) => time <= at);
   let partly = false;
+  let merge = null;
   const unresolved = [];
-  const instants = new Set([...integrations, ...timeline].map((row) => row.time));
+  const instants = new Set([...integrations, ...timeline.filter((row) => row.abandoned)].map((row) => row.time));
   for (const at of [...instants].toSorted((a, b) => a - b)) {
     const current = standing(at);
     const needed = current?.changes.length ? current.changes : [""];
@@ -42324,28 +42335,30 @@ function mergeOf({ integrations }, history, events, started) {
       const head = first.head_sha?.toLowerCase();
       return [
         {
-          time: first.time,
           mismatch: head !== undefined && (check2 !== head || current?.heads.get(key) !== head),
           unrecorded: first.head_sha === undefined
         }
       ];
     });
-    const covered = coveredFirst(events, "integrations", started, at);
-    if (done.length === needed.length) {
-      const unrecorded = done.some((row) => row.unrecorded);
-      const state = !covered || !coveredFirst(events, "outcomes", started, at) || unrecorded ? "uncertain" : current?.state !== "verified" || done.some((row) => row.mismatch) ? "unaccepted" : "established";
-      if (state === "uncertain")
+    const complete = done.length === needed.length;
+    partly = done.length > 0 && !complete;
+    const mergesCovered = coveredFirst(events, "integrations", started, at);
+    const outcomesCovered = coveredFirst(events, "outcomes", started, at);
+    const unrecorded = done.some((row) => row.unrecorded);
+    if (!mergesCovered || !outcomesCovered || complete && unrecorded) {
+      if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
-      return { merge: { at, state, unrecorded }, partly: false, unresolved };
+        merge ??= { at, state: "uncertain", unrecorded };
+      }
+      continue;
     }
-    if (!covered && current?.state === "verified" && !done.some((row) => row.mismatch)) {
-      const previous = standing(at - 1);
-      if (done.some((row) => row.time === at) || previous?.changes.some((name) => !needed.includes(name)))
-        unresolved.push(at);
+    if (complete && merge === null) {
+      const accepted = current?.state === "verified" && done.every((row) => !row.mismatch);
+      merge = { at, state: accepted ? "established" : "unaccepted", unrecorded };
+      break;
     }
-    partly = done.length > 0;
   }
-  return { merge: null, partly, unresolved };
+  return { merge, partly: merge === null && partly, unresolved };
 }
 function activity(events, history, references2 = []) {
   const { defects, ...rows2 } = events ?? noEvents();
@@ -42441,7 +42454,7 @@ function readWorkspace(config, others, workspace, asOf) {
     const history = outcomes.history.get(key);
     const own = events.byTask.get(key) ?? noEvents();
     const sessionCount = sessions.get(key)?.size ?? 0;
-    const attempted = profile.attempts.length > 0 || sessionCount > 0 || [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some((rows2) => rows2.length > 0) || history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending");
+    const attempted = profile.attempts.length > 0 || sessionCount > 0 || [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some((rows2) => rows2.length > 0) || history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending") === true;
     if (!disputed && reason !== undefined && Object.hasOwn(DEFINITION.exclusion_reasons, reason) && !(reason === "withdrawn" && attempted)) {
       found.excluded.push({ started: listed.started, reason });
       continue;
@@ -42454,6 +42467,8 @@ function readWorkspace(config, others, workspace, asOf) {
       started: listed.started,
       assigned: profile.assigned,
       attempts: profile.attempts,
+      attempted,
+      attemptStarts: profile.attemptStarts ?? [],
       reused: listed.after > 0,
       beforeStart: profile.beforeStart,
       labels: labelsOf(config, profile, own, sessionCount),
@@ -42531,7 +42546,10 @@ function perDay(scope2, of, times, unresolved = new Set) {
   const whole = days.map((day, index) => !unresolved.has(day) && scope2.listed && sources.every((source) => covers(scope2.events, source, starts[index] ?? scope2.window.from, starts[index + 1] ?? scope2.window.to)));
   const missing2 = whole.filter((covered) => !covered).length;
   return {
-    days: days.map((day, index) => ({ day, count: counts.get(day) ?? (whole[index] === true ? 0 : null) })),
+    days: days.map((day, index) => ({
+      day,
+      count: unresolved.has(day) ? null : counts.get(day) ?? (whole[index] === true ? 0 : null)
+    })),
     figure: figure(scope2, {
       numerator: times.length === 0 && missing2 === days.length ? null : times.length,
       denominator: days.length,
@@ -42655,27 +42673,26 @@ function defects(tasks, scope2, complete) {
     }
   };
 }
-function firstSubmission({ events, history, outcome }) {
+function firstSubmission({ events, history, outcome, attempted }) {
   const end = history?.timeline.find(({ state, rework }) => outcome.rework && rework || ["claimed", "verified", "failed"].includes(state));
   const evidence = Math.min(events.evaluations[0]?.time ?? Infinity, events.returns[0]?.time ?? Infinity, end?.time ?? Infinity);
   const submittedAt = events.submissions[0]?.time ?? Infinity;
-  return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
+  const lost = attempted && submittedAt === Infinity && outcome.state === "missing";
+  return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt || lost };
 }
-function firstVerdict({ events, history }) {
+function firstVerdict({ events, history, attemptStarts }) {
   const [first] = events.submissions;
   if (!first)
     return null;
-  const sameAttempt = (row) => first.attempt === undefined || row.attempt === undefined || row.attempt === first.attempt;
-  const end = Math.min(events.evaluations.find(sameAttempt)?.time ?? Infinity, events.returns[0]?.time ?? Infinity);
-  const changes = new Set;
+  const records3 = [...attemptStarts, ...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
+  const attempt = Math.min(...records3.flatMap((row) => row.attempt ?? []));
+  const feedback = events.evaluations[0]?.time ?? Infinity;
+  const end = Math.min(events.returns[0]?.time ?? Infinity, ...records3.filter((row) => row.attempt !== undefined && row.attempt > attempt).map((row) => row.time), events.submissions.find((row) => row.time > first.time && row.time >= feedback)?.time ?? Infinity);
+  const initial = events.submissions.filter((row) => row.time < end);
+  const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
-  let missing2 = false;
-  for (const submission of events.submissions) {
-    if (submission.time > first.time && submission.time >= end)
-      break;
-    if (!sameAttempt(submission) || changes.has(submission.change))
-      continue;
-    changes.add(submission.change);
+  let missing2 = initial.length === 0;
+  for (const [submission] of changes.values()) {
     const rows2 = verdicts.get(submission) ?? [];
     const [earliest] = rows2;
     if (!earliest)
@@ -42683,19 +42700,15 @@ function firstVerdict({ events, history }) {
     else if (rows2.some((row) => row.time === earliest.time && row.verdict === "failed"))
       return "failed";
   }
-  const submitted = Map.groupBy(events.submissions, (row) => row.change);
-  const retry = Math.min(events.returns[0]?.time ?? Infinity, events.submissions.find((row) => !sameAttempt(row) || row.time > end)?.time ?? Infinity);
   for (const row of history?.timeline ?? []) {
-    if (row.time >= retry)
+    if (row.time >= end)
       break;
-    if (row.changes.some((name) => !submitted.has(name)))
+    if (row.changes.some((name) => !changes.has(name)))
       missing2 = true;
   }
-  for (const [name, rows2] of Map.groupBy(events.evaluations.filter(sameAttempt), (row) => row.change)) {
-    const [earliest] = rows2;
-    if (name === undefined || !earliest || (submitted.get(name)?.[0]?.time ?? Infinity) <= earliest.time)
-      continue;
-    if (rows2.some((row) => row.time === earliest.time && row.verdict === "failed"))
+  const unmatched = events.evaluations.filter((row) => row.time < end && row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time);
+  for (const rows2 of Map.groupBy(unmatched, (row) => row.change).values()) {
+    if (rows2.some((row) => row.time === rows2[0]?.time && row.verdict === "failed"))
       return "failed";
     missing2 = true;
   }

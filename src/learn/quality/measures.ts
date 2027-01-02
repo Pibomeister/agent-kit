@@ -124,7 +124,10 @@ function perDay(scope: Scope, of: Covered, times: readonly number[], unresolved 
   );
   const missing = whole.filter((covered) => !covered).length;
   return {
-    days: days.map((day, index) => ({ day, count: counts.get(day) ?? (whole[index] === true ? 0 : null) })),
+    days: days.map((day, index) => ({
+      day,
+      count: unresolved.has(day) ? null : (counts.get(day) ?? (whole[index] === true ? 0 : null)),
+    })),
     figure: figure(scope, {
       numerator: times.length === 0 && missing === days.length ? null : times.length,
       denominator: days.length,
@@ -317,7 +320,7 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
   };
 }
 
-function firstSubmission({ events, history, outcome }: QualityTask) {
+function firstSubmission({ events, history, outcome, attempted }: QualityTask) {
   const end = history?.timeline.find(
     ({ state, rework }) => (outcome.rework && rework) || ["claimed", "verified", "failed"].includes(state),
   );
@@ -327,40 +330,40 @@ function firstSubmission({ events, history, outcome }: QualityTask) {
     end?.time ?? Infinity,
   );
   const submittedAt = events.submissions[0]?.time ?? Infinity;
-  return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
+  const lost = attempted && submittedAt === Infinity && outcome.state === "missing";
+  return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt || lost };
 }
 
-function firstVerdict({ events, history }: QualityTask): "passed" | "failed" | null {
+function firstVerdict({ events, history, attemptStarts }: QualityTask): "passed" | "failed" | null {
   const [first] = events.submissions;
   if (!first) return null;
-  const sameAttempt = (row: { attempt?: number }) =>
-    first.attempt === undefined || row.attempt === undefined || row.attempt === first.attempt;
-  const end = Math.min(events.evaluations.find(sameAttempt)?.time ?? Infinity, events.returns[0]?.time ?? Infinity);
-  const changes = new Set<string | undefined>();
+  const records = [...attemptStarts, ...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
+  const attempt = Math.min(...records.flatMap((row) => row.attempt ?? []));
+  const feedback = events.evaluations[0]?.time ?? Infinity;
+  const end = Math.min(
+    events.returns[0]?.time ?? Infinity,
+    ...records.filter((row) => row.attempt !== undefined && row.attempt > attempt).map((row) => row.time),
+    events.submissions.find((row) => row.time > first.time && row.time >= feedback)?.time ?? Infinity,
+  );
+  const initial = events.submissions.filter((row) => row.time < end);
+  const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
-  let missing = false;
-  for (const submission of events.submissions) {
-    if (submission.time > first.time && submission.time >= end) break;
-    if (!sameAttempt(submission) || changes.has(submission.change)) continue;
-    changes.add(submission.change);
+  let missing = initial.length === 0;
+  for (const [submission] of changes.values()) {
     const rows = verdicts.get(submission) ?? [];
     const [earliest] = rows;
     if (!earliest) missing = true;
     else if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
   }
-  const submitted = Map.groupBy(events.submissions, (row) => row.change);
-  const retry = Math.min(
-    events.returns[0]?.time ?? Infinity,
-    events.submissions.find((row) => !sameAttempt(row) || row.time > end)?.time ?? Infinity,
-  );
   for (const row of history?.timeline ?? []) {
-    if (row.time >= retry) break;
-    if (row.changes.some((name) => !submitted.has(name))) missing = true;
+    if (row.time >= end) break;
+    if (row.changes.some((name) => !changes.has(name))) missing = true;
   }
-  for (const [name, rows] of Map.groupBy(events.evaluations.filter(sameAttempt), (row) => row.change)) {
-    const [earliest] = rows;
-    if (name === undefined || !earliest || (submitted.get(name)?.[0]?.time ?? Infinity) <= earliest.time) continue;
-    if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
+  const unmatched = events.evaluations.filter(
+    (row) => row.time < end && row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time,
+  );
+  for (const rows of Map.groupBy(unmatched, (row) => row.change).values()) {
+    if (rows.some((row) => row.time === rows[0]?.time && row.verdict === "failed")) return "failed";
     missing = true;
   }
   return missing ? null : "passed";

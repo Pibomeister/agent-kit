@@ -79,13 +79,18 @@ cutoff (`as_of`), even when the last day counted ended earlier.
 |---|---|
 | Daily volume | Inventory for the entire window and outcomes for the whole day. Integrated volume also needs merges for the whole day. |
 | First acceptance and latency | Continuous outcomes from task start through first acceptance. Latency also needs a valid assignment. Later reopenings leave the first date unchanged. |
-| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Earlier gaps can hide another required change or a previous merge. If that merge could complete the task on a later merge or abandonment, each possible completion day remains uncertain. |
+| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Gaps in either history can hide a merge, a required change or an abandonment. Mark every possible completion day unknown, even after an earlier uncertain completion. Count each unresolved task once per window. |
 | Backlog and outstanding age | Outcomes from task start to the cutoff for present status. Backlog also needs a first acceptance before the window closes and merge coverage from task start to the cutoff to establish that work is still waiting. Outstanding work without an assignment ages from its start. |
-| First pass | Take the first submission per change on the earliest attempt before its first evaluation or return. Use chronology when attempts are absent. Match verdicts by submission time, attempt, change and revision. Submissions, evaluations and outcome lines identify the changes in the first attempt. Every change needs a submission and a passing first evaluation. A named change without a submission leaves the result unknown unless its first verdict failed. A failure settles the result, otherwise a missing or ambiguous verdict leaves it unknown. |
+| First pass | The first return or first record of a later attempt closes the initial attempt, whichever comes first. A new submission after feedback indicates a retry. Only submissions, outcome names and evaluations before that boundary establish initial changes. A later verdict counts only when it matches an initial submission. Match verdicts by submission time, attempt, change and revision. Every change needs a submission and a passing first evaluation. A named change without a submission leaves the result unknown unless its first verdict failed. A failure settles the result, otherwise a missing or ambiguous verdict leaves it unknown. |
 | Rework and scope changes | A recorded return is evidence immediately. Absence needs returns from first submission to the cutoff. Rework also needs outcomes from task start to the cutoff because a later statement can correct the flag. |
 | Evidence coverage | Current outcome through the cutoff, valid assignment and inventory labels, and run labels for every evidenced attempt and session. |
 | Attention and efficiency | Count measured events through the cutoff for all starts in the window. Usage must account for every known run, session and attempt. The denominator needs first acceptance or uninterrupted outcome evidence from start to cutoff ruling it out. |
 | Defect incidence and incidents | Use discovery time for the 14-day horizon and defect event coverage from integration to the cutoff for completeness. |
+
+When a listed or observed attempt has no submission record, count it as missing for first pass and
+rework unless covered outcomes establish that it never submitted. Keep it out of the recorded
+denominator without direct evidence of submission. Withhold the rework rate, its lower bound and
+any claim of zero scope changes while submission evidence is missing.
 
 ## Defects
 
