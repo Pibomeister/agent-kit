@@ -122,7 +122,7 @@
         },
         "status": { "enum": ["reported", "confirmed", "dismissed"] },
         "attributable": {
-          "description": "Whether the task caused it. A confirmed defect with no statement is counted as unattributed, not as the task's.",
+          "description": "Whether the task caused it. Until somebody says, a confirmed defect leaves the task neither affected nor free of defects.",
           "type": "boolean"
         },
         "severity": {

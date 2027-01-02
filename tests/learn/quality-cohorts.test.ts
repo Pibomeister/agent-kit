@@ -528,14 +528,16 @@ describe("T14: a defect on day 12 after integration", () => {
   });
 
   test("is not in the rate while unconfirmed, dismissed or unattributed", () => {
-    for (const [change, where] of [
-      [{ status: "reported" }, "unconfirmed"],
-      [{ status: "dismissed" }, "dismissed"],
-      [{ attributable: false }, "unattributed"],
+    for (const [change, where, missing] of [
+      [{ status: "reported" }, "unconfirmed", 1],
+      [{ attributable: undefined }, "unattributed", 1],
+      [{ status: "dismissed" }, "dismissed", 0],
+      [{ attributable: false }, "unattributed", 0],
     ] as const) {
-      const { total } = after(...late.map((row) => ({ ...row, ...change }))).report;
-      expect(total.defect_incidence.numerator).toBe(1);
-      expect(total.defect_incidence.left_out[where]).toBe(1);
+      const { defect_incidence: defects } = after(...late.map((row) => ({ ...row, ...change }))).report.total;
+      // One still to be decided leaves the rate open; one decided against the task's fault does not.
+      expect(defects).toMatchObject({ numerator: 1, missing, value: missing === 0 ? 0.25 : null });
+      expect(defects.left_out[where]).toBe(1);
     }
   });
 

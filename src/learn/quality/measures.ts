@@ -193,7 +193,16 @@ export function escaped(task: QualityTask): Defect[] {
   if (merged === null) return [];
   return task.events.defects.filter(
     ({ status, attributable, found }) =>
-      status === "confirmed" && attributable && within(found, { from: merged, to: merged + MATURITY_MS }),
+      status === "confirmed" && attributable === true && within(found, { from: merged, to: merged + MATURITY_MS }),
+  );
+}
+
+/** Whether a defect of the horizon is still to be confirmed or attributed, so the task may yet prove affected. */
+function undecided(task: QualityTask, merged: number): boolean {
+  return task.events.defects.some(
+    ({ status, attributable, found }) =>
+      (status === "reported" ? attributable !== false : status === "confirmed" && attributable === null) &&
+      within(found, { from: merged, to: merged + MATURITY_MS }),
   );
 }
 
@@ -206,7 +215,8 @@ function defects(tasks: readonly QualityTask[], scope: Scope) {
   const mature = merged.filter(({ at }) => at + MATURITY_MS <= scope.asOf);
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
   const silent = mature.filter(
-    ({ task, at }) => escaped(task).length === 0 && !covers(scope.events, "defects", at, at + MATURITY_MS),
+    ({ task, at }) =>
+      escaped(task).length === 0 && (undecided(task, at) || !covers(scope.events, "defects", at, at + MATURITY_MS)),
   );
   const incidents = mature.flatMap(({ task }) => escaped(task));
   // With no inventory there is no task to have a defect, which is not the same as no defect.
@@ -238,10 +248,11 @@ function defects(tasks: readonly QualityTask[], scope: Scope) {
     left_out: {
       unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
       dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
-      unattributed: confirmed.filter(({ defect }) => !defect.attributable).length,
-      before_merge: confirmed.filter(({ defect, at }) => defect.attributable && defect.found < at).length,
-      after_horizon: confirmed.filter(({ defect, at }) => defect.attributable && defect.found >= at + MATURITY_MS)
-        .length,
+      unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
+      before_merge: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found < at).length,
+      after_horizon: confirmed.filter(
+        ({ defect, at }) => defect.attributable === true && defect.found >= at + MATURITY_MS,
+      ).length,
     },
   };
 }

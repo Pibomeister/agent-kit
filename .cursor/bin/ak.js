@@ -42202,7 +42202,7 @@ var init_quality_event_schema = __esm(() => {
           },
           status: { enum: ["reported", "confirmed", "dismissed"] },
           attributable: {
-            description: "Whether the task caused it. A confirmed defect with no statement is counted as unattributed, not as the task's.",
+            description: "Whether the task caused it. Until somebody says, a confirmed defect leaves the task neither affected nor free of defects.",
             type: "boolean"
           },
           severity: {
@@ -42303,7 +42303,7 @@ function defectOf(id, rows2, config) {
       key: last.key,
       found: Date.parse(last.found_at),
       status: last.status,
-      attributable: stated((row) => row.attributable) ?? false,
+      attributable: stated((row) => row.attributable) ?? null,
       severity: stated((row) => row.severity) ?? null,
       production: stated((row) => row.production) ?? false,
       corrective: [...new Set(repairs)].toSorted()
@@ -43117,7 +43117,10 @@ function escaped(task) {
   const merged = integratedAt(task);
   if (merged === null)
     return [];
-  return task.events.defects.filter(({ status: status3, attributable, found }) => status3 === "confirmed" && attributable && within(found, { from: merged, to: merged + MATURITY_MS }));
+  return task.events.defects.filter(({ status: status3, attributable, found }) => status3 === "confirmed" && attributable === true && within(found, { from: merged, to: merged + MATURITY_MS }));
+}
+function undecided(task, merged) {
+  return task.events.defects.some(({ status: status3, attributable, found }) => (status3 === "reported" ? attributable !== false : status3 === "confirmed" && attributable === null) && within(found, { from: merged, to: merged + MATURITY_MS }));
 }
 function defects(tasks, scope2) {
   const merged = tasks.flatMap((task) => {
@@ -43126,7 +43129,7 @@ function defects(tasks, scope2) {
   });
   const mature = merged.filter(({ at }) => at + MATURITY_MS <= scope2.asOf);
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
-  const silent = mature.filter(({ task, at }) => escaped(task).length === 0 && !covers(scope2.events, "defects", at, at + MATURITY_MS));
+  const silent = mature.filter(({ task, at }) => escaped(task).length === 0 && (undecided(task, at) || !covers(scope2.events, "defects", at, at + MATURITY_MS)));
   const incidents = mature.flatMap(({ task }) => escaped(task));
   const certain = scope2.read.inventory && silent.length === 0;
   const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
@@ -43153,9 +43156,9 @@ function defects(tasks, scope2) {
     left_out: {
       unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
       dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
-      unattributed: confirmed.filter(({ defect }) => !defect.attributable).length,
-      before_merge: confirmed.filter(({ defect, at }) => defect.attributable && defect.found < at).length,
-      after_horizon: confirmed.filter(({ defect, at }) => defect.attributable && defect.found >= at + MATURITY_MS).length
+      unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
+      before_merge: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found < at).length,
+      after_horizon: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found >= at + MATURITY_MS).length
     }
   };
 }

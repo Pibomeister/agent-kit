@@ -50,7 +50,7 @@ written after it are not read.
 | Verified volume | First accepted in the window | Tasks per day, zero days included. Acceptance is the first time the AK-10 reader says `verified`. A later check, reopening or pull request moves nothing. Tasks that repair a recorded defect are also counted apart |
 | Integrated volume | Accepted, and merged in the window | A task is merged when the last of its pull requests is. A merge of a head the evidence is not for counts apart, as `unaccepted` |
 | Backlog | Verified and not merged | Count, and age at `as_of` |
-| Defect incidence | Integrated in the window, 14 days or more before `as_of` | Tasks with at least one confirmed, attributable defect that appeared from the merge up to 14 days after it, over all such tasks. Incidents, severities and production incidents are counts beside it. Younger tasks show as `immature` |
+| Defect incidence | Integrated in the window, 14 days or more before `as_of` | Tasks with at least one confirmed, attributable defect that appeared from the merge up to 14 days after it, over all such tasks. A defect still to be confirmed or attributed leaves its task `missing`. Incidents, severities and production incidents are counts beside it. Younger tasks show as `immature` |
 | First-pass acceptance | First submitted in the window | Passed over completed first evaluations. Missing evaluations are counted apart |
 | Rework | First submitted in the window | Sent back to be corrected after submission, over submitted. An outcome line's `rework: true` counts too. Scope changes are counted apart |
 | Evidence coverage | Eligible and started in the window | Tasks with every required field, over all of them. No value while completeness is `unknown` |

@@ -91,7 +91,8 @@ export interface Defect {
   key: string;
   found: number;
   status: DefectRow["status"];
-  attributable: boolean;
+  /** Null while nobody has said whether the task caused it. */
+  attributable: boolean | null;
   severity: Severity | null;
   production: boolean;
   /** The keys of the tasks that repair it. */
@@ -153,7 +154,7 @@ function defectOf(id: string, rows: ReadonlyArray<Timed<DefectRow>>, config: Lea
       key: last.key,
       found: Date.parse(last.found_at),
       status: last.status,
-      attributable: stated((row) => row.attributable) ?? false,
+      attributable: stated((row) => row.attributable) ?? null,
       severity: stated((row) => row.severity) ?? null,
       production: stated((row) => row.production) ?? false,
       corrective: [...new Set(repairs)].toSorted(),
