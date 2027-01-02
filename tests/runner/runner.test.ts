@@ -1073,6 +1073,77 @@ describe("runner guards", () => {
     }
   }, 300_000);
 
+  test("a run keeps the task named at start, and every seat is launched with it", async () => {
+    const f = fixture();
+    const task = { id: "agent-os:linear:AK-10", source: "stable" as const };
+    const runner = new Runner(f.privateDir, f.worker, root, true);
+    expect(runner.start("toy-run", f.path, "implementer-1", f.revision, standing(f), [], task).task).toEqual(task);
+    const receipt = join(f.privateDir, "receipt.txt");
+    writeFileSync(receipt, "trusted test output");
+    runner.collect("toy-run", "e1", receipt, f.revision, "source");
+    runner.prepare("toy-run", {
+      id: "align",
+      operation: "align.run",
+      grant: { charter_hash: f.charter.immutability.hash, covers: "align-answer" },
+      question: "Proceed?",
+      options: ["yes", "no"],
+      approve: "yes",
+      evidence: ["e1"],
+      artifact_hash: `sha256:${"b".repeat(64)}`,
+    });
+    const seen = join(f.privateDir, "seen.jsonl");
+    const launcher = join(f.privateDir, "launcher.cjs");
+    writeFileSync(
+      launcher,
+      `const { AK_LEARN_TASK_ID, FM_TASK_ID } = process.env;
+require("node:fs").appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ AK_LEARN_TASK_ID, FM_TASK_ID }) + "\\n");
+console.log(JSON.stringify({ choice: "yes", rationale: "checked" }));`,
+    );
+    const seatConfig = join(f.privateDir, "seats.json");
+    const launchers = ["seat-a", "seat-b"].map((seat) => ({
+      seat,
+      actor: `supervisor-${seat}`,
+      lineage: [`supervisor-${seat}`],
+      command: ["node", launcher],
+    }));
+    writeFileSync(seatConfig, JSON.stringify({ launchers }));
+    const adminTokenFile = join(f.privateDir, "admin.token");
+    writeFileSync(adminTokenFile, "a".repeat(48), { mode: 0o600 });
+    const workerToken = "b".repeat(48);
+    const socket = join(f.privateDir, "runner.sock");
+    const argv = ["runner", "serve", "--socket", socket, "--state-dir", f.privateDir, "--worker-root", f.worker];
+    // The service was restarted from a shell that names other tasks: the run's own still wins.
+    const env = { ...process.env, AK_LEARN_TASK_ID: "other:linear:X-1", FM_TASK_ID: "seat-scout" };
+    const server = spawnLive(
+      [
+        process.execPath,
+        "src/cli.ts",
+        ...argv,
+        "--run-id",
+        "toy-run",
+        "--admin-token-file",
+        adminTokenFile,
+        "--seat-config",
+        seatConfig,
+      ],
+      { cwd: root, env: { ...env, AK_RUNNER_WORKER_TOKEN: workerToken }, stdout: "pipe", stderr: "pipe" },
+    );
+    try {
+      await waitForPath(socket, server);
+      const request = join(f.requestDir, "request.json");
+      writeFileSync(request, JSON.stringify({ run: "toy-run", card_id: "align" }));
+      await spawnRunnerCli("decide", request, socket, workerToken, CONTENDED_RUNNER_CALL_TIMEOUT_MS).exited;
+      const rows = readFileSync(seen, "utf8").trim().split("\n");
+      expect(rows).toEqual([
+        JSON.stringify({ AK_LEARN_TASK_ID: task.id }),
+        JSON.stringify({ AK_LEARN_TASK_ID: task.id }),
+      ]);
+    } finally {
+      server.kill("SIGKILL");
+      await server.exited;
+    }
+  }, 120_000);
+
   test("a Firstmate start needs a standing grant in the approved charter", () => {
     const f = fixture();
     expect(() =>

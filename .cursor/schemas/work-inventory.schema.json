@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-kit.local/schemas/work-inventory.schema.json",
+  "title": "Work inventory",
+  "description": "One line of '<runtimeDir>/work-inventory.jsonl': what work exists, apart from how any of it ended (task-outcome.schema.json). It is the denominator of the completeness figure in `.cursor/bin/ak learn stats tasks` and `.cursor/bin/ak learn stats cohort`. Without the file, or without a 'coverage' line that reaches back to the start of the reported window, completeness is reported as unknown, because tasks nobody listed cannot be counted. The learning runtime reads the file and never writes it.",
+  "type": "object",
+  "required": ["v", "record"],
+  "properties": { "v": { "const": 1 } },
+  "oneOf": [
+    {
+      "description": "One piece of work. A second line with the same id and another 'started_at' reuses the id for new work: sessions and outcomes from before the later start belong to the earlier work. A retry is an 'attempt', not a second task.",
+      "additionalProperties": false,
+      "required": ["task_id", "started_at"],
+      "properties": {
+        "v": true,
+        "record": { "const": "task" },
+        "task_id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$" },
+        "started_at": { "type": "string", "minLength": 1 }
+      }
+    },
+    {
+      "description": "The boundary of one attempt at a task. Attempts share the task's row and its experiment arm.",
+      "additionalProperties": false,
+      "required": ["task_id", "attempt", "started_at"],
+      "properties": {
+        "v": true,
+        "record": { "const": "attempt" },
+        "task_id": { "type": "string", "minLength": 1 },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "started_at": { "type": "string", "minLength": 1 },
+        "ended_at": { "type": "string", "minLength": 1 }
+      }
+    },
+    {
+      "description": "A task left out of every figure, with the reason as one short word. Exclusions are counted in the report by reason.",
+      "additionalProperties": false,
+      "required": ["task_id", "reason"],
+      "properties": {
+        "v": true,
+        "record": { "const": "exclusion" },
+        "task_id": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$" }
+      }
+    },
+    {
+      "description": "The producer's statement that every task started from 'since' up to 'until' is listed.",
+      "additionalProperties": false,
+      "required": ["since", "until"],
+      "properties": {
+        "v": true,
+        "record": { "const": "coverage" },
+        "since": { "type": "string", "minLength": 1 },
+        "until": { "type": "string", "minLength": 1 }
+      }
+    }
+  ]
+}

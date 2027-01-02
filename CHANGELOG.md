@@ -7,6 +7,21 @@ verified Linux worker-account boundary. A supervisor-held version-3 oracle
 checks tracked readbacks. Runner delivery follows the authorized unattended
 child. Existing evidence requires replay under the new boundary.
 
+## 0.1.215
+
+`AK_LEARN_TASK_ID`, in the form `<workspace>:<source>:<native task id>`, now identifies a task on
+every install. Its key and holdout arm use no install salt, so its sessions on two hosts share one arm.
+Lifecycle and runner runs record it, and runner and council seats receive it. A value in another form
+is reported and ignored. `FM_TASK_ID` is still read when it is unset, with its arm unchanged. See
+[ADR-0023](docs/decisions/0023-stable-task-identity-and-outcomes.md).
+
+`ak learn stats tasks` and `stats cohort` read outcomes through one reader that needs no Firstmate.
+`task-outcomes.jsonl` has a version 2 that requires a verifier, the exact revision, an acceptance
+version and a receipt before a task counts as `verified`; a version 1 `completed` now reads as
+`claimed`. `work-inventory.jsonl` lists the work, and without it completeness is `unknown`. Sessions
+with no task are left out of both arms. The `--json` shape of both reports changed.
+**`AK_LEARN_FLEET_LEDGER` alone no longer does anything:** pass `--legacy-fleet-ledger` to read it.
+
 ## 0.1.213
 
 `super-review` loads less text for a first pass. Rules that only a `delta` or `readiness` run needs

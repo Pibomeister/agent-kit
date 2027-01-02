@@ -2,51 +2,34 @@
  * `ak learn stats cohort`: the holdout experiment as analysis units, joined with what each unit was
  * shown and how its task ended (AK-EFF-07).
  *
- * Three sources, all local and read only:
+ * Three sources, all local and read only, from this install and any other it is given:
  * - `<runtimeDir>/holdout-assignments.jsonl`: one persistent arm per unit (`memory/holdout.ts`);
  * - `<ledger>/raw/outcomes.jsonl` of every registered root: one exposure row per session start;
- * - `<runtimeDir>/task-outcomes.jsonl`: written by a runner, one row per task state change. The task
- *   id is hashed with the install's salt on read, so the report never carries it.
+ * - the task outcomes and work inventory `stats tasks` also reads (`sources/task-outcomes.ts`).
  *
- * Missingness is reported, never imputed: a task unit with no outcome row is `missing`, a `pending`
- * task is `censored`, and a session unit has no outcome source at all. This module measures nothing
+ * Only a unit with a task is compared. A session no task names is `unknown`: it has no outcome to
+ * join, so it is counted apart and never in an arm. So is a unit seen in both arms, and a task the
+ * inventory excludes. Missingness is reported, never imputed: a unit with no outcome row is `missing`,
+ * a `pending` task is `censored`, and a claim is not a verified outcome. This module measures nothing
  * about efficacy by itself; it says which units an efficacy comparison could use.
  */
 import Ajv from "ajv";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LearnConfig } from "./core/config.ts";
-import { sessionKey } from "./core/trace.ts";
 import { type Arm, type AssignmentRow, experimentId, readAssignments } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
 import { OUTCOMES_FILE } from "./memory/outcomes.ts";
 import { readRegistry } from "./memory/registry.ts";
-
-export const TASK_OUTCOMES_FILE = "task-outcomes.jsonl";
-
-interface TaskOutcome {
-  v: 1;
-  task_id: string;
-  status: "completed" | "abandoned" | "pending";
-  completed_at?: string;
-  review_rounds?: number;
-  rework?: boolean;
-  human_interventions?: number;
-}
-
-const isTaskOutcome = new Ajv({ strict: false }).compile<TaskOutcome>({
-  type: "object",
-  required: ["v", "task_id", "status"],
-  properties: {
-    v: { const: 1 },
-    task_id: { type: "string", minLength: 1 },
-    status: { enum: ["completed", "abandoned", "pending"] },
-    completed_at: { type: "string" },
-    review_rounds: { type: "integer", minimum: 0 },
-    rework: { type: "boolean" },
-    human_interventions: { type: "integer", minimum: 0 },
-  },
-});
+import {
+  completenessOf,
+  NO_OUTCOME,
+  type OutcomeView,
+  percentOf,
+  readTaskSource,
+  settled,
+  type TaskSource,
+} from "./sources/task-outcomes.ts";
 
 /** One session start as `memory/outcomes.ts` recorded it; older rows lack the later fields. */
 export interface Exposure {
@@ -117,22 +100,24 @@ function mean(values: readonly number[]): Mean {
 }
 
 interface ArmCohort {
+  /** Task units: one per task, however many sessions, attempts or pull requests it took. */
   units: number;
-  task_units: number;
-  session_units: number;
   /** Units with at least one recorded session start. */
   exposed_units: number;
   exposures: number;
   exposures_with_guardrails: number;
   exposures_with_lessons: number;
-  completed: number;
+  /** Ended with evidence for the exact head (`sources/task-outcomes.ts`). */
+  verified: number;
+  /** Said to be done, without that evidence. Never added to `verified`. */
+  claimed: number;
+  failed: number;
   abandoned: number;
-  /** Task units whose latest row is `pending`: right-censored, not failures. */
+  /** Units whose task is `pending`: right-censored, not failures. */
   censored: number;
-  /** Task units the runner never reported on. */
+  /** Units nothing reported an outcome for. */
   missing: number;
-  /** Session units: no runner names their task, so no outcome can join. */
-  no_outcome_source: number;
+  /** Over units whose end is known: verified, failed or abandoned. */
   review_rounds: Mean;
   rework_rate: Mean;
   human_interventions: Mean;
@@ -140,34 +125,34 @@ interface ArmCohort {
 
 interface CohortReport {
   experiment: string;
+  /** Installs read, this one included. */
+  installs: number;
   /** The control shares units were assigned under; more than one means the share changed mid-experiment. */
   percents: number[];
   arms: Record<Arm, ArmCohort>;
+  /** Units kept out of both arms. */
+  excluded: {
+    /** Session units: no task names them, so their attribution is unknown. */
+    unknown: number;
+    /** Units whose sessions or assignments name both arms. */
+    mixed: number;
+    /** Units whose task the inventory excludes, by reason. */
+    listed: Record<string, number>;
+  };
   /** Session starts outside the randomized cohort, by how their arm was drawn. */
   outside_cohort: Record<string, number>;
   /** Exposure rows naming a unit with no assignment row: a lost or edited assignments file. */
   unassigned_exposures: number;
-  task_outcome_rows: { valid: number; malformed: number; unmatched: number };
-}
-
-function emptyArm(): ArmCohort {
-  return {
-    units: 0,
-    task_units: 0,
-    session_units: 0,
-    exposed_units: 0,
-    exposures: 0,
-    exposures_with_guardrails: 0,
-    exposures_with_lessons: 0,
-    completed: 0,
-    abandoned: 0,
-    censored: 0,
-    missing: 0,
-    no_outcome_source: 0,
-    review_rounds: mean([]),
-    rework_rate: mean([]),
-    human_interventions: mean([]),
+  completeness: {
+    state: "known" | "unknown";
+    /** Why it is unknown; null when it is known. */
+    reason: string | null;
+    /** Listed, not excluded tasks; null while unknown. */
+    listed: number | null;
+    /** The share of those with an assigned unit in one arm and a known end, in percent. */
+    pct: number | null;
   };
+  task_outcome_rows: { state: TaskSource["outcomes"]["state"]; valid: number; malformed: number; unmatched: number };
 }
 
 /** Every registered project root, each once. */
@@ -182,76 +167,97 @@ export function exposuresOf(config: LearnConfig): Exposure[] {
   );
 }
 
-interface TaskOutcomes {
-  byUnit: Map<string, TaskOutcome>;
-  valid: number;
-  malformed: number;
-}
-
-/** Latest outcome row per salted task unit, in file order; rows that fail the contract are counted. */
-function taskOutcomes(config: LearnConfig): TaskOutcomes {
-  const { rows, malformed } = jsonLines(join(config.runtimeDir, TASK_OUTCOMES_FILE));
-  const byUnit = new Map<string, TaskOutcome>();
-  let valid = 0;
-  let bad = malformed;
-  for (const row of rows) {
-    if (!isTaskOutcome(row)) {
-      bad += 1;
-      continue;
-    }
-    const unit = sessionKey(config, `task:${row.task_id.trim()}`);
-    if (unit === null) continue;
-    valid += 1;
-    byUnit.set(unit, row);
-  }
-  return { byUnit, valid, malformed: bad };
-}
-
 function joinArm(
   units: readonly AssignmentRow[],
   exposures: ReadonlyMap<string, Exposure[]>,
-  outcomes: ReadonlyMap<string, TaskOutcome>,
+  outcomes: ReadonlyMap<string, OutcomeView>,
 ): ArmCohort {
-  const arm = emptyArm();
-  const rounds: number[] = [];
-  const rework: number[] = [];
-  const interventions: number[] = [];
-  for (const unit of units) {
-    arm.units += 1;
-    const seen = exposures.get(unit.unit) ?? [];
-    if (seen.length > 0) arm.exposed_units += 1;
-    arm.exposures += seen.length;
-    arm.exposures_with_guardrails += seen.filter((row) => (row.guardrails_shown ?? 0) > 0).length;
-    arm.exposures_with_lessons += seen.filter((row) => (row.lessons_shown ?? 0) > 0).length;
-    if (unit.unit_basis === "session") {
-      arm.session_units += 1;
-      arm.no_outcome_source += 1;
-      continue;
-    }
-    arm.task_units += 1;
-    const outcome = outcomes.get(unit.unit);
-    if (outcome === undefined) arm.missing += 1;
-    else if (outcome.status === "pending") arm.censored += 1;
-    else {
-      arm[outcome.status] += 1;
-      if (outcome.review_rounds !== undefined) rounds.push(outcome.review_rounds);
-      if (outcome.rework !== undefined) rework.push(outcome.rework ? 1 : 0);
-      if (outcome.human_interventions !== undefined) interventions.push(outcome.human_interventions);
-    }
-  }
-  return { ...arm, review_rounds: mean(rounds), rework_rate: mean(rework), human_interventions: mean(interventions) };
+  const seen = units.flatMap((unit) => exposures.get(unit.unit) ?? []);
+  const ends = units.map((unit) => outcomes.get(unit.unit) ?? NO_OUTCOME);
+  const known = ends.filter(settled);
+  const ended = (state: OutcomeView["state"]) => ends.filter((outcome) => outcome.state === state).length;
+  return {
+    units: units.length,
+    exposed_units: units.filter((unit) => exposures.has(unit.unit)).length,
+    exposures: seen.length,
+    exposures_with_guardrails: seen.filter((row) => (row.guardrails_shown ?? 0) > 0).length,
+    exposures_with_lessons: seen.filter((row) => (row.lessons_shown ?? 0) > 0).length,
+    verified: ended("verified"),
+    claimed: ended("claimed"),
+    failed: ended("failed"),
+    abandoned: ended("abandoned"),
+    censored: ended("pending"),
+    missing: ended("missing"),
+    review_rounds: mean(known.flatMap((outcome) => outcome.review_rounds ?? [])),
+    rework_rate: mean(known.flatMap((outcome) => (outcome.rework === undefined ? [] : Number(outcome.rework)))),
+    human_interventions: mean(known.flatMap((outcome) => outcome.human_interventions ?? [])),
+  };
 }
 
-export function cohortReport(config: LearnConfig, env: NodeJS.ProcessEnv): CohortReport {
+/** Each install's first row per unit: a duplicate from a concurrent first start does not move it. */
+function assignmentsOf(configs: readonly LearnConfig[], experiment: string): AssignmentRow[] {
+  return configs.flatMap((config) => {
+    const first = new Map<string, AssignmentRow>();
+    for (const row of readAssignments(config))
+      if (row.experiment === experiment && !first.has(row.unit)) first.set(row.unit, row);
+    return [...first.values()];
+  });
+}
+
+function unknownCompleteness(reason: string): CohortReport["completeness"] {
+  return { state: "unknown", reason, listed: null, pct: null };
+}
+
+function listedCompleteness(
+  source: TaskSource,
+  assignments: readonly AssignmentRow[],
+  compared: ReadonlySet<string>,
+): CohortReport["completeness"] {
+  const starts = assignments.flatMap((row) => {
+    const at = Date.parse(row.assigned_at);
+    return Number.isNaN(at) ? [] : [at];
+  });
+  if (starts.length === 0) return unknownCompleteness("no assigned unit");
+  const since = Math.min(...starts);
+  const covered = completenessOf(source.inventory, since);
+  if (covered.state === "unknown") return unknownCompleteness(covered.reason);
+  const listed = [...source.inventory.tasks].filter(
+    ([key, task]) => task.started >= since && task.started <= covered.through && !source.inventory.excluded.has(key),
+  );
+  const complete = listed.filter(
+    ([key]) => compared.has(key) && settled(source.outcomes.byTask.get(key) ?? NO_OUTCOME),
+  ).length;
+  return { state: "known", reason: null, listed: listed.length, pct: percentOf(complete, listed.length) };
+}
+
+/** The report over this install and `others`, each read in place. */
+export function cohortReport(
+  config: LearnConfig,
+  env: NodeJS.ProcessEnv,
+  others: readonly LearnConfig[] = [],
+): CohortReport {
+  const configs = [config, ...others];
   const experiment = experimentId(env);
-  const assignments = readAssignments(config).filter((row) => row.experiment === experiment);
-  // The first row of a unit is its assignment; a duplicate from a concurrent first start does not move it.
+  const source = readTaskSource(configs);
+  const assignments = assignmentsOf(configs, experiment);
   const firstOf = new Map<string, AssignmentRow>();
-  for (const row of assignments) if (!firstOf.has(row.unit)) firstOf.set(row.unit, row);
+  const armsOf = new Map<string, Set<string>>();
+  const sawArm = (unit: string, arm: string | undefined) => {
+    if (arm !== undefined) armsOf.set(unit, (armsOf.get(unit) ?? new Set()).add(arm));
+  };
+  for (const row of assignments) {
+    if (!firstOf.has(row.unit)) firstOf.set(row.unit, row);
+    sawArm(row.unit, row.arm);
+  }
   const byUnit = new Map<string, Exposure[]>();
   const outside: Record<string, number> = {};
   let unassigned = 0;
-  for (const row of exposuresOf(config)) {
+  const earlier = (row: Exposure, key: string) =>
+    Date.parse(row.ts ?? "") < (source.inventory.tasks.get(key)?.after ?? 0);
+  for (const row of configs.flatMap(exposuresOf)) {
+    // Whatever unit the start was counted under, it showed its task one arm or the other.
+    if (row.experiment === experiment && row.task !== null && row.task !== undefined && !earlier(row, row.task))
+      sawArm(row.task, row.arm);
     if (row.unit === null || row.unit === undefined || row.experiment !== experiment) {
       // A row written before units existed names no experiment; one from another version is not this one's.
       const basis =
@@ -263,30 +269,45 @@ export function cohortReport(config: LearnConfig, env: NodeJS.ProcessEnv): Cohor
       outside[basis] = (outside[basis] ?? 0) + 1;
       continue;
     }
+    // An id used again for new work: the earlier work's sessions are not this unit's.
+    if (earlier(row, row.unit)) continue;
     if (!firstOf.has(row.unit)) unassigned += 1;
+    sawArm(row.unit, row.arm);
     byUnit.set(row.unit, [...(byUnit.get(row.unit) ?? []), row]);
   }
-  const outcomes = taskOutcomes(config);
-  const units = [...firstOf.values()];
-  const unmatched = [...outcomes.byUnit.keys()].filter((unit) => !firstOf.has(unit)).length;
+  const all = [...firstOf.values()];
+  const tasks = all.filter((row) => row.unit_basis === "task");
+  const listed: Record<string, number> = {};
+  let mixed = 0;
+  const compared = tasks.filter((row) => {
+    const reason = source.inventory.excluded.get(row.unit);
+    if (reason !== undefined) listed[reason] = (listed[reason] ?? 0) + 1;
+    else if ((armsOf.get(row.unit)?.size ?? 0) > 1) mixed += 1;
+    else return true;
+    return false;
+  });
+  const { byTask, ...outcomeRows } = source.outcomes;
+  const arm = (name: Arm) =>
+    joinArm(
+      compared.filter((row) => row.arm === name),
+      byUnit,
+      byTask,
+    );
   return {
     experiment,
-    percents: [...new Set(units.map((row) => row.percent))].toSorted((a, b) => a - b),
-    arms: {
-      control: joinArm(
-        units.filter((row) => row.arm === "control"),
-        byUnit,
-        outcomes.byUnit,
-      ),
-      treated: joinArm(
-        units.filter((row) => row.arm === "treated"),
-        byUnit,
-        outcomes.byUnit,
-      ),
-    },
+    installs: configs.length,
+    percents: [...new Set(assignments.map((row) => row.percent))].toSorted((a, b) => a - b),
+    arms: { control: arm("control"), treated: arm("treated") },
+    excluded: { unknown: all.length - tasks.length, mixed, listed },
     outside_cohort: outside,
     unassigned_exposures: unassigned,
-    task_outcome_rows: { valid: outcomes.valid, malformed: outcomes.malformed, unmatched },
+    completeness: listedCompleteness(source, assignments, new Set(compared.map((row) => row.unit))),
+    task_outcome_rows: {
+      state: outcomeRows.state,
+      valid: outcomeRows.valid,
+      malformed: outcomeRows.malformed,
+      unmatched: [...byTask.keys()].filter((unit) => !firstOf.has(unit)).length,
+    },
   };
 }
 
@@ -294,20 +315,32 @@ function meanText(value: Mean): string {
   return value.mean === null ? "-" : `${value.mean} (n=${value.n})`;
 }
 
+function countsText(counts: Record<string, number>): string {
+  return (
+    Object.entries(counts)
+      .map(([name, count]) => `${name} ${count}`)
+      .join(", ") || "none"
+  );
+}
+
 export function renderCohort(report: CohortReport): string[] {
-  const lines = [`experiment ${report.experiment}, control share ${report.percents.join(", ") || "-"}%`];
+  const { completeness, excluded, task_outcome_rows: rows } = report;
+  const lines = [
+    `experiment ${report.experiment}, control share ${report.percents.join(", ") || "-"}%, ${report.installs} install(s)`,
+  ];
   for (const name of ["control", "treated"] as const) {
     const arm = report.arms[name];
     lines.push(
-      `${name}: ${arm.units} units (${arm.task_units} task, ${arm.session_units} session), ${arm.exposed_units} exposed, ${arm.exposures} starts (${arm.exposures_with_guardrails} with guardrails, ${arm.exposures_with_lessons} with lessons)`,
-      `  outcomes: ${arm.completed} completed, ${arm.abandoned} abandoned, ${arm.censored} censored, ${arm.missing} missing, ${arm.no_outcome_source} without an outcome source`,
+      `${name}: ${arm.units} task units, ${arm.exposed_units} exposed, ${arm.exposures} starts (${arm.exposures_with_guardrails} with guardrails, ${arm.exposures_with_lessons} with lessons)`,
+      `  outcomes: ${arm.verified} verified, ${arm.claimed} claimed, ${arm.failed} failed, ${arm.abandoned} abandoned, ${arm.censored} censored, ${arm.missing} missing`,
       `  review rounds ${meanText(arm.review_rounds)}, rework rate ${meanText(arm.rework_rate)}, human interventions ${meanText(arm.human_interventions)}`,
     );
   }
-  const outside = Object.entries(report.outside_cohort).map(([basis, count]) => `${basis} ${count}`);
   lines.push(
-    `outside the cohort: ${outside.join(", ") || "none"}; exposures with no assignment: ${report.unassigned_exposures}`,
-    `task outcome rows: ${report.task_outcome_rows.valid} valid, ${report.task_outcome_rows.malformed} malformed, ${report.task_outcome_rows.unmatched} for no assigned unit`,
+    `not compared: ${excluded.unknown} session unit(s) with no task (attribution unknown), ${excluded.mixed} in both arms; excluded by the inventory: ${countsText(excluded.listed)}`,
+    `outside the cohort: ${countsText(report.outside_cohort)}; exposures with no assignment: ${report.unassigned_exposures}`,
+    `completeness: ${completeness.state === "unknown" ? `unknown (${completeness.reason})` : `${completeness.pct ?? "-"}% of ${completeness.listed} listed task(s)`}`,
+    `task outcomes: ${rows.state}; ${rows.valid} valid, ${rows.malformed} malformed row(s), ${rows.unmatched} task(s) with no assigned unit`,
   );
   return lines;
 }

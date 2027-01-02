@@ -1495,6 +1495,21 @@ describe("BV-T01 policy binding at open, resume and check", () => {
     expect(ak(dir, "check").code).toBe(0);
   });
 
+  test("a run records the task its environment names, and a retry from a bare shell keeps it", () => {
+    const dir = repo();
+    plainTicket(dir, "linked");
+    plainTicket(dir, "other");
+    const id = "agent-os:linear:AK-10";
+    process.env.AK_LEARN_TASK_ID = id;
+    try {
+      expect(readRun(dir, opened(dir, ticketPath(dir, "linked"))).task).toEqual({ id, source: "stable" });
+    } finally {
+      delete process.env.AK_LEARN_TASK_ID;
+    }
+    expect(readRun(dir, opened(dir, ticketPath(dir, "linked"))).task).toEqual({ id, source: "stable" });
+    expect(readRun(dir, opened(dir, ticketPath(dir, "other"))).task).toBeUndefined();
+  });
+
   test("lifecycle open refuses mandatory checks; only Runner.start freezes them", () => {
     const dir = repo();
     behaviorTicket(dir, "enabled-on");

@@ -221,6 +221,8 @@
               "memory-run",
               "learn-state",
               "learn-span",
+              "task-outcome",
+              "work-inventory",
               "guard-policy",
               "constitution-article",
               "review-ledger"

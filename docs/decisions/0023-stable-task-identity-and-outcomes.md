@@ -1,0 +1,42 @@
+# ADR-0023 — A task has one id everywhere, and is verified only on evidence
+
+**Status:** Proposed. It becomes Accepted when the owner merges the change that adds it.
+**Date:** 2027-01-01.
+**Authority:** the owner's ticket AK-10, which sets the join key, the `FM_TASK_ID` fallback and the
+pilot repository (agent-os).
+
+## Context
+
+The holdout experiment compares tasks. Three things kept it from doing so.
+
+- The arm was drawn with a salt each install makes for itself. One task worked on from two hosts
+  could be control on one and treated on the other, and its keys did not join.
+- `stats tasks` took outcomes from Firstmate's fleet ledger and `stats cohort` from
+  `task-outcomes.jsonl`. The two could disagree, and the first needed Firstmate.
+- `completed` in `task-outcomes.jsonl` was a claim. Nothing tied it to a revision or to a check.
+
+## Decision
+
+1. **The id is `<workspace>:<source>:<native task id>`, in `AK_LEARN_TASK_ID`.** Any other form names
+   no task, because a bare `task-7` is a different task in every workspace. `FM_TASK_ID` is read only
+   when `AK_LEARN_TASK_ID` is unset.
+2. **A stable id is keyed and drawn without the install salt.** The arm depends on the id, the
+   experiment and the control share. An id from `FM_TASK_ID` keeps its salted key and draw.
+3. **A session with no task is unknown.** It still gets an arm, and it is never compared.
+4. **One reader serves both reports.** `verified` needs a verifier, the exact revision, an acceptance
+   version and a receipt, at the latest head of every pull request. The report names what is missing.
+5. **Work is listed apart from outcomes.** Without an inventory that covers the window, completeness
+   is unknown.
+6. **The fleet ledger is history.** It is read only on `--legacy-fleet-ledger`, and its checked
+   outcomes are `attested`, because it records no revision, acceptance version or receipt.
+
+## Consequences
+
+- A stable task's key can be confirmed by someone who already has the id, and its arm can be
+  computed from it. A shared salt would avoid both, and would have to be distributed to every host.
+- Installs that set different shares or experiment versions can still disagree. The reports show such
+  a task as `mixed` and compare it in neither arm.
+- A task that moves from `FM_TASK_ID` to `AK_LEARN_TASK_ID` partway through becomes two tasks.
+- Nothing here writes the two files. The reports stay empty of outcomes until the pilot does.
+- The reader checks that evidence is present and current. It does not open the receipt or
+  authenticate the verifier.

@@ -19,12 +19,14 @@ import { repoAllowed } from "./core/config.ts";
 import { flag, type LearnArea, type LearnArgs, type LearnContext } from "./core/context.ts";
 import { mainRepoRoot } from "./core/paths.ts";
 import { tokens } from "./core/store.ts";
+import { taskKey } from "./core/task.ts";
 import { sessionKey, span } from "./core/trace.ts";
+import { malformedTaskId, taskIdentity } from "../util/task-identity.ts";
 import { codexBudget, type FitReport, serializedChars } from "./memory/capped-block.ts";
 import { type CarrierHost, claim, delivered, isCarrierHost, rearm } from "./memory/delivery.ts";
-import { type Arm, type UnitAssignment, assignUnit, fallbackKey, unitTask } from "./memory/holdout.ts";
+import { type Arm, type UnitAssignment, assignUnit, fallbackKey } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
-import { ledgerId, pathId, recordOutcome, taskKey } from "./memory/outcomes.ts";
+import { ledgerId, pathId, recordOutcome } from "./memory/outcomes.ts";
 import { sessionRoot, sessionStart, sessionStartWithin } from "./memory/session-context.ts";
 import { payloadCwd, promptHook, promptLane, stopHook } from "./review/hooks.ts";
 
@@ -203,23 +205,18 @@ function recordDelivery(
 
 /**
  * The session's holdout arm, drawn before the block is built: the arm its unit already holds, or a
- * new draw recorded for it (`memory/holdout.ts`). A runner names the unit with `AK_LEARN_TASK_ID`;
- * without it, Firstmate's `FM_TASK_ID` does (`unitTask`), save for a session that already holds
- * its own session unit's arm, which keeps it.
+ * new draw recorded for it (`memory/holdout.ts`). The task is the unit when one is named, save for a
+ * session that already holds its own session unit's arm when only `FM_TASK_ID` names a task: it keeps
+ * that arm.
  */
 function drawArm(ctx: LearnContext, host: string, hostSessionId: string | undefined): UnitAssignment {
+  const task = taskIdentity(ctx.env);
+  if (malformedTaskId(ctx.env))
+    ctx.io.err(
+      "ak learn session-start: AK_LEARN_TASK_ID is not <workspace>:<source>:<native task id>; this session is recorded with no task",
+    );
   const fallback = fallbackKey(host, sessionRoot(ctx.cwd) ?? ctx.cwd);
-  const task = unitTask(ctx.env);
-  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "firstmate");
-}
-
-/**
- * The task this session works on, for the task ledger (`task-ledger.ts`): the runner's
- * `AK_LEARN_TASK_ID`, else the `FM_TASK_ID` Firstmate gives every worker it launches. Only the first
- * one is also the holdout unit (`drawArm`), so reading the second moves no session's arm.
- */
-function sessionTask(ctx: LearnContext): string | null {
-  return taskKey(ctx.config, ctx.env.AK_LEARN_TASK_ID) ?? taskKey(ctx.config, ctx.env.FM_TASK_ID);
+  return assignUnit(ctx.config, ctx.env, hostSessionId, fallback, task?.id, task?.source === "legacy");
 }
 
 /** The arm on the span and one outcome row in the ledger the block was built from (`memory/outcomes.ts`). */
@@ -236,13 +233,15 @@ function recordArm(
   const ledger = memoryDir(ctx.config, built.root);
   const id = ledgerId(ledger);
   const { guardrails, lessons } = shownIds(built.block);
+  const task = taskIdentity(ctx.env);
   recordOutcome(ledger, {
     sid: sessionKey(ctx.config, assignment.key),
     host,
     sid_basis: assignment.basis,
     experiment: assignment.experiment,
     unit: assignment.unit,
-    task: sessionTask(ctx),
+    task: taskKey(ctx.config, task?.id),
+    task_basis: task?.source ?? "unknown",
     unit_basis: assignment.unit_basis,
     config_dir_id: pathId(ctx.config.configDir),
     root_key: pathId(built.found ?? built.root),

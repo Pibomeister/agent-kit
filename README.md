@@ -155,36 +155,55 @@ call failed is not sent again for `AK_LEARN_JUDGE_BREAKER_HOURS` (default 6; 0 t
 call returns no judgement, its batch stays pending, and `judge-breaker.jsonl` records the
 suppression. The breaker never switches to another judge command.
 
-A session start draws a holdout arm from the install salt and the host's session id. A share of
-sessions, `AK_LEARN_HOLDOUT_PERCENT` (default 20; 0 assigns no new session to control, while a
-session already drawn keeps its arm until `AK_LEARN_HOLDOUT_VERSION` names a new experiment), is the control arm:
-it gets the guardrails and the skill roster, with no working memory and no lessons. A resume or a
-compaction keeps the session's arm. When a task is named, the task is the unit instead: every
-session with the same `AK_LEARN_TASK_ID`, or without one the same Firstmate `FM_TASK_ID`, shares
-one arm. A session already recorded under its own session unit keeps that arm when only
-`FM_TASK_ID` names the task, so a session in flight across the upgrade is not moved. The row's `unit_basis` says whether a task or a session was the unit. Each start appends one row of ids and counts to the memory
-ledger's `raw/outcomes.jsonl`, so treated and control sessions can be compared.
+Name a session's task with `AK_LEARN_TASK_ID=<workspace>:<source>:<native task id>`, for example
+`agent-os:linear:AK-10`. Use the same value for every session, retry, reviewer and pull request of the
+task, on every host. `ak lifecycle open` and `ak runner` record it on the run, and runner and council
+seats receive it. When it is unset, Firstmate's `FM_TASK_ID` is read instead, so work already in flight
+keeps its arm; Firstmate is not needed. Change a task to the new id between tasks, not partway through
+one. A session with neither, or with a value in another form, has the task `unknown`.
+
+Each session start gets a holdout arm. `AK_LEARN_HOLDOUT_PERCENT` (default 20) is the control share:
+control sessions get the guardrails and the skill roster, with no working memory and no lessons. 0
+assigns nothing new to control, while a unit already drawn keeps its arm until
+`AK_LEARN_HOLDOUT_VERSION` names a new experiment. A resume or a compaction keeps the arm. What draws it:
+
+- `AK_LEARN_TASK_ID`: the id and the experiment, with no install salt. Every install with the same
+  experiment and share puts the task in the same arm.
+- `FM_TASK_ID`: the id and this install's salt. A session already recorded on its own keeps that arm.
+- Neither: the host's session id and the salt. Such a session is counted as unknown and never compared.
+
+Each start appends one row of ids and counts to the memory ledger's `raw/outcomes.jsonl`.
 
 `ak learn stats tasks [--days N] [--json]` prints one row per task started in the last N days
-(default 7). Each row holds the task's arm, the guardrail and lesson ids its sessions were shown,
-its corrections by class, its tokens with cache reads apart, and its outcome. The report also gives
-the share of rows that are complete. C1 counts from the prompt hook; review-ledger `correction`
-events from other detectors count under their `class` (C1-C7), and an event with no class is not
-counted. Tokens are
-also given as ieq, in + 0.1 x cache read + 1.25 x cache write + 5 x out, which is null when the host
-reports no cache writes, as Codex does not. A Claude Code session has no captured token record yet,
-so its task reports tokens as missing until a Claude transcript source lands. Corrections are
-measured only for sessions whose host has a prompt hook wired: Codex today, Claude Code once PR 337
-lands its prompt hook, not yet Droid, Grok or Kimi. A task with a session on another host reports
-corrections as missing. A session start names
-its task from `AK_LEARN_TASK_ID`, else from the `FM_TASK_ID` that Firstmate gives each worker. Only
-`AK_LEARN_TASK_ID` makes the task the holdout unit: without it the arm is drawn per session, so a
-Firstmate task with several sessions can read `mixed`. Outcomes come from Firstmate's fleet ledger, named by `AK_LEARN_FLEET_LEDGER`
-(`<firstmate home>/state/fleet-ledger.jsonl`, which the home's `config/fleet-ledger` flag turns on).
-The report reads that file in place and copies nothing from it. A worker's `done` counts as a claim
-until Firstmate verifies it. Without the ledger every outcome is reported as missing. A field is
-filled only when every session of the task has its evidence; otherwise it is reported as missing.
-The report carries salted keys, ids and counts. It holds no task id, project, prompt or path.
+(default 7): its arm, the guardrail and lesson ids its sessions were shown, its corrections by class,
+its tokens with cache reads apart, and its outcome. `ak learn stats cohort [--json]` compares the two
+arms, task by task. Both take `--installs DIR[,DIR]` to read other hosts' config directories, mounted
+or copied, beside this one. Both read outcomes through one reader, from two files that whatever runs
+the tasks appends to, under `<config dir>/agent-kit/learn/`:
+
+- `task-outcomes.jsonl` (`schemas/task-outcome.schema.json`) says how work ended. A task is `verified`
+  only when each of its pull requests has evidence naming the verifier, the exact revision tested, the
+  acceptance version and a receipt, and that revision is the latest head recorded. Otherwise it stays
+  `claimed`, and the report names the missing check. `failed`, `abandoned`, `pending` and `missing`
+  are counted apart.
+- `work-inventory.jsonl` (`schemas/work-inventory.schema.json`) lists the work, its attempts and its
+  exclusions. Without it, or when it does not cover the whole window, completeness is `unknown`.
+
+This package ships no writer for either file, so until something writes them every outcome is missing.
+To attribute history recorded before they existed, `stats tasks --legacy-fleet-ledger [PATH]` reads
+Firstmate's fleet ledger instead (PATH, else `AK_LEARN_FLEET_LEDGER`). It is read only, and an outcome
+it says was checked shows as `attested`, never `verified`. Without the flag the variable is ignored.
+
+A row is complete when its arm, shown ids, corrections, tokens and outcome are all known. A field is
+filled only when every session of the task has its evidence. C1 counts from the prompt hook;
+review-ledger `correction` events from other detectors count under their `class` (C1-C7), and an event
+with no class is not counted. Corrections are measured only for sessions whose host has a prompt hook
+wired. Tokens are also given as ieq, in + 0.1 x cache read + 1.25 x cache write + 5 x out, which is
+null when the host reports no cache writes, as Codex does not. A Claude Code session has no captured
+token record yet, so its task reports tokens as missing.
+
+The reports carry keys, ids and counts, and no task id, project, prompt or path. The key of an
+`AK_LEARN_TASK_ID` is an unsalted digest, so someone who already has an id can confirm it.
 
 `ak learn doctor` (the `health` verb) prints the runtime's health: the last tick, registered projects,
 the claude-mem database, judge calls, ok rate and suppressions over 24 hours, failed nightly and

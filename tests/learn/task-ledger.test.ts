@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runLearn } from "../../src/learn/cli.ts";
+import { taskKey } from "../../src/learn/core/task.ts";
 import { SPAN_FILE, type SpanRow, sessionKey, spanRows } from "../../src/learn/core/trace.ts";
 import { ensureMemoryLedger, memoryDir, SECTIONS, writeLesson } from "../../src/learn/memory/ledger.ts";
-import { ledgerId, OUTCOMES_FILE, taskKey } from "../../src/learn/memory/outcomes.ts";
+import { ledgerId, OUTCOMES_FILE } from "../../src/learn/memory/outcomes.ts";
 import { RawStore } from "../../src/learn/memory/raw-store.ts";
 import { registerRoot } from "../../src/learn/memory/registry.ts";
 import { EVENTS_FILE, reviewLedger } from "../../src/learn/review/ledger.ts";
@@ -28,7 +29,7 @@ interface Shop {
 function shop(env: Record<string, string> = {}): Shop {
   const root = gitRepo(join(scratch(), "shop"));
   const fleetPath = join(scratch(), "fleet-memory.jsonl");
-  const ctx = testContext({ cwd: root, env: { AK_LEARN_FLEET_LEDGER: fleetPath, ...env } });
+  const ctx = testContext({ cwd: root, env });
   registerRoot(ctx.config, root);
   const memory = ensureMemoryLedger(memoryDir(ctx.config, root));
   writeFileSync(memory.path("memory.md"), `${SECTIONS.join("\n")}\n`);
@@ -121,14 +122,15 @@ function putEpisode(dir: string, sid: string, session: string | null, shown?: st
   RawStore.of(dir).putEpisodes([episode], dir);
 }
 
+/** The report over the history the fleet ledger holds; `task-outcomes.test.ts` covers the default source. */
 function report(at: Shop, days = 7, now = Date.now()) {
-  const found = taskLedger(at.ctx.config, now, days);
+  const found = taskLedger(at.ctx.config, now, days, { legacyFleetLedger: at.fleetPath });
   if (found === null) throw new Error("the fixture has a salt");
   return found;
 }
 
-describe("ak learn stats tasks", () => {
-  test("a task's row joins arm, shown ids, corrections, tokens and the verified outcome", async () => {
+describe("ak learn stats tasks --legacy-fleet-ledger", () => {
+  test("a task's row joins arm, shown ids, corrections, tokens and the attested outcome", async () => {
     const at = shop();
     await work(at, "s-1", "fix-login", ["add the cart page", "no, use the shared button component"]);
     await work(at, "s-2", "fix-login");
@@ -142,19 +144,22 @@ describe("ak learn stats tasks", () => {
     );
     const found = report(at);
     expect(found).toMatchObject({ tasks: 1, complete: 1, completeness_pct: 100, open: 0 });
+    // Firstmate checked it, but its ledger holds no revision, acceptance version or receipt.
+    expect(found.outcomes).toMatchObject({ verified: 0, attested: 1 });
     expect(found.rows).toEqual([
       {
         task: taskKey(at.ctx.config, "fix-login") ?? "",
         kind: "ship",
         started_at: found.rows[0]?.started_at ?? "",
         open: false,
+        attempts: null,
         sessions: 2,
         arm: "treated",
         shown: [`${at.id}:ls-001`, `${at.id}:rp-001`],
         corrections: { C1: 1 },
         tokens: { input_uncached: 20, cache_read: 180, cache_write: 10, output: 14 },
         tokens_ieq: 120.5,
-        outcome: { claimed: "done", verified: { outcome: "merged", checker: "fm-merge-outcome" } },
+        outcome: { state: "attested", missing_checks: ["tested-revision", "acceptance-version", "receipt"] },
         missing: [],
       },
     ]);
@@ -162,14 +167,15 @@ describe("ak learn stats tasks", () => {
     expect(JSON.stringify(found)).not.toMatch(/fix-login|client-x|shared button|s-1/);
   });
 
-  test("with no fleet ledger named, the outcome is missing and nothing is guessed", async () => {
-    const at = shop({ AK_LEARN_FLEET_LEDGER: "" });
+  test("a fleet ledger that cannot be read leaves outcomes missing and completeness unknown", async () => {
+    const at = shop();
+    rmSync(at.fleetPath);
     await work(at, "s-1", "fix-login");
     captured(at, "s-1");
     const found = report(at);
-    expect(found.fleet_ledger.state).toBe("not-configured");
-    expect(found.rows[0]).toMatchObject({ outcome: null, missing: ["outcome"], open: false });
-    expect(found).toMatchObject({ tasks: 1, complete: 0, completeness_pct: 0 });
+    expect(found.source).toMatchObject({ kind: "legacy-fleet-ledger", outcomes: { state: "unreadable" } });
+    expect(found.rows[0]).toMatchObject({ outcome: { state: "missing" }, missing: ["outcome"], open: false });
+    expect(found).toMatchObject({ tasks: 1, complete: 0, completeness_pct: null, completeness: { state: "unknown" } });
   });
 
   test("a worker's done is a claim until it is verified; its failed needs no check", async () => {
@@ -183,7 +189,7 @@ describe("ak learn stats tasks", () => {
     fleet(at, { event: "task.finished", task: "failed", outcome: "failed" });
     const rows = new Map(report(at).rows.map((row) => [row.task, row]));
     expect(rows.get(taskKey(at.ctx.config, "claimed") ?? "")).toMatchObject({
-      outcome: { claimed: "done", verified: null },
+      outcome: { state: "claimed" },
       missing: ["outcome"],
       open: true,
     });
@@ -419,10 +425,10 @@ describe("ak learn stats tasks", () => {
 
   test("the runner's own task id wins over Firstmate's, and a session naming none is counted apart", async () => {
     const at = shop();
-    await hook(at, "session-start", "s-1", { FM_TASK_ID: "fleet", AK_LEARN_TASK_ID: " runner " });
+    await hook(at, "session-start", "s-1", { FM_TASK_ID: "fleet", AK_LEARN_TASK_ID: " shop:linear:AK-1 " });
     await hook(at, "session-start", "s-2", {});
     const found = report(at);
-    expect(found.rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "runner") ?? ""]);
+    expect(found.rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "shop:linear:AK-1") ?? ""]);
     expect(found.excluded.sessions_without_task).toBe(1);
   });
 
@@ -443,7 +449,7 @@ describe("ak learn stats tasks", () => {
     fleet(at, { ...dispatched("again"), ts: later + 60 });
     const found = report(at, 7, (later + 120) * 1000);
     expect(found.rows).toHaveLength(1);
-    expect(found.rows[0]).toMatchObject({ sessions: 0, outcome: null, open: true });
+    expect(found.rows[0]).toMatchObject({ sessions: 0, outcome: { state: "missing" }, open: true });
   });
 
   test("the verb prints rows and refuses a bad window", async () => {
@@ -453,7 +459,7 @@ describe("ak learn stats tasks", () => {
     const run = async (...argv: string[]) => {
       const out: string[] = [];
       const io = { out: (text: string) => out.push(text), err: (text: string) => out.push(text) };
-      const code = await runLearn(["stats", "tasks", ...argv], {
+      const code = await runLearn(["stats", "tasks", "--legacy-fleet-ledger", at.fleetPath, ...argv], {
         cwd: at.root,
         io,
         env: at.ctx.env,
@@ -463,8 +469,10 @@ describe("ak learn stats tasks", () => {
     };
     const shown = await run();
     expect(shown.code).toBe(0);
-    expect(shown.text).toContain("complete rows: 0 of 1 (0%; target 80%), 1 still open");
-    expect(shown.text).toContain("shown 2; corrections C1:0; tokens -; outcome -; missing tokens, outcome (open)");
+    expect(shown.text).toContain("complete rows: 0 of 1 (0% through ");
+    expect(shown.text).toContain(
+      "shown 2; corrections C1:0; tokens -; outcome missing; missing tokens, outcome (open)",
+    );
     expect(JSON.parse((await run("--json")).text)).toMatchObject({ tasks: 1, target_pct: 80 });
     expect((await run("--days", "0")).code).toBe(2);
     expect((await run("--repo", "x")).code).toBe(2);
@@ -569,7 +577,7 @@ describe("the fleet ledger reader", () => {
       complete: 1,
       completeness_pct: 100,
       open: 0,
-      fleet_ledger: { state: "read", malformed: 3 },
+      source: { outcomes: { state: "read", malformed: 3 } },
     });
     expect(found.rows.map((row) => row.task)).toEqual([taskKey(at.ctx.config, "real-task") ?? ""]);
   });

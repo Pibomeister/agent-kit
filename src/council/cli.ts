@@ -105,14 +105,16 @@ function seatEntry(role: SeatEntry["role"], seat: CouncilSeat, result: SeatResul
 
 /** What every launcher may see of the caller's environment. A roster adds more per launcher with `env`. */
 const BASE_ENV = new Set(["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "TZ"]);
+/** The task under review (`util/task-identity.ts`), so a seat's session records the task it reviews. */
+const TASK_ENV = new Set(["AK_LEARN_TASK_ID", "FM_TASK_ID"]);
 
 /**
- * A launcher's environment: the base names, any `LC_` locale setting, and the
- * names its roster entry lists. Nothing else of the caller's environment
+ * A launcher's environment: the base names, any `LC_` locale setting, the task
+ * id, and the names its roster entry lists. Nothing else of the caller's environment
  * reaches a seat, and no runner credential ever does.
  */
 export function seatEnv(names: readonly string[] = []): NodeJS.ProcessEnv {
-  const allowed = new Set([...BASE_ENV, ...names]);
+  const allowed = new Set([...BASE_ENV, ...TASK_ENV, ...names]);
   return Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !key.startsWith("AK_RUNNER_") && (allowed.has(key) || key.startsWith("LC_")),

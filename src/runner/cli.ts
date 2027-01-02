@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { unknownSelector } from "../util/suggest.ts";
 import { sha256Hex } from "../util/hash.ts";
+import { taskIdentity, type TaskIdentity, withTask } from "../util/task-identity.ts";
 import { Runner } from "./core.ts";
 import type { Card, Run } from "./types.ts";
 import { sharesLineage } from "./lineage.ts";
@@ -102,10 +103,10 @@ function effectCommand(template: string[], target: string, inputHash: string): s
   return template.map((part) => part.replaceAll("{target}", target).replaceAll("{input_hash}", inputHash));
 }
 
-function runCommand(argv: string[], runner: Runner): string {
+function runCommand(argv: string[], runner: Runner, runId: string): string {
   const result = Bun.spawnSync(argv, {
     cwd: runner.stateDir,
-    env: privateChildEnv(runner),
+    env: privateChildEnv(runner, runId),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -113,8 +114,18 @@ function runCommand(argv: string[], runner: Runner): string {
   return result.stdout.toString().trim();
 }
 
-function childEnv() {
-  const env = { ...process.env };
+/** The task stamped on the run at start; undefined for a run with none, or one that cannot be read. */
+function runTask(runner: Runner, runId: string): TaskIdentity | undefined {
+  try {
+    return runner.status(runId).task;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The service's environment for a child of `runId`, naming that run's task whatever the service was restarted under. */
+function childEnv(runner: Runner, runId: string) {
+  const env = { ...withTask(process.env, runTask(runner, runId)) };
   delete env["AK_RUNNER_ADMIN_TOKEN"];
   delete env["AK_RUNNER_WORKER_TOKEN"];
   delete env["AK_RUNNER_TOKEN"];
@@ -123,9 +134,9 @@ function childEnv() {
   return env;
 }
 
-function privateChildEnv(runner: Runner) {
+function privateChildEnv(runner: Runner, runId: string) {
   const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(childEnv())) {
+  for (const [key, value] of Object.entries(childEnv(runner, runId))) {
     if (
       !/^(BUN_|NODE_OPTIONS$|NODE_PATH$|NPM_CONFIG_|NPM_LIFECYCLE_|YARN_|PNPM_|COREPACK_|GIT_CONFIG_|PYTHONPATH$|PYTHONHOME$|RUBYOPT$|RUBYLIB$|PERL5LIB$|PERL5OPT$|INIT_CWD$|PWD$|OLDPWD$)/i.test(
         key,
@@ -175,7 +186,7 @@ async function dispatchSeat(
     launcher.command,
     runner.stateDir,
     JSON.stringify(packet),
-    privateChildEnv(runner),
+    privateChildEnv(runner, runId),
     activeChildren,
   );
   if (child.exitCode !== 0) throw new Error(`launcher exited ${child.exitCode}: ${child.stderr.toString().trim()}`);
@@ -223,7 +234,14 @@ async function dispatchVeto(
     packet,
     options,
     (launcher, stdin) =>
-      spawnPiped(launcher.command, runner.stateDir, stdin, privateChildEnv(runner), activeChildren, DEFAULT_TIMEOUT_MS),
+      spawnPiped(
+        launcher.command,
+        runner.stateDir,
+        stdin,
+        privateChildEnv(runner, runId),
+        activeChildren,
+        DEFAULT_TIMEOUT_MS,
+      ),
     card?.approve ?? "",
   );
   if (!result.ok) {
@@ -330,6 +348,7 @@ async function execute(
         str(a, "revision"),
         a.standing_grant,
         a.excluded_actors ?? [],
+        taskIdentity(process.env),
       );
     case "collect":
       return runner.collect(str(a, "run"), str(a, "id"), str(a, "source"), str(a, "revision"), str(a, "kind"));
@@ -379,9 +398,9 @@ async function execute(
         effect,
         target,
         inputHash,
-        () => runCommand(effectCommand(adapter.read_back, target, inputHash), runner) || null,
+        () => runCommand(effectCommand(adapter.read_back, target, inputHash), runner, str(a, "run")) || null,
         () => {
-          runCommand(effectCommand(adapter.perform, target, inputHash), runner);
+          runCommand(effectCommand(adapter.perform, target, inputHash), runner, str(a, "run"));
         },
       );
     }
@@ -411,7 +430,7 @@ async function execute(
           config: verifyConfig.lifecycle,
           check: str(a, "check"),
           receiptId: a.receipt_id,
-          env: privateChildEnv(runner),
+          env: privateChildEnv(runner, runId),
           spawn: async (argv, cwd, env, timeoutMs) =>
             await spawnPiped(argv, cwd, undefined, env, activeChildren, timeoutMs),
         });
@@ -421,7 +440,13 @@ async function execute(
         throw new Error("verification is not the next permitted action");
       if (protectedStore)
         throw new Error("protected verification requires lifecycle checks executed on isolated exports");
-      const result = await spawnPiped(verifyCommand, runner.workerRoot, undefined, childEnv(), activeChildren);
+      const result = await spawnPiped(
+        verifyCommand,
+        runner.workerRoot,
+        undefined,
+        childEnv(runner, runId),
+        activeChildren,
+      );
       const after = runner.syncRevision(runId);
       if (before.revision !== after.revision || before.diff_hash !== after.diff_hash)
         throw new Error("verification changed the worker snapshot");
@@ -817,7 +842,7 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
               eventCommand,
               runner.stateDir,
               JSON.stringify({ run: runId, ...event }),
-              { ...privateChildEnv(runner), AK_RUNNER_SOCKET: socketPath, AK_RUNNER_TOKEN: workerToken },
+              { ...privateChildEnv(runner, runId), AK_RUNNER_SOCKET: socketPath, AK_RUNNER_TOKEN: workerToken },
               activeChildren,
               eventTimeoutMs ?? undefined,
             );
@@ -1017,7 +1042,7 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
           loopCommand,
           runner.stateDir,
           JSON.stringify({ action: "probe", run: runId, delegates: before.active, procedure: before.procedure }),
-          privateChildEnv(runner),
+          privateChildEnv(runner, runId),
           activeChildren,
           loopTimeoutMs ?? undefined,
         );
@@ -1039,7 +1064,7 @@ async function serve(argv: readonly string[], io: Io): Promise<number> {
             loopCommand,
             runner.stateDir,
             JSON.stringify({ action: "stand-down-replace", run: runId, delegate, key }),
-            privateChildEnv(runner),
+            privateChildEnv(runner, runId),
             activeChildren,
             loopTimeoutMs ?? undefined,
           );

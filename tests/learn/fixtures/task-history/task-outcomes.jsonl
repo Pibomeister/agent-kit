@@ -1,0 +1,7 @@
+{"v":2,"task_id":"hist-proven","state":"claimed","at":"2026-09-21T14:23:20Z","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"v":2,"task_id":"hist-proven","state":"verified","at":"2026-09-21T14:28:20Z","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence":{"verifier":"fm-merge-outcome","tested_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","acceptance_version":"1","receipt_ref":"receipt-1"}}
+{"v":2,"task_id":"hist-unproven","state":"claimed","at":"2026-09-21T14:23:30Z","head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"v":2,"task_id":"hist-claimed","state":"claimed","at":"2026-09-21T14:23:40Z","head_sha":"cccccccccccccccccccccccccccccccccccccccc"}
+{"v":2,"task_id":"hist-failed","state":"failed","at":"2026-09-21T14:23:50Z"}
+{"v":2,"task_id":"hist-unseen","state":"verified","at":"2026-09-21T14:29:10Z","head_sha":"dddddddddddddddddddddddddddddddddddddddd","evidence":{"verifier":"fm-merge-outcome","tested_sha":"dddddddddddddddddddddddddddddddddddddddd","acceptance_version":"1","receipt_ref":"receipt-2"}}
+{"v":2,"task_id":"hist-reused","state":"verified","at":"2026-09-21T14:24:20Z","head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","evidence":{"verifier":"fm-merge-outcome","tested_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","acceptance_version":"1","receipt_ref":"receipt-3"}}

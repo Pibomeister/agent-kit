@@ -1,0 +1,17 @@
+{"v":1,"ts":1790000000,"event":"task.dispatched","task":"hist-proven","event_id":"h:1","kind":"ship"}
+{"v":1,"ts":1790000600,"event":"task.finished","task":"hist-proven","event_id":"h:2","outcome":"done"}
+{"v":1,"ts":1790000900,"event":"task.verified_outcome","task":"hist-proven","event_id":"h:3","outcome":"merged","checker":"fm-merge-outcome"}
+{"v":1,"ts":1790000010,"event":"task.dispatched","task":"hist-unproven","event_id":"h:4","kind":"ship"}
+{"v":1,"ts":1790000610,"event":"task.finished","task":"hist-unproven","event_id":"h:5","outcome":"done"}
+{"v":1,"ts":1790000910,"event":"task.verified_outcome","task":"hist-unproven","event_id":"h:6","outcome":"merged","checker":"fm-merge-outcome"}
+{"v":1,"ts":1790000020,"event":"task.dispatched","task":"hist-claimed","event_id":"h:7","kind":"ship"}
+{"v":1,"ts":1790000620,"event":"task.finished","task":"hist-claimed","event_id":"h:8","outcome":"done"}
+{"v":1,"ts":1790000030,"event":"task.dispatched","task":"hist-failed","event_id":"h:9","kind":"ship"}
+{"v":1,"ts":1790000630,"event":"task.finished","task":"hist-failed","event_id":"h:10","outcome":"failed"}
+{"v":1,"ts":1790000040,"event":"task.dispatched","task":"hist-silent","event_id":"h:11","kind":"ship"}
+{"v":1,"ts":1790000050,"event":"task.dispatched","task":"hist-unseen","event_id":"h:12","kind":"ship"}
+{"v":1,"ts":1790000950,"event":"task.verified_outcome","task":"hist-unseen","event_id":"h:13","outcome":"report","checker":"fm-report"}
+{"v":1,"ts":1790000060,"event":"task.dispatched","task":"hist-reused","event_id":"h:14","kind":"ship"}
+{"v":1,"ts":1790000660,"event":"task.verified_outcome","task":"hist-reused","event_id":"h:15","outcome":"merged","checker":"fm-merge-outcome"}
+{"v":1,"ts":1790000700,"event":"task.cleaned_up","task":"hist-reused","event_id":"h:16"}
+{"v":1,"ts":1790002000,"event":"task.dispatched","task":"hist-reused","event_id":"h:17","kind":"ship"}

@@ -1,0 +1,9 @@
+{"v":1,"record":"coverage","since":"2026-08-22T14:13:20Z","until":"2026-09-22T14:13:20Z"}
+{"v":1,"record":"task","task_id":"hist-proven","kind":"ship","started_at":"2026-09-21T14:13:20Z"}
+{"v":1,"record":"task","task_id":"hist-unproven","kind":"ship","started_at":"2026-09-21T14:13:30Z"}
+{"v":1,"record":"task","task_id":"hist-claimed","kind":"ship","started_at":"2026-09-21T14:13:40Z"}
+{"v":1,"record":"task","task_id":"hist-failed","kind":"ship","started_at":"2026-09-21T14:13:50Z"}
+{"v":1,"record":"task","task_id":"hist-silent","kind":"ship","started_at":"2026-09-21T14:14:00Z"}
+{"v":1,"record":"task","task_id":"hist-unseen","kind":"ship","started_at":"2026-09-21T14:14:10Z"}
+{"v":1,"record":"task","task_id":"hist-reused","kind":"ship","started_at":"2026-09-21T14:14:20Z"}
+{"v":1,"record":"task","task_id":"hist-reused","kind":"ship","started_at":"2026-09-21T14:46:40Z"}

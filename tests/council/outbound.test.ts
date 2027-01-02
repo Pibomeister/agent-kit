@@ -238,6 +238,18 @@ describe("council seats", () => {
   });
 });
 
+test("a council seat is given the task it reviews, so its session joins that task", () => {
+  try {
+    process.env["AK_LEARN_TASK_ID"] = "agent-os:linear:AK-10";
+    process.env["FM_TASK_ID"] = "fm-1";
+    expect(seatEnv()).toMatchObject({ AK_LEARN_TASK_ID: "agent-os:linear:AK-10", FM_TASK_ID: "fm-1" });
+  } finally {
+    // `tests/preload.ts` clears both before any test runs.
+    delete process.env["AK_LEARN_TASK_ID"];
+    delete process.env["FM_TASK_ID"];
+  }
+});
+
 describe("council rule", () => {
   const pair = [
     { actor: "s1", lineage: ["s1"] },

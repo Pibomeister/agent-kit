@@ -2,7 +2,7 @@
  * `ak learn stats tasks`: one row per task, joining what its sessions were shown with what became of
  * it, and the share of tasks whose row is complete.
  *
- * The join runs exposure -> task -> outcome, on salted keys throughout:
+ * The join runs exposure -> task -> outcome, on keys throughout (`core/task.ts` `taskKey`):
  * - a session start's row in `<ledger>/raw/outcomes.jsonl` names its task (`task`), its session
  *   (`sid`) and its arm;
  * - the ids shown come from the start spans and, once those rotate, from `Episode.shown`;
@@ -11,10 +11,16 @@
  *   (C1-C7), under that class;
  * - tokens come from the host's own session record (`token_split`), cache reads apart, and are also
  *   reported as ieq: in + 0.1 x cache read + 1.25 x cache write + 5 x out;
- * - the outcome comes from Firstmate's fleet ledger, read in place (`sources/fleet-ledger.ts`).
+ * - the outcome, and the list of work that should have one, come from the same reader `stats cohort`
+ *   uses (`sources/task-outcomes.ts`), which needs no supervisor.
+ *
+ * Firstmate's fleet ledger (`sources/fleet-ledger.ts`) is read instead of that source only when the
+ * caller asks for it, to attribute history from before the outcome file existed. Its word for a checked
+ * outcome is `attested`: it names no revision, acceptance version or receipt, so it is never `verified`.
  *
  * The report is computed on each call and stored nowhere. It holds keys, ids, counts and enum words:
- * no task id, project, prompt or path. A field is filled only when every session of the task has its
+ * no task id, project, prompt or path. With no work inventory the share of complete rows is unknown,
+ * because a task nobody listed cannot be counted. A field is filled only when every session of the task has its
  * evidence, so a partly observed task reads as missing rather than as a low count. A field nobody
  * recorded is missing, never zero, and no outcome is inferred.
  */
@@ -23,15 +29,28 @@ import { join } from "node:path";
 import { type Exposure, exposuresOf, jsonLines, registeredRoots } from "./cohort.ts";
 import type { LearnConfig } from "./core/config.ts";
 import { EVENTS_FILE } from "./core/ledger.ts";
+import { taskKey } from "./core/task.ts";
 import { sessionKey, spanRows } from "./core/trace.ts";
 import { CORRECTION_SOURCE, type Episode } from "./memory/episodes.ts";
 import { shownBySession } from "./memory/exposure.ts";
 import type { Arm } from "./memory/holdout.ts";
 import { memoryDir } from "./memory/ledger.ts";
-import { ledgerId, taskKey } from "./memory/outcomes.ts";
+import { ledgerId } from "./memory/outcomes.ts";
 import { RawStore } from "./memory/raw-store.ts";
 import { reviewLedgerDir } from "./review/ledger.ts";
-import { type FleetTask, readFleetLedger, type VerifiedOutcome } from "./sources/fleet-ledger.ts";
+import { type FleetTask, readFleetLedger } from "./sources/fleet-ledger.ts";
+import {
+  type Completeness,
+  completenessOf,
+  type ListedTask,
+  type MissingCheck,
+  NO_OUTCOME,
+  type OutcomeState,
+  type OutcomeView,
+  percentOf,
+  readTaskSource,
+  settled,
+} from "./sources/task-outcomes.ts";
 import { addSplits, type StoredObservation, type StoredSession, type TokenSplit } from "./sources/worker-sessions.ts";
 
 const DAY_MS = 86_400_000;
@@ -43,19 +62,20 @@ const FIELDS = ["arm", "shown", "corrections", "tokens", "outcome"] as const;
 type Field = (typeof FIELDS)[number];
 
 interface TaskOutcome {
-  /** What the worker said of its own work. */
-  claimed: "done" | "failed" | null;
-  /** What Firstmate checked. */
-  verified: VerifiedOutcome | null;
+  state: OutcomeState;
+  /** What keeps the task from being verified, by name. */
+  missing_checks: MissingCheck[];
 }
 
 interface TaskRow {
-  /** The salted key of the task id, never the id. */
+  /** The key of the task id (`taskKey`), never the id. */
   task: string;
   kind: string | null;
   started_at: string;
-  /** The fleet ledger still shows the task running: no settled outcome, and its worker not cleaned up. */
+  /** The task is reported as still in progress. */
   open: boolean;
+  /** Attempts the inventory lists; null when it lists none. */
+  attempts: number | null;
   sessions: number;
   /** `mixed` when its sessions drew different arms, which leaves the task attributable to neither. */
   arm: Arm | "mixed" | null;
@@ -66,18 +86,28 @@ interface TaskRow {
   tokens: TokenSplit | null;
   /** The tokens as ieq; null without tokens or without a cache-write counter. */
   tokens_ieq: number | null;
-  outcome: TaskOutcome | null;
+  outcome: TaskOutcome;
   missing: Field[];
 }
 
 interface TaskLedger {
   window: { days: number; since: string; until: string };
-  fleet_ledger: { state: "not-configured" | "unreadable" | "read"; malformed: number };
+  /** Where outcomes and the list of work came from. */
+  source: {
+    kind: "task-outcomes" | "legacy-fleet-ledger";
+    outcomes: { state: "absent" | "unreadable" | "read"; valid: number | null; malformed: number; unmatched: number };
+    inventory: { state: "absent" | "unreadable" | "read"; malformed: number };
+  };
+  /** Installs read, this one included. */
+  installs: number;
   tasks: number;
   complete: number;
-  /** Complete rows over all tasks started in the window, rounded down to a tenth; null with no task. */
+  completeness: { state: "known" | "unknown"; reason: string | null; through: string | null };
+  /** Complete rows over the tasks that started while the inventory covers, in percent; null while unknown or with no task. */
   completeness_pct: number | null;
   target_pct: number;
+  /** Rows per outcome state. `verified` counts only tasks whose every check is present. */
+  outcomes: Record<OutcomeState, number>;
   /** Tasks in the window still running, which are incomplete for that reason alone. */
   open: number;
   /** Rows missing each field. */
@@ -85,7 +115,9 @@ interface TaskLedger {
   excluded: {
     /** Second mates in the window: long-lived supervisors, not tasks. */
     secondmates: number;
-    /** Session starts in the window that name no task. */
+    /** Tasks the inventory excludes, by reason. */
+    listed: Record<string, number>;
+    /** Session starts in the window that name no task: their attribution is unknown. */
     sessions_without_task: number;
   };
   rows: TaskRow[];
@@ -230,9 +262,80 @@ function armOf(starts: readonly Start[]): Arm | "mixed" | null {
   return arm === "control" || arm === "treated" ? arm : null;
 }
 
+/** A task as its source lists it. `running` is set only by a source that watches the worker itself. */
+interface SourceTask extends ListedTask {
+  running?: boolean;
+}
+
+/** What either source gives the report. */
+interface Work {
+  source: Omit<TaskLedger["source"], "outcomes"> & {
+    outcomes: Omit<TaskLedger["source"]["outcomes"], "unmatched">;
+  };
+  tasks: ReadonlyMap<string, SourceTask>;
+  excluded: ReadonlyMap<string, string>;
+  outcomes: ReadonlyMap<string, OutcomeView>;
+  completeness: Completeness;
+}
+
+function currentWork(configs: readonly LearnConfig[], since: number): Work {
+  const { inventory, outcomes } = readTaskSource(configs);
+  const { state, valid, malformed, byTask } = outcomes;
+  return {
+    source: {
+      kind: "task-outcomes",
+      outcomes: { state, valid, malformed },
+      inventory: { state: inventory.state, malformed: inventory.malformed },
+    },
+    tasks: inventory.tasks,
+    excluded: inventory.excluded,
+    outcomes: byTask,
+    completeness: completenessOf(inventory, since),
+  };
+}
+
+/** What Firstmate's ledger says of one task. A checked outcome lacks everything `verified` asks for but the checker. */
+function fleetOutcome(task: FleetTask): OutcomeView {
+  const unproven: MissingCheck[] = ["tested-revision", "acceptance-version", "receipt"];
+  if (task.verified !== null) return { state: "attested", missing_checks: unproven };
+  if (task.claimed === "failed") return { state: "failed", missing_checks: [] };
+  return task.claimed === "done" ? { state: "claimed", missing_checks: ["verifier", ...unproven] } : NO_OUTCOME;
+}
+
+/** History as Firstmate's ledger at `path` recorded it: every dispatch, so it is its own inventory. */
+function fleetWork(config: LearnConfig, path: string): Work {
+  const fleet = readFleetLedger(path);
+  const tasks = new Map<string, SourceTask>();
+  const outcomes = new Map<string, OutcomeView>();
+  for (const task of fleet.state === "read" ? fleet.tasks : []) {
+    const key = taskKey(config, task.id);
+    if (key === null) continue;
+    const { kind, started, after, cleanedUp } = task;
+    tasks.set(key, { kind, started, after, attempts: null, running: cleanedUp === null });
+    outcomes.set(key, fleetOutcome(task));
+  }
+  const state = fleet.state === "read" ? "read" : "unreadable";
+  const malformed = fleet.state === "read" ? fleet.malformed : 0;
+  return {
+    source: {
+      kind: "legacy-fleet-ledger",
+      outcomes: { state, valid: null, malformed },
+      inventory: { state, malformed },
+    },
+    tasks,
+    excluded: new Map(),
+    outcomes,
+    completeness:
+      state === "read"
+        ? { state: "known", through: Number.POSITIVE_INFINITY }
+        : { state: "unknown", reason: "fleet ledger unreadable" },
+  };
+}
+
 function taskRow(
   key: string,
-  fleet: FleetTask | undefined,
+  listed: SourceTask | undefined,
+  outcome: OutcomeView,
   starts: readonly Start[],
   evidence: SessionEvidence,
 ): TaskRow {
@@ -252,72 +355,129 @@ function taskRow(
   const classes = new Map<string, number>();
   for (const session of corrections ?? [])
     for (const [kind, n] of session) classes.set(kind, (classes.get(kind) ?? 0) + n);
-  const outcome =
-    fleet === undefined || (fleet.claimed === null && fleet.verified === null)
-      ? null
-      : { claimed: fleet.claimed, verified: fleet.verified };
-  // A worker's `done` is a claim until Firstmate checks it; its `failed` has nothing left to check.
-  const settled = outcome !== null && (outcome.verified !== null || outcome.claimed === "failed");
   const absent: Record<Field, boolean> = {
     arm: arm === null || arm === "mixed",
     shown: shown === null,
     corrections: corrections === null,
     tokens: tokens === null,
-    outcome: !settled,
+    outcome: !settled(outcome),
   };
   return {
     task: key,
-    kind: fleet?.kind ?? null,
-    started_at: new Date(fleet?.started ?? Math.min(...starts.map((row) => row.at))).toISOString(),
-    open: fleet !== undefined && !settled && fleet.cleanedUp === null,
+    kind: listed?.kind ?? null,
+    started_at: new Date(listed?.started ?? Math.min(...starts.map((row) => row.at))).toISOString(),
+    open: outcome.state === "pending" || (listed?.running === true && !settled(outcome)),
+    attempts: listed?.attempts ?? null,
     sessions: sessions.length,
     arm,
     shown: shown === null ? null : [...new Set(shown.flat())].toSorted(),
     corrections: corrections === null ? null : Object.fromEntries(classes),
     tokens,
     tokens_ieq: tokens === null ? null : ieqOf(tokens),
-    outcome,
+    outcome: { state: outcome.state, missing_checks: outcome.missing_checks },
     missing: FIELDS.filter((field) => absent[field]),
   };
 }
 
-/** The report for tasks started in the last `days` days; null when the install salt cannot be read. */
-export function taskLedger(config: LearnConfig, now: number, days: number): TaskLedger | null {
-  if (sessionKey(config, "probe") === null) return null;
-  const since = now - days * DAY_MS;
-  const inWindow = (at: number) => at >= since && at <= now;
-  const fleet = readFleetLedger(config.fleetLedger);
-  const dispatched = new Map<string, FleetTask>();
-  for (const task of fleet.state === "read" ? fleet.tasks : []) {
-    const key = taskKey(config, task.id);
-    if (key !== null) dispatched.set(key, task);
-  }
-  const starts = exposuresOf(config).flatMap((row): Start[] => {
+/** Evidence of several installs as one: session keys are salted per install, so none collide. */
+function joinedEvidence(parts: readonly SessionEvidence[]): SessionEvidence {
+  const merged = <T>(pick: (part: SessionEvidence) => Map<string, T>) =>
+    new Map(parts.flatMap((part) => [...pick(part)]));
+  return {
+    shown: merged((part) => part.shown),
+    episodeShown: merged((part) => part.episodeShown),
+    corrections: merged((part) => part.corrections),
+    tokens: merged((part) => part.tokens),
+    watched: new Set(parts.flatMap((part) => [...part.watched])),
+  };
+}
+
+function startsOf(config: LearnConfig): Start[] {
+  return exposuresOf(config).flatMap((row) => {
     const at = Date.parse(row.ts ?? "");
     const task = row.task === undefined && row.unit_basis === "task" ? row.unit : row.task;
     return Number.isNaN(at) ? [] : [{ ...row, task, at }];
   });
+}
+
+interface TaskLedgerOptions {
+  /** Other installs whose sessions, outcomes and inventory are read beside this one's. */
+  others?: readonly LearnConfig[];
+  /** Firstmate's fleet ledger, read in place of the task outcomes for historical attribution. */
+  legacyFleetLedger?: string;
+}
+
+/** The report for tasks started in the last `days` days; null when an install's salt cannot be read. */
+export function taskLedger(
+  config: LearnConfig,
+  now: number,
+  days: number,
+  options: TaskLedgerOptions = {},
+): TaskLedger | null {
+  const configs = [config, ...(options.others ?? [])];
+  if (configs.some((install) => sessionKey(install, "probe") === null)) return null;
+  const since = now - days * DAY_MS;
+  const inWindow = (at: number) => at >= since && at <= now;
+  const work =
+    options.legacyFleetLedger === undefined
+      ? currentWork(configs, since)
+      : fleetWork(config, options.legacyFleetLedger);
+  const installs = configs.map((install) => ({ install, starts: startsOf(install) }));
   const byTask = Map.groupBy(
-    starts.filter((row) => row.at >= (dispatched.get(row.task ?? "")?.after ?? 0)),
+    installs.flatMap(({ starts }) => starts).filter((row) => row.at >= (work.tasks.get(row.task ?? "")?.after ?? 0)),
     (row) => row.task ?? "",
   );
-  const evidence = sessionEvidence(config, starts);
-  const all = [...new Set([...dispatched.keys(), ...byTask.keys()])]
+  const evidence = joinedEvidence(installs.map(({ install, starts }) => sessionEvidence(install, starts)));
+  const unnamed = byTask.get("") ?? [];
+  byTask.delete("");
+  const all = [...new Set([...work.tasks.keys(), ...byTask.keys()])]
     .flatMap((key) => {
-      const row = key === "" ? null : taskRow(key, dispatched.get(key), byTask.get(key) ?? [], evidence);
-      return row !== null && inWindow(Date.parse(row.started_at)) ? [row] : [];
+      const outcome = work.outcomes.get(key) ?? NO_OUTCOME;
+      const row = taskRow(key, work.tasks.get(key), outcome, byTask.get(key) ?? [], evidence);
+      return inWindow(Date.parse(row.started_at)) ? [row] : [];
     })
     .toSorted((a, b) => a.started_at.localeCompare(b.started_at) || a.task.localeCompare(b.task));
-  const rows = all.filter((row) => row.kind !== "secondmate");
-  const complete = rows.filter((row) => row.missing.length === 0).length;
+  const listed: Record<string, number> = {};
+  const counted = all.filter((row) => {
+    const reason = work.excluded.get(row.task);
+    if (reason !== undefined) listed[reason] = (listed[reason] ?? 0) + 1;
+    return reason === undefined;
+  });
+  const rows = counted.filter((row) => row.kind !== "secondmate");
   const without = (field: Field) => rows.filter((row) => row.missing.includes(field)).length;
+  const ended = (state: OutcomeState) => rows.filter((row) => row.outcome.state === state).length;
+  const { completeness } = work;
+  const through = completeness.state === "known" ? completeness.through : Number.NEGATIVE_INFINITY;
+  const covered = rows.filter((row) => Date.parse(row.started_at) <= through);
   return {
     window: { days, since: new Date(since).toISOString(), until: new Date(now).toISOString() },
-    fleet_ledger: { state: fleet.state, malformed: fleet.state === "read" ? fleet.malformed : 0 },
+    source: {
+      ...work.source,
+      outcomes: {
+        ...work.source.outcomes,
+        // An outcome for a task no session named and no inventory lists: counted here, never as a row.
+        unmatched: [...work.outcomes.keys()].filter((key) => !work.tasks.has(key) && !byTask.has(key)).length,
+      },
+    },
+    installs: configs.length,
     tasks: rows.length,
-    complete,
-    completeness_pct: rows.length === 0 ? null : Math.floor((complete / rows.length) * 1000) / 10,
+    complete: rows.filter((row) => row.missing.length === 0).length,
+    completeness: {
+      state: completeness.state,
+      reason: completeness.state === "unknown" ? completeness.reason : null,
+      through: completeness.state === "known" ? new Date(Math.min(through, now)).toISOString() : null,
+    },
+    completeness_pct: percentOf(covered.filter((row) => row.missing.length === 0).length, covered.length),
     target_pct: TARGET_PCT,
+    outcomes: {
+      verified: ended("verified"),
+      attested: ended("attested"),
+      claimed: ended("claimed"),
+      failed: ended("failed"),
+      abandoned: ended("abandoned"),
+      pending: ended("pending"),
+      missing: ended("missing"),
+    },
     open: rows.filter((row) => row.open).length,
     missing: {
       arm: without("arm"),
@@ -327,23 +487,37 @@ export function taskLedger(config: LearnConfig, now: number, days: number): Task
       outcome: without("outcome"),
     },
     excluded: {
-      secondmates: all.length - rows.length,
-      sessions_without_task: new Set(
-        (byTask.get("") ?? []).filter((row) => inWindow(row.at)).map((row) => row.sid ?? ""),
-      ).size,
+      secondmates: counted.length - rows.length,
+      listed,
+      sessions_without_task: new Set(unnamed.filter((row) => inWindow(row.at)).map((row) => row.sid ?? "")).size,
     },
     rows,
   };
 }
 
-const FLEET_LINE = {
-  "not-configured": "not configured, so every outcome is missing; AK_LEARN_FLEET_LEDGER names the file",
-  unreadable: "AK_LEARN_FLEET_LEDGER cannot be read, so every outcome is missing",
-  read: "read",
-} as const;
+function skipped(malformed: number): string {
+  return malformed > 0 ? `, ${malformed} malformed record(s) skipped` : "";
+}
+
+function sourceLine({ kind, outcomes, inventory }: TaskLedger["source"]): string {
+  if (kind === "legacy-fleet-ledger")
+    return `legacy fleet ledger, for historical attribution only: ${outcomes.state}${skipped(outcomes.malformed)}`;
+  return `task outcomes: ${outcomes.state}${skipped(outcomes.malformed)}, ${outcomes.unmatched} for no known task; work inventory: ${inventory.state}${skipped(inventory.malformed)}`;
+}
+
+function completenessText(report: TaskLedger): string {
+  const { completeness } = report;
+  if (completeness.state === "unknown") return `completeness unknown: ${completeness.reason}`;
+  const pct = report.completeness_pct === null ? "no task in the window" : `${report.completeness_pct}%`;
+  return `${pct} through ${completeness.through}; target ${report.target_pct}%`;
+}
+
+function outcomeText({ state, missing_checks: checks }: TaskOutcome): string {
+  return checks.length === 0 || state === "missing" ? state : `${state} (lacks ${checks.join(", ")})`;
+}
 
 function renderRow(row: TaskRow): string {
-  const { tokens, outcome } = row;
+  const { tokens } = row;
   const classes = Object.entries(row.corrections ?? {}).map(([kind, n]) => `${kind}:${n}`);
   const cells = [
     `sessions ${row.sessions}`,
@@ -353,21 +527,24 @@ function renderRow(row: TaskRow): string {
     tokens === null
       ? "tokens -"
       : `tokens ${tokens.input_uncached} in, ${tokens.cache_read} cache read, ${tokens.cache_write ?? "?"} cache write, ${tokens.output} out, ieq ${row.tokens_ieq ?? "?"}`,
-    `outcome ${outcome === null ? "-" : (outcome.verified?.outcome ?? `${outcome.claimed ?? "-"} (claimed)`)}`,
+    `outcome ${outcomeText(row.outcome)}`,
     row.missing.length === 0 ? "complete" : `missing ${row.missing.join(", ")}${row.open ? " (open)" : ""}`,
   ];
   return `${row.task}  ${row.kind ?? "-"}  ${cells.join("; ")}`;
 }
 
 export function renderTaskLedger(report: TaskLedger): string[] {
-  const { fleet_ledger: fleet, excluded } = report;
-  const pct = report.completeness_pct === null ? "no task in the window" : `${report.completeness_pct}%`;
+  const { excluded, outcomes } = report;
+  const listed = Object.entries(excluded.listed).map(([reason, n]) => `, ${n} excluded as ${reason}`);
   return [
-    `window ${report.window.since} .. ${report.window.until} (${report.window.days} days), tasks by when they started`,
-    `fleet ledger: ${FLEET_LINE[fleet.state]}${fleet.malformed > 0 ? `, ${fleet.malformed} malformed record(s) skipped` : ""}`,
-    `complete rows: ${report.complete} of ${report.tasks} (${pct}; target ${report.target_pct}%), ${report.open} still open`,
+    `window ${report.window.since} .. ${report.window.until} (${report.window.days} days), tasks by when they started, ${report.installs} install(s)`,
+    sourceLine(report.source),
+    `complete rows: ${report.complete} of ${report.tasks} (${completenessText(report)}), ${report.open} still open`,
+    `outcomes: ${Object.entries(outcomes)
+      .map(([state, n]) => `${state} ${n}`)
+      .join(", ")}`,
     `missing: ${FIELDS.map((field) => `${field} ${report.missing[field]}`).join(", ")}`,
-    `not counted: ${excluded.secondmates} second mate(s), ${excluded.sessions_without_task} session(s) that name no task`,
+    `not counted: ${excluded.secondmates} second mate(s), ${excluded.sessions_without_task} session(s) that name no task (attribution unknown)${listed.join("")}`,
     "",
     ...report.rows.map(renderRow),
   ];

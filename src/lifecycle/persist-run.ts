@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { TaskIdentity } from "../util/task-identity.ts";
 import type { IsolationObservation } from "./protected-command.ts";
 
 export interface FrozenRunRecord {
@@ -19,6 +20,8 @@ export interface FrozenRunRecord {
   opened_at: string;
   branch: string;
   base: string;
+  /** The task the run belongs to (`util/task-identity.ts`); absent when its launcher named none. */
+  task?: TaskIdentity;
   schema_version?: number;
   behavior?: unknown;
   isolation_observation?: IsolationObservation;

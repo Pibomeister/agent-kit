@@ -1,6 +1,7 @@
 import type { VetoRecord } from "../council/rule.ts";
 import type { BehaviorBinding } from "../lifecycle/behavior-policy.ts";
 import type { IsolationObservation } from "../lifecycle/protected-command.ts";
+import type { TaskIdentity } from "../util/task-identity.ts";
 
 export interface Grant {
   charter_hash: string;
@@ -157,6 +158,8 @@ export interface Run {
   start_authority: { kind: "standing-grant"; grant: StandingGrant };
   implementer: string;
   excluded_actors: string[];
+  /** The task named at start. Every process the runner launches for this run is given it. */
+  task?: TaskIdentity;
   revision: string;
   diff_hash: string;
   created_at: string;

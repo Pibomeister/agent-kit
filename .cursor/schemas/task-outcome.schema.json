@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-kit.local/schemas/task-outcome.schema.json",
+  "title": "Task outcome",
+  "description": "One line of '<runtimeDir>/task-outcomes.jsonl', version 2: one state change of one task, or of one change (pull request) of it, appended by whatever runs the task. The learning runtime reads the file and never writes it. `.cursor/bin/ak learn stats tasks` and `.cursor/bin/ak learn stats cohort` fold the lines in time order. A task counts as verified only when every change of it that was not abandoned has a 'verified' line whose evidence names a verifier, the exact revision tested, an acceptance version and a receipt, and the tested revision is the change's latest known head. Anything less stays 'claimed', and the report names the missing check. Evidence members are therefore optional here: an incomplete line is read and reported, not dropped. What work exists, what is excluded and when attempts began belong in work-inventory.schema.json, never here. Version 1 lines ('status' in place of 'state') are still read; their 'completed' carried no evidence and reads as 'claimed'.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "task_id", "state", "at"],
+  "properties": {
+    "v": { "const": 2 },
+    "task_id": {
+      "description": "The join key '<workspace>:<source>:<native task id>', exactly as AK_LEARN_TASK_ID gives it to the task's sessions. A Firstmate id is accepted for work started under FM_TASK_ID alone.",
+      "type": "string",
+      "minLength": 1
+    },
+    "change": {
+      "description": "The pull request or other unit of delivery this line is about, in any stable spelling. Each change is verified at its own head. Omit it for a task with one change, or for a statement about the task as a whole.",
+      "type": "string",
+      "minLength": 1
+    },
+    "state": {
+      "description": "'claimed' is the worker's own word that the work is done. 'verified' is somebody else's check of it, and needs 'evidence'. 'failed' and 'abandoned' end the work without success. 'pending' says it is still, or again, in progress.",
+      "enum": ["pending", "claimed", "verified", "failed", "abandoned"]
+    },
+    "at": { "description": "When the state changed, ISO 8601.", "type": "string", "minLength": 1 },
+    "head_sha": {
+      "description": "The change's full head revision when the line was written. A later line with another head makes evidence for the earlier one stale.",
+      "type": "string"
+    },
+    "acceptance_version": {
+      "description": "The version of the acceptance criteria the change is held to. Evidence for another version does not verify it.",
+      "type": "string"
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verifier": {
+          "description": "Who checked: a stable identity, such as a CI workflow or a reviewer seat.",
+          "type": "string"
+        },
+        "tested_sha": { "description": "The full revision the check ran on, 40 or 64 hex digits.", "type": "string" },
+        "acceptance_version": {
+          "description": "The version of the acceptance criteria that was checked.",
+          "type": "string"
+        },
+        "receipt_ref": {
+          "description": "Where the receipt is: a URL, an artifact id or a content hash.",
+          "type": "string"
+        }
+      }
+    },
+    "review_rounds": { "type": "integer", "minimum": 0 },
+    "rework": { "type": "boolean" },
+    "human_interventions": { "type": "integer", "minimum": 0 }
+  }
+}

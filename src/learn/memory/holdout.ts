@@ -9,12 +9,16 @@
  * drawn and the session is treated. `AK_LEARN_HOLDOUT_PERCENT` (0-100, default 20) is the control
  * share; 0 treats every session.
  *
+ * A task named by its stable id is drawn from that id and the experiment instead, with no salt
+ * (`core/task.ts` `stableDraw`), so every install running the same experiment at the same share puts
+ * it in the same arm. Installs that differ in either can disagree, which the reports show as `mixed`.
+ *
  * `assignUnit` makes the arm persistent per analysis unit and experiment (AK-EFF-07). The unit is
- * the task when one is named (`unitTask`: the runner's `AK_LEARN_TASK_ID`, else the `FM_TASK_ID`
- * Firstmate gives every worker it launches), so every session of one task shares an arm and counts
- * once; otherwise it is the host session. A session already recorded under its own session unit in
+ * the task when one is named (`util/task-identity.ts`: `AK_LEARN_TASK_ID`, else `FM_TASK_ID` for work
+ * already in flight under it), so every session of one task shares an arm and counts once; otherwise
+ * it is the host session, which is outside every causal comparison (`cohort.ts`). A session already recorded under its own session unit in
  * this experiment keeps that unit and arm when `FM_TASK_ID` alone names a task, so a session that
- * started before Firstmate's task became the unit is never moved to another arm; `AK_LEARN_TASK_ID`
+ * started before that task became the unit is never moved to another arm; `AK_LEARN_TASK_ID`
  * moves it to the task unit as before. The first start of a unit records its arm in
  * `<runtimeDir>/holdout-assignments.jsonl`. Every later start reads that arm back, so a change of
  * `AK_LEARN_HOLDOUT_PERCENT`, to 0 included, moves only units not yet assigned. The lookup and the
@@ -32,11 +36,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LearnConfig } from "../core/config.ts";
 import { acquireLock } from "../core/ledger.ts";
+import { stableDraw, taskKey } from "../core/task.ts";
 import { saltedDraw, sessionKey } from "../core/trace.ts";
+import { isStableTaskId } from "../../util/task-identity.ts";
 
 export type Arm = "control" | "treated";
 
-/** Where the draw came from: the runner's task, the host's session id, the fallback, no salt, or a holdout of 0. */
+/** Where the draw came from: the task, the host's session id, the fallback, no salt, or a holdout of 0. */
 type ArmBasis = "task" | "host" | "fallback" | "unsalted" | "disabled";
 
 export interface ArmAssignment {
@@ -75,21 +81,16 @@ export function assignArm(
   return { arm: draw * 100 < percent ? "control" : "treated", basis: fromHost ? "host" : "fallback", key };
 }
 
-interface UnitTask {
-  id: string;
-  source: "runner" | "firstmate";
-}
-
-/**
- * The task that names this start's analysis unit: `AK_LEARN_TASK_ID`, else `FM_TASK_ID`, trimmed;
- * undefined when neither names one. Both feed the same `task:<id>` key, so a runner that later sets
- * `AK_LEARN_TASK_ID` to the Firstmate task id keeps that task's arm.
- */
-export function unitTask(env: NodeJS.ProcessEnv): UnitTask | undefined {
-  const runner = env.AK_LEARN_TASK_ID?.trim() ?? "";
-  if (runner !== "") return { id: runner, source: "runner" };
-  const firstmate = env.FM_TASK_ID?.trim() ?? "";
-  return firstmate === "" ? undefined : { id: firstmate, source: "firstmate" };
+/** The arm a task draws: its stable id's own, or the salted draw a legacy id always had. */
+export function taskArm(config: LearnConfig, env: NodeJS.ProcessEnv, taskId: string): ArmAssignment {
+  if (!isStableTaskId(taskId)) return assignArm(config, env, `task:${taskId}`, "");
+  const percent = controlPercent(env);
+  if (percent === 0) return { arm: "treated", basis: "disabled", key: taskId };
+  return {
+    arm: stableDraw(experimentId(env), taskId) * 100 < percent ? "control" : "treated",
+    basis: "task",
+    key: taskId,
+  };
 }
 
 export const ASSIGNMENTS_FILE = "holdout-assignments.jsonl";
@@ -103,7 +104,7 @@ export function experimentId(env: NodeJS.ProcessEnv): string {
 export interface AssignmentRow {
   v: 1;
   experiment: string;
-  /** The salted unit key: a task's or a host session's, never the raw id. */
+  /** The unit key: a task's (`core/task.ts` `taskKey`) or a host session's, never the raw id. */
   unit: string;
   unit_basis: "task" | "session";
   arm: Arm;
@@ -152,7 +153,7 @@ function loadAssignments(config: LearnConfig): AssignmentRow[] | null {
 
 export interface UnitAssignment extends ArmAssignment {
   experiment: string;
-  /** The salted unit key; null for a start outside the randomized cohort. */
+  /** The unit key; null for a start outside the randomized cohort. */
   unit: string | null;
   unit_basis: "task" | "session" | null;
 }
@@ -174,11 +175,11 @@ export function assignUnit(
   // The session unit draws on the session id itself, so existing sessions keep the arm they had.
   // The session's own draw keeps the outcome row's `sid` the session's key even when a task is the unit.
   const own = assignArm(config, env, hostSessionId, fallback);
-  const drawn = basis === "task" ? assignArm(config, env, `task:${task}`, fallback) : own;
+  const drawn = basis === "task" ? taskArm(config, env, task) : own;
   const outside = { ...own, experiment, unit: null, unit_basis: null };
   if (basis === null) return outside;
-  // The unit key needs the salt; the share does not, so a recorded unit is read back at any share.
-  const unit = sessionKey(config, basis === "task" ? `task:${task}` : session);
+  // The unit key does not depend on the share, so a recorded unit is read back at any share.
+  const unit = basis === "task" ? taskKey(config, task) : sessionKey(config, session);
   if (unit === null) return outside;
   const assigned = (arm: Arm, held = unit, heldBasis: "task" | "session" = basis): UnitAssignment => ({
     arm,

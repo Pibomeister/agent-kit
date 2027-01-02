@@ -12,7 +12,7 @@
 import Ajv from "ajv";
 import { readFileSync } from "node:fs";
 
-export interface VerifiedOutcome {
+interface VerifiedOutcome {
   /** What was checked, in the ledger's own word: `pr_ready`, `merged`, `report`. */
   outcome: string;
   checker: string;
