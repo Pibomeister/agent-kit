@@ -31,7 +31,7 @@ sent back once for a change of scope. `other:linear:Q-1` is another workspace's 
 | First-pass acceptance | 6 completed first evaluations, all but Q-3 and Q-4 passed: 4 / 6 = 0.6667. Q-7 has none: 1 missing |
 | Rework | Q-3 of 7 submitted: 1 / 7 = 0.1429. Q-5 is a scope change, apart |
 | Evidence coverage | 7 / 7 = 1 |
-| Attention | 70 min / 5 verified = 14 |
+| Attention | 70 min / 5 verified = 14. Only Q-1 states decisions (1) and waiting (5 min): lower bounds, 6 missing |
 | Efficiency | 13,300 tokens / 5 = 2660; 13 judge calls / 5 = 2.6; 5.70 USD / 5 = 1.14 |
 | Latency | 2, 4, 4, 8, 28 h: median 4, p95 28. Q-7 is outstanding for 720 h |
 | Reconciliation | 7 tasks, 8 attempts; 6 accepted, 9 submitted and 8 evaluated revisions; no difference |

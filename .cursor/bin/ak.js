@@ -41420,6 +41420,7 @@ function folded(rows2, timeline) {
       state,
       changes,
       heads,
+      stated: instant.flatMap((row) => row.head_sha === undefined ? [] : [{ state: row.state, change: row.change, revision: row.head_sha.toLowerCase() }]),
       abandoned: instant.some((row) => row.state === "abandoned"),
       rework: progress.metrics.rework
     });
@@ -42119,6 +42120,9 @@ function evaluatedSubmission(submissions, evaluation) {
   const matches = submissions.filter((submission) => evaluation.time >= submission.time && evaluation.attempt === submission.attempt && evaluation.change === submission.change && evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase());
   return matches[0]?.time === matches.at(-1)?.time ? matches[0] : undefined;
 }
+function compatible(a, b) {
+  return (a.attempt === undefined || b.attempt === undefined || a.attempt === b.attempt) && (a.change === undefined || b.change === undefined || a.change === b.change) && (a.revision === undefined || b.revision === undefined || a.revision.toLowerCase() === b.revision.toLowerCase());
+}
 function dated(row) {
   if (row.record === "coverage")
     return timestamp(row.since) < timestamp(row.until);
@@ -42358,16 +42362,20 @@ function mergeOf({ integrations }, history, events, started) {
     const current = standing(at);
     const needed = current?.changes.length ? current.changes : [""];
     const done = needed.flatMap((name) => {
-      const first = integrations.find((row) => row.time <= at && (name === "" || row.change === undefined || row.change === name));
+      const own = integrations.filter((row) => row.time <= at && (name === "" || row.change === undefined || row.change === name));
+      const [first] = own;
       if (!first)
         return [];
-      const key = first.change ?? name;
-      const check2 = standing(first.time)?.heads.get(key);
-      const head = first.head_sha?.toLowerCase();
+      const mismatches = own.filter((row) => row.time === first.time && row.head_sha !== undefined).map((row) => {
+        const key = row.change ?? name;
+        const head = row.head_sha?.toLowerCase();
+        return standing(row.time)?.heads.get(key) !== head || current?.heads.get(key) !== head;
+      });
       return [
         {
-          mismatch: head !== undefined && (check2 !== head || current?.heads.get(key) !== head),
-          unrecorded: first.head_sha === undefined
+          mismatch: mismatches.includes(true),
+          contested: mismatches.includes(true) && mismatches.includes(false),
+          unrecorded: mismatches.length === 0
         }
       ];
     });
@@ -42376,7 +42384,8 @@ function mergeOf({ integrations }, history, events, started) {
     const mergesCovered = coveredFirst(events, "integrations", started, at);
     const outcomesCovered = coveredFirst(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
-    if (!mergesCovered || !outcomesCovered || complete && unrecorded) {
+    const contested = done.some((row) => row.contested);
+    if (!mergesCovered || !outcomesCovered || complete && (unrecorded || contested)) {
       if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
         merge ??= { at, state: "uncertain", unrecorded };
@@ -42389,7 +42398,16 @@ function mergeOf({ integrations }, history, events, started) {
       break;
     }
   }
+  const [stray, ...others] = merge === null ? integrations.filter((row) => unnamed(history, row.change)) : [];
+  if (stray) {
+    unresolved.push(stray.time, ...others.map((row) => row.time));
+    merge = { at: stray.time, state: "uncertain", unrecorded: false };
+  }
   return { merge, partly: merge === null && partly, unresolved };
+}
+function unnamed(history, change) {
+  const names = new Set(history?.timeline.flatMap(({ changes }) => changes));
+  return change !== undefined && names.size > 0 && !names.has(change);
 }
 function activity(events, history, references2 = []) {
   const { defects, ...rows2 } = events ?? noEvents();
@@ -42485,7 +42503,7 @@ function readWorkspace(config, others, workspace, asOf) {
     const history = outcomes.history.get(key);
     const own = events.byTask.get(key) ?? noEvents();
     const sessionCount = sessions.get(key)?.size ?? 0;
-    const attempted = profile.attempts.length > 0 || sessionCount > 0 || [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some((rows2) => rows2.length > 0) || history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending") === true;
+    const attempted = profile.attempts.length > 0 || sessionCount > 0 || [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some((rows2) => rows2.length > 0) || history?.view.rework === true || (history?.view.review_rounds ?? 0) > 0 || history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending") === true;
     if (!disputed && reason !== undefined && Object.hasOwn(DEFINITION.exclusion_reasons, reason) && !(reason === "withdrawn" && attempted)) {
       found.excluded.push({ started: listed.started, reason });
       continue;
@@ -42574,9 +42592,11 @@ function perDay(scope2, of, times, unresolved = new Set) {
   const days = daysBetween(dayOf(scope2.window.from), dayOf(scope2.window.to));
   const starts = [...days.map((day) => startOfDay(day) ?? scope2.window.to), scope2.window.to];
   const sources = of === "integrations" ? ["integrations", "outcomes"] : [of];
-  const whole = days.map((day, index) => !unresolved.has(day) && scope2.listed && sources.every((source) => covers(scope2.events, source, starts[index] ?? scope2.window.from, starts[index + 1] ?? scope2.window.to)));
+  const watched = days.map((day, index) => !unresolved.has(day) && sources.every((source) => covers(scope2.events, source, starts[index] ?? scope2.window.from, starts[index + 1] ?? scope2.window.to)));
+  const whole = watched.map((covered) => covered && scope2.listed);
   const missing2 = whole.filter((covered) => !covered).length;
   return {
+    watched: !watched.includes(false),
     days: days.map((day, index) => ({
       day,
       count: unresolved.has(day) ? null : counts.get(day) ?? (whole[index] === true ? 0 : null)
@@ -42628,6 +42648,7 @@ function volume(tasks, repairs, scope2) {
       ...accepted.figure,
       corrective: repairs === null ? null : verified.filter((task) => repairs.has(task.key)).length
     },
+    mergesWatched: integrated.watched,
     integrated: {
       ...integrated.figure,
       unresolved: unresolved.length,
@@ -42653,13 +42674,25 @@ function escaped(task) {
     return [];
   return task.events.defects.filter(({ status: status3, attributable, found }) => status3 === "confirmed" && attributable === true && within(found, { from: merged, to: merged + MATURITY_MS }));
 }
+function repairsIn({ tasks, unlisted, events, asOf }) {
+  const open = tasks.some((task) => {
+    const at = integratedAt(task);
+    if (at !== null)
+      return !defectsCovered(task, { events, asOf });
+    return !task.mergeKnown && (mayCredit(task.events.defects) || !covers(events, "defects", task.started, asOf));
+  });
+  if (open || unlisted.some(({ key }) => mayCredit(events.byTask.get(key)?.defects ?? [])))
+    return null;
+  return new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
+}
 function undecided(task, merged) {
   return task.events.defects.some(({ status: status3, attributable, found }) => (status3 === null || status3 === "reported" ? attributable !== false : status3 === "confirmed" && attributable === null) && within(found, { from: merged, to: merged + MATURITY_MS }));
 }
 function matureAt(at, asOf) {
   return at + MATURITY_MS <= asOf;
 }
-function defects(tasks, scope2, complete) {
+function defects(tasks, scope2, watched) {
+  const complete = watched && scope2.listed;
   const merged = tasks.flatMap((task) => {
     const at = integratedAt(task);
     return at !== null && within(at, scope2.window) ? [{ task, at }] : [];
@@ -42671,6 +42704,9 @@ function defects(tasks, scope2, complete) {
   const silent = incomplete.filter(({ task }) => escaped(task).length === 0);
   const incidents = mature.flatMap(({ task }) => escaped(task));
   const certain = complete && incomplete.length === 0;
+  const followed = watched && (scope2.listed || merged.length > 0) && merged.every(({ task }) => defectsCovered(task, scope2));
+  const breakdown = (values) => !watched || incomplete.length > 0 || values.length === 0 && !certain ? null : bySeverity(values);
+  const production = incidents.filter((defect) => defect.production).length;
   const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
   const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
   return {
@@ -42684,24 +42720,24 @@ function defects(tasks, scope2, complete) {
       missing: silent.length + unresolved
     }),
     unresolved_integrations: unresolved,
-    affected_by_severity: incomplete.length ? null : bySeverity(affected.map(({ task }) => worst(escaped(task)))),
+    affected_by_severity: breakdown(affected.map(({ task }) => worst(escaped(task)))),
     incidents_complete: certain,
     incidents: {
       total: incomplete.length ? null : counted(incidents.length, certain),
-      by_severity: incomplete.length ? null : bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
-      production: incomplete.length || incidents.some((defect) => defect.production === null) ? null : counted(incidents.filter((defect) => defect.production).length, certain)
+      by_severity: breakdown(incidents.map((defect) => defect.severity ?? "unrated")),
+      production: !watched || incomplete.length > 0 || incidents.some((defect) => defect.production === null) ? null : counted(production, certain)
     },
     immature: {
-      tasks: merged.length - mature.length,
-      affected: merged.filter(({ task, at }) => !matureAt(at, scope2.asOf) && escaped(task).length > 0).length
+      tasks: counted(merged.length - mature.length, complete),
+      affected: counted(merged.filter(({ task, at }) => !matureAt(at, scope2.asOf) && escaped(task).length > 0).length, followed)
     },
-    left_out: {
+    left_out: followed ? {
       unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
       dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
       unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
       before_merge: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found < at).length,
       after_horizon: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found >= at + MATURITY_MS).length
-    }
+    } : null
   };
 }
 function firstSubmission({ events, history, outcome, attempted, attemptStarts }) {
@@ -42709,15 +42745,17 @@ function firstSubmission({ events, history, outcome, attempted, attemptStarts })
   const evidence = Math.min(events.evaluations[0]?.time ?? Infinity, events.returns[0]?.time ?? Infinity, end?.time ?? Infinity);
   const submittedAt = events.submissions[0]?.time ?? Infinity;
   const records3 = [...attemptStarts, ...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
-  const attempt = Math.min(...records3.flatMap((row) => row.attempt ?? []));
+  const retry = Math.min(...records3.flatMap((row) => (row.attempt ?? 1) > 1 ? [row.time] : []));
   const feedback = events.evaluations[0]?.time ?? Infinity;
-  const boundary = Math.min(events.returns[0]?.time ?? Infinity, ...records3.flatMap((row) => row.attempt !== undefined && row.attempt > attempt ? [row.time] : []), events.submissions.find((row) => row.time > submittedAt && row.time >= feedback)?.time ?? Infinity);
+  const resubmitted = events.submissions.find((row) => row.time > submittedAt && row.time >= feedback)?.time;
+  const boundary = Math.min(events.returns[0]?.time ?? Infinity, retry, resubmitted ?? Infinity);
   const lost = submittedAt === Infinity ? attempted && outcome.state === "missing" : submittedAt >= boundary;
   return {
     time: Math.min(submittedAt, evidence),
     missing: evidence < submittedAt || lost,
     boundary,
-    attemptAt: Math.min(...records3.flatMap((row) => row.attempt === attempt ? [row.time] : []))
+    attemptAt: Math.min(...records3.flatMap((row) => (row.attempt ?? 1) === 1 ? [row.time] : [])),
+    closed: retry < Infinity || resubmitted !== undefined || events.returns.some(({ reason }) => reason === "corrective")
   };
 }
 function firstVerdict(task) {
@@ -42726,28 +42764,30 @@ function firstVerdict(task) {
   const initial = events.submissions.filter((row) => row.time < end);
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
-  let missing2 = initial.length === 0;
-  for (const [submission] of changes.values()) {
-    const rows2 = verdicts.get(submission) ?? [];
+  const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
+  const submitted = new Set(events.submissions.flatMap((row) => row.revision?.toLowerCase() ?? []));
+  const settled2 = (rows2, of, from = 0) => {
     const [earliest] = rows2;
-    if (!submission || !earliest || verdicts.get(undefined)?.some((row) => row.time < end && row.time >= submission.time && row.time <= earliest.time && (row.attempt === undefined || submission.attempt === undefined || row.attempt === submission.attempt) && (row.change === undefined || submission.change === undefined || row.change === submission.change) && (row.revision === undefined || submission.revision === undefined || row.revision.toLowerCase() === submission.revision.toLowerCase())))
-      missing2 = true;
-    else if (rows2.some((row) => row.time === earliest.time && row.verdict === "failed"))
+    if (!earliest || !of)
+      return null;
+    const rivals = loose.filter((row) => !rows2.includes(row) && within(row.time, { from, to: earliest.time + 1 }) && compatible(of, submitted.has(row.revision?.toLowerCase() ?? "") ? row : { ...row, revision: undefined }));
+    const failed2 = rows2.some((row) => row.time === earliest.time && row.verdict === "failed");
+    if (failed2 && rivals.every((row) => row.time === earliest.time || row.verdict === "failed"))
       return "failed";
-  }
-  for (const row of history?.timeline ?? []) {
-    if (row.time >= end)
-      break;
-    if (row.changes.some((name) => !changes.has(name)))
-      missing2 = true;
-  }
-  const unmatched = events.evaluations.filter((row) => row.time < end && row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time);
-  for (const rows2 of Map.groupBy(unmatched, (row) => row.change).values()) {
-    if (rows2.some((row) => row.time === rows2[0]?.time && row.verdict === "failed"))
-      return "failed";
-    missing2 = true;
-  }
-  return missing2 ? null : "passed";
+    return rivals.length > 0 || failed2 ? null : "passed";
+  };
+  const unmatched = loose.filter((row) => row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time);
+  const first = [
+    ...[...changes.values()].map(([submission]) => {
+      const rows2 = verdicts.get(submission) ?? [];
+      return settled2(rows2, rows2[0], submission?.time);
+    }),
+    ...[...Map.groupBy(unmatched, (row) => row.change).values()].map((rows2) => settled2(rows2, rows2[0]) === "failed" ? "failed" : null)
+  ];
+  if (first.includes("failed"))
+    return "failed";
+  const unsubmitted = history?.timeline.some((row) => row.time < end && row.changes.some((name) => !changes.has(name)));
+  return initial.length === 0 || unsubmitted || first.includes(null) ? null : "passed";
 }
 function submissionConcerns(task, window, first = firstSubmission(task)) {
   return within(first.time, window) || first.missing && (within(task.started, window) || within(first.attemptAt, window));
@@ -42852,17 +42892,25 @@ function usage4(task, field3) {
   const whole = amount.whole && coversSessions(task, rows2);
   return { amount: amount.amount, whole };
 }
-function recordedSum(values) {
-  return values.length === 0 ? null : rounded(sum(values));
+function recordedSum(started, scope2, member) {
+  const amounts = started.map((task) => total(task.events.attention, (row) => row[member]));
+  const measured = amounts.flatMap((one) => one ?? []);
+  const missing2 = amounts.filter((one) => one?.whole !== true).length;
+  const all = scope2.listed && measured.length > 0 ? rounded(sum(measured.map(({ amount }) => amount))) : null;
+  return {
+    value: missing2 === 0 ? all : null,
+    lower_bound: missing2 === 0 ? null : all,
+    sample_size: measured.length,
+    missing: missing2
+  };
 }
 function resources(started, scope2) {
   const events = ["quality-events", "task-outcomes"];
-  const people = started.flatMap((task) => task.events.attention);
   return {
     attention: {
       ...perVerified(started, scope2, "active human minutes per verified task", events, (task) => total(task.events.attention, (row) => row.minutes)),
-      decisions: recordedSum(people.flatMap((row) => row.decisions ?? [])),
-      wait_minutes: recordedSum(people.flatMap((row) => row.wait_minutes ?? []))
+      decisions: recordedSum(started, scope2, "decisions"),
+      wait_minutes: recordedSum(started, scope2, "wait_minutes")
     },
     efficiency: {
       tokens: perVerified(started, scope2, "tokens per verified task", events, (task) => usage4(task, "tokens")),
@@ -42911,7 +42959,7 @@ function outcomes(started) {
 }
 function measure(tasks, repairs, scope2) {
   const started = tasks.filter((task) => within(task.started, scope2.window));
-  const { days, verified, integrated, backlog } = volume(tasks, repairs, scope2);
+  const { days, verified, integrated, mergesWatched, backlog } = volume(tasks, repairs, scope2);
   return {
     tasks: counted(started.length, scope2.listed),
     outcomes: outcomes(started),
@@ -42919,7 +42967,7 @@ function measure(tasks, repairs, scope2) {
     integrated_volume: integrated,
     backlog,
     days,
-    defect_incidence: defects(tasks, scope2, integrated.missing === 0),
+    defect_incidence: defects(tasks, scope2, mergesWatched),
     ...submissions(tasks, scope2),
     evidence_coverage: coverage(started, scope2),
     ...resources(started, scope2),
@@ -42929,12 +42977,221 @@ function measure(tasks, repairs, scope2) {
 function concerns(task, window) {
   return within(task.started, window) || within(task.acceptance.at, window) || within(task.merge?.at, window) || task.unresolved.some((at) => within(at, window)) || submissionConcerns(task, window) || task.started < window.to && outstanding(task) || inBacklog(task, window);
 }
-var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
+var MINUTE_MS = 60000, HOUR_MS3, counted = (count2, certain) => count2 === 0 && !certain ? null : count2, iso2 = (at) => new Date(at).toISOString(), rounded = (value) => Math.round(value * 1e4) / 1e4, ratio = (part, whole) => part === null || whole === null || whole === 0 ? null : rounded(part / whole), sum = (values) => values.reduce((all, value) => all + value, 0), hours = (ms) => ms === null ? null : rounded(ms / HOUR_MS3), worst = (found) => SEVERITIES.find((severity) => found.some((defect) => defect.severity === severity)) ?? "unrated", mayCredit = (found) => found.some((one) => one.corrective.length > 0 && one.status !== "dismissed" && one.attributable !== false), returned = (task, reason) => task.events.returns.some((row) => row.reason === reason && row.time >= firstSubmission(task).time);
 var init_measures = __esm(() => {
   init_definition();
   init_events2();
   init_tasks();
   HOUR_MS3 = 60 * MINUTE_MS;
+});
+
+// src/learn/quality/reconcile.ts
+function unreconciled(differences) {
+  const found = Map.groupBy(differences.filter(({ kind }) => HIDING.has(kind)), ({ kind }) => kind);
+  const named = [...found].map(([kind, rows2]) => `${kind} ${rows2.length}`);
+  return named.length === 0 ? null : `evidence lost or unmatched: ${named.join(", ")}`;
+}
+function revisionsOf(rows2) {
+  return new Set(rows2.flatMap((row) => row.revision === undefined ? [] : [JSON.stringify([row.change ?? "", row.revision.toLowerCase()])]));
+}
+function acceptedHeads(task) {
+  const { history } = task;
+  if (history === undefined || verifiedAt(task) === null)
+    return [];
+  const accepted = history.timeline.filter((instant) => instant.state === "verified").flatMap(({ heads }) => [...heads].map(([name, head]) => ({ name, head })));
+  return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
+}
+function lostEvidence(task, window) {
+  const found = [];
+  const add = (kind) => found.push({ dimension: "task", kind });
+  const { events, outcome } = task;
+  const first = firstSubmission(task);
+  if (submissionConcerns(task, window, first) && (judged2(task) || first.closed)) {
+    if (first.missing)
+      add("first-submission-unknown");
+    else if (firstVerdict(task) === null)
+      add("first-verdict-unknown");
+  }
+  const failure = events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity;
+  if (submissionConcerns(task, window, first) && events.submissions.some(({ time }) => time > failure) && outcome.rework !== true && !events.returns.some(({ reason }) => reason === "corrective"))
+    add("return-not-recorded");
+  if (within(task.started, window) && (judged2(task) || outcome.state === "abandoned" && task.attempted)) {
+    if (events.attention.length === 0)
+      add("attention-not-recorded");
+    if (events.usage.length === 0 || !coversSessions(task, events.usage))
+      add("usage-not-recorded");
+  }
+  return found;
+}
+function recordDifferences(task, window, named) {
+  const found = [];
+  const add = (kind, { attempt, revision }) => {
+    const one = { dimension: "revision", kind };
+    if (attempt !== undefined)
+      one.attempt = attempt;
+    if (revision !== undefined)
+      one.revision = named(revision.toLowerCase());
+    found.push(one);
+  };
+  const { history, events } = task;
+  const { submissions: submissions2, evaluations, integrations } = events;
+  const stated = history?.timeline.flatMap((instant) => instant.stated) ?? [];
+  const failed2 = stated.filter(({ state }) => state === "failed");
+  if (within(task.started, window) || submissionConcerns(task, window)) {
+    for (const row of evaluations)
+      if (!submissions2.some((one) => one.time <= row.time && compatible(one, row)))
+        add("evaluation-not-submitted", row);
+    for (const row of submissions2) {
+      const replaced = submissions2.some((one) => one.time > row.time && one.change === row.change);
+      if (!judged2(task, row.time) && !replaced)
+        continue;
+      if (!evaluations.some((one) => one.time >= row.time && compatible(one, row)))
+        add("submission-not-evaluated", row);
+    }
+    for (const row of new Map(failed2.map((one) => [JSON.stringify(one), one])).values()) {
+      if (!submissions2.some((one) => compatible(one, row)))
+        add("failed-revision-not-submitted", row);
+      if (!evaluations.some((one) => one.verdict === "failed" && compatible(one, row)))
+        add("failed-revision-not-evaluated", row);
+    }
+  }
+  const known2 = new Set([...submissions2, ...stated].flatMap((row) => row.revision?.toLowerCase() ?? []));
+  for (const { change, head_sha: revision } of integrations) {
+    const unseen2 = revision !== undefined && known2.size > 0 && !known2.has(revision.toLowerCase());
+    if (unnamed(history, change) || unseen2)
+      add("integration-not-matched", { revision });
+  }
+  return found;
+}
+function taskDifferences(task, refused2) {
+  const found = [];
+  const add = (kind) => found.push({ dimension: "task", kind });
+  if (!observed(task))
+    add("task-not-observed");
+  else if (task.history === undefined)
+    add("outcome-not-recorded");
+  if (refused2.has(task.key))
+    add("exclusion-not-admitted");
+  if (task.beforeStart)
+    add("evidence-before-start");
+  if (task.reused)
+    add("task-id-reused");
+  if (task.acceptance.state === "uncertain")
+    add("first-acceptance-unknown");
+  return found;
+}
+function attemptDifferences(task) {
+  const seen = attemptsSeen(task);
+  const missing2 = task.attempts.filter((attempt) => !seen.includes(attempt));
+  const extra = seen.filter((attempt) => !task.attempts.includes(attempt));
+  return [
+    ...missing2.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-observed", attempt })),
+    ...extra.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-listed", attempt }))
+  ];
+}
+function revisionDifferences(task, named) {
+  const found = [];
+  const add = (kind, revision) => found.push(revision === undefined ? { dimension: "revision", kind } : { dimension: "revision", kind, revision: named(revision) });
+  const { submissions: submissions2, evaluations } = task.events;
+  for (const { name, head } of acceptedHeads(task)) {
+    const matches = (row) => (row.change ?? "") === name && row.revision?.toLowerCase() === head;
+    const submitted = submissions2.filter(matches);
+    if (submitted.length === 0)
+      add("accepted-revision-not-submitted", head);
+    if (!evaluations.some((row) => matches(row) && row.verdict === "passed" && (submitted.length === 0 || evaluatedSubmission(submissions2, row) !== undefined)))
+      add("accepted-revision-not-evaluated", head);
+  }
+  if (task.merge?.unrecorded)
+    add("integrated-revision-not-recorded");
+  else if (task.unresolved.length > 0)
+    add("integrated-acceptance-unknown");
+  else if (task.merge?.state === "unaccepted")
+    add("integrated-revision-not-accepted");
+  if (task.partly && task.mergeKnown)
+    add("partly-integrated");
+  return found;
+}
+function completeness({ source }, window, unlisted, disputed) {
+  const covered = completenessOf(source.inventory, window.from, window.from);
+  if (covered.state === "unknown")
+    return unknown(covered.reason);
+  const through = new Date(covered.through).toISOString();
+  if (covered.through < window.to)
+    return unknown(`inventory coverage ends ${through}, before the window does`);
+  if (disputed)
+    return unknown("conflicting work inventory records");
+  if (unlisted > 0)
+    return unknown(`${unlisted} task(s) reported on that the work inventory does not list`);
+  return { state: "known", reason: null, through };
+}
+function reconcile(config, workspace, window) {
+  const started = workspace.tasks.filter((task) => within(task.started, window));
+  const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
+  const refused2 = new Set(workspace.refused);
+  const named = (key) => reportKey(config, key) ?? "";
+  const relevant = workspace.tasks.filter((task) => concerns(task, window));
+  const keys = new Set(relevant.map((task) => task.key));
+  const { inventory } = workspace.source;
+  const conflicts = [...inventory.profiles].flatMap(([key, profile]) => profile.workspace === workspace.name && (keys.has(key) || within(inventory.tasks.get(key)?.started, window)) ? profile.conflicts.map((field3) => ({
+    dimension: "task",
+    kind: "inventory-conflict",
+    field: field3,
+    task: named(key)
+  })) : []);
+  const differences = [
+    ...conflicts,
+    ...relevant.flatMap((task) => [
+      ...taskDifferences(task, refused2),
+      ...attemptDifferences(task),
+      ...lostEvidence(task, window),
+      ...revisionDifferences(task, (revision) => named(`revision:${revision}`)),
+      ...recordDifferences(task, window, (revision) => named(`revision:${revision}`))
+    ].map((found) => ({ ...found, task: named(task.key) }))),
+    ...unlisted.map(({ key }) => ({ dimension: "task", kind: "task-not-listed", task: named(key) }))
+  ];
+  const attempts = started.map((task) => ({ listed: task.attempts, seen: attemptsSeen(task) }));
+  const accepted = started.flatMap(acceptedHeads);
+  return {
+    completeness: completeness(workspace, window, unlisted.length, conflicts.length > 0),
+    tasks: {
+      listed: started.length,
+      observed: started.filter(observed).length,
+      with_outcome: started.filter((task) => task.outcome.state !== "missing").length,
+      with_every_field: started.filter((task) => lacking(task).length === 0).length,
+      not_listed: unlisted.length,
+      not_listed_verified: unlisted.filter((task) => task.verified.some((at) => within(at, window))).length
+    },
+    attempts: {
+      listed: attempts.reduce((count2, { listed }) => count2 + listed.length, 0),
+      observed: attempts.reduce((count2, { seen }) => count2 + seen.length, 0),
+      matched: attempts.reduce((count2, { listed, seen }) => count2 + seen.filter((n) => listed.includes(n)).length, 0),
+      tasks_without_listed: attempts.filter(({ listed }) => listed.length === 0).length
+    },
+    revisions: {
+      accepted: accepted.length,
+      submitted: started.reduce((count2, task) => count2 + revisionsOf(task.events.submissions).size, 0),
+      evaluated: started.reduce((count2, task) => count2 + revisionsOf(task.events.evaluations).size, 0),
+      tasks_without_submitted: started.filter((task) => verifiedAt(task) !== null && revisionsOf(task.events.submissions).size === 0).length
+    },
+    differences
+  };
+}
+var HIDING, judged2 = ({ history }, from = 0) => history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true, unknown = (reason) => ({ state: "unknown", reason, through: null });
+var init_reconcile = __esm(() => {
+  init_task();
+  init_task_outcomes();
+  init_events2();
+  init_measures();
+  init_tasks();
+  HIDING = new Set([
+    "first-submission-unknown",
+    "first-verdict-unknown",
+    "return-not-recorded",
+    "attention-not-recorded",
+    "usage-not-recorded",
+    "evaluation-not-submitted",
+    "integration-not-matched"
+  ]);
 });
 
 // src/learn/quality/compare.ts
@@ -42967,7 +43224,7 @@ function armBlocks(arm, report) {
   const { reconciliation, total: total2, strata } = report;
   const blocks = [];
   const add = (reason, detail) => blocks.push({ reason, arm, detail });
-  const { completeness, tasks, differences } = reconciliation;
+  const { completeness: completeness2, tasks, differences } = reconciliation;
   const coverage2 = coverageRatio(total2.evidence_coverage);
   const { baseline } = report;
   if (baseline && (baseline.period !== "ended" || baseline.gaps.length > 0))
@@ -42979,8 +43236,8 @@ function armBlocks(arm, report) {
   const { missing: missing2, incidents_complete: complete, immature, denominator } = total2.defect_incidence;
   if (total2.tasks === null || total2.tasks === 0)
     add("no-tasks", "no eligible task started in the window");
-  if (completeness.state !== "known" || tasks.not_listed > 0)
-    add("incomplete-inventory", completeness.reason ?? `${tasks.not_listed} task(s) not listed`);
+  if (completeness2.state !== "known" || tasks.not_listed > 0)
+    add("incomplete-inventory", completeness2.reason ?? `${tasks.not_listed} task(s) not listed`);
   if (coverage2 === null || coverage2 < needed)
     add("incomplete-evidence", `evidence coverage ${coverage2 ?? "unknown"}, and ${needed} is required`);
   if (silent > 0)
@@ -42989,14 +43246,17 @@ function armBlocks(arm, report) {
     add("outcomes-not-vouched-for", `${total2.verified_volume.missing} day(s) whose outcomes may not all be recorded`);
   if (total2.integrated_volume.missing > 0)
     add("integrations-not-vouched-for", `${total2.integrated_volume.missing} day(s) without complete integration coverage`);
+  const unmatched = unreconciled(differences);
+  if (unmatched !== null)
+    add("evidence-not-reconciled", unmatched);
   if (refused2 > 0)
     add("exclusion-not-admitted", `${refused2} task(s) excluded for a reason the definition does not admit`);
   if (unclassified > 0)
     add("unclassified-tasks", `${unclassified} task(s) with no repository, work class or risk`);
   if (missing2 > 0 || !complete)
     add("defects-not-observed", "defect incidents incomplete at the reporting cutoff");
-  if (immature.tasks > 0 || denominator === null || denominator === 0)
-    add("defects-immature", `${immature.tasks} merged task(s) not yet mature, ${denominator ?? 0} mature`);
+  if (immature.tasks !== 0 || denominator === null || denominator === 0)
+    add("defects-immature", `${immature.tasks ?? "unknown"} merged task(s) not yet mature, ${denominator ?? 0} mature`);
   return blocks;
 }
 function compareReports(control, candidate) {
@@ -43045,6 +43305,7 @@ var import_ajv23, count2, isReport, isBaseline, stratumName = ({ repository, wor
 var init_compare = __esm(() => {
   init_measures();
   init_definition();
+  init_reconcile();
   import_ajv23 = __toESM(require_ajv(), 1);
   count2 = { type: "integer", minimum: 0 };
   isReport = new import_ajv23.default({ strict: false }).compile({
@@ -43095,7 +43356,11 @@ var init_compare = __esm(() => {
               incidents_complete: { type: "boolean" },
               missing: count2,
               denominator: { type: ["integer", "null"], minimum: 0 },
-              immature: { type: "object", required: ["tasks"], properties: { tasks: count2 } }
+              immature: {
+                type: "object",
+                required: ["tasks"],
+                properties: { tasks: { type: ["integer", "null"], minimum: 0 } }
+              }
             }
           }
         }
@@ -43135,6 +43400,10 @@ function figureText(figure2) {
   const bound = figure2.lower_bound === null ? "" : `, at least ${figure2.lower_bound}`;
   return `${shown(figure2.value)}${bound} ${figure2.unit} (${shown(figure2.numerator)} / ${shown(figure2.denominator)}; n ${figure2.sample_size}, missing ${figure2.missing}; ${figure2.source.join(" + ")})`;
 }
+function statedText({ value, lower_bound, sample_size, missing: missing2 }) {
+  const bound = lower_bound === null ? "" : `, at least ${lower_bound}`;
+  return `${shown(value)}${bound} (n ${sample_size}, missing ${missing2})`;
+}
 function counts(values) {
   if (values === null)
     return "unknown";
@@ -43152,11 +43421,11 @@ function measureLines(measures) {
     `verified, not merged: ${shown(backlog.tasks)}, age median ${shown(backlog.median_hours)} h, p95 ${shown(backlog.p95_hours)} h; ${backlog.unknown} more unknown`,
     `defect incidence: ${figureText(defects2)}; ${defects2.unresolved_integrations} unresolved mature integrations`,
     `  incidents ${shown(defects2.incidents.total)}${defects2.incidents_complete ? "" : " (incomplete)"} (${counts(defects2.incidents.by_severity)}; production ${shown(defects2.incidents.production)}); tasks by worst defect: ${counts(defects2.affected_by_severity)}`,
-    `  immature: ${defects2.immature.tasks} task(s), ${defects2.immature.affected} already affected; left out: ${counts(defects2.left_out)}`,
+    `  immature: ${shown(defects2.immature.tasks)} task(s), ${shown(defects2.immature.affected)} already affected; left out: ${counts(defects2.left_out)}`,
     `first-pass acceptance: ${figureText(first_pass)}`,
     `rework: ${figureText(rework)}; scope changes on ${shown(rework.scope_changes)} task(s)`,
     `evidence coverage: ${figureText(evidence_coverage)}; lacking ${counts(evidence_coverage.missing_fields)}`,
-    `attention: ${figureText(attention)}; decisions ${shown(attention.decisions)}, waited ${shown(attention.wait_minutes)} min`,
+    `attention: ${figureText(attention)}; decisions ${statedText(attention.decisions)}; minutes waited ${statedText(attention.wait_minutes)}`,
     `efficiency: ${figureText(efficiency.tokens)}`,
     `  ${figureText(efficiency.judge_calls)}`,
     `  ${figureText(efficiency.cost_usd)}`,
@@ -43165,9 +43434,9 @@ function measureLines(measures) {
   ];
 }
 function reconciliationLines({ reconciliation, not_counted: apart }) {
-  const { completeness, tasks, attempts, revisions, differences } = reconciliation;
+  const { completeness: completeness2, tasks, attempts, revisions, differences } = reconciliation;
   return [
-    `completeness: ${completeness.state}${completeness.reason === null ? ` through ${completeness.through}` : ` (${completeness.reason})`}`,
+    `completeness: ${completeness2.state}${completeness2.reason === null ? ` through ${completeness2.through}` : ` (${completeness2.reason})`}`,
     `tasks: ${tasks.listed} listed, ${tasks.observed} observed, ${tasks.with_outcome} with an outcome, ${tasks.with_every_field} with every field; ${tasks.not_listed} reported on and not listed (${tasks.not_listed_verified} verified)`,
     `attempts: ${attempts.listed} listed, ${attempts.observed} observed, ${attempts.matched} in both; ${attempts.tasks_without_listed} task(s) list none`,
     `revisions: ${revisions.accepted} accepted, ${revisions.submitted} submitted, ${revisions.evaluated} evaluated; ${revisions.tasks_without_submitted} verified task(s) name no submitted revision`,
@@ -43224,137 +43493,6 @@ function renderComparison(comparison) {
   ];
 }
 var shown = (value) => value === null ? "unknown" : String(value);
-
-// src/learn/quality/reconcile.ts
-function revisionsOf(rows2) {
-  return new Set(rows2.flatMap((row) => row.revision === undefined ? [] : [JSON.stringify([row.change ?? "", row.revision.toLowerCase()])]));
-}
-function acceptedHeads(task) {
-  const { history } = task;
-  if (history === undefined || verifiedAt(task) === null)
-    return [];
-  const accepted = history.timeline.filter((instant) => instant.state === "verified").flatMap(({ heads }) => [...heads].map(([name, head]) => ({ name, head })));
-  return [...new Map(accepted.map((row) => [JSON.stringify(row), row])).values()];
-}
-function taskDifferences(task, refused2) {
-  const found = [];
-  const add = (kind) => found.push({ dimension: "task", kind });
-  if (!observed(task))
-    add("task-not-observed");
-  else if (task.history === undefined)
-    add("outcome-not-recorded");
-  if (refused2.has(task.key))
-    add("exclusion-not-admitted");
-  if (task.beforeStart)
-    add("evidence-before-start");
-  if (task.reused)
-    add("task-id-reused");
-  if (task.acceptance.state === "uncertain")
-    add("first-acceptance-unknown");
-  return found;
-}
-function attemptDifferences(task) {
-  const seen = attemptsSeen(task);
-  const missing2 = task.attempts.filter((attempt) => !seen.includes(attempt));
-  const extra = seen.filter((attempt) => !task.attempts.includes(attempt));
-  return [
-    ...missing2.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-observed", attempt })),
-    ...extra.map((attempt) => ({ dimension: "attempt", kind: "attempt-not-listed", attempt }))
-  ];
-}
-function revisionDifferences(task, named) {
-  const found = [];
-  const add = (kind, revision) => found.push(revision === undefined ? { dimension: "revision", kind } : { dimension: "revision", kind, revision: named(revision) });
-  const { submissions: submissions2, evaluations } = task.events;
-  for (const { name, head } of acceptedHeads(task)) {
-    const matches = (row) => (row.change ?? "") === name && row.revision?.toLowerCase() === head;
-    const submitted = submissions2.filter(matches);
-    if (submitted.length === 0)
-      add("accepted-revision-not-submitted", head);
-    if (!evaluations.some((row) => matches(row) && row.verdict === "passed" && (submitted.length === 0 || evaluatedSubmission(submissions2, row) !== undefined)))
-      add("accepted-revision-not-evaluated", head);
-  }
-  if (task.merge?.unrecorded)
-    add("integrated-revision-not-recorded");
-  else if (task.unresolved.length > 0)
-    add("integrated-acceptance-unknown");
-  else if (task.merge?.state === "unaccepted")
-    add("integrated-revision-not-accepted");
-  if (task.partly && task.mergeKnown)
-    add("partly-integrated");
-  return found;
-}
-function completeness({ source: source2 }, window, unlisted, disputed) {
-  const covered = completenessOf(source2.inventory, window.from, window.from);
-  if (covered.state === "unknown")
-    return unknown(covered.reason);
-  const through = new Date(covered.through).toISOString();
-  if (covered.through < window.to)
-    return unknown(`inventory coverage ends ${through}, before the window does`);
-  if (disputed)
-    return unknown("conflicting work inventory records");
-  if (unlisted > 0)
-    return unknown(`${unlisted} task(s) reported on that the work inventory does not list`);
-  return { state: "known", reason: null, through };
-}
-function reconcile(config, workspace, window) {
-  const started = workspace.tasks.filter((task) => within(task.started, window));
-  const unlisted = workspace.unlisted.filter((task) => task.times.some((at) => within(at, window)));
-  const refused2 = new Set(workspace.refused);
-  const named = (key) => reportKey(config, key) ?? "";
-  const relevant = workspace.tasks.filter((task) => concerns(task, window));
-  const keys = new Set(relevant.map((task) => task.key));
-  const { inventory } = workspace.source;
-  const conflicts = [...inventory.profiles].flatMap(([key, profile]) => profile.workspace === workspace.name && (keys.has(key) || within(inventory.tasks.get(key)?.started, window)) ? profile.conflicts.map((field3) => ({
-    dimension: "task",
-    kind: "inventory-conflict",
-    field: field3,
-    task: named(key)
-  })) : []);
-  const differences = [
-    ...conflicts,
-    ...relevant.flatMap((task) => [
-      ...taskDifferences(task, refused2),
-      ...attemptDifferences(task),
-      ...revisionDifferences(task, (revision) => named(`revision:${revision}`))
-    ].map((found) => ({ ...found, task: named(task.key) }))),
-    ...unlisted.map(({ key }) => ({ dimension: "task", kind: "task-not-listed", task: named(key) }))
-  ];
-  const attempts = started.map((task) => ({ listed: task.attempts, seen: attemptsSeen(task) }));
-  const accepted = started.flatMap(acceptedHeads);
-  return {
-    completeness: completeness(workspace, window, unlisted.length, conflicts.length > 0),
-    tasks: {
-      listed: started.length,
-      observed: started.filter(observed).length,
-      with_outcome: started.filter((task) => task.outcome.state !== "missing").length,
-      with_every_field: started.filter((task) => lacking(task).length === 0).length,
-      not_listed: unlisted.length,
-      not_listed_verified: unlisted.filter((task) => task.verified.some((at) => within(at, window))).length
-    },
-    attempts: {
-      listed: attempts.reduce((count3, { listed }) => count3 + listed.length, 0),
-      observed: attempts.reduce((count3, { seen }) => count3 + seen.length, 0),
-      matched: attempts.reduce((count3, { listed, seen }) => count3 + seen.filter((n) => listed.includes(n)).length, 0),
-      tasks_without_listed: attempts.filter(({ listed }) => listed.length === 0).length
-    },
-    revisions: {
-      accepted: accepted.length,
-      submitted: started.reduce((count3, task) => count3 + revisionsOf(task.events.submissions).size, 0),
-      evaluated: started.reduce((count3, task) => count3 + revisionsOf(task.events.evaluations).size, 0),
-      tasks_without_submitted: started.filter((task) => verifiedAt(task) !== null && revisionsOf(task.events.submissions).size === 0).length
-    },
-    differences
-  };
-}
-var unknown = (reason) => ({ state: "unknown", reason, through: null });
-var init_reconcile = __esm(() => {
-  init_task();
-  init_task_outcomes();
-  init_events2();
-  init_measures();
-  init_tasks();
-});
 
 // src/learn/quality/report.ts
 function grouped(tasks, by) {
@@ -43419,7 +43557,7 @@ function report({ config, others }, workspace, window, by) {
   const scope2 = { window, asOf, events, listed };
   const integrated = tasks.filter((task) => integratedAt(task) !== null);
   const covered = integrated.filter((task) => defectsCovered(task, scope2));
-  const repairs = covered.length === integrated.length ? new Set(covered.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective))) : null;
+  const repairs = repairsIn(workspace);
   const excluded = {};
   for (const { started: at, reason } of workspace.excluded)
     if (within(at, window))
@@ -43512,6 +43650,9 @@ function gapsIn(found, versions) {
     gaps.push(`${total2.integrated_volume.missing} day(s) without complete integration coverage`);
   if (!total2.defect_incidence.incidents_complete)
     gaps.push("defect incidents incomplete at the reporting cutoff");
+  const unmatched = unreconciled(reconciliation.differences);
+  if (unmatched !== null)
+    gaps.push(unmatched);
   if (versions.includes(UNKNOWN2))
     gaps.push("AgentKit version missing from a run");
   const known2 = versions.filter((version2) => version2 !== UNKNOWN2);
@@ -43872,7 +44013,7 @@ function taskLedger(config, now, days, options = {}) {
   const installs = configs.map((install) => ({ install, starts: startsOf(install) }));
   const byTask = Map.groupBy(installs.flatMap(({ starts }) => starts).filter((row) => row.at >= (work.tasks.get(row.task ?? "")?.after ?? 0)), (row) => row.task ?? "");
   const evidence = joinedEvidence(installs.map(({ install, starts }) => sessionEvidence(install, starts)));
-  const unnamed = byTask.get("") ?? [];
+  const unnamed2 = byTask.get("") ?? [];
   byTask.delete("");
   const all = [...new Set([...work.tasks.keys(), ...byTask.keys()])].flatMap((key) => {
     const outcome = work.outcomes.get(key) ?? NO_OUTCOME;
@@ -43930,7 +44071,7 @@ function taskLedger(config, now, days, options = {}) {
     excluded: {
       secondmates: counted2.length - rows2.length,
       listed,
-      sessions_without_task: new Set(unnamed.filter((row) => inWindow(row.at)).map((row) => row.sid ?? "")).size
+      sessions_without_task: new Set(unnamed2.filter((row) => inWindow(row.at)).map((row) => row.sid ?? "")).size
     },
     rows: rows2.map((row) => ({ ...row, task: reportKey(config, row.task) ?? "" }))
   };
@@ -45012,14 +45153,15 @@ function baseline(args, ctx) {
       ctx.io.out(line);
   return 0;
 }
-function savedReport(ctx, path) {
+function savedReport(ctx, arm, path) {
   let text3;
   try {
     text3 = readFileSync39(resolve20(ctx.cwd, path), "utf8");
   } catch (error2) {
-    return { error: `cannot read ${path}: ${error2 instanceof Error ? error2.message : String(error2)}` };
+    const code = error2 instanceof Error && "code" in error2 ? String(error2.code) : "unreadable";
+    return { error: `cannot read the ${arm} report (${code})` };
   }
-  return parseReport(text3) ?? { error: `${path} holds no quality report` };
+  return parseReport(text3) ?? { error: `the ${arm} file holds no quality report` };
 }
 function compare(args, ctx) {
   const bad = badFlags(args, ["control", "candidate", "json"], ["control", "candidate"]);
@@ -45028,7 +45170,7 @@ function compare(args, ctx) {
     ctx.io.err(`ak learn stats quality-compare: ${bad ?? "--control and --candidate are required"}; usage: ak learn ${COMPARE_USAGE}`);
     return 2;
   }
-  const reports = [savedReport(ctx, control), savedReport(ctx, candidate)];
+  const reports = [savedReport(ctx, "control", control), savedReport(ctx, "candidate", candidate)];
   for (const report2 of reports)
     if ("error" in report2) {
       ctx.io.err(`ak learn stats quality-compare: ${report2.error}`);
@@ -55421,8 +55563,8 @@ function decodeClaudeCode(stdin, options = {}) {
 }
 function actionOf(call, cwd, options) {
   const { tool_name: tool, tool_input: input } = call;
-  const judged2 = tool === "Bash" || tool === "PowerShell" || tool === "Read" || tool === "Grep" || tool === "NotebookEdit" || FILE_WRITERS.has(tool);
-  if (!judged2)
+  const judged3 = tool === "Bash" || tool === "PowerShell" || tool === "Read" || tool === "Grep" || tool === "NotebookEdit" || FILE_WRITERS.has(tool);
+  if (!judged3)
     return { kind: "pass" };
   if (input === undefined)
     return { kind: "bad", why: "has no tool_input object" };
@@ -67236,7 +67378,7 @@ function checkGates(a) {
   const strengthened = a.evidence === true || readRunRecord(a.dir, a.run) !== undefined || runnerOwnedEvidence(a.dir);
   if (!strengthened)
     return { ok: refusals.length === 0, head, refusals, notes: refusals.length === 0 ? notes : [] };
-  const judged2 = evaluateEvidence(a, head, notes);
+  const judged3 = evaluateEvidence(a, head, notes);
   const phaseReasons = refusals.map((detail2) => ({ code: "phase", detail: detail2 }));
   for (const gate of policy === undefined ? PRE_SHIP_GATES : UNATTENDED_PRE_SHIP_GATES) {
     if (!a.gates.includes(gate)) {
@@ -67245,8 +67387,8 @@ function checkGates(a) {
       refusals.push(`refused: ${detail2}`);
     }
   }
-  const outcome = phaseReasons.length > 0 ? "refused" : judged2.outcome;
-  const reasons = [...phaseReasons, ...judged2.reasons];
+  const outcome = phaseReasons.length > 0 ? "refused" : judged3.outcome;
+  const reasons = [...phaseReasons, ...judged3.reasons];
   const phase = a.gates.flatMap((gate) => readRecords(a.dir, a.run, gate).map((record) => recordPath(a.dir, a.run, record)));
   const decision = {
     run_id: a.run,
@@ -67254,17 +67396,17 @@ function checkGates(a) {
     head,
     outcome,
     reasons,
-    inputs: { phase, evidence: judged2.refs },
+    inputs: { phase, evidence: judged3.refs },
     trust: "worker-attested",
     decided_at: (a.now ?? (() => new Date))().toISOString()
   };
-  if (judged2.admitted !== undefined)
-    decision.inputs.admitted = judged2.admitted;
+  if (judged3.admitted !== undefined)
+    decision.inputs.admitted = judged3.admitted;
   if (policy !== undefined)
     decision.policy = policy;
   const decisionPath = writeDecision(a, decision);
   const directRefusal = new Set(["surface-evidence", "self-verification", "unattested-verifier"]);
-  for (const reason of judged2.reasons.filter((r) => r.code !== "coverage-limit"))
+  for (const reason of judged3.reasons.filter((r) => r.code !== "coverage-limit"))
     refusals.push(directRefusal.has(reason.code) ? `refused: ${reason.detail}` : `refused: evidence ${reason.code}: ${reason.detail}`);
   return {
     ok: outcome === "allowed",
@@ -67273,7 +67415,7 @@ function checkGates(a) {
     notes: outcome === "allowed" ? notes : [],
     decision,
     decisionPath,
-    reviewerContext: judged2.reviewerContext
+    reviewerContext: judged3.reviewerContext
   };
 }
 function structuredShipEvidenceRefusal(dir, run3, project) {
@@ -67314,10 +67456,10 @@ function structuredShipEvidenceRefusal(dir, run3, project) {
     const checked = checkGates(childArgs);
     return checked.ok ? undefined : checked.refusals.join("; ");
   }
-  const judged2 = evaluateEvidence({ dir, run: run3, project, gates: PRE_SHIP_GATES }, head, []);
-  if (judged2.outcome === "allowed")
+  const judged3 = evaluateEvidence({ dir, run: run3, project, gates: PRE_SHIP_GATES }, head, []);
+  if (judged3.outcome === "allowed")
     return;
-  return judged2.reasons.map(({ detail: detail2 }) => detail2).join("; ") || "structured evidence is unavailable";
+  return judged3.reasons.map(({ detail: detail2 }) => detail2).join("; ") || "structured evidence is unavailable";
 }
 var BYPASS_PHASES = [
   "super-align",

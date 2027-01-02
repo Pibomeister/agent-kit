@@ -109,6 +109,8 @@ export interface TaskHistory {
     changes: string[];
     abandoned: boolean;
     heads: Map<string, string>;
+    /** The heads the lines of this instant name, and what each line says of its own. */
+    stated: Array<{ state: OutcomeState; change?: string; revision: string }>;
     rework?: boolean;
   }>;
 }
@@ -800,6 +802,11 @@ function folded(rows: readonly TimedRow[], timeline?: TaskHistory["timeline"]): 
       state,
       changes,
       heads,
+      stated: instant.flatMap((row) =>
+        row.head_sha === undefined
+          ? []
+          : [{ state: row.state, change: row.change, revision: row.head_sha.toLowerCase() }],
+      ),
       abandoned: instant.some((row) => row.state === "abandoned"),
       rework: progress.metrics.rework,
     });

@@ -8,6 +8,7 @@
  */
 import { dayOf, daysBetween, DEFINITION, MATURITY_MS, percentileOf, startOfDay } from "./definition.ts";
 import {
+  compatible,
   type Covered,
   covers,
   type Defect,
@@ -15,6 +16,7 @@ import {
   type QualityEvents,
   SEVERITIES,
   type Severity,
+  type TaskEvents,
 } from "./events.ts";
 import {
   coversSessions,
@@ -25,6 +27,7 @@ import {
   type Span,
   UNKNOWN,
   within,
+  type Workspace,
 } from "./tasks.ts";
 
 const MINUTE_MS = 60_000;
@@ -114,16 +117,18 @@ function perDay(scope: Scope, of: Covered, times: readonly number[], unresolved 
   const days = daysBetween(dayOf(scope.window.from), dayOf(scope.window.to));
   const starts = [...days.map((day) => startOfDay(day) ?? scope.window.to), scope.window.to];
   const sources: Covered[] = of === "integrations" ? ["integrations", "outcomes"] : [of];
-  const whole = days.map(
+  const watched = days.map(
     (day, index) =>
       !unresolved.has(day) &&
-      scope.listed &&
       sources.every((source) =>
         covers(scope.events, source, starts[index] ?? scope.window.from, starts[index + 1] ?? scope.window.to),
       ),
   );
+  const whole = watched.map((covered) => covered && scope.listed);
   const missing = whole.filter((covered) => !covered).length;
   return {
+    /** Every such event of the listed work is known, whether or not all the work is listed. */
+    watched: !watched.includes(false),
     days: days.map((day, index) => ({
       day,
       count: unresolved.has(day) ? null : (counts.get(day) ?? (whole[index] === true ? 0 : null)),
@@ -205,6 +210,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | nu
       /** Verified tasks that repair a recorded defect: new work, and also the cost of old work. */
       corrective: repairs === null ? null : verified.filter((task) => repairs.has(task.key)).length,
     },
+    mergesWatched: integrated.watched,
     integrated: {
       ...integrated.figure,
       unresolved: unresolved.length,
@@ -249,6 +255,23 @@ export function escaped(task: QualityTask): Defect[] {
   );
 }
 
+const mayCredit = (found: readonly Defect[]) =>
+  found.some((one) => one.corrective.length > 0 && one.status !== "dismissed" && one.attributable !== false);
+
+/**
+ * The tasks that repair a defect of accepted work; null while a merge or an update nobody vouches for, or
+ * an origin nobody listed, could add one.
+ */
+export function repairsIn({ tasks, unlisted, events, asOf }: Workspace): ReadonlySet<string> | null {
+  const open = tasks.some((task) => {
+    const at = integratedAt(task);
+    if (at !== null) return !defectsCovered(task, { events, asOf });
+    return !task.mergeKnown && (mayCredit(task.events.defects) || !covers(events, "defects", task.started, asOf));
+  });
+  if (open || unlisted.some(({ key }) => mayCredit(events.byTask.get(key)?.defects ?? []))) return null;
+  return new Set(tasks.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)));
+}
+
 /** Whether a defect of the horizon is still to be confirmed or attributed, so the task may yet prove affected. */
 function undecided(task: QualityTask, merged: number): boolean {
   return task.events.defects.some(
@@ -264,7 +287,8 @@ export function matureAt(at: number, asOf: number): boolean {
 }
 
 /** Mature tasks with a defect over all mature tasks; each task once, however many defects it has. */
-function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean) {
+function defects(tasks: readonly QualityTask[], scope: Scope, watched: boolean) {
+  const complete = watched && scope.listed;
   const merged = tasks.flatMap((task) => {
     const at = integratedAt(task);
     return at !== null && within(at, scope.window) ? [{ task, at }] : [];
@@ -279,6 +303,12 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
   const incidents = mature.flatMap(({ task }) => escaped(task));
   // With no inventory there is no task to have a defect, which is not the same as no defect.
   const certain = complete && incomplete.length === 0;
+  const followed =
+    watched && (scope.listed || merged.length > 0) && merged.every(({ task }) => defectsCovered(task, scope));
+  // A breakdown has zeros in it, so it is given only when no merge or update could still change them.
+  const breakdown = (values: ReadonlyArray<Severity | "unrated">) =>
+    !watched || incomplete.length > 0 || (values.length === 0 && !certain) ? null : bySeverity(values);
+  const production = incidents.filter((defect) => defect.production).length;
   const all = merged.flatMap(({ task, at }) => task.events.defects.map((defect) => ({ defect, at })));
   const confirmed = all.filter(({ defect }) => defect.status === "confirmed");
   return {
@@ -293,35 +323,40 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
     }),
     unresolved_integrations: unresolved,
     /** Tasks by the worst defect of each. */
-    affected_by_severity: incomplete.length ? null : bySeverity(affected.map(({ task }) => worst(escaped(task)))),
+    affected_by_severity: breakdown(affected.map(({ task }) => worst(escaped(task)))),
     incidents_complete: certain,
     incidents: {
       total: incomplete.length ? null : counted(incidents.length, certain),
-      by_severity: incomplete.length ? null : bySeverity(incidents.map((defect) => defect.severity ?? "unrated")),
+      by_severity: breakdown(incidents.map((defect) => defect.severity ?? "unrated")),
       production:
-        incomplete.length || incidents.some((defect) => defect.production === null)
+        !watched || incomplete.length > 0 || incidents.some((defect) => defect.production === null)
           ? null
-          : counted(incidents.filter((defect) => defect.production).length, certain),
+          : counted(production, certain),
     },
     /** Merged less than the horizon ago: reported, and in no rate yet. */
     immature: {
-      tasks: merged.length - mature.length,
-      affected: merged.filter(({ task, at }) => !matureAt(at, scope.asOf) && escaped(task).length > 0).length,
+      tasks: counted(merged.length - mature.length, complete),
+      affected: counted(
+        merged.filter(({ task, at }) => !matureAt(at, scope.asOf) && escaped(task).length > 0).length,
+        followed,
+      ),
     },
     /** Defects of these tasks that the rate leaves out, and why. */
-    left_out: {
-      unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
-      dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
-      unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
-      before_merge: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found < at).length,
-      after_horizon: confirmed.filter(
-        ({ defect, at }) => defect.attributable === true && defect.found >= at + MATURITY_MS,
-      ).length,
-    },
+    left_out: followed
+      ? {
+          unconfirmed: all.filter(({ defect }) => defect.status === "reported").length,
+          dismissed: all.filter(({ defect }) => defect.status === "dismissed").length,
+          unattributed: confirmed.filter(({ defect }) => defect.attributable !== true).length,
+          before_merge: confirmed.filter(({ defect, at }) => defect.attributable === true && defect.found < at).length,
+          after_horizon: confirmed.filter(
+            ({ defect, at }) => defect.attributable === true && defect.found >= at + MATURITY_MS,
+          ).length,
+        }
+      : null,
   };
 }
 
-function firstSubmission({ events, history, outcome, attempted, attemptStarts }: QualityTask) {
+export function firstSubmission({ events, history, outcome, attempted, attemptStarts }: QualityTask) {
   const end = history?.timeline.find(
     ({ state, rework }) => (outcome.rework && rework) || ["claimed", "verified", "failed"].includes(state),
   );
@@ -332,67 +367,65 @@ function firstSubmission({ events, history, outcome, attempted, attemptStarts }:
   );
   const submittedAt = events.submissions[0]?.time ?? Infinity;
   const records = [...attemptStarts, ...events.runs, ...events.submissions, ...events.evaluations, ...events.usage];
-  const attempt = Math.min(...records.flatMap((row) => row.attempt ?? []));
+  // Attempts count from 1, so a higher number is a retry even when no record of the first has one.
+  const retry = Math.min(...records.flatMap((row) => ((row.attempt ?? 1) > 1 ? [row.time] : [])));
   const feedback = events.evaluations[0]?.time ?? Infinity;
-  const boundary = Math.min(
-    events.returns[0]?.time ?? Infinity,
-    ...records.flatMap((row) => (row.attempt !== undefined && row.attempt > attempt ? [row.time] : [])),
-    events.submissions.find((row) => row.time > submittedAt && row.time >= feedback)?.time ?? Infinity,
-  );
+  const resubmitted = events.submissions.find((row) => row.time > submittedAt && row.time >= feedback)?.time;
+  const boundary = Math.min(events.returns[0]?.time ?? Infinity, retry, resubmitted ?? Infinity);
   const lost = submittedAt === Infinity ? attempted && outcome.state === "missing" : submittedAt >= boundary;
   return {
     time: Math.min(submittedAt, evidence),
     missing: evidence < submittedAt || lost,
     boundary,
-    attemptAt: Math.min(...records.flatMap((row) => (row.attempt === attempt ? [row.time] : []))),
+    attemptAt: Math.min(...records.flatMap((row) => ((row.attempt ?? 1) === 1 ? [row.time] : []))),
+    /** Someone acted on a verdict, or work went on to a retry: the first verdict is no longer awaited. */
+    closed:
+      retry < Infinity || resubmitted !== undefined || events.returns.some(({ reason }) => reason === "corrective"),
   };
 }
 
-function firstVerdict(task: QualityTask): "passed" | "failed" | null {
+export function firstVerdict(task: QualityTask): "passed" | "failed" | null {
   const { events, history } = task;
   const { boundary: end } = firstSubmission(task);
   const initial = events.submissions.filter((row) => row.time < end);
   const changes = Map.groupBy(initial, (row) => row.change);
   const verdicts = Map.groupBy(events.evaluations, (row) => evaluatedSubmission(events.submissions, row));
-  let missing = initial.length === 0;
-  for (const [submission] of changes.values()) {
-    const rows = verdicts.get(submission) ?? [];
+  const loose = (verdicts.get(undefined) ?? []).filter((row) => row.time < end);
+  const submitted = new Set(events.submissions.flatMap((row) => row.revision?.toLowerCase() ?? []));
+  /** The first of `rows`, unless a verdict nothing places could have come before it and says otherwise. */
+  const settled = (rows: TaskEvents["evaluations"], of: TaskEvents["evaluations"][number] | undefined, from = 0) => {
     const [earliest] = rows;
-    if (
-      !submission ||
-      !earliest ||
-      verdicts
-        .get(undefined)
-        ?.some(
-          (row) =>
-            row.time < end &&
-            row.time >= submission.time &&
-            row.time <= earliest.time &&
-            (row.attempt === undefined || submission.attempt === undefined || row.attempt === submission.attempt) &&
-            (row.change === undefined || submission.change === undefined || row.change === submission.change) &&
-            (row.revision === undefined ||
-              submission.revision === undefined ||
-              row.revision.toLowerCase() === submission.revision.toLowerCase()),
-        )
-    )
-      missing = true;
-    else if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
-  }
-  for (const row of history?.timeline ?? []) {
-    if (row.time >= end) break;
-    if (row.changes.some((name) => !changes.has(name))) missing = true;
-  }
-  const unmatched = events.evaluations.filter(
-    (row) => row.time < end && row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time,
+    if (!earliest || !of) return null;
+    const rivals = loose.filter(
+      (row) =>
+        !rows.includes(row) &&
+        within(row.time, { from, to: earliest.time + 1 }) &&
+        // The submission of a revision nobody submitted is lost, and may have been the first.
+        compatible(of, submitted.has(row.revision?.toLowerCase() ?? "") ? row : { ...row, revision: undefined }),
+    );
+    const failed = rows.some((row) => row.time === earliest.time && row.verdict === "failed");
+    if (failed && rivals.every((row) => row.time === earliest.time || row.verdict === "failed")) return "failed";
+    return rivals.length > 0 || failed ? null : "passed";
+  };
+  const unmatched = loose.filter(
+    (row) => row.change !== undefined && (changes.get(row.change)?.[0]?.time ?? Infinity) > row.time,
   );
-  for (const rows of Map.groupBy(unmatched, (row) => row.change).values()) {
-    if (rows.some((row) => row.time === rows[0]?.time && row.verdict === "failed")) return "failed";
-    missing = true;
-  }
-  return missing ? null : "passed";
+  const first = [
+    ...[...changes.values()].map(([submission]) => {
+      const rows = verdicts.get(submission) ?? [];
+      return settled(rows, rows[0], submission?.time);
+    }),
+    // A change nobody submitted can fail the task, and cannot pass it.
+    ...[...Map.groupBy(unmatched, (row) => row.change).values()].map((rows) =>
+      settled(rows, rows[0]) === "failed" ? "failed" : null,
+    ),
+  ];
+  if (first.includes("failed")) return "failed";
+  const unsubmitted = history?.timeline.some((row) => row.time < end && row.changes.some((name) => !changes.has(name)));
+  return initial.length === 0 || unsubmitted || first.includes(null) ? null : "passed";
 }
 
-function submissionConcerns(task: QualityTask, window: Span, first = firstSubmission(task)) {
+export function submissionConcerns(task: QualityTask, window: Span, first = firstSubmission(task)) {
   return (
     within(first.time, window) || (first.missing && (within(task.started, window) || within(first.attemptAt, window)))
   );
@@ -532,21 +565,30 @@ function usage(task: QualityTask, field: "tokens" | "judge_calls" | "cost_usd") 
   return { amount: amount.amount, whole };
 }
 
-/** A sum of what was recorded; null when nothing was. */
-function recordedSum(values: readonly number[]): number | null {
-  return values.length === 0 ? null : rounded(sum(values));
+/** One member of the attention records over `started`: a sum only while every task states it, else a bound. */
+function recordedSum(started: readonly QualityTask[], scope: Scope, member: "decisions" | "wait_minutes") {
+  const amounts = started.map((task) => total(task.events.attention, (row) => row[member]));
+  const measured = amounts.flatMap((one) => one ?? []);
+  const missing = amounts.filter((one) => one?.whole !== true).length;
+  const all = scope.listed && measured.length > 0 ? rounded(sum(measured.map(({ amount }) => amount))) : null;
+  return {
+    value: missing === 0 ? all : null,
+    /** What the tasks that state it add up to, while others do not. */
+    lower_bound: missing === 0 ? null : all,
+    sample_size: measured.length,
+    missing,
+  };
 }
 
 function resources(started: readonly QualityTask[], scope: Scope) {
   const events: Source[] = ["quality-events", "task-outcomes"];
-  const people = started.flatMap((task) => task.events.attention);
   return {
     attention: {
       ...perVerified(started, scope, "active human minutes per verified task", events, (task) =>
         total(task.events.attention, (row) => row.minutes),
       ),
-      decisions: recordedSum(people.flatMap((row) => row.decisions ?? [])),
-      wait_minutes: recordedSum(people.flatMap((row) => row.wait_minutes ?? [])),
+      decisions: recordedSum(started, scope, "decisions"),
+      wait_minutes: recordedSum(started, scope, "wait_minutes"),
     },
     efficiency: {
       tokens: perVerified(started, scope, "tokens per verified task", events, (task) => usage(task, "tokens")),
@@ -611,7 +653,7 @@ function outcomes(started: readonly QualityTask[]) {
 /** Every measure over `tasks`. `repairs` are the tasks that repair a recorded defect. */
 export function measure(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | null, scope: Scope) {
   const started = tasks.filter((task) => within(task.started, scope.window));
-  const { days, verified, integrated, backlog } = volume(tasks, repairs, scope);
+  const { days, verified, integrated, mergesWatched, backlog } = volume(tasks, repairs, scope);
   return {
     /** Tasks that started in the window: the denominator every rate about the work itself is held to. */
     tasks: counted(started.length, scope.listed),
@@ -620,7 +662,7 @@ export function measure(tasks: readonly QualityTask[], repairs: ReadonlySet<stri
     integrated_volume: integrated,
     backlog,
     days,
-    defect_incidence: defects(tasks, scope, integrated.missing === 0),
+    defect_incidence: defects(tasks, scope, mergesWatched),
     ...submissions(tasks, scope),
     evidence_coverage: coverage(started, scope),
     ...resources(started, scope),

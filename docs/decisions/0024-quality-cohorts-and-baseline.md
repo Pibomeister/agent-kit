@@ -59,7 +59,7 @@ event times, so a later write with an earlier timestamp can change a past report
 | First-pass acceptance | First submitted in the window | Passed over completed first evaluations. Missing evaluations are counted apart |
 | Rework | First submitted in the window | Sent back to be corrected after submission, over submitted. An outcome line's `rework: true` counts too. Scope changes are counted apart |
 | Evidence coverage | Eligible and started in the window | Tasks with every required field, over all of them. No value while completeness is `unknown` |
-| Attention | Started in the window | Active human minutes of all of them, failures included, over those verified. Decisions and waiting are apart |
+| Attention | Started in the window | Active human minutes of all of them, failures included, over those verified. Decisions and waiting are totals apart, each with its own `sample_size` and `missing` tasks: `value` only when every task states it, otherwise `lower_bound` |
 | Efficiency | Started in the window | Tokens, judge calls and measured cost of all of them, retries and failures included, over those verified |
 | Latency | First accepted in the window | Nearest-rank median and p95 from assignment to acceptance. Work still owed shows with its age |
 
@@ -80,16 +80,17 @@ ended earlier.
 |---|---|
 | Daily volume | Inventory for the entire window and outcomes for the whole day. Integrated volume also needs merges for the whole day. |
 | First acceptance and latency | Continuous outcomes from task start through first acceptance. Latency also needs a valid assignment. Later reopenings leave the first date unchanged. |
-| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Gaps in either history can hide a merge, a required change or an abandonment. Mark every possible completion day unknown, even after an earlier uncertain completion. Count each unresolved task once per window. |
+| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Gaps in either history can hide a merge, a required change or an abandonment. Different heads merged at one instant settle it only when they agree on acceptance. A merge under a change name the outcomes never use leaves a task without an established merge unresolved. Mark every possible completion day unknown, even after an earlier uncertain completion. Count each unresolved task once per window. |
 | Backlog and outstanding age | Outcomes from task start to the cutoff for present status. Backlog also needs a first acceptance before the window closes and merge coverage from task start to the cutoff to establish that work is still waiting. Outstanding work without an assignment ages from its start. |
-| First pass | The first return or first record of a later attempt closes the initial attempt, whichever comes first. A new submission after feedback indicates a retry. Only submissions, outcome names and evaluations before that boundary establish initial changes. A later verdict counts only when it matches an initial submission. Match verdicts by submission time, attempt, change and revision. Every change needs a submission and a passing first evaluation. A named change without a submission leaves the result unknown unless its first verdict failed. A failure settles the result, otherwise a missing or ambiguous verdict leaves it unknown. |
+| First pass | The first return or first record of a later attempt closes the initial attempt, whichever comes first. A new submission after feedback indicates a retry. Only submissions, outcome names and evaluations before that boundary establish initial changes. A later verdict counts only when it matches an initial submission. Match verdicts by submission time, attempt, change and revision. Every change needs a submission and a passing first evaluation. A named change without a submission leaves the result unknown unless its first verdict failed. A failure settles the result unless an ambiguous verdict that did not fail came before it. Otherwise a missing or ambiguous verdict leaves it unknown. |
 | Rework and scope changes | A recorded return is evidence immediately. Absence needs returns from first submission to the cutoff. Rework also needs outcomes from task start to the cutoff because a later statement can correct the flag. |
 | Evidence coverage | Current outcome through the cutoff, valid assignment and inventory labels, and run labels for every evidenced attempt and session. |
 | Attention and efficiency | Count measured events through the cutoff for all starts in the window. Usage must account for every known run, session and attempt. The denominator needs first acceptance or uninterrupted outcome evidence from start to cutoff ruling it out. |
 | Defect incidence and incidents | Use discovery time for the 14-day horizon and defect event coverage from integration to the cutoff for completeness. |
 
 A later pass cannot settle an earlier evaluation whose identifiers could match the initial submission
-but do not establish that match. A retry cannot supply the first attempt’s submission record.
+but do not establish that match. An evaluation of a revision nobody submitted is one of those. A retry cannot
+supply the first attempt’s submission record. Attempts count from 1, so a first record numbered 2 is a retry.
 When the first listed or observed attempt has no submission record, count it as missing for first pass and
 rework unless covered outcomes establish that it never submitted. Keep it out of the recorded
 denominator without direct evidence of submission. Withhold the rework rate, its lower bound and
@@ -113,6 +114,8 @@ A discovery (`found_at`) on day 12 still qualifies when first recorded or confir
 A confirmed attributable defect settles whether a task was affected. Missing updates can still change
 incident counts, severities, production status or repair links. Without coverage through the cutoff the
 report withholds those totals and links for uncovered work, and cannot establish corrective volume.
+Missing merge evidence withholds the severity, production, immature and left-out counts too, and corrective
+volume with them, because an integration nobody can place may have defects and repairs.
 Incomplete incidents block baseline use and comparison even when every task's incidence is known.
 
 ## Reconciliation
@@ -125,7 +128,20 @@ listing starts after the cutoff. The report keeps the in-scope work eligible and
 the exclusion reason. Exclusion totals by kind and reason count only listings started in the window.
 The report counts
 tasks, attempts and revisions on each side and lists every difference by kind (`src/learn/quality/reconcile.ts`).
-An exclusion for a reason the definition does not admit is one of them, and the task stays in.
+An exclusion for a reason the definition does not admit is one of them, and the task stays in. Work with a
+recorded attempt, review round or rework was not withdrawn before it began.
+
+Submissions, evaluations, failed outcomes and merges are matched in both directions by task, attempt, change
+and revision, whatever became of the task. Some differences can hide a failure or a merge. They block a
+comparison (`evidence-not-reconciled`) and are a gap in a baseline:
+
+- `first-submission-unknown`, `first-verdict-unknown`: the work was verified, failed, sent back for correction
+  or retried, and its first submission or verdict is not established. Submitted work still awaiting its first
+  verdict is only counted as missing.
+- `return-not-recorded`: work was resubmitted after a failed evaluation, and nothing says it was sent back.
+- `attention-not-recorded`, `usage-not-recorded`: a finished task has no attention record, or a run has no usage.
+- `evaluation-not-submitted`, `integration-not-matched`: the record names a change or revision that no
+  submission, or no outcome, of the task accounts for.
 
 ## Baseline
 

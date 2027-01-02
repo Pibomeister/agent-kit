@@ -192,7 +192,9 @@ describe("every measure, recomputed from the frozen records", () => {
 
   test("attention, efficiency and latency", () => {
     expect(parts(total.attention)).toEqual(whole(70, 5, 14, 7));
-    expect([total.attention.decisions, total.attention.wait_minutes]).toEqual([1, 5]);
+    // Only Q-1's record states either, so neither sum is of all seven tasks.
+    expect(total.attention.decisions).toEqual({ value: null, lower_bound: 1, sample_size: 1, missing: 6 });
+    expect(total.attention.wait_minutes).toEqual({ value: null, lower_bound: 5, sample_size: 1, missing: 6 });
     expect(parts(total.efficiency.tokens)).toEqual(whole(13_300, 5, 2660, 7));
     expect(parts(total.efficiency.judge_calls)).toEqual(whole(13, 5, 2.6, 7));
     expect(parts(total.efficiency.cost_usd)).toEqual(whole(5.7, 5, 1.14, 7));
@@ -311,7 +313,7 @@ describe("unknown stays unknown", () => {
       total.defect_incidence.incidents.total,
       total.integrated_volume.unaccepted,
       total.rework.scope_changes,
-      total.attention.decisions,
+      total.attention.decisions.value,
     ];
     expect(counts).toEqual(counts.map(() => null));
   });
@@ -447,7 +449,7 @@ describe("what counts as accepted and integrated", () => {
     );
     expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unaccepted: 1 });
     expect(report.total.defect_incidence.denominator).toBe(3);
-    expect(kinds(report)).toEqual(["integrated-revision-not-accepted"]);
+    expect(kinds(report)).toEqual(["integrated-revision-not-accepted", "integration-not-matched"]);
   });
 
   test("a task is integrated when its last pull request is", () => {
@@ -471,7 +473,10 @@ describe("reconciliation reports every difference", () => {
     const report = quality(ctx);
     const named = (n: number) => reported(ctx, n);
     expect(report.reconciliation.differences.map(({ kind, task, attempt }) => [kind, task, attempt])).toEqual([
+      ["first-verdict-unknown", named(1), undefined],
       ["accepted-revision-not-submitted", named(1), undefined],
+      ["evaluation-not-submitted", named(1), 1],
+      ["submission-not-evaluated", named(1), 1],
       ["attempt-not-listed", named(3), 2],
       ["task-not-observed", named(4), undefined],
       ["attempt-not-observed", named(4), 1],
@@ -558,7 +563,7 @@ describe("T14: a defect on day 12 after integration", () => {
     const ends = ["2026-11-18T19:59:59Z", "2026-11-18T20:00:00Z"].map((found_at) => {
       const { defect_incidence: defects } = after(...late.map((row) => ({ ...row, found_at, at: found_at }))).report
         .total;
-      return [defects.numerator, defects.left_out.after_horizon];
+      return [defects.numerator, defects.left_out?.after_horizon];
     });
     expect(ends).toEqual([
       [2, 0],
@@ -578,7 +583,7 @@ describe("T14: a defect on day 12 after integration", () => {
       ).report.total;
       // One still to be decided leaves the rate open; one decided against the task's fault does not.
       expect(defects).toMatchObject({ numerator: 1, missing, value: missing === 0 ? 0.25 : null });
-      expect(defects.left_out[where]).toBe(1);
+      expect(defects.left_out?.[where]).toBe(1);
     }
   });
 
@@ -883,7 +888,17 @@ describe("quality evidence boundaries", () => {
       }),
     );
     expect(report.total.first_pass).toMatchObject({ numerator: 3, denominator: 4, missing: 3 });
-    expect(kinds(report)).toEqual(["accepted-revision-not-evaluated"]);
+    expect(kinds(report)).toEqual([
+      // Q-2: the verdict on pr/2 is filed under pr/1.
+      "first-verdict-unknown",
+      "accepted-revision-not-evaluated",
+      "evaluation-not-submitted",
+      "submission-not-evaluated",
+      // Q-3: the failed evaluation is gone.
+      "first-verdict-unknown",
+      "submission-not-evaluated",
+      "failed-revision-not-evaluated",
+    ]);
   });
 
   test("a foreign repair supplies no link and unknown production status gives no count", () => {
@@ -1241,7 +1256,11 @@ describe("quality populations and incomplete evidence", () => {
       }),
     );
     expect(total.efficiency.cost_usd).toMatchObject({ numerator: 0.0003, value: 0.0001 });
-    expect(total.attention).toMatchObject({ numerator: 0.0003, value: 0.0001, wait_minutes: 0.0003 });
+    expect(total.attention).toMatchObject({
+      numerator: 0.0003,
+      value: 0.0001,
+      wait_minutes: { value: 0.0003, missing: 0 },
+    });
   });
 
   test("both reporting commands reject a malformed existing salt before emitting a report", async () => {
@@ -1343,6 +1362,9 @@ describe("historical integration and incomplete evidence", () => {
       const revision = reportKey(ctx.config, "revision:" + "a1".repeat(20));
       if (revision === null) throw new Error("the install has a salt");
       expect(quality(ctx).reconciliation.differences).toEqual([
+        ...(omit
+          ? [{ dimension: "task" as const, kind: "first-submission-unknown" as const, task: reported(ctx, 1) }]
+          : []),
         { dimension: "revision", kind: "accepted-revision-not-submitted", task: reported(ctx, 1), revision },
         { dimension: "revision", kind: "accepted-revision-not-evaluated", task: reported(ctx, 1), revision },
       ]);
@@ -1415,10 +1437,11 @@ describe("established quality evidence", () => {
       sample_size: 3,
       missing: 1,
       value: null,
-      incidents: { total: null, by_severity: { P1: 0 } },
+      affected_by_severity: null,
+      incidents: { total: null, by_severity: null, production: null },
     });
     expect(report.defects).toEqual([]);
-    expect(report.total.verified_volume.corrective).toBe(0);
+    expect(report.total.verified_volume.corrective).toBeNull();
     expect(report.agent_os.cohorts.find((row) => row.workClass === "bugfix")?.merged).toBe(1);
     expect(report.strata.reduce((sum, row) => sum + row.integrated, 0)).toBe(3);
   });
@@ -1654,7 +1677,8 @@ describe("quality evidence at the reporting cutoff", () => {
     const ctx = loaded((row) => (row.event_id === "e-25" ? [{ ...row, at: "2026-11-07T12:00:00Z" }] : [row]));
     const report = quality(ctx, { asOf: Date.parse("2026-11-08T12:00:00Z") });
     expect(report.sources.quality_events.malformed).toBe(1);
-    expect(report.total.defect_incidence.immature.affected).toBe(0);
+    // The refused line voids every coverage statement, so the count is unknown rather than zero.
+    expect(report.total.defect_incidence.immature.affected).toBeNull();
   });
 
   test("an assignment after start cannot give negative age or complete evidence, and AK-10 still reads it", () => {
@@ -1865,7 +1889,7 @@ describe("quality source completeness and task lifetimes", () => {
     });
     expect(report.total.defect_incidence).toMatchObject({ denominator: 3, missing: 1 });
     expect(report.defects).toEqual([]);
-    expect(report.total.verified_volume.corrective).toBe(0);
+    expect(report.total.verified_volume.corrective).toBeNull();
     expect(report.strata.reduce((sum, group) => sum + group.integrated, 0)).toBe(3);
   });
 
@@ -2503,5 +2527,227 @@ describe("quality evidence boundaries", () => {
     expect(legacy.byTask.get(taskKey(ctx.config, Q(4)) ?? "")?.state).toBe("failed");
     expect(scoped.byTask).toEqual(legacy.byTask);
     expect(scoped.history.get(key)?.timeline).toHaveLength(4);
+  });
+});
+
+const firstPass = ({ total }: QualityReport) => {
+  const { numerator, denominator, missing } = total.first_pass;
+  return [numerator, denominator, missing];
+};
+const dropping =
+  (...ids: string[]): Edit =>
+  (row) =>
+    ids.some((id) => id === row.event_id) ? [] : [row];
+
+describe("evidence that is lost, unmatched or contested", () => {
+  const ctx = loaded();
+  const control = quality(ctx);
+  const against = (report: QualityReport) => reasons(compareReports(parsed(control), parsed(report)));
+  const revisionKey = (sha: string) => reportKey(ctx.config, `revision:${sha}`) ?? "";
+
+  test("losing any record of the failed task blocks, while work awaiting its verdict does not", () => {
+    expect(kinds(control)).toEqual([]);
+    expect(firstPass(control)).toEqual([4, 6, 1]);
+    for (const [lost, ...found] of [
+      [["e-30", "e-31", "e-32", "e-33"], "first-submission-unknown", "attention-not-recorded", "usage-not-recorded"],
+      [["e-30"], "first-submission-unknown"],
+      [["e-31"], "first-verdict-unknown"],
+      [["e-32"], "attention-not-recorded"],
+      [["e-33"], "usage-not-recorded"],
+    ] as const) {
+      const report = quality(load(ctx, "control", dropping(...lost)));
+      expect(kinds(report)).toEqual(expect.arrayContaining(found));
+      expect(new Set(report.reconciliation.differences.map(({ task }) => task))).toEqual(new Set([reported(ctx, 4)]));
+      expect(against(report)).toEqual(["candidate:evidence-not-reconciled"]);
+      expect(snapshot(ctx, new Date(AS_OF).toISOString()).gaps.join()).toContain(found[0]);
+    }
+  });
+
+  test("a correction or a retry of open work proves the first verdict was given", () => {
+    for (const closing of [
+      { record: "return", reason: "corrective" },
+      { record: "run", attempt: 2 },
+    ]) {
+      load(ctx, "control");
+      const at = "2026-11-20T12:00:00Z";
+      append(ctx, QUALITY_EVENTS_FILE, { v: 1, event_id: "closing", task_id: Q(7), at, ...closing });
+      const report = quality(ctx);
+      expect(kinds(report)).toContain("first-verdict-unknown");
+      expect(against(report)).toContain("candidate:evidence-not-reconciled");
+    }
+  });
+
+  test("a resubmission after a failed evaluation shows a return nobody recorded", () => {
+    const report = quality(load(ctx, "control", dropping("e-20")));
+    expect(report.total.rework.numerator).toBe(0);
+    expect(kinds(report)).toEqual(["return-not-recorded"]);
+    expect(against(report)).toEqual(["candidate:evidence-not-reconciled"]);
+  });
+
+  test("an evaluation of a revision nobody submitted is named, and blocks, on failed work too", () => {
+    const sha = "d9".repeat(20);
+    const report = quality(
+      load(ctx, "control", (row) => [row.event_id === "e-31" ? { ...row, revision: sha.toUpperCase() } : row]),
+    );
+    expect(firstPass(report)).toEqual([4, 5, 2]);
+    expect(report.reconciliation.differences).toContainEqual({
+      dimension: "revision",
+      kind: "evaluation-not-submitted",
+      task: reported(ctx, 4),
+      attempt: 1,
+      revision: revisionKey(sha),
+    });
+    expect(kinds(report)).toContain("failed-revision-not-evaluated");
+    expect(against(report)).toEqual(["candidate:evidence-not-reconciled"]);
+    expect(JSON.stringify(report)).not.toContain(sha);
+  });
+
+  test("a failed evaluation of a lost submission cannot be passed over for a later pass", () => {
+    const report = quality(
+      load(ctx, "control", (row) =>
+        row.event_id === "e-3"
+          ? [row, { ...row, event_id: "lost", at: "2026-11-02T18:30:00Z", revision: "9".repeat(40), verdict: "failed" }]
+          : [row],
+      ),
+    );
+    expect(firstPass(report)).toEqual([3, 5, 2]);
+  });
+
+  test("merges under names the outcomes never use leave the integration unresolved", () => {
+    const report = quality(
+      load(ctx, "control", (row) => [
+        row.event_id === "e-12" || row.event_id === "e-13" ? { ...row, change: `pr/renamed-${row.event_id}` } : row,
+      ]),
+    );
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unresolved: 1, value: null });
+    expect(report.total.backlog).toMatchObject({ tasks: null, unknown: 1 });
+    for (const sha of ["b1", "b2"])
+      expect(report.reconciliation.differences).toContainEqual({
+        dimension: "revision",
+        kind: "integration-not-matched",
+        task: reported(ctx, 2),
+        revision: revisionKey(sha.repeat(20)),
+      });
+    expect(against(report)).toContain("candidate:evidence-not-reconciled");
+  });
+
+  test("without merge coverage no breakdown and no corrective volume claims a zero", async () => {
+    load(ctx, "control", (row) => (row.of === "integrations" ? [] : [row]));
+    const { total } = quality(ctx);
+    expect(total.integrated_volume.unresolved).toBe(4);
+    expect(total.defect_incidence).toMatchObject({
+      affected_by_severity: null,
+      incidents: { total: null, by_severity: null, production: null },
+      immature: { tasks: null, affected: null },
+      left_out: null,
+    });
+    expect(total.verified_volume.corrective).toBeNull();
+    const argv = ["stats", "quality", "--workspace", "agent-os", "--from", DAYS.from, "--to", DAYS.to];
+    const text = (await learn(ctx, [...argv, "--as-of", new Date(AS_OF).toISOString()])).out;
+    expect(text).toContain(
+      "incidents unknown (incomplete) (unknown; production unknown); tasks by worst defect: unknown",
+    );
+    expect(text).toContain("unknown of them corrective");
+  });
+
+  test("decisions and waiting each say how many tasks state them", () => {
+    const only = { value: null, lower_bound: 0, sample_size: 1, missing: 6 };
+    const some = quality(
+      load(ctx, "control", (row) => [row.event_id === "e-5" ? { ...row, decisions: 0, wait_minutes: 0 } : row]),
+    ).total.attention;
+    expect(some).toMatchObject({ sample_size: 7, missing: 0, decisions: only, wait_minutes: only });
+    const all = quality(load(ctx, "control", (row) => [row.record === "attention" ? { ...row, decisions: 2 } : row]))
+      .total.attention;
+    expect(all.decisions).toEqual({ value: 14, lower_bound: null, sample_size: 7, missing: 0 });
+    expect(all.wait_minutes).toEqual({ value: null, lower_bound: 5, sample_size: 1, missing: 6 });
+  });
+
+  test("a report that cannot be loaded is named by arm and code, never by path", async () => {
+    const dir = scratch();
+    const good = join(dir, "good.json");
+    const invalid = join(dir, "invalid.json");
+    writeFileSync(good, JSON.stringify(control));
+    writeFileSync(invalid, "{ not json");
+    for (const [path, reason] of [
+      [join(dir, "absent.json"), "cannot read the ARM report (ENOENT)"],
+      [dir, "cannot read the ARM report (EISDIR)"],
+      [invalid, "the ARM file holds no quality report"],
+    ] as const)
+      for (const arm of ["control", "candidate"]) {
+        const other = arm === "control" ? "candidate" : "control";
+        const argv = ["stats", "quality-compare", `--${arm}`, path, `--${other}`, good, "--json"];
+        const { code, out, err } = await learn(ctx, argv);
+        expect({ code, out, err }).toEqual({
+          code: 2,
+          out: "",
+          err: `ak learn stats quality-compare: ${reason.replace("ARM", arm)}`,
+        });
+      }
+  });
+
+  test("two heads merged at one instant decide nothing, whichever event id sorts first", () => {
+    const totals = ["a-first", "z-last"].map((event_id) => {
+      load(ctx, "control");
+      const at = "2026-11-02T21:00:00Z";
+      const head_sha = "9".repeat(40);
+      append(ctx, QUALITY_EVENTS_FILE, { v: 1, record: "integration", event_id, task_id: Q(1), at, head_sha });
+      const report = quality(ctx);
+      expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unresolved: 1, unaccepted: null });
+      expect(kinds(report)).toEqual(["integrated-acceptance-unknown", "integration-not-matched"]);
+      return report.total;
+    });
+    expect(totals[0]).toEqual(totals[1]);
+  });
+
+  test("a matched failure stands beside an ambiguous verdict of the same instant, and not after an earlier pass", () => {
+    for (const id of ["e-3", "e-10"])
+      for (const [at, verdict, expected] of [
+        [undefined, "passed", [3, 6, 1]],
+        ["2026-11-02T18:30:00Z", "failed", [3, 6, 1]],
+        ["2026-11-02T18:30:00Z", "passed", [3, 5, 2]],
+      ] as const) {
+        const early = at !== undefined && id === "e-10" ? "2026-11-03T15:30:00Z" : at;
+        const report = quality(
+          load(ctx, "control", (row) =>
+            row.event_id === id
+              ? [
+                  { ...row, verdict: "failed" },
+                  { ...row, at: early ?? row.at, event_id: "ambiguous", attempt: undefined, verdict },
+                ]
+              : [row],
+          ),
+        );
+        expect(firstPass(report)).toEqual([...expected]);
+      }
+  });
+
+  test("a numbered retry after an unnumbered run is not the first submission", () => {
+    const report = quality(
+      load(ctx, "control", (row) => {
+        if (row.task_id !== Q(3)) return [row];
+        if (row.event_id === "e-16") return [{ ...row, attempt: undefined }];
+        return row.attempt === 1 || row.record === "return" || row.state === "failed" ? [] : [row];
+      }),
+    );
+    expect(firstPass(report)).toEqual([4, 5, 2]);
+    expect(report.total.rework).toMatchObject({ denominator: 6, missing: 1, value: null, lower_bound: null });
+    expect(kinds(report)).toContain("first-submission-unknown");
+  });
+
+  test("an outcome that says the work was redone or reviewed refuses a withdrawal", () => {
+    for (const [proof, tasks] of [
+      [{ rework: true }, 7],
+      [{ review_rounds: 1 }, 7],
+      [{ rework: false, review_rounds: 0 }, 6],
+    ] as const) {
+      load(ctx, "control", (row) => (row.task_id === Q(4) && row.record !== "task" ? [] : [row]));
+      append(ctx, WORK_INVENTORY_FILE, { v: 1, record: "exclusion", task_id: Q(4), reason: "withdrawn" });
+      const at = "2026-11-10T15:00:00Z";
+      append(ctx, TASK_OUTCOMES_FILE, { v: 2, task_id: Q(4), state: "abandoned", at, ...proof });
+      const report = quality(ctx);
+      expect(report.total.tasks).toBe(tasks);
+      expect(kinds(report).includes("exclusion-not-admitted")).toBe(tasks === 7);
+      expect(against(report).includes("candidate:exclusion-not-admitted")).toBe(tasks === 7);
+    }
   });
 });

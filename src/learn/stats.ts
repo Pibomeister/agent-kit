@@ -522,15 +522,16 @@ function baseline(args: LearnArgs, ctx: LearnContext): number {
   return 0;
 }
 
-/** A saved report, or why it cannot be read. */
-function savedReport(ctx: LearnContext, path: string) {
+/** A saved report, or why it cannot be read: by arm and error code, because a path may say who or what it is about. */
+function savedReport(ctx: LearnContext, arm: "control" | "candidate", path: string) {
   let text: string;
   try {
     text = readFileSync(resolve(ctx.cwd, path), "utf8");
   } catch (error) {
-    return { error: `cannot read ${path}: ${error instanceof Error ? error.message : String(error)}` };
+    const code = error instanceof Error && "code" in error ? String(error.code) : "unreadable";
+    return { error: `cannot read the ${arm} report (${code})` };
   }
-  return parseReport(text) ?? { error: `${path} holds no quality report` };
+  return parseReport(text) ?? { error: `the ${arm} file holds no quality report` };
 }
 
 function compare(args: LearnArgs, ctx: LearnContext): number {
@@ -542,7 +543,7 @@ function compare(args: LearnArgs, ctx: LearnContext): number {
     );
     return 2;
   }
-  const reports = [savedReport(ctx, control), savedReport(ctx, candidate)] as const;
+  const reports = [savedReport(ctx, "control", control), savedReport(ctx, "candidate", candidate)] as const;
   for (const report of reports)
     if ("error" in report) {
       ctx.io.err(`ak learn stats quality-compare: ${report.error}`);

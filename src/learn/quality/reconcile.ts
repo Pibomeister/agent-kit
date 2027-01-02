@@ -6,9 +6,19 @@
 import type { LearnConfig } from "../core/config.ts";
 import { reportKey } from "../core/task.ts";
 import { completenessOf } from "../sources/task-outcomes.ts";
-import { evaluatedSubmission } from "./events.ts";
-import { concerns, lacking } from "./measures.ts";
-import { attemptsSeen, observed, verifiedAt, type QualityTask, type Span, within, type Workspace } from "./tasks.ts";
+import { compatible, evaluatedSubmission } from "./events.ts";
+import { concerns, firstSubmission, firstVerdict, lacking, submissionConcerns } from "./measures.ts";
+import {
+  attemptsSeen,
+  coversSessions,
+  observed,
+  verifiedAt,
+  type QualityTask,
+  type Span,
+  unnamed,
+  within,
+  type Workspace,
+} from "./tasks.ts";
 
 type Kind =
   /** Reported on, and not in the inventory. In no figure. */
@@ -30,11 +40,49 @@ type Kind =
   | "accepted-revision-not-submitted"
   /** Evaluations name revisions, and none of them passed the accepted head. */
   | "accepted-revision-not-evaluated"
+  | "failed-revision-not-submitted"
+  | "failed-revision-not-evaluated"
+  /** Nothing says whether, or when, the first attempt was submitted, and the work has moved on. */
+  | "first-submission-unknown"
+  /** The work was judged, sent back or retried, and no evaluation settles its first submission. */
+  | "first-verdict-unknown"
+  /** Work resubmitted after a failed evaluation, with no return and no outcome line that says it was redone. */
+  | "return-not-recorded"
+  /** The task ended, and its attention or a run's usage has no record. */
+  | "attention-not-recorded"
+  | "usage-not-recorded"
+  /** Judged or replaced without an evaluation of its own. */
+  | "submission-not-evaluated"
+  /** An evaluation of something no submission of the task can be. */
+  | "evaluation-not-submitted"
+  /** A merge of a change the outcomes never name, or of a head nobody submitted or judged. */
+  | "integration-not-matched"
   | "integrated-acceptance-unknown"
   | "integrated-revision-not-accepted"
   | "integrated-revision-not-recorded"
   /** Some of the task's changes are merged and some are not. */
   | "partly-integrated";
+
+/** The differences that can hide a failure or a merge, so a figure may look better than the work was. */
+const HIDING: ReadonlySet<string> = new Set<Kind>([
+  "first-submission-unknown",
+  "first-verdict-unknown",
+  "return-not-recorded",
+  "attention-not-recorded",
+  "usage-not-recorded",
+  "evaluation-not-submitted",
+  "integration-not-matched",
+]);
+
+/** What of `differences` keeps a report from being compared, in words; null when nothing does. */
+export function unreconciled(differences: ReadonlyArray<{ kind: string }>): string | null {
+  const found = Map.groupBy(
+    differences.filter(({ kind }) => HIDING.has(kind)),
+    ({ kind }) => kind,
+  );
+  const named = [...found].map(([kind, rows]) => `${kind} ${rows.length}`);
+  return named.length === 0 ? null : `evidence lost or unmatched: ${named.join(", ")}`;
+}
 
 interface Difference {
   dimension: "task" | "attempt" | "revision";
@@ -65,6 +113,71 @@ function acceptedHeads(task: QualityTask) {
 }
 
 type Found = Omit<Difference, "task">;
+
+const judged = ({ history }: QualityTask, from = 0) =>
+  history?.timeline.some(({ state, time }) => time >= from && (state === "verified" || state === "failed")) === true;
+
+/** What finished work should have left behind and did not. Work still awaiting its first verdict lacks nothing. */
+function lostEvidence(task: QualityTask, window: Span): Found[] {
+  const found: Found[] = [];
+  const add = (kind: Kind) => found.push({ dimension: "task", kind });
+  const { events, outcome } = task;
+  const first = firstSubmission(task);
+  if (submissionConcerns(task, window, first) && (judged(task) || first.closed)) {
+    if (first.missing) add("first-submission-unknown");
+    else if (firstVerdict(task) === null) add("first-verdict-unknown");
+  }
+  const failure = events.evaluations.find(({ verdict }) => verdict === "failed")?.time ?? Infinity;
+  if (
+    submissionConcerns(task, window, first) &&
+    events.submissions.some(({ time }) => time > failure) &&
+    outcome.rework !== true &&
+    !events.returns.some(({ reason }) => reason === "corrective")
+  )
+    add("return-not-recorded");
+  if (within(task.started, window) && (judged(task) || (outcome.state === "abandoned" && task.attempted))) {
+    if (events.attention.length === 0) add("attention-not-recorded");
+    if (events.usage.length === 0 || !coversSessions(task, events.usage)) add("usage-not-recorded");
+  }
+  return found;
+}
+
+/** Every observed record held against those it should belong with, whatever became of the task. */
+function recordDifferences(task: QualityTask, window: Span, named: (revision: string) => string): Found[] {
+  const found: Found[] = [];
+  const add = (kind: Kind, { attempt, revision }: { attempt?: number; revision?: string }) => {
+    const one: Found = { dimension: "revision", kind };
+    if (attempt !== undefined) one.attempt = attempt;
+    if (revision !== undefined) one.revision = named(revision.toLowerCase());
+    found.push(one);
+  };
+  const { history, events } = task;
+  const { submissions, evaluations, integrations } = events;
+  const stated = history?.timeline.flatMap((instant) => instant.stated) ?? [];
+  const failed = stated.filter(({ state }) => state === "failed");
+  if (within(task.started, window) || submissionConcerns(task, window)) {
+    for (const row of evaluations)
+      if (!submissions.some((one) => one.time <= row.time && compatible(one, row)))
+        add("evaluation-not-submitted", row);
+    for (const row of submissions) {
+      const replaced = submissions.some((one) => one.time > row.time && one.change === row.change);
+      if (!judged(task, row.time) && !replaced) continue;
+      if (!evaluations.some((one) => one.time >= row.time && compatible(one, row)))
+        add("submission-not-evaluated", row);
+    }
+    for (const row of new Map(failed.map((one) => [JSON.stringify(one), one])).values()) {
+      if (!submissions.some((one) => compatible(one, row))) add("failed-revision-not-submitted", row);
+      if (!evaluations.some((one) => one.verdict === "failed" && compatible(one, row)))
+        add("failed-revision-not-evaluated", row);
+    }
+  }
+  const known = new Set([...submissions, ...stated].flatMap((row) => row.revision?.toLowerCase() ?? []));
+  for (const { change, head_sha: revision } of integrations) {
+    const unseen = revision !== undefined && known.size > 0 && !known.has(revision.toLowerCase());
+    if (unnamed(history, change) || unseen) add("integration-not-matched", { revision });
+  }
+  return found;
+}
 
 function taskDifferences(task: QualityTask, refused: ReadonlySet<string>): Found[] {
   const found: Found[] = [];
@@ -156,7 +269,9 @@ export function reconcile(config: LearnConfig, workspace: Workspace, window: Spa
       [
         ...taskDifferences(task, refused),
         ...attemptDifferences(task),
+        ...lostEvidence(task, window),
         ...revisionDifferences(task, (revision) => named(`revision:${revision}`)),
+        ...recordDifferences(task, window, (revision) => named(`revision:${revision}`)),
       ].map((found): Difference => ({ ...found, task: named(task.key) })),
     ),
     ...unlisted.map(({ key }): Difference => ({ dimension: "task", kind: "task-not-listed", task: named(key) })),

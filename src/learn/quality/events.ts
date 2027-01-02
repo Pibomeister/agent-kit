@@ -90,6 +90,12 @@ interface CoverageRow {
   until: string;
 }
 
+interface Identified {
+  attempt?: number;
+  change?: string;
+  revision?: string;
+}
+
 type Timed<Row> = Row & { key: string; time: number };
 
 /** One defect as the lines so far leave it. */
@@ -132,6 +138,15 @@ export function evaluatedSubmission(
       evaluation.revision?.toLowerCase() === submission.revision?.toLowerCase(),
   );
   return matches[0]?.time === matches.at(-1)?.time ? matches[0] : undefined;
+}
+
+/** Whether two records can be of one revision: what either leaves out contradicts nothing. */
+export function compatible(a: Identified, b: Identified): boolean {
+  return (
+    (a.attempt === undefined || b.attempt === undefined || a.attempt === b.attempt) &&
+    (a.change === undefined || b.change === undefined || a.change === b.change) &&
+    (a.revision === undefined || b.revision === undefined || a.revision.toLowerCase() === b.revision.toLowerCase())
+  );
 }
 
 export interface QualityEvents {

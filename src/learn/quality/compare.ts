@@ -10,6 +10,7 @@
 import Ajv from "ajv";
 import { coverageRatio } from "./measures.ts";
 import { DEFINITION } from "./definition.ts";
+import { unreconciled } from "./reconcile.ts";
 
 interface ComparedStratum {
   repository: string;
@@ -42,7 +43,7 @@ interface ComparedReport {
       incidents_complete: boolean;
       missing: number;
       denominator: number | null;
-      immature: { tasks: number };
+      immature: { tasks: number | null };
     };
   };
   strata: ComparedStratum[];
@@ -97,7 +98,11 @@ const isReport = new Ajv({ strict: false }).compile<ComparedReport>({
             incidents_complete: { type: "boolean" },
             missing: count,
             denominator: { type: ["integer", "null"], minimum: 0 },
-            immature: { type: "object", required: ["tasks"], properties: { tasks: count } },
+            immature: {
+              type: "object",
+              required: ["tasks"],
+              properties: { tasks: { type: ["integer", "null"], minimum: 0 } },
+            },
           },
         },
       },
@@ -152,6 +157,7 @@ type Reason =
   | "incomplete-inventory"
   | "incomplete-evidence"
   | "baseline-ineligible"
+  | "evidence-not-reconciled"
   | "integrations-not-vouched-for"
   | "outcomes-missing"
   | "outcomes-not-vouched-for"
@@ -222,12 +228,14 @@ function armBlocks(arm: "control" | "candidate", report: ComparedReport): Block[
       "integrations-not-vouched-for",
       `${total.integrated_volume.missing} day(s) without complete integration coverage`,
     );
+  const unmatched = unreconciled(differences);
+  if (unmatched !== null) add("evidence-not-reconciled", unmatched);
   if (refused > 0)
     add("exclusion-not-admitted", `${refused} task(s) excluded for a reason the definition does not admit`);
   if (unclassified > 0) add("unclassified-tasks", `${unclassified} task(s) with no repository, work class or risk`);
   if (missing > 0 || !complete) add("defects-not-observed", "defect incidents incomplete at the reporting cutoff");
-  if (immature.tasks > 0 || denominator === null || denominator === 0)
-    add("defects-immature", `${immature.tasks} merged task(s) not yet mature, ${denominator ?? 0} mature`);
+  if (immature.tasks !== 0 || denominator === null || denominator === 0)
+    add("defects-immature", `${immature.tasks ?? "unknown"} merged task(s) not yet mature, ${denominator ?? 0} mature`);
   return blocks;
 }
 

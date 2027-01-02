@@ -172,17 +172,24 @@ function mergeOf(
     const current = standing(at);
     const needed = current?.changes.length ? current.changes : [""];
     const done = needed.flatMap((name) => {
-      const first = integrations.find(
+      const own = integrations.filter(
         (row) => row.time <= at && (name === "" || row.change === undefined || row.change === name),
       );
+      const [first] = own;
       if (!first) return [];
-      const key = first.change ?? name;
-      const check = standing(first.time)?.heads.get(key);
-      const head = first.head_sha?.toLowerCase();
+      // Nothing orders the merges of one instant, so they decide together or not at all.
+      const mismatches = own
+        .filter((row) => row.time === first.time && row.head_sha !== undefined)
+        .map((row) => {
+          const key = row.change ?? name;
+          const head = row.head_sha?.toLowerCase();
+          return standing(row.time)?.heads.get(key) !== head || current?.heads.get(key) !== head;
+        });
       return [
         {
-          mismatch: head !== undefined && (check !== head || current?.heads.get(key) !== head),
-          unrecorded: first.head_sha === undefined,
+          mismatch: mismatches.includes(true),
+          contested: mismatches.includes(true) && mismatches.includes(false),
+          unrecorded: mismatches.length === 0,
         },
       ];
     });
@@ -191,7 +198,8 @@ function mergeOf(
     const mergesCovered = coveredFirst(events, "integrations", started, at);
     const outcomesCovered = coveredFirst(events, "outcomes", started, at);
     const unrecorded = done.some((row) => row.unrecorded);
-    if (!mergesCovered || !outcomesCovered || (complete && unrecorded)) {
+    const contested = done.some((row) => row.contested);
+    if (!mergesCovered || !outcomesCovered || (complete && (unrecorded || contested))) {
       if (!mergesCovered || integrations.some((row) => row.time <= at)) {
         unresolved.push(at);
         merge ??= { at, state: "uncertain", unrecorded };
@@ -204,7 +212,19 @@ function mergeOf(
       break;
     }
   }
+  // A merge under a name the outcomes never used may be of a change the task still seems to wait for.
+  const [stray, ...others] = merge === null ? integrations.filter((row) => unnamed(history, row.change)) : [];
+  if (stray) {
+    unresolved.push(stray.time, ...others.map((row) => row.time));
+    merge = { at: stray.time, state: "uncertain", unrecorded: false };
+  }
   return { merge, partly: merge === null && partly, unresolved };
+}
+
+/** Whether the outcomes name the changes of the task, and never this one. */
+export function unnamed(history: TaskHistory | undefined, change: string | undefined): boolean {
+  const names = new Set(history?.timeline.flatMap(({ changes }) => changes));
+  return change !== undefined && names.size > 0 && !names.has(change);
 }
 
 function activity(
@@ -320,6 +340,8 @@ export function readWorkspace(
       [own.runs, own.submissions, own.evaluations, own.usage, own.integrations, own.returns].some(
         (rows) => rows.length > 0,
       ) ||
+      history?.view.rework === true ||
+      (history?.view.review_rounds ?? 0) > 0 ||
       history?.timeline.some(({ state }) => state !== "abandoned" && state !== "pending") === true;
     if (
       !disputed &&
