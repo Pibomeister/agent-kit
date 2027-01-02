@@ -166,7 +166,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | nu
   const { window, asOf } = scope;
   const verified = tasks.filter((task) => within(verifiedAt(task), window));
   const uncertain = tasks.filter((task) => task.acceptance.state === "uncertain" && within(task.acceptance.at, window));
-  const unresolved = tasks.filter(({ merge }) => merge?.state === "uncertain" && within(merge.at, window));
+  const unresolved = tasks.filter((task) => task.unresolved.some((at) => within(at, window)));
   const accepted = perDay(
     scope,
     "outcomes",
@@ -180,7 +180,7 @@ function volume(tasks: readonly QualityTask[], repairs: ReadonlySet<string> | nu
       const at = integratedAt(task);
       return at !== null && within(at, window) ? [at] : [];
     }),
-    new Set(unresolved.flatMap(({ merge }) => (merge ? [dayOf(merge.at)] : []))),
+    new Set(unresolved.flatMap((task) => task.unresolved.map(dayOf))),
   );
   const possible = tasks.filter((task) => inBacklog(task, window));
   const waiting = possible.filter((task) => (task.acceptance.at ?? window.to) < window.to);
@@ -266,8 +266,8 @@ function defects(tasks: readonly QualityTask[], scope: Scope, complete: boolean)
     return at !== null && within(at, scope.window) ? [{ task, at }] : [];
   });
   const mature = merged.filter(({ at }) => matureAt(at, scope.asOf));
-  const unresolved = tasks.filter(
-    ({ merge }) => merge?.state === "uncertain" && within(merge.at, scope.window) && matureAt(merge.at, scope.asOf),
+  const unresolved = tasks.filter((task) =>
+    task.unresolved.some((at) => within(at, scope.window) && matureAt(at, scope.asOf)),
   ).length;
   const affected = mature.filter(({ task }) => escaped(task).length > 0);
   const incomplete = mature.filter(({ task, at }) => undecided(task, at) || !defectsCovered(task, scope));
@@ -330,7 +330,7 @@ function firstSubmission({ events, history, outcome }: QualityTask) {
   return { time: Math.min(submittedAt, evidence), missing: evidence < submittedAt };
 }
 
-function firstVerdict({ events }: QualityTask): "passed" | "failed" | null {
+function firstVerdict({ events, history }: QualityTask): "passed" | "failed" | null {
   const [first] = events.submissions;
   if (!first) return null;
   const sameAttempt = (row: { attempt?: number }) =>
@@ -347,6 +347,21 @@ function firstVerdict({ events }: QualityTask): "passed" | "failed" | null {
     const [earliest] = rows;
     if (!earliest) missing = true;
     else if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
+  }
+  const submitted = Map.groupBy(events.submissions, (row) => row.change);
+  const retry = Math.min(
+    events.returns[0]?.time ?? Infinity,
+    events.submissions.find((row) => !sameAttempt(row) || row.time > end)?.time ?? Infinity,
+  );
+  for (const row of history?.timeline ?? []) {
+    if (row.time >= retry) break;
+    if (row.changes.some((name) => !submitted.has(name))) missing = true;
+  }
+  for (const [name, rows] of Map.groupBy(events.evaluations.filter(sameAttempt), (row) => row.change)) {
+    const [earliest] = rows;
+    if (name === undefined || !earliest || (submitted.get(name)?.[0]?.time ?? Infinity) <= earliest.time) continue;
+    if (rows.some((row) => row.time === earliest.time && row.verdict === "failed")) return "failed";
+    missing = true;
   }
   return missing ? null : "passed";
 }
@@ -591,6 +606,7 @@ export function concerns(task: QualityTask, window: Span): boolean {
     within(task.started, window) ||
     within(task.acceptance.at, window) ||
     within(task.merge?.at, window) ||
+    task.unresolved.some((at) => within(at, window)) ||
     within(firstSubmission(task).time, window) ||
     (task.started < window.to && outstanding(task)) ||
     inBacklog(task, window)

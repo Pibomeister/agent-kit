@@ -54,6 +54,7 @@ interface Merge {
 
 interface Merged {
   merge: Merge | null;
+  unresolved: number[];
   /** Some changes are merged and some are not. */
   partly: boolean;
 }
@@ -83,7 +84,7 @@ export interface Workspace {
   /** Listed tasks the definition admits. */
   tasks: QualityTask[];
   /** Admitted exclusions by reason. */
-  excluded: Record<string, number>;
+  excluded: Array<{ started: number; reason: string }>;
   /** Tasks the inventory excludes for a reason the definition does not admit: they stay eligible. */
   refused: string[];
   /** Tasks something reported on that the inventory does not list, with when. */
@@ -162,7 +163,7 @@ function mergeOf(
   const timeline = history?.timeline ?? [];
   const standing = (at: number) => timeline.findLast(({ time }) => time <= at);
   let partly = false;
-  if (integrations.length === 0) return { merge: null, partly: false };
+  const unresolved: number[] = [];
   const instants = new Set([...integrations, ...timeline].map((row) => row.time));
   for (const at of [...instants].toSorted((a, b) => a - b)) {
     const current = standing(at);
@@ -177,30 +178,32 @@ function mergeOf(
       const head = first.head_sha?.toLowerCase();
       return [
         {
+          time: first.time,
           mismatch: head !== undefined && (check !== head || current?.heads.get(key) !== head),
           unrecorded: first.head_sha === undefined,
         },
       ];
     });
-    if (done.length === needed.length)
-      return {
-        merge: {
-          at,
-          state:
-            !coveredFirst(events, "integrations", started, at) ||
-            !coveredFirst(events, "outcomes", started, at) ||
-            done.some((row) => row.unrecorded)
-              ? "uncertain"
-              : current?.state !== "verified" || done.some((row) => row.mismatch)
-                ? "unaccepted"
-                : "established",
-          unrecorded: done.some((row) => row.unrecorded),
-        },
-        partly: false,
-      };
+    const covered = coveredFirst(events, "integrations", started, at);
+    if (done.length === needed.length) {
+      const unrecorded = done.some((row) => row.unrecorded);
+      const state =
+        !covered || !coveredFirst(events, "outcomes", started, at) || unrecorded
+          ? "uncertain"
+          : current?.state !== "verified" || done.some((row) => row.mismatch)
+            ? "unaccepted"
+            : "established";
+      if (state === "uncertain") unresolved.push(at);
+      return { merge: { at, state, unrecorded }, partly: false, unresolved };
+    }
+    if (!covered && current?.state === "verified" && !done.some((row) => row.mismatch)) {
+      const previous = standing(at - 1);
+      if (done.some((row) => row.time === at) || previous?.changes.some((name) => !needed.includes(name)))
+        unresolved.push(at);
+    }
     partly = done.length > 0;
   }
-  return { merge: null, partly };
+  return { merge: null, partly, unresolved };
 }
 
 function activity(
@@ -280,7 +283,7 @@ export function readWorkspace(
     source,
     events,
     tasks: [],
-    excluded: {},
+    excluded: [],
     refused: [],
     unlisted: [],
     unlinked: [...(sessions.get("")?.values() ?? [])],
@@ -304,7 +307,7 @@ export function readWorkspace(
     const reason = inventory.excluded.get(key);
     const disputed = profile.conflicts.includes("kind");
     if (!disputed && DEFINITION.eligible_task.excluded_kinds.includes(listed.kind ?? "")) {
-      found.excluded.kind = (found.excluded.kind ?? 0) + 1;
+      found.excluded.push({ started: listed.started, reason: "kind" });
       continue;
     }
     const history = outcomes.history.get(key);
@@ -323,7 +326,7 @@ export function readWorkspace(
       Object.hasOwn(DEFINITION.exclusion_reasons, reason) &&
       !(reason === "withdrawn" && attempted)
     ) {
-      found.excluded[reason] = (found.excluded[reason] ?? 0) + 1;
+      found.excluded.push({ started: listed.started, reason });
       continue;
     }
     if (reason !== undefined) found.refused.push(key);

@@ -79,9 +79,9 @@ cutoff (`as_of`), even when the last day counted ended earlier.
 |---|---|
 | Daily volume | Inventory for the entire window and outcomes for the whole day. Integrated volume also needs merges for the whole day. |
 | First acceptance and latency | Continuous outcomes from task start through first acceptance. Latency also needs a valid assignment. Later reopenings leave the first date unchanged. |
-| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Earlier gaps can hide another required change. |
+| First integration | Both outcomes and merges from task start through completion. Each merged head must have a standing check at its merge and still match at completion. Earlier gaps can hide another required change or a previous merge. If that merge could complete the task on a later merge or abandonment, each possible completion day remains uncertain. |
 | Backlog and outstanding age | Outcomes from task start to the cutoff for present status. Backlog also needs a first acceptance before the window closes and merge coverage from task start to the cutoff to establish that work is still waiting. Outstanding work without an assignment ages from its start. |
-| First pass | Take the first submission per change on the earliest attempt before its first evaluation or return. Use chronology when attempts are absent. Match verdicts by submission time, attempt, change and revision. Every change must pass its first evaluation. A failure settles the result, otherwise a missing or ambiguous verdict leaves it unknown. |
+| First pass | Take the first submission per change on the earliest attempt before its first evaluation or return. Use chronology when attempts are absent. Match verdicts by submission time, attempt, change and revision. Submissions, evaluations and outcome lines identify the changes in the first attempt. Every change needs a submission and a passing first evaluation. A named change without a submission leaves the result unknown unless its first verdict failed. A failure settles the result, otherwise a missing or ambiguous verdict leaves it unknown. |
 | Rework and scope changes | A recorded return is evidence immediately. Absence needs returns from first submission to the cutoff. Rework also needs outcomes from task start to the cutoff because a later statement can correct the flag. |
 | Evidence coverage | Current outcome through the cutoff, valid assignment and inventory labels, and run labels for every evidenced attempt and session. |
 | Attention and efficiency | Count measured events through the cutoff for all starts in the window. Usage must account for every known run, session and attempt. The denominator needs first acceptance or uninterrupted outcome evidence from start to cutoff ruling it out. |
@@ -92,7 +92,9 @@ cutoff (`as_of`), even when the last day counted ended earlier.
 A defect belongs to the task that caused it, whenever it is found. Lines that share a `defect_id` update
 one defect, and an `event_id` counts once across files and installs. So a defect that appears on day 12
 changes the cohort its task was already in, once, and the report links the tasks that repair it. Those
-are listed work of their own.
+are listed work of their own. The latest discovery date determines whether the defect belongs to the
+current task lifetime. A correction to before the task start removes the defect and its repair links.
+A correction into the current lifetime carries no fields from the earlier lifetime.
 
 A discovery (`found_at`) on day 12 still qualifies when first recorded or confirmed (`at`) on day 16.
 A confirmed attributable defect settles whether a task was affected. Missing updates can still change
@@ -105,8 +107,10 @@ Incomplete incidents block baseline use and comparison even when every task's in
 Completeness is `known` when the inventory is readable and has no malformed line, its coverage reaches
 from the first day to the end of the window, no relevant listings conflict, and nothing reported on is
 unlisted. An assignment later than the task start makes the inventory malformed. The task stays listed.
-An undated exclusion against a reused id cannot identify which listing it describes. The report keeps
-the new work eligible and records a conflict on the exclusion reason. The report counts
+An undated exclusion against a reused id cannot identify which listing it describes, even when one
+listing starts after the cutoff. The report keeps the in-scope work eligible and records a conflict on
+the exclusion reason. Exclusion totals by kind and reason count only listings started in the window.
+The report counts
 tasks, attempts and revisions on each side and lists every difference by kind (`src/learn/quality/reconcile.ts`).
 An exclusion for a reason the definition does not admit is one of them, and the task stays in.
 

@@ -2156,3 +2156,109 @@ describe("quality evidence across attempts and reporting intervals", () => {
     );
   });
 });
+
+describe("quality evidence across listing and change boundaries", () => {
+  test("a future listing makes an undated exclusion ambiguous even in the historical report", () => {
+    const ctx = loaded();
+    const task_id = Q(1);
+    append(
+      ctx,
+      WORK_INVENTORY_FILE,
+      { v: 1, record: "task", task_id, started_at: "2026-12-21T12:00:00Z", kind: "ship" },
+      { v: 1, record: "exclusion", task_id, reason: "duplicate" },
+    );
+    const report = quality(ctx);
+    expect(report.total.verified_volume).toMatchObject({ numerator: 5, lower_bound: null, value: null });
+    expect(report.not_counted.excluded).toEqual({ duplicate: 1 });
+    expect(report.reconciliation.differences).toContainEqual({
+      dimension: "task",
+      task: reported(ctx, 1),
+      kind: "inventory-conflict",
+      field: "reason",
+    });
+    expect(readTaskSource([ctx.config], AS_OF).inventory.excluded.get(taskKey(ctx.config, task_id) ?? "")).toBe(
+      "duplicate",
+    );
+  });
+
+  test("an unseen October merge could complete Q-2 on November 4 by merge or abandonment", () => {
+    for (const abandon of [false, true]) {
+      const ctx = loaded((row, file) => {
+        if (row.of === "integrations") return [{ ...row, since: "2026-11-02T06:00:00Z" }];
+        if (row.task_id !== Q(2)) return [row];
+        if (file === WORK_INVENTORY_FILE)
+          return [{ ...row, started_at: "2026-10-31T10:00:00Z", assigned_at: undefined }];
+        if (file === TASK_OUTCOMES_FILE) return [{ ...row, at: "2026-10-31T18:00:00Z" }];
+        if (row.event_id === "e-12" || (abandon && row.event_id === "e-13")) return [];
+        return [row];
+      });
+      if (abandon)
+        append(ctx, TASK_OUTCOMES_FILE, {
+          v: 2,
+          task_id: Q(2),
+          state: "abandoned",
+          change: "pr/2",
+          at: "2026-11-04T20:00:00Z",
+        });
+      const report = quality(ctx);
+      expect(report.total.days[2]).toMatchObject({ day: "2026-11-04", integrated: null });
+      expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unresolved: 1, missing: 1, value: null });
+      expect(report.total.defect_incidence).toMatchObject({ denominator: 3, missing: 1, value: null });
+      expect(kinds(report)).toContain("integrated-acceptance-unknown");
+      const saved = parsed(report);
+      expect(reasons(compareReports(saved, saved))).toContain("control:integrations-not-vouched-for");
+    }
+  });
+
+  test("a first-attempt evaluation or claim for an unsubmitted sibling prevents a pass", () => {
+    for (const verdict of ["failed", "passed", undefined]) {
+      const ctx = loaded((row, file) => {
+        if (row.event_id === "e-9") return [];
+        if (row.event_id === "e-11") return verdict ? [{ ...row, verdict }] : [];
+        if (verdict === "passed" && file === TASK_OUTCOMES_FILE && row.task_id === Q(2) && row.change === "pr/2")
+          return [];
+        return [row];
+      });
+      expect(quality(ctx).total.first_pass).toMatchObject({
+        numerator: 3,
+        denominator: verdict === "failed" ? 6 : 5,
+        missing: verdict === "failed" ? 1 : 2,
+      });
+    }
+  });
+
+  test("correcting D-1 to before Q-3 started removes its confirmation and Q-6 repair", () => {
+    const ctx = loaded();
+    append(ctx, QUALITY_EVENTS_FILE, {
+      v: 1,
+      record: "defect",
+      task_id: Q(3),
+      event_id: "correct-discovery",
+      defect_id: "D-1",
+      found_at: "2026-11-01T12:00:00Z",
+      at: "2026-11-12T12:00:00Z",
+      status: "confirmed",
+    });
+    const report = quality(ctx);
+    expect(kinds(report)).toContain("evidence-before-start");
+    expect(report.total.defect_incidence).toMatchObject({ numerator: 0, incidents: { total: 0 } });
+    expect(report.defects).toEqual([]);
+    expect(report.total.verified_volume.corrective).toBe(0);
+  });
+
+  test("kind and duplicate exclusions count only on the day their listings start", () => {
+    const ctx = loaded();
+    append(ctx, WORK_INVENTORY_FILE, {
+      v: 1,
+      record: "task",
+      task_id: Q(9),
+      kind: "secondmate",
+      started_at: "2026-11-12T06:00:00Z",
+    });
+    expect(quality(ctx, { to: "2026-11-03" }).not_counted.excluded).toEqual({});
+    expect(quality(ctx, { from: "2026-11-12", to: "2026-11-13" }).not_counted.excluded).toEqual({
+      duplicate: 1,
+      kind: 1,
+    });
+  });
+});

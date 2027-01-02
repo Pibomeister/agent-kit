@@ -113,7 +113,7 @@ function revisionDifferences(task: QualityTask, named: (revision: string) => str
       add("accepted-revision-not-evaluated", head);
   }
   if (task.merge?.unrecorded) add("integrated-revision-not-recorded");
-  else if (task.merge?.state === "uncertain") add("integrated-acceptance-unknown");
+  else if (task.unresolved.length > 0) add("integrated-acceptance-unknown");
   else if (task.merge?.state === "unaccepted") add("integrated-revision-not-accepted");
   if (task.partly && task.mergeKnown) add("partly-integrated");
   return found;

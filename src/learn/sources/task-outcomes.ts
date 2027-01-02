@@ -328,6 +328,7 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
     orphanAttempts: new Map(),
   };
   const states: ReadState[] = [];
+  const futureListings = new Set<string>();
   const exclusions = new Map<string, Map<number, string>>();
   const attempts = inventory.orphanAttempts;
   const listings = new Map<string, Array<TaskListing & { install: number }>>();
@@ -345,8 +346,11 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
         inventory.coverage.push({ since: Date.parse(row.since), until: Date.parse(row.until) });
         continue;
       }
-      if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf) continue;
       const key = taskKey(config, row.task_id);
+      if (row.record !== "exclusion" && Date.parse(row.started_at) > asOf) {
+        if (workspace !== undefined && row.record === "task" && key !== null) futureListings.add(key);
+        continue;
+      }
       if (key === null) inventory.malformed += 1;
       else if (row.record === "exclusion") {
         if (workspace === undefined) inventory.excluded.set(key, row.reason);
@@ -387,7 +391,8 @@ function readInventory(configs: readonly LearnConfig[], asOf: number, workspace?
   }
   for (const [key, reasons] of exclusions) {
     const [first, ...rest] = new Set(reasons.values());
-    if (rest.length > 0 || inventory.tasks.get(key)?.after) inventory.profiles.get(key)?.conflicts.push("reason");
+    if (rest.length > 0 || inventory.tasks.get(key)?.after || futureListings.has(key))
+      inventory.profiles.get(key)?.conflicts.push("reason");
     else if (first !== undefined) inventory.excluded.set(key, first);
   }
   return { ...inventory, state: joined(states) };

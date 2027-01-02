@@ -167,9 +167,17 @@ function contentOf(row: TaskRow): string {
 }
 
 /** A defect's lines, oldest first, as one defect: a later line replaces the members it states. */
-function defectOf(id: string, rows: ReadonlyArray<Timed<DefectRow>>, config: LearnConfig): Defect[] {
-  const last = rows.at(-1);
-  if (last === undefined) return [];
+function defectOf(
+  id: string,
+  updates: ReadonlyArray<Timed<DefectRow>>,
+  config: LearnConfig,
+  inventory: TaskSource["inventory"],
+): Defect[] {
+  const last = updates.at(-1);
+  if (!last || beforeStart(inventory, last.key, Date.parse(last.found_at))) return [];
+  const rows = updates.filter(
+    (row) => row.key === last.key && !beforeStart(inventory, row.key, Date.parse(row.found_at)),
+  );
   const stated = <T>(pick: (row: DefectRow) => T | undefined) => rows.flatMap((row) => pick(row) ?? []).at(-1);
   const correction = rows.findLast((row) => row.corrective_task_ids !== undefined);
   const repairs = (correction?.corrective_task_ids ?? [])
@@ -250,7 +258,7 @@ export function readQualityEvents(
       const key = taskKey(config, row.task_id);
       const time = Date.parse(row.at);
       if (key === null || workspaceOf(row.task_id) !== workspace) continue;
-      if (beforeStart(inventory, key, row.record === "defect" ? Date.parse(row.found_at) : time)) continue;
+      if (row.record !== "defect" && beforeStart(inventory, key, time)) continue;
       const known = events.get(row.event_id) ?? { row: { ...row, key, time }, config, contents: new Set() };
       known.contents.add(contentOf(row));
       events.set(row.event_id, known);
@@ -274,7 +282,7 @@ export function readQualityEvents(
     } else file(of(row.key), row);
   }
   for (const [id, { rows, config }] of defects)
-    for (const defect of defectOf(id, rows, config)) of(defect.key).defects.push(defect);
+    for (const defect of defectOf(id, rows, config, inventory)) of(defect.key).defects.push(defect);
   const state = joined(states);
   // A line that could not be used may be the very event a statement says was written.
   const whole = state !== "unreadable" && found.malformed === 0 && found.conflicting === 0;

@@ -129,6 +129,9 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
     covered.length === integrated.length
       ? new Set(covered.flatMap((task) => escaped(task).flatMap((defect) => defect.corrective)))
       : null;
+  const excluded: Record<string, number> = {};
+  for (const { started: at, reason } of workspace.excluded)
+    if (within(at, window)) excluded[reason] = (excluded[reason] ?? 0) + 1;
   const unlinked = workspace.unlinked.filter((at) => within(at, window)).length;
   return {
     schema: "agent-kit.quality-cohorts/v1" as const,
@@ -156,7 +159,7 @@ function report({ config, others }: Installs, workspace: Workspace, window: Span
     },
     reconciliation,
     not_counted: {
-      excluded: workspace.excluded,
+      excluded,
       /** Sessions of every workspace: one that names no task names no workspace. */
       unlinked_sessions: unlinked,
       /** Tasks only sessions name, in any workspace. */
