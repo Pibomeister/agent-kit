@@ -50,7 +50,8 @@ const statedBy = (history: TaskHistory | undefined, at: number) =>
 
 /**
  * The changes `merge` is of: its own, or else every one the outcomes then required. While they require
- * none, it is of those submitted that no outcome spoke of, and otherwise of the task itself.
+ * none, it is of those submitted that no outcome spoke of, and otherwise of the task itself. Work accepted
+ * under no name counts beside either, unless one of them has its head.
  */
 function changesOf(
   { events, history }: Pick<Recorded, "events" | "history">,
@@ -63,7 +64,10 @@ function changesOf(
   const spoken = new Set(statedBy(history, order).map((row) => row.change));
   const submitted = events.submissions.flatMap((row) => (row.order <= order && row.change ? [row.change] : []));
   const open = [...new Set(submitted)].filter((name) => !spoken.has(name));
-  return open.length > 0 ? open : [undefined];
+  const accepted = standing?.heads.get("");
+  const has = ({ change: name, revision, order: at }: Submission) =>
+    at <= order && name !== undefined && open.includes(name) && revision?.toLowerCase() === accepted;
+  return open.length === 0 || (accepted !== undefined && !events.submissions.some(has)) ? [...open, undefined] : open;
 }
 
 /** Whether, when it was made, each change `merge` is of was the task's and had been given the merged head. */
@@ -76,15 +80,7 @@ export function mergeMatched(task: Pick<Recorded, "events" | "history">, merge: 
     named: merge.change === undefined || namedBy(history, merge.order).has(merge.change),
     head:
       revision !== undefined &&
-      covered.every((change) =>
-        known.some(
-          (row) =>
-            row.revision?.toLowerCase() === revision &&
-            (row.change === change ||
-              // The one change of a task may go without its name.
-              (merge.change === undefined && covered.length === 1 && row.change === undefined)),
-        ),
-      ),
+      covered.every((change) => known.some((row) => row.revision?.toLowerCase() === revision && row.change === change)),
   };
 }
 
@@ -222,10 +218,17 @@ export function unevaluated(task: Recorded): Submission[] {
   });
 }
 
-/** The submissions a failure is of: the one it is established to be of, or else the latest of each change it could be of. */
-function failedBy(submissions: readonly Submission[], failure: Judgment & { of?: Submission }): Submission[] {
+interface Failure extends Judgment {
+  attempt: number;
+  /** The submission it is established to be of. */
+  of?: Submission;
+}
+
+/** The submissions a failure is of, or else may be of: the latest of each change that fits what it says. */
+function failedBy(submissions: readonly Submission[], failure: Failure, stated?: number): Submission[] {
   if (failure.of) return [failure.of];
-  const before = submissions.filter((row) => row.order <= failure.order && compatible({ change: failure.change }, row));
+  const said = { change: failure.change, attempt: stated };
+  const before = submissions.filter((row) => row.order <= failure.order && compatible(said, row));
   return [...Map.groupBy(before, (row) => row.change).values()].flatMap(
     (rows) => rows.findLast((row) => sameRevision(row, failure)) ?? rows.at(-1) ?? [],
   );
@@ -236,33 +239,36 @@ function failedBy(submissions: readonly Submission[], failure: Judgment & { of?:
  * absent. Work is submitted again by the next submission of the change that failed, or of a later attempt.
  * Only a return made between the submission that failed and that one is of the failure.
  */
-export function returnLost({ events, history, outcome }: Recorded): boolean {
+export function returnLost({ events, history, outcome, attemptStarts }: Recorded): boolean {
   if (outcome.rework === true) return false;
   const { submissions, evaluations, returns } = events;
-  const failures = [
+  const records = [...attemptStarts, ...events.runs, ...submissions, ...evaluations, ...events.usage];
+  const reached = (at: number) =>
+    Math.max(1, ...records.flatMap(({ attempt = 1, order }) => (order <= at ? [attempt] : [])));
+  const failures: Array<{ failure: Failure; stated?: number }> = [
     ...evaluations.flatMap((row) => {
-      const { verdict, order, change, revision } = row;
-      return verdict === "failed" ? [{ order, change, revision, of: establishedSubmission(submissions, row) }] : [];
+      const { verdict, order, change, revision, attempt } = row;
+      const of = establishedSubmission(submissions, row);
+      return verdict === "failed"
+        ? [{ failure: { order, change, revision, attempt: attempt ?? 1, of }, stated: attempt }]
+        : [];
     }),
-    ...failuresOf({ history }),
+    // An outcome names no attempt, so it is of the one the work had come to.
+    ...failuresOf({ history }).map((row) => ({ failure: { ...row, attempt: reached(row.order) } })),
   ];
-  const lost = (since: number, next: Submission | undefined) =>
-    next !== undefined &&
-    !returns.some(({ reason, order }) => reason === "corrective" && order >= since && order <= next.order);
-  return failures.some((failure) => {
-    const later = submissions.filter(({ order }) => order > failure.order);
-    const failed = failedBy(submissions, failure);
-    // The submission that failed was never recorded, so the next one it could be of is the first after it.
-    if (failed.length === 0)
-      return lost(
-        failure.order,
-        later.find((row) => compatible({ change: failure.change }, { change: row.change })),
+  return failures.some(({ failure, stated }) => {
+    const failed = failedBy(submissions, failure, stated);
+    // Where the submission that failed was never recorded, the failure itself stands for it.
+    const causes = failed.length > 0 ? failed : [failure];
+    return causes.some(({ order, change, attempt = 1 }) => {
+      const next = submissions.find(
+        (row) =>
+          row.order > failure.order && (compatible({ change: row.change }, { change }) || (row.attempt ?? 1) > attempt),
       );
-    return failed.some(({ order, change, attempt = 1 }) =>
-      lost(
-        order,
-        later.find((row) => compatible({ change: row.change }, { change }) || (row.attempt ?? 1) > attempt),
-      ),
-    );
+      return (
+        next !== undefined &&
+        !returns.some((row) => row.reason === "corrective" && row.order >= order && row.order <= next.order)
+      );
+    });
   });
 }

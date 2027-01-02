@@ -8,6 +8,7 @@
  * work it judges, a merge after the outcome it rests on, and a retry after what led to it. Within one
  * source the install decides (`installsInOrder`), and within one install the place in the file.
  */
+import { realpathSync } from "node:fs";
 import type { LearnConfig } from "../core/config.ts";
 import { hasSalt, saltedDraw } from "../core/trace.ts";
 import type { TaskHistory } from "../sources/task-outcomes.ts";
@@ -19,6 +20,15 @@ export interface Placed {
   order: number;
 }
 
+/** The one path of a directory, however it was spelled. */
+function directoryOf({ runtimeDir }: LearnConfig): string {
+  try {
+    return realpathSync(runtimeDir);
+  } catch {
+    return runtimeDir;
+  }
+}
+
 /**
  * The installs in an order of their own, whichever of them runs the report or is named first: by a draw
  * from the salt of each. Installs that share a salt are ordered by their directories.
@@ -26,12 +36,11 @@ export interface Placed {
 export function installsInOrder(own: LearnConfig, others: readonly LearnConfig[]): LearnConfig[] {
   const ranked = [own, ...others].map((config) => ({
     config,
+    directory: directoryOf(config),
     // A report creates the salt of its own install anyway, and never that of another.
     rank: (config === own || hasSalt(config) ? saltedDraw(config, "install", "order") : null) ?? -1,
   }));
-  return ranked
-    .toSorted((a, b) => a.rank - b.rank || (a.config.runtimeDir < b.config.runtimeDir ? -1 : 1))
-    .map(({ config }) => config);
+  return ranked.toSorted((a, b) => a.rank - b.rank || (a.directory < b.directory ? -1 : 1)).map(({ config }) => config);
 }
 
 /** Gives every record of one task its place in the order, and keeps one of submissions that say the same. */

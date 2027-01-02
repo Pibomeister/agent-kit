@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportKey, taskKey } from "../../src/learn/core/task.ts";
 import { sessionKey } from "../../src/learn/core/trace.ts";
@@ -16,7 +16,7 @@ import { baselineSnapshot, qualityReport, type QualityReport } from "../../src/l
 import { reconcile } from "../../src/learn/quality/reconcile.ts";
 import { readWorkspace } from "../../src/learn/quality/tasks.ts";
 import { TASK_OUTCOMES_FILE, WORK_INVENTORY_FILE } from "../../src/learn/sources/task-outcomes.ts";
-import { testContext, type TestContext } from "./helpers.ts";
+import { scratch, testContext, type TestContext } from "./helpers.ts";
 
 const AS_OF = Date.parse("2026-12-20T00:00:00Z");
 const DAYS = { from: "2026-11-02", to: "2026-11-30" };
@@ -116,7 +116,9 @@ function replay(steps: readonly Step[]) {
   const spoken = new Map<string | undefined, State>();
   const names = new Set<string | undefined>();
   const heads = new Set<string>();
-  let failures: Array<{ change?: string; of: Sent | undefined; returned: boolean }> = [];
+  /** The head the outcomes last gave each change. */
+  const stated = new Map<string | undefined, string | undefined>();
+  let failures: Array<{ change?: string; attempt: number; of: Sent | undefined; returned: boolean }> = [];
 
   let latest = 1;
   /** The work was sent back, or went on to attempt `to`, and neither names a change. */
@@ -136,13 +138,27 @@ function replay(steps: readonly Step[]) {
       }
     latest = to ?? latest;
   };
-  const fail = (subject: Subject, exact?: Sent) => {
-    const of = exact ?? submitted.findLast(({ step }) => same(step, subject)) ?? waiting.get(subject.change);
-    failures.push({ change: subject.change, of, returned: false });
+  const fail = (subject: Subject, exact?: Sent, attempt?: number) => {
+    // A failure of an attempt is of no submission of another one.
+    const fits = (one: Sent | undefined) =>
+      one && (attempt ?? one.step.attempt) === one.step.attempt ? one : undefined;
+    const of =
+      exact ?? submitted.findLast((one) => same(one.step, subject) && fits(one)) ?? fits(waiting.get(subject.change));
+    failures.push({ change: subject.change, attempt: of?.step.attempt ?? attempt ?? latest, of, returned: false });
   };
   const needed = () => {
     const required = [...spoken].flatMap(([name, state]) => (name && state !== "abandoned" ? [name] : []));
-    return required.length > 0 ? required : [...waiting.keys()].filter((name) => name && !spoken.has(name));
+    const needs = required.length > 0 ? required : [...waiting.keys()].filter((name) => name && !spoken.has(name));
+    // Work under no name is beside them until one of them has its head.
+    const own = stated.get(undefined);
+    const [live, kept] =
+      required.length > 0
+        ? [spoken.has(undefined) && spoken.get(undefined) !== "abandoned", required.map((name) => stated.get(name))]
+        : [
+            spoken.get(undefined) === "verified",
+            submitted.flatMap(({ step }) => (needs.includes(step.change) ? [step.revision] : [])),
+          ];
+    return needs.length > 0 && live && !kept.includes(own) ? [...needs, undefined] : needs;
   };
 
   for (const step of steps) {
@@ -150,8 +166,8 @@ function replay(steps: readonly Step[]) {
       moveOn(step.attempt);
       const before = waiting.get(step.change);
       if (before) before.over = true;
-      failures = failures.filter(({ change, of, returned }) => {
-        if (change !== step.change && !(of && step.attempt > of.step.attempt)) return true;
+      failures = failures.filter(({ change, attempt, of, returned }) => {
+        if (change !== step.change && step.attempt <= attempt) return true;
         if (!returned && !of?.returned) found.add("return-not-recorded");
         return false;
       });
@@ -167,13 +183,20 @@ function replay(steps: readonly Step[]) {
       waiting.set(step.change, one);
       heads.add(headOf(step));
     } else if (step.is === "evaluation") {
-      const of = submitted.find((one) => same(one.step, step) && one.step.attempt === step.attempt);
+      const meant = submitted.filter(
+        // One that gives no name could be meant as well.
+        ({ step: one }) =>
+          one.revision === step.revision &&
+          one.attempt === step.attempt &&
+          (one.change === step.change || !one.change || !step.change),
+      );
+      const of = meant.every((one) => same(one.step, step)) ? meant[0] : undefined;
       if (of) {
         of.verdicts.add(step.verdict);
         if (step.verdict === "failed") Object.assign(of, { unanswered: true, passedTo: Infinity });
       } else found.add("evaluation-not-submitted");
       moveOn(step.attempt);
-      if (step.verdict === "failed") fail(step, of);
+      if (step.verdict === "failed") fail(step, of, step.attempt);
     } else if (step.is === "return") {
       moveOn();
       for (const one of submitted) one.returned = true;
@@ -181,7 +204,10 @@ function replay(steps: readonly Step[]) {
     } else if (step.is === "outcome") {
       spoken.set(step.change, step.state);
       if (step.state !== "abandoned") names.add(step.change);
-      if (step.revision) heads.add(headOf(step));
+      if (step.revision) {
+        heads.add(headOf(step));
+        stated.set(step.change, step.revision);
+      }
       if (step.state !== "verified" && step.state !== "failed") continue;
       const [word, wanted] = step.state === "verified" ? ["accepted", "passed"] : ["failed", "failed"];
       const own = submitted.filter((one) => same(one.step, step));
@@ -482,6 +508,29 @@ const renamed = ["a1", "b1"].flatMap((head) =>
   ),
 );
 
+/** Work accepted under no name, beside a change that is submitted and that no outcome may ever name. */
+const unspoken = [merged("a1"), merged("b1"), merged("b1", "pr/2")].flatMap((merge) =>
+  [[], [ended("claimed", "b1", "pr/2")]].flatMap((outcome) =>
+    after(
+      [[sent(1, "a1")], [judged(1, "a1", "passed")]],
+      tiedOrders([ended("verified", "a1"), sent(1, "b1", "pr/2"), ...outcome, merge]),
+    ),
+  ),
+);
+
+/** A failed evaluation whose own submission is lost, and another change that goes on to the next attempt. */
+const unsent = [
+  ...[[], [sentBack], [ended("failed", "b1", "pr/2")]].flatMap((rest) =>
+    after([[sent(1, "a1", "pr/1")]], tiedOrders([judged(1, "b1", "failed", "pr/2"), ...rest, sent(2, "a2", "pr/1")])),
+  ),
+  ...[[], [sentBack]].flatMap((rest) =>
+    after(
+      [[sent(1, "b1", "pr/2")], [judged(1, "b1", "failed", "pr/2")], [sentBack]],
+      tiedOrders([judged(2, "b2", "failed", "pr/2"), ...rest, sent(3, "a2", "pr/1")]),
+    ),
+  ),
+];
+
 /** A change first submitted about when the first one is judged or sent back. */
 const openings = (["passed", "failed"] as const).flatMap((verdict) => [
   ...tiedOrders([
@@ -500,7 +549,18 @@ const openings = (["passed", "failed"] as const).flatMap((verdict) => [
 
 const all = [
   ...new Map(
-    [...retries, ...siblings, ...ties, ...doubles, ...crossed, ...openings, ...answered].map((one) => [told(one), one]),
+    [
+      ...retries,
+      ...siblings,
+      ...ties,
+      ...doubles,
+      ...crossed,
+      ...openings,
+      ...answered,
+      ...renamed,
+      ...unspoken,
+      ...unsent,
+    ].map((one) => [told(one), one]),
   ).values(),
 ];
 const MINUTES = { apart: 600_000_000 };
@@ -559,7 +619,7 @@ describe("the reconciliation rules, over every order of the records", () => {
   });
 
   test("records of one instant read as the same records one at a time, in the order the rule gives", () => {
-    const tied = [...all, ...contested, ...renamed].filter((one) => one.some((instant) => instant.length > 1));
+    const tied = [...all, ...contested].filter((one) => one.some((instant) => instant.length > 1));
     expect(tied.length).toBeGreaterThan(2000);
     const courses = tied.map(course);
     const given = read(tied, MINUTES);
@@ -623,7 +683,8 @@ describe("the reconciliation rules, over every order of the records", () => {
       const over = sequence.some((instant) =>
         instant.some((step) => step.is === "outcome" && step.state === "abandoned"),
       );
-      if (at < 0 || over || names.size === 0 || submitted.size !== names.size) return [];
+      const unnamed = sequence.some((instant) => instant.some((step) => step.is === "outcome" && !step.change));
+      if (at < 0 || over || unnamed || names.size === 0 || submitted.size !== names.size) return [];
       const each = sequence.map((instant) =>
         instant.flatMap((step): Step[] =>
           step.is === "merge" ? [...names].map((change) => ({ ...step, change })) : [step],
@@ -883,6 +944,29 @@ describe("the one order of the records of an instant", () => {
         expect(seen(a, [b])).toMatchObject(wanted);
         expect(seen(b, [a])).toEqual(seen(a, [b]));
       }
+  });
+
+  test("installs that share a salt are ordered by their real directories, however they are spelled", () => {
+    const made = ["passed", "failed"].map((verdict, n) => {
+      const start: Sequence = n === 0 ? waitingOne : [[]];
+      const ctx = installed(
+        [[...start, [judged(1, "a1", verdict === "passed" ? "passed" : "failed")]]],
+        MINUTES,
+        `${n}`,
+      );
+      writeFileSync(join(ctx.config.runtimeDir, ".salt"), low);
+      return ctx;
+    });
+    const [a, b] = made.toSorted((x, y) => (x.config.runtimeDir < y.config.runtimeDir ? -1 : 1));
+    if (a === undefined || b === undefined) throw new Error("two installs");
+    const link = join(scratch(), "zz");
+    symlinkSync(a.config.runtimeDir, link);
+    // The directory that sorts first, under a name that sorts anywhere.
+    const spelled = ["/../zz", ""].map((tail) => ({ ...a, config: { ...a.config, runtimeDir: `${link}${tail}` } }));
+    for (const one of spelled) {
+      expect(seen(one, [b])).toEqual(seen(a, [b]));
+      expect(seen(b, [one])).toEqual(seen(a, [b]));
+    }
   });
 
   test("an install that has no salt yet gives the same report the first time as the second", () => {

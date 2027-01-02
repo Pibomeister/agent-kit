@@ -136,7 +136,7 @@ It is `arrange` in `src/learn/quality/order.ts`. Records are ordered by:
    and a retry what led to it.
 3. **Install**, within one source: by the first four bytes, as a big-endian number, of the HMAC-SHA-256 of
    `install:order` under the install's `.salt`. An install whose salt cannot be read comes first, and installs that share
-   one are ordered by their directories. Neither which install runs the report nor the order of `--installs` matters.
+   one are ordered by the real paths of their runtime directories. Neither which install runs the report nor the order of `--installs` matters.
 4. **Place in the file**, within one install: the line written first is first.
 
 No record has a sequence number. Event ids order nothing. An event delivered more than once has the place
@@ -177,7 +177,7 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
   or retried, and its first submission or verdict is not established. Submitted work still awaiting its first
   verdict is only counted as missing.
 - `return-not-recorded`: a change was resubmitted, or a later attempt submitted, after it failed, and no return was
-  made between the submission that failed and that one. A task with no return at all counts as missing from rework, which then has no certain rate.
+  made between the submission that failed and that one. When no record of that submission fits the failure, the failure stands for it. A task with no return at all counts as missing from rework, which then has no certain rate.
 - `attention-not-recorded`, `usage-not-recorded`: a task started in the window lacks attention records
   or usage covering its runs, sessions and attempts. This check applies after verification, failure or
   abandonment of attempted work.
@@ -195,7 +195,7 @@ comparison (`evidence-not-reconciled`) and are a gap in a baseline:
   names a change no outcome had named by then, or a head nobody had by then submitted or stated for that change,
   or no head. A merge that names no change is of every change the outcomes then required, and each must have
   had that head. While they require none, it is of the submitted changes no outcome spoke of. Accepted work under no name
-  counts beside the named changes unless one of them has its head, and integration is unknown until it has a merge.
+  counts beside the named or submitted changes unless one of them has its head, and integration is unknown until it has a merge.
 
 Reconciliation, baseline gaps, comparison, rework and volume read these rules from one place
 (`src/learn/quality/evidence.ts`), and these hold for all of them:

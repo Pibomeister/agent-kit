@@ -3914,6 +3914,42 @@ describe("evidence has to be established, and named when it is not", () => {
     expect(quality(ctx, early).total.verified_volume.corrective).toBe(0);
   });
 
+  test("R149: a merge of the whole task is not of a submitted change that never had its head", () => {
+    const sent = { task_id: Q(1), attempt: 1, change: "pr/new", revision: "9".repeat(40) };
+    load(ctx, "control");
+    append(
+      ctx,
+      QUALITY_EVENTS_FILE,
+      { ...submission, ...sent, event_id: "s", at: "2026-11-02T20:00:00Z" },
+      { ...evaluation, ...sent, event_id: "v", at: "2026-11-02T20:30:00Z", verdict: "passed" },
+    );
+    const report = quality(ctx);
+    expect(kinds(report)).toEqual(["integrated-revision-not-accepted", "integration-not-matched"]);
+    expect(report.total.integrated_volume).toMatchObject({ numerator: 3, unaccepted: 1 });
+    expect(reasons(compared(report))).toEqual(expect.arrayContaining(blocked));
+    expect(gaps()).toContain("integration-not-matched 1");
+  });
+
+  test("R150: a failed evaluation whose submission is lost still needs a return before the next attempt", () => {
+    const row = { task_id: Q(2), revision: "b2".repeat(20) };
+    for (const [at, attempt, lost] of [
+      [undefined, 2, true],
+      [undefined, 1, false],
+      [hourOf(17), 2, false],
+    ] as const) {
+      load(ctx, "control", (one) => {
+        if (one.event_id === "e-9") return [];
+        return [one.event_id === "e-11" ? { ...one, at: hourOf(16), verdict: "failed" } : one];
+      });
+      const next = { ...submission, ...row, change: "pr/1", revision: "b3".repeat(20), attempt, event_id: "next" };
+      append(ctx, QUALITY_EVENTS_FILE, { ...next, at: hourOf(19) });
+      if (at !== undefined) append(ctx, QUALITY_EVENTS_FILE, { ...sentBack, task_id: Q(2), at });
+      const report = quality(ctx);
+      expect(kinds(report).includes("return-not-recorded")).toBe(lost);
+      expect(kinds(report)).toContain("evaluation-not-submitted");
+    }
+  });
+
   test("R148: many verdicts and retries of one instant are read at once", () => {
     const row = { ...first, at: "2026-11-02T19:00:00Z" };
     load(ctx, "control");
