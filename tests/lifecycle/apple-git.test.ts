@@ -453,6 +453,10 @@ const answer = {
   "runner git": attempt(() => gitProcess(resolveRunnerGit(dir), dir, ["rev-parse", "HEAD"])),
 };`;
 
+/** The unattended policy of the project `dir`, by the gate's own lookup. */
+const policyOf = (dir: string) => `import { resolvePolicy } from ${source("lifecycle/unattended.ts")};
+const answer = resolvePolicy(${JSON.stringify(dir)}, {});`;
+
 describe("every gate path that runs git, on a Mac", () => {
   onLinux("starts the git behind the launcher and never the launcher", () => {
     const at = mac();
@@ -474,9 +478,6 @@ describe("every gate path that runs git, on a Mac", () => {
     expect(sites["unattended policy"]).toMatchObject({ ok: false });
     expect(at.starts()).toEqual([]);
   });
-
-  const policyOf = (dir: string) => `import { resolvePolicy } from ${source("lifecycle/unattended.ts")};
-const answer = resolvePolicy(${JSON.stringify(dir)}, {});`;
 
   onLinux("refuses when an access list cannot be read, or the program that reads it is not protected", () => {
     const hidden = onMac(mac({ acl: `${TOOLS}\t?\n` }), policyOf(project()));
